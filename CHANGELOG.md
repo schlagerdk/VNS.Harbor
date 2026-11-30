@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.131] - 2026-11-30
+
+### Fixes
+
+- Install updates says in colour what it restarts, and Use vns and Make vns swap colours (1.0.130)
+
 ## [1.0.130] - 2026-11-30
 
 ### Fixes
