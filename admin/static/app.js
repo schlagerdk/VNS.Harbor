@@ -13656,6 +13656,10 @@ async function drawMailDns(box, after = null, quiet = false) {
 	const rows = found.records.map((item) => {
 		const [label, tone] = states[item.state];
 		const short = item.name === domainName ? "@" : item.name.slice(0, -domainName.length - 1);
+		// Right: the record as it is in its DNS, its parts joined (an SPF with other senders as well is right, and
+		// shown whole, so nothing looks missing); else what mailcow wants
+		const there = item.state === "ok" && item.current?.[0]?.content;
+		const shownValue = there ? String(there).replace(/"\s*"/g, "").replace(/^"|"$/g, "") : item.content;
 		// What is there now, under one that differs: a line each, indented after a bent arrow
 		const now = item.state === "differs" ? item.current.map((record) => el("div", { className: "mail-dns-now" }, svgIcon("corner"),
 			el("span", { className: "mail-dns-now-label", textContent: item.current.length > 1 ? `Now (${record.type})` : "Now" }),
@@ -13663,7 +13667,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 		return [el("div", { className: "dns-record mail-dns-row" + (now.length ? " has-now" : ""), title: item.what },
 			el("div", { className: "dns-record-name" }, el("strong", { textContent: short }), el("small", { textContent: item.what })),
 			el("span", { className: "badge dns-type dns-type-" + item.type.toLowerCase(), textContent: item.type }),
-			el("code", { className: "dns-record-content", textContent: item.content, title: item.content }),
+			el("code", { className: "dns-record-content wraps", textContent: shownValue, title: shownValue }),
 			el("div", { className: "dns-record-chips" }, el("span", { className: "dns-chip mail-state " + tone, textContent: label })),
 			el("div", { className: "dns-record-actions" }, ...(!found.zone && (item.state === "missing" || item.state === "differs")
 				? [Object.assign(tonedButton("Copy", "copy", "purple", () => copyMailDns([item], `${item.type} ${short}`)), { title: "What to add or change, as text to send on" })] : []),
@@ -13674,7 +13678,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 				await fixMailDns(box, { kinds: [item.kind], replace: true });
 			})] : []), ...(found.convert && item.kind === "dkim" ? [Object.assign(busyButton("Use vns", "key", "pink", () => convertMailDkim(box, short)),
 				{ title: `Switch to a new DKIM key as vns._domainkey, and take ${short} out of ${found.zone.name}` })] : []),
-				...(found.prepare && item.kind === "dkim" ? [Object.assign(busyButton("Make vns", "key", "pink", () => mailDkimStep(box, "prepare")),
+				...(found.prepare && item.kind === "dkim" ? [Object.assign(busyButton("Make vns", "key", "teal", () => mailDkimStep(box, "prepare")),
 				{ title: "Make a new key ready as vns._domainkey, to send on: mailcow signs with this one until it is switched to" })] : []),
 				...(found.switch && item.kind === "dkim_new" ? [Object.assign(busyButton("Switch to vns", "sync", "green", () => mailDkimStep(box, "switch")),
 				{ title: "It is in its DNS: mailcow signs with the new key from now on" })] : []),
@@ -13692,6 +13696,9 @@ async function drawMailDns(box, after = null, quiet = false) {
 				: [busyButton("Check again", "sync", "blue", () => drawMailDns(box, null, true))]),
 				...(action ? [action] : []))),
 		el("div", { className: "dns-group-rows" }, ...rows.flat())));
+	// A row with two buttons (Copy and Make vns, Switch to vns and Discard): the column of buttons wider in every row, so
+	// none lies over its state and the states stay in one line
+	box.querySelector(".dns-group").classList.toggle("wide-actions", [...box.querySelectorAll(".mail-dns-row .dns-record-actions")].some((actions) => actions.children.length > 1));
 }
 // A record as it is sent to whoever keeps the domain's DNS: what to make (or change), its name, type and value. An SPF
 // record there keeps its other senders: what lets this server send is put in after v=spf1
@@ -14425,6 +14432,9 @@ async function showDnsZone(id, known = null) {
 	$("#dns-new").hidden = !cfParts.includes("dns");
 	$("#cf-part-dns .cf-part-bar").hidden = false;
 	drawDnsRecords();
+	// The domain opened: its records' filter has the focus, to type in at once (not on a phone, where it would bring
+	// up the keyboard, nor under a dialog)
+	if (cfPart === "dns" && matchMedia("(min-width: 801px)").matches && !document.querySelector("dialog[open]")) $("#dns-filter").focus({ preventScroll: true });
 	if (changed) {
 		drawCfTabs();
 		if (cfPart !== shown && cfPart !== "dns") await showCfPart(cfPart);
@@ -14587,7 +14597,7 @@ function dnsRecordRow(record) {
 	return el("div", { className: "dns-record", "data-search": `${record.type} ${record.name} ${record.content}`.toLowerCase() },
 		el("div", { className: "dns-record-name", title: record.name }, el("strong", { textContent: short }), ...(short !== record.name ? [el("small", { textContent: record.name })] : [])),
 		el("span", { className: "dns-record-arrow", ariaHidden: "true", textContent: "→" }),
-		el("code", { className: "dns-record-content", title: content, textContent: content }),
+		el("code", { className: "dns-record-content" + (record.type === "TXT" ? " wraps" : ""), title: content, textContent: content }),
 		el("div", { className: "dns-record-chips" },
 			...(record.type === "MX" && record.priority != null ? [el("span", { className: "dns-chip", title: "Priority: lower is tried first", textContent: `Priority ${record.priority}` })] : []),
 			el("span", { className: "dns-chip", title: "TTL" }, svgIcon("clock"), dnsTtl(record.ttl)),

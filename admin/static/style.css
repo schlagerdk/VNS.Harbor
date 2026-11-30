@@ -3656,6 +3656,10 @@ button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-ac
 .dns-record-arrow { justify-content: center; font-size: 15px; }
 .dns-record-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border-radius: 8px;
 	background: rgba(0, 0, 0, .25); color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+/* A text record (an SPF with several senders) shown on up to three lines, not cut after one; longer (a DKIM key) cut
+   after the third, whole in its tooltip */
+.dns-record-content.wraps { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; white-space: normal; overflow-wrap: anywhere;
+	text-overflow: clip; }
 .dns-record-chips { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
 .dns-record-actions { display: flex; justify-content: flex-end; }
 .dns-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: rgba(139, 148, 158, .12); color: #c9d1d9;
@@ -4260,6 +4264,8 @@ body.not-admin .admin-only-field { display: none !important; }
 .dns-chip.full { background: rgba(248, 81, 73, .14); color: #ffa198; }
 .dns-chip.off { background: rgba(139, 148, 158, .16); color: var(--muted); }
 .mail-dns-row { grid-template-columns: minmax(150px, 1fr) 64px minmax(0, 2fr) 110px 90px; }
+@media (min-width: 721px) { .mail-group.wide-actions .mail-dns-row { grid-template-columns: minmax(150px, 1fr) 64px minmax(0, 2fr) 110px 290px; } }
+.mail-dns-row .dns-record-actions { flex-wrap: nowrap; }
 .mail-dns-row .dns-type { justify-self: start; }
 /* An alias domain's DNS under its row, inset as part of it */
 .mail-alias-domain-dns { padding: 0 16px 16px; border-bottom: 1px solid var(--line); }

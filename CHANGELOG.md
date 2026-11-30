@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.128] - 2026-11-30
+
+### Fixes
+
+- A mail domain's DNS record that is right shows its value as it is in its DNS (an SPF with other senders whole), not what mailcow wants, so nothing looks missing; text records (Cloudflare's and Mail's) are shown on up to three lines, not cut after one.
+- Cloudflare: a domain opened gives the focus to its records' filter, to type in at once (not on a phone).
+- Make vns (a new key made ready, to send on) is teal, no longer pink as Use vns (switched at once in Cloudflare): each its own colour.
+- A mail domain's DNS row with two buttons (Copy and Make vns) laid them over its state: the column of buttons is wider in every row of that card, the states still in one line.
+
 ## [1.0.127] - 2026-11-30
 
 ### Fixes

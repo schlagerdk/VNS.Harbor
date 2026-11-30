@@ -57,7 +57,8 @@ class CustomScriptOutputTests(unittest.TestCase):
 		finish = text[start:text.index("\n}\n", start) + 2]
 		harness = """
 let shown = 0, closing = 0;
-const updateProcesses = () => {}, renderTask = () => {}, showTaskWindow = () => {}, hideTaskWindow = () => {};
+const updateProcesses = () => {}, renderTask = () => {}, showTaskWindow = () => {}, hideTaskWindow = () => {}, refreshAttention = () => {};
+let membersAttentionAt = 0;
 const setTaskOutput = () => { shown += 1; };
 let taskShown = null;
 const setTimeout = () => { closing += 1; };
