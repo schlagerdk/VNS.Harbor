@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.125] - 2026-11-30
+
+### Fixes
+
+- A dialog that works a while (New mail domain and every other): its body is covered with a spinner and what is done in its middle, in place of a spinner in its button.
+
 ## [1.0.124] - 2026-11-30
 
 ### Features

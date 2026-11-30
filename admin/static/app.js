@@ -10523,13 +10523,13 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 		if (!submit) return formDialog.close();
 		const button = $("#form-dialog-ok");
 		button.disabled = true;
-		// While it works (mailcow and Cloudflare can take a while): a spinner where its icon is, as every busy button has
-		const icon = button.querySelector(".ico");
-		const spinner = el("span", { className: "btn-spinner", ariaHidden: "true" });
-		if (icon) icon.replaceWith(spinner);
-		else button.prepend(spinner);
-		button.classList.add("busy");
-		button.setAttribute("aria-busy", "true");
+		// While it works (mailcow and Cloudflare can take a while): the dialog's body covered, a spinner in its middle
+		// saying what is done, over what is in view of it; nothing in it to click until it is done
+		const working = el("div", { className: "dialog-working", style: `top: ${formDialog.scrollTop}px; height: ${formDialog.clientHeight}px` },
+			loadingState(`${(ok || title).replace(/…$/, "")}…`));
+		formDialog.append(working);
+		formDialog.classList.add("working");
+		formDialog.setAttribute("aria-busy", "true");
 		showFormError("");
 		run(async () => {
 			try {
@@ -10538,10 +10538,9 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 				// Said in the dialog, by what was typed, not in a toast away from it: it stays open to be put right
 				showFormError(failure.message || "It did not go through.");
 			} finally {
-				if (icon) spinner.replaceWith(icon);
-				else spinner.remove();
-				button.classList.remove("busy");
-				button.removeAttribute("aria-busy");
+				working.remove();
+				formDialog.classList.remove("working");
+				formDialog.removeAttribute("aria-busy");
 				syncConfirm();
 			}
 		});

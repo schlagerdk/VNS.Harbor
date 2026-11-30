@@ -3676,9 +3676,13 @@ button .btn-spinner { width: 1.1em; height: 1.1em; margin: 0 6px 0 -2px; vertica
 @media (prefers-reduced-motion: reduce) { .btn-spinner { animation-duration: 2s; } }
 button.busy { cursor: progress; pointer-events: none; }
 button.busy:disabled { opacity: 1; }
-/* A dialog's button while it works keeps its colour: it is busy, not unusable */
-button.primary.busy:disabled { background: #238636; border-color: #2ea043; color: #fff; }
-button.primary.danger-primary.busy:disabled { background: #da3633; border-color: var(--red); color: #fff; opacity: 1; }
+/* A dialog while it works: its body covered (what is in view of it), a spinner and what is done in its middle */
+dialog.working { overflow: hidden; }
+.dialog-working { position: absolute; left: 0; right: 0; z-index: 10; display: grid; place-items: center; background: rgba(13, 17, 23, .72);
+	backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); animation: dialog-working-in .15s ease-out; }
+.dialog-working .loading-state { padding: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+@keyframes dialog-working-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .dialog-working { animation: none; } }
 button.dns-chip.dns-proxy-toggle:focus-visible { outline: 2px solid #f0883e; outline-offset: 2px; }
 .dns-none { padding: 18px 4px; }
 @media (max-width: 900px) {
