@@ -57,6 +57,21 @@ class UserMenuIconTests(unittest.TestCase):
             self.assertIn(f'["{item}", ', listed, f"{item} has no icon")
 
 
+class MenuChoicesKeptTests(unittest.TestCase):
+    def test_web_and_sql_saved_keep_cloudflare_and_mail(self):
+        """Saving Web Server or SQL Server put only their two choices in the page: Mail's (taken out) was lost and its chip
+        shown as in the menu, until Cloudflare was changed and the page read them all again, as if Mail went with it"""
+        import re
+        source = APP.read_text()
+        branch = source[source.index('if "sql_menu" in data or "web_menu" in data:'):]
+        answer = branch[branch.index("return jsonify(menu="):branch.index("shown=menu_shown())")]
+        for key in ("dns_menu", "mail_menu", "web_menu", "sql_menu"):
+            self.assertIn(key, answer)
+        script = (APP.parent / "static/app.js").read_text()
+        self.assertNotRegex(script, r"currentUser\.menu_setting = saved\.menu;")
+        self.assertIn("currentUser.menu_setting = { ...currentUser.menu_setting, ...saved.menu };", script)
+
+
 class HeaderPartsTests(unittest.TestCase):
     def test_each_administrator_chooses_what_the_header_shows(self):
         """The server's addresses, Files and Terminal in the header: each on unless an administrator took it out, root's

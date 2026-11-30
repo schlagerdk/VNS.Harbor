@@ -305,6 +305,62 @@ function dnsNameRows(names, answers, address, expect) {
 	});
 }
 
+// ---- Names with æ, ø and å: DNS keeps them in punycode (xn--tmrerentreprisen-lxb.dk), the page shows them as they read
+// (tømrerentreprisen.dk). punyDecode is RFC 3492's decoding of one label's part after xn--
+function punyDecode(input) {
+	const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700;
+	const end = input.lastIndexOf("-");
+	const output = end > 0 ? [...input.slice(0, end)].map((char) => char.codePointAt(0)) : [];
+	if (output.some((code) => code >= 0x80)) throw new Error("not punycode");
+	let n = 128, bias = 72, i = 0;
+	for (let index = end > 0 ? end + 1 : 0; index < input.length;) {
+		const before = i;
+		for (let w = 1, k = base; ; k += base) {
+			if (index >= input.length) throw new Error("not punycode");
+			const code = input.charCodeAt(index++);
+			const digit = code >= 48 && code <= 57 ? code - 22 : code >= 65 && code <= 90 ? code - 65 : code >= 97 && code <= 122 ? code - 97 : base;
+			if (digit >= base) throw new Error("not punycode");
+			i += digit * w;
+			const t = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
+			if (digit < t) break;
+			w *= base - t;
+		}
+		const length = output.length + 1;
+		let delta = before === 0 ? Math.floor((i - before) / damp) : (i - before) >> 1;
+		delta += Math.floor(delta / length);
+		let k = 0;
+		while (delta > ((base - tMin) * tMax) >> 1) { delta = Math.floor(delta / (base - tMin)); k += base; }
+		bias = k + Math.floor((base - tMin + 1) * delta / (delta + skew));
+		n += Math.floor(i / length);
+		i %= length;
+		output.splice(i++, 0, n);
+	}
+	return String.fromCodePoint(...output);
+}
+// Every xn-- label of the names in a text as it reads; one that is not punycode is left as it is
+const unicodeNames = (text) => String(text).replace(/\bxn--([a-z0-9-]+)/gi, (whole, rest) => { try { return punyDecode(rest.toLowerCase()); } catch { return whole; } });
+// Shown so wherever the page writes text (fields and what is typed are left as they are): its punycode in the tooltip,
+// where the element has none of its own
+function showUnicodeNames(root) {
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (node) => node.nodeValue.includes("xn--")
+		&& !node.parentElement?.closest("input, textarea, script, style, [contenteditable], [data-raw-names]") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+	const found = [];
+	while (walker.nextNode()) found.push(walker.currentNode);
+	for (const node of found) {
+		const shown = unicodeNames(node.nodeValue);
+		if (shown === node.nodeValue) continue;
+		if (node.parentElement && !node.parentElement.title) node.parentElement.title = node.nodeValue.trim();
+		node.nodeValue = shown;
+	}
+}
+showUnicodeNames(document.body);
+new MutationObserver((changes) => {
+	for (const change of changes) {
+		if (change.type === "characterData") { if (change.target.nodeValue?.includes("xn--")) showUnicodeNames(change.target.parentElement || document.body); continue; }
+		for (const node of change.addedNodes) if (node.nodeType === 1 ? node.textContent.includes("xn--") : node.nodeType === 3 && node.nodeValue.includes("xn--")) showUnicodeNames(node.nodeType === 1 ? node : node.parentElement || document.body);
+	}
+}).observe(document.body, { childList: true, subtree: true, characterData: true });
+
 // A name as typed, as DNS asks for it: no scheme or path, and a name with æ, ø or å in its punycode form
 const dnsName = (text) => text.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 const dnsAscii = (name) => { try { return new URL("http://" + name).hostname; } catch { return name; } };
@@ -573,6 +629,29 @@ function searchForms(root) {
 	}
 }
 searchForms(document);
+// Every filter box has the (X) that empties it, as the page's own search has: one is added where a box has none (the
+// DNS and mail domains, the records, Rspamd's history, boxes built later). It empties the field, tells the filter as
+// typing would (an input event) and gives the focus back to the field
+const CLEAR_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+function searchClears(root) {
+	const boxes = root.matches?.(".targets-search-box, .sql-filter-box") ? [root] : root.querySelectorAll(".targets-search-box, .sql-filter-box");
+	for (const box of boxes) {
+		const input = box.querySelector('input[type="search"]');
+		if (!input || box.querySelector(".search-clear")) continue;
+		const clear = el("button", { type: "button", className: "search-clear", ariaLabel: "Clear filter", title: "Clear filter" });
+		clear.innerHTML = CLEAR_ICON;
+		clear.onclick = () => {
+			input.value = "";
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+			input.focus();
+		};
+		input.after(clear);
+	}
+}
+searchClears(document);
+new MutationObserver((changes) => {
+	for (const change of changes) for (const node of change.addedNodes) if (node.nodeType === 1) searchClears(node);
+}).observe(document.body, { childList: true, subtree: true });
 // A form's values as the dialogs read them: FormData reads what a field holds, which for a password is only its dots
 function formValues(form) {
 	const data = Object.fromEntries(new FormData(form));
@@ -1055,7 +1134,12 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	$("#prompt-login-row").hidden = !loginCheckbox;
 	$("#prompt-login-checkbox").checked = loginCheckbox;
 	$("#prompt-checkbox").checked = checkboxChecked;
-	$("#prompt-checkbox-label").textContent = checkbox || "";
+	// A choice as an option card: its title, and what it means, its icon and colour where given ({title, sub, icon, tone})
+	const choice = typeof checkbox === "string" ? { title: checkbox } : checkbox || {};
+	$("#prompt-checkbox-label").textContent = choice.title || "";
+	$("#prompt-checkbox-sub").textContent = choice.sub || "";
+	$("#prompt-checkbox-icon").replaceChildren(svgIcon(choice.icon || "check"));
+	$("#prompt-checkbox-row").className = "sync-option action-option tone-" + (choice.tone || "blue");
 	if (extra) {
 		$("#prompt-extra-label").textContent = extra.label;
 		extraField.value = extra.value || "";
@@ -1664,6 +1748,8 @@ function svgIcon(name) {
 	svg.append(path);
 	return svg;
 }
+// The SQL logins' choice in a confirmation: its icon, as the other option cards have theirs
+$("#prompt-login-row .sync-option-icon").replaceChildren(svgIcon("user"));
 
 for (const icon of document.querySelectorAll("[data-header-icon]")) {
 	icon.replaceChildren(svgIcon(icon.dataset.headerIcon));
@@ -4239,7 +4325,7 @@ async function refreshFromWindows(site) {
 	const answer = await ask({
 		title: site ? `Refresh ${siteLabel(site)} from Windows?` : "Refresh all sites from Windows?",
 		message: "The live data is fetched again: the SQLite database, media and uSync (all files of a static site). The site here is stopped for a moment while its database is replaced. Without a pause, the site on Windows goes on running: a database written to just then may need another refresh.",
-		input: false, ok: "Refresh", checkbox: "Pause the site on Windows while its database is copied",
+		input: false, ok: "Refresh", checkbox: { title: "Pause the site on Windows", sub: "While its database is copied, so nothing is written to it meanwhile", icon: "stop", tone: "amber" },
 	});
 	if (!answer) return;
 	const pause = Boolean(answer.checked);
@@ -4339,7 +4425,7 @@ async function refreshMovedFromWindows(site, env) {
 	const answer = await ask({
 		title: env ? `Refresh ${bindingLabel(env) || siteLabel(site)} from Windows?` : "Refresh all moved environments from Windows?",
 		message: "The live data is fetched again: the SQLite database, media and uSync. The environment on Linux is stopped for a moment while its database is replaced. Without a pause, the site on Windows goes on running: a database written to just then may need another refresh.",
-		input: false, ok: "Refresh", checkbox: "Pause the site on Windows while its database is copied",
+		input: false, ok: "Refresh", checkbox: { title: "Pause the site on Windows", sub: "While its database is copied, so nothing is written to it meanwhile", icon: "stop", tone: "amber" },
 	});
 	if (!answer) return;
 	const pause = Boolean(answer.checked);
@@ -10243,86 +10329,87 @@ async function openMenuSettings() {
 	$("#server-menu-list").replaceChildren(menuCard());
 }
 
-// Web Server and SQL Server in the top menu: one choice of four, so the menu always has one of them, and the admin
-// opens on the one there is
-const MENU_CHOICES = [
-	["auto", "Automatic", "Each while this server has it: sites, or SQL Server and its tools", { web: "auto", sql: "auto" }],
-	["both", "Web Server and SQL Server", "Both, always", { web: "show", sql: "show" }],
-	["web", "Web Server only", "For a server without SQL", { web: "show", sql: "hide" }],
-	["sql", "SQL Server only", "For a server that is a SQL Server", { web: "hide", sql: "show" }],
-];
-function menuChoice(setting) {
-	const found = MENU_CHOICES.find(([, , , value]) => value.web === setting.web && value.sql === setting.sql);
-	// Set apart before (both never: the menu keeps Web Server), shown as what it comes to
-	return found ? found[0] : setting.web === "hide" && setting.sql === "hide" ? "web" : setting.web === "hide" ? "sql" : setting.sql === "hide" ? "web" : "auto";
-}
+// Web Server and SQL Server in the top menu, each shown or not or (Automatic) while this server has it; one of them
+// always, so the admin opens on the one there is
 function menuCard() {
 	const setting = currentUser.menu_setting || { web: "auto", sql: "auto" };
 	const shown = currentUser.menu || { web: true, sql: true };
-	const chosen = menuChoice(setting);
 	const card = toolCard({ icon: "grid", tone: "purple", title: "Top menu and start page", detail: "What is beside Settings, and where the admin opens",
-		state: [shown.web && "Web Server", shown.sql && "SQL Server", currentUser.dns && "Cloudflare"].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1"), stateClass: "ok" });
-	card.append(el("div", { className: "menu-choices", role: "radiogroup", ariaLabel: "In the top menu" },
-		...MENU_CHOICES.map(([key, title, text, value]) => el("button", {
-			type: "button", role: "radio", ariaChecked: String(key === chosen), className: "menu-choice" + (key === chosen ? " active" : ""),
-			onclick: () => key !== chosen && run(async () => {
-				const saved = await api("/api/preferences", { method: "PUT", json: { web_menu: value.web, sql_menu: value.sql } });
-				currentUser.menu_setting = saved.menu;
-				currentUser.menu = saved.shown;
-				// The admin opens where the menu leads
-				if (!saved.shown.web) startView = "sql";
-				else if (!saved.shown.sql) startView = "sites";
-				applyStartView();
-				applyAccess();
-				toast("The top menu is saved.", "ok");
-				await openMenuSettings();
-			}),
-		}, el("strong", { textContent: title }), el("small", { textContent: text })))));
+		state: [shown.web && "Web Server", shown.sql && "SQL Server", currentUser.dns && "Cloudflare", currentUser.mail && "Mail"].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1"), stateClass: "ok" });
+	// The settings under the choices, each a row of two columns: its name with its icon, then its choices as chips with
+	// what they mean under them, so every row's choices start on one line
+	const row = (icon, label, control, note) => el("div", { className: "menu-start" },
+		el("span", { className: "menu-start-label" }, svgIcon(icon), label),
+		el("div", { className: "menu-start-body" }, control, ...(note ? [el("small", { className: "menu-start-note", textContent: note })] : [])));
+	const chips = (ariaLabel, items) => el("div", { className: "keep-alive-interval header-parts", role: "group", ariaLabel },
+		...items.map(({ label, icon, on, click }) => el("button", { type: "button", className: on ? "active" : "", ariaPressed: String(on),
+			onclick: () => run(click) }, ...(icon ? [svgIcon(icon)] : []), label)));
+	// What is in the menu, each a chip as the header's: Web Server and SQL Server, each shown or not (Automatic: each
+	// while this server has it), and Cloudflare and Mail while they are set up. One of Web Server and SQL Server stays:
+	// the admin opens on it
+	const saveMenu = async (changes) => {
+		const saved = await api("/api/preferences", { method: "PUT", json: changes });
+		// Laid over what it had: Cloudflare's and Mail's choices are kept, not lost with Web Server's and SQL Server's
+		currentUser.menu_setting = { ...currentUser.menu_setting, ...saved.menu };
+		currentUser.menu = saved.shown;
+		// The admin opens where the menu leads
+		if (!saved.shown.web) startView = "sql";
+		else if (!saved.shown.sql) startView = "sites";
+		applyStartView();
+		applyAccess();
+	};
+	const automatic = setting.web === "auto" && setting.sql === "auto";
+	const part = (key, label, icon) => ({ label, icon, on: Boolean(shown[key]), click: async () => {
+		const other = key === "web" ? "sql" : "web";
+		if (shown[key] && !shown[other]) return toast(`${label} stays: the admin opens on Web Server or SQL Server.`, "info");
+		// The one clicked is set as chosen; the other keeps what it shows now, so nothing else moves
+		await saveMenu({ [key + "_menu"]: shown[key] ? "hide" : "show", [other + "_menu"]: shown[other] ? "show" : "hide" });
+		toast(`${label} ${shown[key] ? "is out of" : "is in"} the top menu.`, "ok");
+		await openMenuSettings();
+	} });
+	const extras = [
+		...(currentUser.dns_account ? [{ key: "dns_menu", setting: currentUser.menu_setting?.dns || "auto", label: "Cloudflare", icon: "cloud" }] : []),
+		...(currentUser.mail_server ? [{ key: "mail_menu", setting: currentUser.menu_setting?.mail || "auto", label: "Mail", icon: "mail" }] : [])];
+	card.append(row("grid", "In the menu", chips("In the top menu", [
+		{ label: "Automatic", icon: "sync", on: automatic, click: async () => {
+			// Off: what it shows now is kept as chosen
+			await saveMenu(automatic ? { web_menu: shown.web ? "show" : "hide", sql_menu: shown.sql ? "show" : "hide" } : { web_menu: "auto", sql_menu: "auto" });
+			toast(automatic ? "Web Server and SQL Server stay as they are now." : "Web Server and SQL Server follow what this server has.", "ok");
+			await openMenuSettings();
+		} },
+		part("web", "Web Server", "globe"), part("sql", "SQL Server", "database"),
+		...extras.map(({ key, setting: value, label, icon }) => ({ label, icon, on: value !== "hide", click: async () => {
+			const next = value === "hide" ? "auto" : "hide";
+			await api("/api/preferences", { method: "PUT", json: { [key]: next } });
+			await refreshDnsMenu();
+			toast(next === "hide" ? `${label} is out of the top menu.` : `${label} is in the top menu.`, "ok");
+			await openMenuSettings();
+		} }))]),
+		automatic ? "Automatic: Web Server while there are sites here, SQL Server while SQL Server or its tools are. Cloudflare and Mail while they are set up; users given a domain keep them in theirs."
+			: "Web Server and SQL Server as chosen. Cloudflare and Mail while they are set up; users given a domain keep them in theirs."));
 	// Where the admin opens: the user's own choice while both are in the menu, else the one there is
-	const START_CHOICES = [["sites", "Web Server"], ["sql", "SQL Server"]];
-	const start = el("div", { className: "menu-start" }, el("span", { className: "menu-start-label", textContent: "Opens on" }));
-	if (shown.web && shown.sql) {
-		start.append(el("div", { className: "keep-alive-interval", role: "group", ariaLabel: "Start page" },
-			...START_CHOICES.map(([value, label]) => el("button", { type: "button", textContent: label, className: value === startView ? "active" : "",
-				ariaPressed: String(value === startView), onclick: () => value !== startView && run(async () => {
-					await api("/api/preferences", { method: "PUT", json: { start_view: value } });
-					startView = value;
-					applyStartView();
-					toast("Your start page is saved.", "ok");
-					await openMenuSettings();
-				}) }))),
-			el("small", { className: "menu-start-note", textContent: "Your own: another administrator chooses theirs." }));
-	} else {
-		start.append(el("strong", { textContent: shown.web ? "Web Server" : "SQL Server" }), el("small", { className: "menu-start-note", textContent: "The one in the menu" }));
-	}
-	card.append(start);
-	// DNS in the top menu: automatic (while a Cloudflare account is set up, Settings, DNS), or out of it
-	const dnsSetting = currentUser.menu_setting?.dns || "auto";
-	card.append(el("div", { className: "menu-start" }, el("span", { className: "menu-start-label", textContent: "Cloudflare" }),
-		el("div", { className: "keep-alive-interval", role: "group", ariaLabel: "DNS in the top menu" },
-			...[["auto", "In the menu"], ["hide", "Not in the menu"]].map(([value, label]) => el("button", { type: "button", textContent: label,
-				className: value === dnsSetting ? "active" : "", ariaPressed: String(value === dnsSetting), onclick: () => value !== dnsSetting && run(async () => {
-					await api("/api/preferences", { method: "PUT", json: { dns_menu: value } });
-					await refreshDnsMenu();
-					toast(value === "hide" ? "Cloudflare is out of the top menu." : "Cloudflare is in the top menu.", "ok");
-					await openMenuSettings();
-				}) }))),
-		el("small", { className: "menu-start-note", textContent: currentUser.dns_account ? "While the Cloudflare account is set up. Users given a domain keep it in theirs." : "Once a Cloudflare account is set up (Settings, DNS)." })));
-	// What the header shows beside the menu: each of the three on or off, the administrator's own
+	const START_CHOICES = [["sites", "Web Server", "globe"], ["sql", "SQL Server", "database"]];
+	card.append(shown.web && shown.sql
+		? row("flag", "Opens on", chips("Start page", START_CHOICES.map(([value, label, icon]) => ({ label, icon, on: value === startView, click: async () => {
+			if (value === startView) return;
+			await api("/api/preferences", { method: "PUT", json: { start_view: value } });
+			startView = value;
+			applyStartView();
+			toast("Your start page is saved.", "ok");
+			await openMenuSettings();
+		} }))), "Your own: another administrator chooses theirs.")
+		: row("flag", "Opens on", el("strong", { className: "menu-start-only", textContent: shown.web ? "Web Server" : "SQL Server" }), "The one in the menu"));
+	// What the header shows beside the menu: each on or off, the administrator's own
 	const header = currentUser.header || { search: true, addresses: true, files: true, terminal: true };
 	const parts = [["search", "Search", "search"], ["addresses", "IP addresses", "globe"], ["files", "Files", "folder"], ["terminal", "Terminal", "terminal"]];
-	card.append(el("div", { className: "menu-start" }, el("span", { className: "menu-start-label", textContent: "Header shows" }),
-		el("div", { className: "keep-alive-interval header-parts", role: "group", ariaLabel: "In the header" },
-			...parts.map(([key, label, icon]) => el("button", { type: "button", className: header[key] ? "active" : "", ariaPressed: String(header[key]),
-				onclick: () => run(async () => {
-					const saved = await api("/api/preferences", { method: "PUT", json: { header: { [key]: !header[key] } } });
-					currentUser.header = saved.header;
-					applyAccess();
-					if (sitesLoaded) renderSites();
-					toast(`${label} ${saved.header[key] ? "is in" : "is out of"} the header.`, "ok");
-					await openMenuSettings();
-				}) }, svgIcon(icon), label))),
-		el("small", { className: "menu-start-note", textContent: "Your own. Open terminals show Terminal anyway." })));
+	card.append(row("sliders", "Header shows", chips("In the header", parts.map(([key, label, icon]) => ({ label, icon, on: Boolean(header[key]), click: async () => {
+		const saved = await api("/api/preferences", { method: "PUT", json: { header: { [key]: !header[key] } } });
+		currentUser.header = saved.header;
+		applyAccess();
+		if (sitesLoaded) renderSites();
+		toast(`${label} ${saved.header[key] ? "is in" : "is out of"} the header.`, "ok");
+		await openMenuSettings();
+	} }))), "Your own. Open terminals show Terminal anyway."));
 	// Across the width: the four choices on one line, the other settings under it
 	card.classList.add("tool-card-wide");
 	return card;
@@ -10365,6 +10452,13 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 		if (!submit) return formDialog.close();
 		const button = $("#form-dialog-ok");
 		button.disabled = true;
+		// While it works (mailcow and Cloudflare can take a while): a spinner where its icon is, as every busy button has
+		const icon = button.querySelector(".ico");
+		const spinner = el("span", { className: "btn-spinner", ariaHidden: "true" });
+		if (icon) icon.replaceWith(spinner);
+		else button.prepend(spinner);
+		button.classList.add("busy");
+		button.setAttribute("aria-busy", "true");
 		showFormError("");
 		run(async () => {
 			try {
@@ -10373,6 +10467,10 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 				// Said in the dialog, by what was typed, not in a toast away from it: it stays open to be put right
 				showFormError(failure.message || "It did not go through.");
 			} finally {
+				if (icon) spinner.replaceWith(icon);
+				else spinner.remove();
+				button.classList.remove("busy");
+				button.removeAttribute("aria-busy");
 				syncConfirm();
 			}
 		});
@@ -11377,7 +11475,8 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 				button: currentUser.create_sites ? panelEmptyButton("Create the first site", () => $("#btn-new-site").click()) : null })));
 			return;
 		}
-		measuring.replaceWith(section("globe", "Sites", all.sites, "No sites on this server yet.", (item) => go(siteLink(item.name)), (item) => ({ site: item.name })),
+		// Sites only where there are some (a SQL Server alone has none): an empty card says nothing the page does not
+		measuring.replaceWith(...(all.sites.length ? [section("globe", "Sites", all.sites, "No sites on this server yet.", (item) => go(siteLink(item.name)), (item) => ({ site: item.name }))] : []),
 			// A connection with no databases of its own (or none that answered) has nothing to show; each says its engine
 			...all.connections.filter((connection) => connection.databases.length).map((connection) => {
 				const part = section("database", `Databases · ${connection.name}`, connection.databases, "No databases yet.", openDatabase(connection),
@@ -12613,6 +12712,14 @@ function revealablePassword(input) {
 	input.nextSibling.append(input, button);
 }
 for (const name of ["password", "ssh_password"]) revealablePassword($("#form-sql-connection").elements[name]);
+// A new mailbox's password made for its user (sent in its setup): random, with a small and a capital letter, a digit and
+// a sign each, as a password policy of mailcow's may ask
+function mailboxPassword() {
+	for (;;) {
+		const made = randomPassword(20);
+		if (/[a-z]/.test(made) && /[A-Z]/.test(made) && /[0-9]/.test(made) && /[^A-Za-z0-9]/.test(made)) return made;
+	}
+}
 // A password made at random, 20 characters without those that are mistaken for each other (0 O, 1 l I), shown at once
 const PASSWORD_LETTERS = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_!?#%+=";
 function randomPassword(length = 20) {
@@ -13101,7 +13208,8 @@ run(async () => {
 	const state = await api("/api/system-update/run");
 	if (state.status === "running") await runSystemUpdate(state);
 });
-setInterval(() => { if (!document.hidden && !systemUpdating) run(checkSystemUpdate); if (!document.hidden && !$("#view-server")?.hidden) refreshAttention(); }, 60000);
+// What waits in Settings is read on every page, for the badge on Settings in the top menu
+setInterval(() => { if (!document.hidden && !systemUpdating) run(checkSystemUpdate); if (!document.hidden) refreshAttention(); }, 60000);
 document.addEventListener("visibilitychange", () => {
 	if (!document.hidden && !systemUpdating) run(() => checkSystemUpdate(true));
 });
@@ -13284,6 +13392,7 @@ async function openMail(domain = "") {
 	}
 	mailDomains = found.domains;
 	mailAdmin = found.admin;
+	if (mailAdmin) dnsMailNames = Promise.resolve(new Set([...mailDomains.map((item) => item.domain), ...(found.alias_domains || [])]));
 	$("#mail-new-domain").hidden = !mailAdmin;
 	$("#mail-rspamd").hidden = !mailAdmin;
 	$("#mail-rspamd").classList.toggle("active", domain === "rspamd");
@@ -13372,7 +13481,7 @@ function drawMailDomain() {
 					chip("archive", `${mailSize(domain.used_mb)} used of ${mailSize(domain.quota_mb)}`, `Each mailbox up to ${mailSize(domain.mailbox_quota_mb)}`),
 					chip("link", `${aliases.length} of ${domain.max_aliases} alias${domain.max_aliases === 1 ? "" : "es"}`)]))),
 		// Settings… for an administrator and a user given them; Delete… an administrator's alone
-		...(mailAdmin || mailData.settings ? [el("div", { className: "mail-head-actions" }, tonedButton("Settings…", "sliders", "purple", () => editMailDomain(domain)),
+		...(mailAdmin || mailData.settings ? [el("div", { className: "mail-head-actions" }, tonedButton("Settings…", "sliders", "teal", () => editMailDomain(domain)),
 			...(mailAdmin ? [tonedButton("Delete…", "trash", "red", () => run(() => deleteMailDomain(domain)))] : []))] : []));
 	const group = (icon, title, text, count, action, rows) => el("section", { className: "dns-group mail-group" },
 		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon(icon)), el("strong", { textContent: title }), el("small", { textContent: text }),
@@ -13400,6 +13509,25 @@ function drawMailDomain() {
 		el("div", { className: "dns-record-actions" }, tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAlias(alias))))))
 		: [el("p", { className: "muted mail-none", textContent: "No aliases: mail to another address of the domain is not delivered." })];
 	const dns = el("div", { className: "mail-dns" });
+	// Its other names (alias domains): mail to any address of one comes to the same address here. mailcow has them for a
+	// domain with mailboxes here only (never a relay domain). Each with its own DNS under it, as the domain's
+	const aliasDomains = mailData.alias_domains || [];
+	const aliasDomainDns = [];
+	const aliasDomainRows = aliasDomains.length ? aliasDomains.map((item) => {
+		const box = el("div", { className: "mail-dns mail-alias-domain-dns", "data-dns-name": item.domain, "data-dns-title": `DNS of ${item.domain}`,
+			"data-dns-path": `/api/mail/domains/${mailPath(domain.domain)}/alias-domains/${mailPath(item.domain)}/dns` });
+		if (item.dns) aliasDomainDns.push(box);
+		return [el("div", { className: "mail-row alias" + (item.active ? "" : " off") },
+			el("div", { className: "dns-record-name" }, el("strong", { textContent: item.domain, title: item.domain }),
+				el("small", { textContent: `Mail to any address of it comes to the same address of ${domain.name}` })),
+			el("span", { className: "dns-record-arrow", ariaHidden: "true", textContent: "→" }),
+			el("code", { className: "dns-record-content", textContent: `*@${domain.name}` }),
+			el("div", { className: "dns-record-actions" }, ...(mailAdmin ? [tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAliasDomain(domain, item.domain)))] : []))),
+			...(item.dns ? [box] : [])];
+	}).flat() : [el("p", { className: "muted mail-none", textContent: `No other names: mail comes only to addresses of ${domain.name}.` })];
+	const aliasDomainGroup = !domain.relay && (mailAdmin || aliasDomains.length)
+		? group("globe", "Alias domains", "Other names of the domain, with the same mailboxes", aliasDomains.length,
+			mailAdmin ? tonedButton("New alias domain…", "plus", "green", () => newMailAliasDomain(domain)) : null, aliasDomainRows) : null;
 	// Relay All: what it is, in place of mailboxes and aliases it does not have
 	// Its way, step by step: any address of it, through this server (which signs what it sends), to its own mail server
 	const step = (icon, title, text) => el("div", { className: "mail-relay-step" }, el("span", { className: "mail-relay-step-icon", ariaHidden: "true" }, svgIcon(icon)),
@@ -13415,18 +13543,23 @@ function drawMailDomain() {
 			step("globe", "Its own mail server", "Where its MX points: the mail ends up there")));
 	$("#mail-panel").replaceChildren(head,
 		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", "Each its own login and mail", mailboxes.length, newMailbox, boxRows),
-			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", newMailAlias), aliasRows)]),
+			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", newMailAlias), aliasRows),
+			...(aliasDomainGroup ? [aliasDomainGroup] : [])]),
 		...(mailData.dns ? [dns] : []));
+	for (const box of aliasDomainDns) drawMailDns(box);
 	// Its DNS for an administrator, and for a user who keeps its zone in Cloudflare: to put right what is missing
 	if (mailData.dns) drawMailDns(dns);
 }
 // The domain's DNS against what mailcow wants: each record's state, and the missing ones made with a click
 // quiet: drawn again in place when it has answered (the button clicked shows it is working), not first emptied
+// The domain's DNS, or an alias domain's: its box says which (data-dns-name and data-dns-path), else the domain open
+const mailDnsPath = (box) => box.dataset.dnsPath || `/api/mail/domains/${mailPath(mailDomain)}/dns`;
 async function drawMailDns(box, after = null, quiet = false) {
 	if (!quiet) box.replaceChildren(loadingState("Checking its DNS…"));
+	const domainName = box.dataset.dnsName || mailDomain;
 	let found;
 	try {
-		found = await api(`/api/mail/domains/${mailPath(mailDomain)}/dns`);
+		found = await api(mailDnsPath(box));
 	} catch (failure) {
 		return box.replaceChildren(el("p", { className: "error", textContent: failure.message }));
 	}
@@ -13440,7 +13573,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 		: todo.length > 1 ? Object.assign(tonedButton(`Copy all ${todo.length}`, "copy", "purple", () => copyMailDns(todo, `${todo.length} records`)), { title: "Every record to add or change, as text to send on" }) : null;
 	const rows = found.records.map((item) => {
 		const [label, tone] = states[item.state];
-		const short = item.name === mailDomain ? "@" : item.name.slice(0, -mailDomain.length - 1);
+		const short = item.name === domainName ? "@" : item.name.slice(0, -domainName.length - 1);
 		// What is there now, under one that differs: a line each, indented after a bent arrow
 		const now = item.state === "differs" ? item.current.map((record) => el("div", { className: "mail-dns-now" }, svgIcon("corner"),
 			el("span", { className: "mail-dns-now-label", textContent: item.current.length > 1 ? `Now (${record.type})` : "Now" }),
@@ -13457,15 +13590,25 @@ async function drawMailDns(box, after = null, quiet = false) {
 				if (!await ask({ title: `Change ${item.type} ${short}?`, input: false, ok: "Change",
 					message: `It is now ${item.current.map((record) => record.content).join(", ")}. It becomes ${item.kind === "spf" ? `the same, with ${item.allow} added so this server may send` : item.content}.` })) return;
 				await fixMailDns(box, { kinds: [item.kind], replace: true });
-			})] : []))), ...now];
+			})] : []), ...(found.convert && item.kind === "dkim" ? [Object.assign(busyButton("Use vns", "key", "pink", () => convertMailDkim(box, short)),
+				{ title: `Make its DKIM key anew as vns._domainkey, and take ${short} out of ${found.zone.name}` })] : []),
+				...(found.prepare && item.kind === "dkim" ? [Object.assign(busyButton("Make vns", "key", "pink", () => mailDkimStep(box, "prepare")),
+				{ title: "Make a new key ready as vns._domainkey, to send on: mailcow signs with this one until it is switched to" })] : []),
+				...(found.switch && item.kind === "dkim_new" ? [Object.assign(busyButton("Switch to vns", "sync", "green", () => mailDkimStep(box, "switch")),
+				{ title: "It is in its DNS: mailcow signs with the new key from now on" })] : []),
+				...(mailAdmin && item.kind === "dkim_new" ? [Object.assign(busyButton("Discard", "trash", "red", () => mailDkimStep(box, "discard")),
+				{ title: "Forget the new key: mailcow goes on signing with the old one" })] : []))), ...now];
 	});
 	box.replaceChildren(el("section", { className: "dns-group mail-group" },
-		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("cloud")), el("strong", { textContent: "DNS" }),
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("cloud")), el("strong", { textContent: box.dataset.dnsTitle || "DNS" }),
 			el("small", { textContent: (found.zone ? `As mailcow wants it, in ${found.zone.name} in Cloudflare`
 				: found.public ? "Checked in public DNS as it answers now: make or change these where its DNS is kept (a change shows here once it has spread)"
 				: "Make these where its DNS is kept") + (found.relay ? ". A relay domain's MX stays with its own mail server" : "") }),
-			...(found.zone ? [] : [busyButton("Check again", "sync", "blue", () => drawMailDns(box, null, true))]),
-			...(action ? [action] : [])),
+			// Its buttons together at the right: Check again, then Copy all (or Add missing) last. Check again only while
+			// something is not right yet: once all are, there is nothing to wait for
+			el("span", { className: "mail-group-actions" }, ...(found.zone || found.records.every((item) => item.state === "ok") ? []
+				: [busyButton("Check again", "sync", "blue", () => drawMailDns(box, null, true))]),
+				...(action ? [action] : []))),
 		el("div", { className: "dns-group-rows" }, ...rows.flat())));
 }
 // A record as it is sent to whoever keeps the domain's DNS: what to make (or change), its name, type and value. An SPF
@@ -13489,8 +13632,31 @@ function busyButton(text, icon, tone, work) {
 	const button = tonedButton(text, icon, tone, () => busyClick(button, work));
 	return button;
 }
+// A DKIM key with mailcow's old selector (dkim) made anew as Harbor's (vns): the new record made first, the key changed
+// in mailcow, then the old record taken out
+async function convertMailDkim(box, short) {
+	if (!await ask({ title: "Make its DKIM key anew as vns?", input: false, ok: "Make anew",
+		message: `A new key is made, vns._domainkey is made in Cloudflare with it, and mailcow signs ${mailDomain}'s mail with it from then on. The old key's record (${short}) is then taken out: mail sent with the old key and still on its way may fail DKIM.` })) return;
+	const done = await api(`/api/mail/domains/${mailPath(mailDomain)}/dkim`, { method: "POST" });
+	toast(done.steps.join(". ") + ".", "ok");
+	await drawMailDns(box, null, true);
+}
+// A new key for a domain whose DNS is kept elsewhere, a step at a time: made ready (its record to send on, beside the old
+// one), switched to once its record is seen in public DNS, or discarded
+async function mailDkimStep(box, mode) {
+	const old = `the old key's record`;
+	const asks = {
+		prepare: ["Make a new DKIM key as vns?", "Make ready", `A new key is made and its record, vns._domainkey, listed here to send to whoever keeps ${mailDomain}'s DNS. mailcow goes on signing with the old key until you switch to it, once the record is there.`],
+		switch: ["Switch to vns?", "Switch", `mailcow signs ${mailDomain}'s mail with the new key from now on. Then ${old} can be taken out of its DNS: mail sent with the old key and still on its way may fail DKIM until then.`],
+		discard: ["Discard the new key?", "Discard", "The new key is forgotten, and mailcow goes on signing with the old one. Its record, if it was made, is no longer needed."],
+	}[mode];
+	if (!await ask({ title: asks[0], input: false, ok: asks[1], danger: mode === "discard", message: asks[2] })) return;
+	const done = await api(`/api/mail/domains/${mailPath(mailDomain)}/dkim`, { method: "POST", json: { mode } });
+	toast(done.steps.join(". ") + ".", "ok");
+	await drawMailDns(box, null, true);
+}
 async function fixMailDns(box, body) {
-	const done = await api(`/api/mail/domains/${mailPath(mailDomain)}/dns`, { method: "POST", json: body });
+	const done = await api(mailDnsPath(box), { method: "POST", json: body });
 	toast(done.steps.length ? done.steps.join(". ") + "." : "Nothing to change.", "ok");
 	await drawMailDns(box, null, true);
 }
@@ -13564,7 +13730,7 @@ async function showRspamd() {
 	const historyBox = el("section", { className: "dns-group mail-group" },
 		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("mail")), el("strong", { textContent: "Latest messages" }),
 			el("small", { textContent: "Newest first: open one for what weighed most" }), el("span", { className: "dns-group-count", textContent: String(rows.length) })),
-		el("div", { className: "rspamd-filter targets-search-box sql-filter-box" }, filter),
+		el("div", { className: "rspamd-filter targets-search-box sql-filter-box" }, searchIcon(), filter),
 		el("div", { className: "dns-group-rows" }, ...(rows.length ? rows : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })])));
 	$("#mail-panel").replaceChildren(head, bar, historyBox);
 }
@@ -13588,8 +13754,9 @@ function showMailLimits(limits, relay) {
 	for (const input of limits.querySelectorAll("input:not([type=radio])")) input.required = relay !== "all";
 }
 const mailLimitsOf = (form) => form.querySelector(".mail-limits")?.read() || {};
-function newMailDomain() {
-	const name = el("input", { name: "domain", required: true, placeholder: "example.com", autocomplete: "off", spellcheck: false, autocapitalize: "off" });
+// A domain's name filled in (Add to mail… on DNS), and what is done once it is made there in place of opening it in Mail
+function newMailDomain(domain = "", made = null) {
+	const name = el("input", { name: "domain", required: true, placeholder: "example.com", autocomplete: "off", spellcheck: false, autocapitalize: "off", value: domain });
 	// Its DNS made in Cloudflare only where the domain (or the one it is under) is in the account, read once and checked
 	// as it is typed; elsewhere, the records it needs are listed under the domain, to be made where its DNS is kept
 	const cloudflare = Boolean(currentUser.dns_account);
@@ -13628,10 +13795,11 @@ function newMailDomain() {
 		text: cloudflare ? "Made in mailcow with its DKIM key; its DNS made in Cloudflare where the domain is in the account." : "Made in mailcow with its DKIM key. The DNS records it needs are listed under it.",
 		fields: [el("label", {}, "Domain", name), el("div", { className: "ns-section", textContent: "How it takes mail" }), relays, limits, ...(dns ? [dns] : []), elsewhere],
 		submit: async (form) => {
-			const made = await api("/api/mail/domains", { method: "POST", json: { domain: name.value.trim(), relay: mailRelayOf(form), ...mailLimitsOf(form),
+			const answer = await api("/api/mail/domains", { method: "POST", json: { domain: name.value.trim(), relay: mailRelayOf(form), ...mailLimitsOf(form),
 				dns: Boolean(zoneOf() && form.elements.make_dns?.checked) } });
-			toast(made.steps.join(". ") + ".", "ok");
-			await openMail(made.domain);
+			toast(answer.steps.join(". ") + ".", "ok");
+			if (made) await made(answer);
+			else await openMail(answer.domain);
 		} });
 }
 function editMailDomain(domain) {
@@ -13651,6 +13819,28 @@ function editMailDomain(domain) {
 			toast([`${domain.name} is saved`, ...(saved.steps || [])].join(". ") + ".", "ok");
 			await openMail(domain.domain);
 		} });
+}
+// Another name of the domain: made in mailcow with its DKIM key, its DNS made in Cloudflare where it is in the account
+function newMailAliasDomain(domain) {
+	const name = el("input", { name: "alias", required: true, placeholder: "example.net", autocomplete: "off", spellcheck: false, autocapitalize: "off" });
+	const cloudflare = Boolean(currentUser.dns_account);
+	const dns = cloudflare ? checkOption("make_dns", "Make its DNS records in Cloudflare", "MX, autodiscover, SPF, DKIM and DMARC, where it is in the account. Records there now are not changed", true, "cloud", "orange") : null;
+	openFormDialog({ icon: "globe", title: `New alias domain of ${domain.name}`, ok: "Make alias domain",
+		text: `Mail to any address of it comes to the same address of ${domain.name}: info@ the alias domain to info@${domain.name}. Made in mailcow with its DKIM key.`,
+		fields: [el("label", {}, "Alias domain", name), ...(dns ? [dns] : [])],
+		submit: async (form) => {
+			const made = await api(`/api/mail/domains/${mailPath(domain.domain)}/alias-domains`, { method: "POST",
+				json: { alias: name.value.trim(), dns: Boolean(form.elements.make_dns?.checked) } });
+			toast(made.steps.join(". ") + ".", "ok");
+			await showMailDomain(domain.domain);
+		} });
+}
+async function deleteMailAliasDomain(domain, alias) {
+	if (!await ask({ title: `Delete ${alias}?`, danger: true, ok: "Delete", match: alias,
+		message: `Mail to its addresses is no longer delivered to ${domain.name}. Its DKIM key is deleted in mailcow, and in Cloudflare the DNS records Harbor made for it are taken out, all but its SPF. Type ${alias} to confirm.` })) return;
+	const gone = await api(`/api/mail/domains/${mailPath(domain.domain)}/alias-domains/${mailPath(alias)}`, { method: "DELETE", json: { confirmation: alias } });
+	toast(gone.steps.join(". ") + ".", "ok");
+	await showMailDomain(domain.domain);
 }
 async function deleteMailDomain(domain) {
 	if (!await ask({ title: `Delete ${domain.name}?`, danger: true, ok: "Delete", match: domain.domain,
@@ -13684,8 +13874,26 @@ function editMailbox(box) {
 			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check"))))) : null;
 	const error = el("p", { className: "error", role: "alert" });
 	// A new one's setup, with the password just typed, mailed to another address of its user where one is given
-	const sendTo = !box && currentUser.can_mail ? el("input", { name: "setup_to", type: "text", inputMode: "email", placeholder: "their.other@example.com (optional)",
+	const sendTo = !box && currentUser.can_mail ? el("input", { name: "setup_to", type: "text", inputMode: "email", placeholder: "their.other@example.com",
 		autocomplete: "off", spellcheck: false, autocapitalize: "off", "data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other" }) : null;
+	// Its password typed, or its login mailed to its user with a strong password made for them (only that mail holds
+	// it), as Users' Mail them their login; ticked, the address to send to in place of the password fields
+	const passwords = el("div", { className: "ns-grid mail-password-grid" }, el("label", {}, box ? "New password" : "Password", secret), el("label", {}, "Repeat password", again));
+	// A card ticked with a click, as the dialogs' other choices
+	const sendLogin = checkOption("send_login", "Mail them their login", "Its address, a password made for them and how to set it up, to another address of theirs", false, "send", "purple");
+	sendLogin.classList.add("mail-send-login");
+	const sendSwitch = sendLogin.querySelector("input");
+	const sendToField = el("label", { className: "mail-send-to", hidden: true }, "Send to", sendTo || el("span"));
+	const syncPassword = () => {
+		const mailed = !box && sendSwitch.checked;
+		passwords.hidden = mailed;
+		sendToField.hidden = !mailed;
+		secret.required = again.required = !box && !mailed;
+		if (sendTo) sendTo.required = mailed;
+		if (mailed) { secret.value = ""; again.value = ""; sendTo?.focus(); }
+	};
+	sendSwitch.addEventListener("change", syncPassword);
+	syncPassword();
 	const extra = box ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
 		if (!await ask({ title: `Delete ${box.address}?`, danger: true, ok: "Delete", match: box.address,
 			message: `The mailbox and all its mail are deleted in mailcow, and the aliases that only go to it. It cannot be undone. Type ${box.address} to confirm.` })) return;
@@ -13696,14 +13904,18 @@ function editMailbox(box) {
 	}))] : [];
 	openFormDialog({ icon: "mail", title: box ? `Edit ${box.address}` : `New mailbox in ${domain.name}`, ok: box ? "Save" : "Make mailbox", extra,
 		text: box ? `${mailSize(box.used_mb)} used, ${box.messages} messages.` : `Up to ${mailSize(domain.mailbox_quota_mb)} each.`,
-		fields: [...(box ? [] : [el("label", {}, "Address", el("span", { className: "mail-address-field" }, local, el("span", { className: "mail-at", textContent: "@" + domain.domain })))]),
+		fields: [...(box ? [] : [el("label", {}, "Email", el("span", { className: "mail-address-field" }, local, el("span", { className: "mail-at", textContent: "@" + domain.domain })))]),
 			el("div", { className: "ns-grid" }, el("label", {}, "Name", name), quota),
-			el("div", { className: "ns-grid" }, el("label", {}, box ? "New password" : "Password", secret), el("label", {}, "Repeat password", again)),
-			...(states ? [el("div", { className: "ns-section", textContent: "Mailbox" }), states] : []),
-			...(sendTo ? [el("label", {}, "Send its setup to", sendTo),
-				el("p", { className: "hint", textContent: "Another address of its user: the setup and the password in one mail. Empty: send it later from Setup…" })] : []), error],
+			// Its login mailed to its user (as a user's in Users), or a password typed: one or the other shown
+			...(sendTo ? [sendLogin, sendToField] : []),
+			passwords,
+			...(states ? [el("div", { className: "ns-section", textContent: "Mailbox" }), states] : []), error],
 		submit: async () => {
 			if (secret.value !== again.value) { error.textContent = "Passwords do not match."; return false; }
+			// Mailed to them: a password made here, which only the setup mail holds
+			const mailed = Boolean(!box && sendTo && sendSwitch.checked);
+			if (mailed && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sendTo.value.trim())) { error.textContent = "Enter the address to send it to."; return false; }
+			const password = mailed ? mailboxPassword() : secret.value;
 			if (quota.read() > domain.mailbox_quota_mb) { error.textContent = `A mailbox here may have at most ${usageSize(domain.mailbox_quota_mb)}.`; return false; }
 			if (box) {
 				await api(`/api/mail/mailboxes/${mailPath(box.address)}`, { method: "PUT", json: { name: name.value.trim(), quota_mb: quota.read(), active,
@@ -13711,15 +13923,15 @@ function editMailbox(box) {
 				toast(`${box.address} is saved.`, "ok");
 			} else {
 				const made = await api(`/api/mail/domains/${mailPath(domain.domain)}/mailboxes`, { method: "POST",
-					json: { local_part: local.value.trim(), name: name.value.trim(), quota_mb: quota.read(), password: secret.value } });
+					json: { local_part: local.value.trim(), name: name.value.trim(), quota_mb: quota.read(), password } });
 				toast(`${made.address} is made.`, "ok");
 				// Made: its setup sent on, where an address was given (said on its own when it could not be sent)
-				if (sendTo?.value.trim()) {
+				if (mailed) {
 					try {
-						const sent = await api(`/api/mail/mailboxes/${mailPath(made.address)}/setup`, { method: "POST", json: { to: sendTo.value.trim(), password: secret.value } });
+						const sent = await api(`/api/mail/mailboxes/${mailPath(made.address)}/setup`, { method: "POST", json: { to: sendTo.value.trim(), password } });
 						toast(`Its setup is sent to ${sent.sent}.`, "ok");
 					} catch (failure) {
-						toast(`${made.address} is made, but its setup was not sent: ${failure.message}`, "error");
+						toast(`${made.address} is made, but its login was not sent: ${failure.message} Give it a password with Edit…, then send its setup from Setup….`, "error");
 					}
 				}
 			}
@@ -13788,15 +14000,75 @@ function sendMailboxSetup(box) {
 		} });
 	setTimeout(() => to.focus(), 0);
 }
+// Addresses as chips: each typed one becomes a chip at Enter, a comma, a space or as the field is left; Backspace in the
+// empty field takes the last back; a pasted list is split. Its read() gives them all, and one still being typed; an
+// address that is not one is shown red. suggestions: addresses offered as it is typed (a domain's mailboxes)
+const EMAIL = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/;
+function emailChips({ placeholder = "name@example.com", suggestions = [], label = "Addresses" } = {}) {
+	const listId = "email-chips-" + Math.random().toString(36).slice(2);
+	const input = el("input", { type: "text", inputMode: "email", placeholder, autocomplete: "off", spellcheck: false, autocapitalize: "off", ariaLabel: label,
+		"data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other" });
+	// list is read only as a property: set as the attribute
+	if (suggestions.length) input.setAttribute("list", listId);
+	const box = el("div", { className: "email-chips", onclick: (event) => { if (event.target === box) input.focus(); } }, input,
+		...(suggestions.length ? [el("datalist", { id: listId }, ...suggestions.map((value) => el("option", { value })))] : []));
+	const addresses = [];
+	const chip = (address) => {
+		const valid = EMAIL.test(address);
+		const item = el("span", { className: "email-chip" + (valid ? "" : " bad"), title: valid ? address : `${address} is not an email address` },
+			el("span", { textContent: address }),
+			el("button", { type: "button", className: "email-chip-remove", ariaLabel: `Remove ${address}`, title: "Remove", onclick: () => {
+				addresses.splice(addresses.indexOf(address), 1);
+				item.remove();
+				input.focus();
+			} }, svgIcon("x")));
+		input.before(item);
+	};
+	const add = (text) => {
+		for (const address of String(text).split(/[\s,;]+/).map((part) => part.trim()).filter(Boolean)) {
+			if (addresses.some((other) => other.toLowerCase() === address.toLowerCase())) continue;
+			addresses.push(address);
+			chip(address);
+		}
+		input.value = "";
+	};
+	input.addEventListener("keydown", (event) => {
+		if ((event.key === "Enter" || event.key === "," || event.key === ";" || event.key === " " || (event.key === "Tab" && input.value.trim())) && !event.isComposing) {
+			if (!input.value.trim()) { if (event.key !== "Enter") event.preventDefault(); return; }
+			event.preventDefault();
+			add(input.value);
+		} else if (event.key === "Backspace" && !input.value && addresses.length) {
+			addresses.pop();
+			box.querySelectorAll(".email-chip")[addresses.length]?.remove();
+		}
+	});
+	// A suggestion picked from the list comes as a whole address: a chip at once
+	input.addEventListener("input", (event) => { if (!event.inputType && EMAIL.test(input.value.trim())) add(input.value); });
+	input.addEventListener("paste", (event) => {
+		const text = event.clipboardData?.getData("text") || "";
+		if (/[\s,;]/.test(text.trim())) { event.preventDefault(); add(text); }
+	});
+	input.addEventListener("blur", () => { if (input.value.trim()) add(input.value); });
+	box.read = () => { if (input.value.trim()) add(input.value); return [...addresses]; };
+	box.input = input;
+	return box;
+}
 function newMailAlias() {
 	const domain = mailData.domain;
 	const local = el("input", { name: "local_part", placeholder: "info (empty: everything else)", autocomplete: "off", spellcheck: false, autocapitalize: "off" });
-	const goto = el("textarea", { name: "goto", rows: 3, required: true, placeholder: "name@example.com, one or more", spellcheck: false });
+	// Its addresses as chips; the domain's mailboxes offered as it is typed
+	const goto = emailChips({ placeholder: "name@example.com", label: "Goes to", suggestions: (mailData.mailboxes || []).map((box) => box.address) });
+	const error = el("p", { className: "error", role: "alert" });
 	openFormDialog({ icon: "link", title: `New alias in ${domain.name}`, ok: "Make alias", text: "Mail to it is delivered to the addresses given, here or elsewhere.",
-		fields: [el("label", {}, "Address", el("span", { className: "mail-address-field" }, local, el("span", { className: "mail-at", textContent: "@" + domain.domain }))),
-			el("label", {}, "Goes to", goto)],
+		fields: [el("label", {}, "Email", el("span", { className: "mail-address-field" }, local, el("span", { className: "mail-at", textContent: "@" + domain.domain }))),
+			el("div", { className: "email-chips-field" }, el("span", { className: "email-chips-label", textContent: "Goes to" }), goto,
+				el("p", { className: "hint", textContent: "One or more: press Enter or a comma after each address." })), error],
 		submit: async () => {
-			const made = await api(`/api/mail/domains/${mailPath(domain.domain)}/aliases`, { method: "POST", json: { local_part: local.value.trim(), goto: goto.value } });
+			const targets = goto.read();
+			const wrong = targets.filter((address) => !EMAIL.test(address));
+			if (!targets.length) { error.textContent = "Add the address it goes to."; goto.input.focus(); return false; }
+			if (wrong.length) { error.textContent = `Not an email address: ${wrong.join(", ")}. Remove it, or type it again.`; return false; }
+			const made = await api(`/api/mail/domains/${mailPath(domain.domain)}/aliases`, { method: "POST", json: { local_part: local.value.trim(), goto: targets.join(", ") } });
 			toast(`${made.address} is made.`, "ok");
 			await showMailDomain(mailDomain);
 		} });
@@ -14008,6 +14280,33 @@ function cfKeepName(zone) {
 		localStorage.setItem("vns-cf-names", JSON.stringify(Object.fromEntries(Object.entries(names).slice(-50))));
 	} catch (error) { /* none */ }
 }
+// The domains in mailcow (an administrator's, with mailcow set up), read once and again as Mail is opened or a domain made
+let dnsMailNames = null;
+function mailDomainNames(fresh = false) {
+	if (fresh || !dnsMailNames) {
+		dnsMailNames = api("/api/mail/domains").then((found) => new Set([...found.domains.map((item) => item.domain), ...(found.alias_domains || [])]));
+		dnsMailNames.catch(() => { dnsMailNames = null; });
+	}
+	return dnsMailNames;
+}
+// A domain not in mailcow: Add to mail… beside Remove…, the New mail domain dialog with its name filled in, here on DNS
+// so one domain after another can be gone through
+async function drawDnsMailAction(zone) {
+	if (!currentUser.mail_server || !zone?.name || (zone.status && zone.status !== "active")) return;
+	let names;
+	try {
+		names = await mailDomainNames();
+	} catch (error) {
+		return;
+	}
+	if (dnsZone !== zone || names.has(zone.name.toLowerCase())) return;
+	const button = Object.assign(tonedButton("Add to mail…", "mail", "purple", () => newMailDomain(zone.name, async () => {
+		// Its new records (MX, SPF, DKIM, …) shown, and the button gone
+		await mailDomainNames(true);
+		if (dnsZone === zone) await showDnsZone(zone.id);
+	})), { title: `Make ${zone.name} a mail domain in mailcow` });
+	$("#dns-zone-actions").prepend(button);
+}
 async function showDnsZone(id, known = null) {
 	const opening = ++dnsOpening;
 	dnsZone = (dnsZones || []).find((item) => item.id === id) || known;
@@ -14052,6 +14351,7 @@ async function showDnsZone(id, known = null) {
 function drawDnsZoneState() {
 	const zone = dnsZone;
 	$("#dns-zone-actions").replaceChildren(...(currentUser.admin && zone?.id ? [tonedButton("Remove…", "trash", "red", () => removeDnsZone(zone))] : []));
+	drawDnsMailAction(zone);
 	const pending = zone?.status && zone.status !== "active";
 	const box = $("#dns-zone-pending");
 	box.hidden = !pending;
@@ -14105,11 +14405,29 @@ async function addDnsZone() {
 			await openDns(added.zone.id);
 		} });
 }
+// A domain that is in mailcow too: whether it goes there as well is asked (off unless chosen), and done first, while its
+// zone is still there for the mail records Harbor made to be taken out
 async function removeDnsZone(zone) {
-	if (!await ask({ title: `Remove ${zone.name} from Cloudflare?`, danger: true, ok: "Remove", match: zone.name,
-		message: `It goes from the Cloudflare account with all its ${dnsRecords.length} records, its rules and settings. If its name servers are Cloudflare's, its sites and mail stop being found until its DNS is kept elsewhere. It cannot be undone. Type ${zone.name} to confirm.` })) return;
+	let mail = null;
+	if (currentUser.mail_server) {
+		try {
+			mail = (await api("/api/mail/domains")).domains.find((item) => item.domain === zone.name.toLowerCase()) || null;
+		} catch (error) { /* mailcow not answering: only Cloudflare is asked about */ }
+	}
+	const boxes = mail ? `${mail.mailboxes} mailbox${mail.mailboxes === 1 ? "" : "es"}` : "";
+	const answer = await ask({ title: `Remove ${zone.name} from Cloudflare?`, danger: true, ok: "Remove", match: zone.name,
+		...(mail ? { checkbox: { title: "Also delete it in mailcow", sub: mail.relay === "all" ? "It relays all its mail: it has no mailboxes there"
+			: `With its ${boxes} and their mail, its aliases and its DKIM key`, icon: "mail", tone: "red" } } : {}),
+		message: `It goes from the Cloudflare account with all its ${dnsRecords.length} records, its rules and settings. If its name servers are Cloudflare's, its sites and mail stop being found until its DNS is kept elsewhere. It cannot be undone. Type ${zone.name} to confirm.` });
+	if (!answer) return;
+	const steps = [];
+	if (mail && answer.checked) {
+		const gone = await api(`/api/mail/domains/${mailPath(mail.domain)}`, { method: "DELETE", json: { confirmation: mail.domain } });
+		steps.push(...gone.steps);
+		await mailDomainNames(true).catch(() => {});
+	}
 	await api(`/api/dns/zones/${zone.id}`, { method: "DELETE", json: { confirmation: zone.name } });
-	toast(`${zone.name} is removed from Cloudflare.`, "ok");
+	toast([...steps, `${zone.name} is removed from Cloudflare`].join(". ") + ".", "ok");
 	await openDns();
 }
 $("#dns-add-zone").onclick = () => run(addDnsZone);
@@ -14970,7 +15288,7 @@ function syncSendLogin() {
 	// A user changed with no new password: their password is not known, so the mail has a link to choose one
 	const withPassword = Boolean(userForm.elements.secret_new.value);
 	row.hidden = userForm.dataset.mode === "template" || !usersData?.can_mail || (!withPassword && !userForm.dataset.id) || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to);
-	row.querySelector("small").textContent = withPassword ? `Username, password and where to log in, to ${to}` : `Username, where to log in and a link to choose a password, to ${to}`;
+	row.querySelector(".sync-option-sub").textContent = withPassword ? `Username, password and where to log in, to ${to}` : `Username, where to log in and a link to choose a password, to ${to}`;
 	if (row.hidden) userForm.send_login.checked = false;
 }
 for (const name of ["email", "handle", "secret_new"]) userForm.elements[name].addEventListener("input", syncSendLogin);
@@ -16162,6 +16480,19 @@ function showToolCards() {
 // What waits on an administrator, as a badge on its part in the menu: red for what is wrong, amber for what should be
 // done. Of the server whose Settings are shown (a member's through the master); one that cannot tell shows none.
 let attentionAsked = 0;
+function drawSettingsBadge(found) {
+	const items = Object.values(found || {});
+	const count = items.reduce((sum, item) => sum + (item.count || 0), 0);
+	const button = $("#switch-server");
+	let badge = button.querySelector(".switch-badge");
+	if (!count) return badge?.remove();
+	if (!badge) button.append(badge = el("span", { className: "switch-badge" }));
+	badge.className = "switch-badge " + (items.some((item) => item.tone === "red") ? "red" : "amber");
+	badge.textContent = count > 99 ? "99+" : String(count);
+	const title = items.map((item) => item.title).join("\n");
+	badge.title = title;
+	badge.setAttribute("aria-label", `${count} waiting in Settings: ${title}`);
+}
 async function refreshAttention() {
 	if (!currentUser?.admin) return;
 	const asked = ++attentionAsked;
@@ -16169,6 +16500,10 @@ async function refreshAttention() {
 	let found = {};
 	try { found = await api(viaPath(server, "/api/attention")); } catch (error) { found = {}; }
 	if (asked !== attentionAsked) return;
+	// This server's, on Settings in the top menu: how many wait in all, red when any of it is wrong. A member's shown in
+	// Settings does not change it
+	if (!server) drawSettingsBadge(found);
+	else api("/api/attention").then(drawSettingsBadge).catch(() => {});
 	for (const tab of SERVER_TABS) {
 		const button = $("#server-tab-" + tab), item = found[tab];
 		let badge = button.querySelector(".server-nav-badge");
@@ -16180,6 +16515,8 @@ async function refreshAttention() {
 		badge.setAttribute("aria-label", item.title);
 	}
 }
+// Read once as the page opens, for the badge on Settings in the top menu
+refreshAttention();
 // A part opens from the menu; the one open, clicked again, is read again (as the logo reloads the other pages)
 // Each opens at the top: never where the part before was scrolled to
 for (const tab of SERVER_TABS) $("#server-tab-" + tab).onclick = () => {

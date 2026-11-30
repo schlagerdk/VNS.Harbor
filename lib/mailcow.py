@@ -18,8 +18,9 @@ HOST = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]
 KEY = re.compile(r"[A-Za-z0-9-]{16,128}")
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
 LOCAL_PART = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*")
-# The DKIM key mailcow makes for a new domain, and its selector
-DKIM_SELECTOR = "dkim"
+# The DKIM key mailcow makes for a new domain, and its selector: Harbor's own (vns._domainkey), not mailcow's dkim,
+# which a relay domain's own mail server (often a mailcow too) may sign with in the same DNS
+DKIM_SELECTOR = "vns"
 DKIM_BITS = 2048
 # What a domain's mail policy says when Harbor makes it: mail from elsewhere quarantined, as a start
 SPF = "v=spf1 mx ~all"
@@ -28,6 +29,9 @@ DMARC = "v=DMARC1; p=quarantine"
 MESSAGES = {
 	"domain_exists": "The domain is in mailcow already.", "domain_not_empty": "The domain still has mailboxes: delete them first.",
 	"domain_not_found": "mailcow has no such domain.", "object_exists": "That address is taken.",
+	"targetd_relay_domain": "mailcow takes no alias domain for a relay domain: make it a domain of its own.",
+	"alias_domain_invalid": "That name is a domain or alias domain in mailcow already, or not a domain name.",
+	"aliasd_targetd_identical": "An alias domain is another name than the domain itself.",
 	"max_mailbox_exceeded": "The domain has as many mailboxes as it may.", "max_alias_exceeded": "The domain has as many aliases as it may.",
 	"mailbox_quota_exceeded": "That is more than the domain's quota leaves.", "password_complexity": "The password is too weak for mailcow's password policy.",
 	"password_mismatch": "The passwords do not match.", "is_alias_or_mailbox": "That address is a mailbox or an alias already.",
@@ -281,11 +285,104 @@ def dkim(settings, name, opener=None):
 	answer = call(settings, "GET", f"get/dkim/{urllib.parse.quote(domain_name(name))}", opener=opener)
 	if not isinstance(answer, dict) or not answer.get("dkim_txt"):
 		return None
-	return {"selector": answer.get("dkim_selector") or DKIM_SELECTOR, "txt": answer["dkim_txt"]}
+	return {"selector": answer.get("dkim_selector") or "dkim", "txt": answer["dkim_txt"]}
 
 
 def add_dkim(settings, name, opener=None):
 	call(settings, "POST", "add/dkim", {"domains": domain_name(name), "dkim_selector": DKIM_SELECTOR, "key_size": DKIM_BITS}, opener=opener)
+
+
+def new_dkim_key(bits=DKIM_BITS, run=None):
+	"""A new DKIM key made here (openssl): (its private key as PEM, its public key as a DKIM record's p= has it)"""
+	import subprocess
+	run = run or subprocess.run
+	try:
+		made = run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{int(bits)}"], capture_output=True, text=True, timeout=60)
+		public = run(["openssl", "pkey", "-pubout"], input=made.stdout, capture_output=True, text=True, timeout=30) if made.returncode == 0 else None
+	except (OSError, subprocess.SubprocessError):
+		made = public = None
+	if not made or made.returncode or "PRIVATE KEY" not in made.stdout or not public or public.returncode:
+		raise MailcowError("A new DKIM key could not be made here (openssl).")
+	key = "".join(line.strip() for line in public.stdout.splitlines() if line.strip() and not line.startswith("-----"))
+	if not key:
+		raise MailcowError("A new DKIM key could not be made here (openssl).")
+	return made.stdout.strip() + "\n", key
+
+
+def dkim_txt(public):
+	"""A DKIM record's text for a public key, as mailcow writes its own"""
+	return f"v=DKIM1;k=rsa;t=s;s=email;p={public}"
+
+
+# A new key made ready for a domain whose DNS is kept elsewhere: its record sent to whoever keeps it, while mailcow goes
+# on signing with the old key; put in mailcow once the record is seen in public DNS. Kept as the other secrets
+PENDING_DKIM = Path("/etc/harbor/secrets/dkim-pending")
+
+
+def save_pending_dkim(name, private, public, folder=PENDING_DKIM):
+	folder = Path(folder)
+	folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+	path = folder / f"{domain_name(name)}.json"
+	temporary = path.with_name(f".{path.name}.{os.getpid()}")
+	with open(temporary, "w", opener=lambda file, flags: os.open(file, flags, 0o600)) as stream:
+		json.dump({"selector": DKIM_SELECTOR, "private": private, "public": public}, stream)
+	os.replace(temporary, path)
+
+
+def pending_dkim(name, folder=PENDING_DKIM):
+	"""{selector, private, public, txt} of the key made ready for the domain, or None"""
+	try:
+		found = json.loads((Path(folder) / f"{domain_name(name)}.json").read_text(encoding="utf-8"))
+	except (OSError, ValueError):
+		return None
+	if not isinstance(found, dict) or not found.get("private") or not found.get("public"):
+		return None
+	return {**found, "selector": found.get("selector") or DKIM_SELECTOR, "txt": dkim_txt(found["public"])}
+
+
+def drop_pending_dkim(name, folder=PENDING_DKIM):
+	try:
+		(Path(folder) / f"{domain_name(name)}.json").unlink(missing_ok=True)
+	except (OSError, ValueError):
+		pass
+
+
+def import_dkim(settings, name, private, selector=DKIM_SELECTOR, opener=None):
+	"""A domain's DKIM key put in the place of the one it has (mailcow's import, overwriting it): mailcow signs its mail
+	with it from then on"""
+	call(settings, "POST", "add/dkim_import", {"domain": domain_name(name), "dkim_selector": selector, "private_key_file": private,
+	                                            "overwrite_existing": 1}, opener=opener)
+
+
+# ---- alias domains: another name of a domain with mailboxes here, mail to any of its addresses delivered to the same
+# address of the domain (info@example.net to info@example.com). mailcow refuses one for a relay domain
+def alias_domains(settings, target=None, opener=None):
+	"""[{domain, target, active}], of one domain (target) or all"""
+	found = [{"domain": str(item.get("alias_domain", "")).lower(), "target": str(item.get("target_domain", "")).lower(),
+	          "active": int(item.get("active_int", item.get("active", 1)) or 0)}
+	         for item in listed(call(settings, "GET", "get/alias-domain/all", opener=opener)) if isinstance(item, dict)]
+	return [item for item in found if item["domain"] and (target is None or item["target"] == domain_name(target))]
+
+
+def add_alias_domain(settings, alias, target, opener=None):
+	"""An alias domain of target, with its DKIM key (Harbor's selector), which mailcow makes with it"""
+	alias, target = domain_name(alias), domain_name(target)
+	if alias == target:
+		raise ValueError("An alias domain is another name than the domain itself.")
+	call(settings, "POST", "add/alias-domain", {"alias_domain": alias, "target_domain": target, "active": 1,
+	                                             "dkim_selector": DKIM_SELECTOR, "key_size": DKIM_BITS}, opener=opener)
+	return alias
+
+
+def delete_alias_domain(settings, alias, opener=None):
+	"""An alias domain and its DKIM key (mailcow leaves the key when the alias domain goes)"""
+	alias = domain_name(alias)
+	call(settings, "POST", "delete/alias-domain", [alias], opener=opener)
+	try:
+		call(settings, "POST", "delete/dkim", [alias], opener=opener)
+	except MailcowError:
+		pass
+	return alias
 
 
 # ---- mailboxes and aliases
@@ -383,7 +480,7 @@ def delete_alias(settings, alias_id, opener=None):
 
 # ---- the DNS a domain needs, as mailcow's own DNS check asks for it (data/web/inc/ajax/dns_diagnostics.php): with its
 # standard ports only MX, autodiscover and autoconfig, the autodiscover SRV record, SPF, DMARC and DKIM
-def wanted_records(host, name, key=None, relay=""):
+def wanted_records(host, name, key=None, relay="", pending=None):
 	"""[{kind, type, name, content | data, priority, what}], what the domain needs on the mailcow server host. A relay
 	domain's mail is delivered to its own mail server: its MX and autodiscover stay there, and it needs only what lets
 	the mailcow server send its mail (SPF, DKIM and DMARC)"""
@@ -403,6 +500,10 @@ def wanted_records(host, name, key=None, relay=""):
 		found = [item for item in found if item["kind"] in ("spf", "dmarc")]
 	if key:
 		found.append({"kind": "dkim", "type": "TXT", "name": f"{key['selector']}._domainkey.{name}", "content": key["txt"], "what": "DKIM: the key the domain's mail is signed with"})
+	# A new key made ready (pending_dkim): its record wanted beside the old one, which mailcow still signs with
+	if pending and (not key or key["selector"] != pending["selector"]):
+		found.append({"kind": "dkim_new", "type": "TXT", "name": f"{pending['selector']}._domainkey.{name}", "content": pending["txt"],
+		              "what": "DKIM: the new key, signed with once it is switched to"})
 	return found
 
 

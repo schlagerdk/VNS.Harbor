@@ -1002,6 +1002,10 @@ def rule_limits(settings, zone, opener=None):
             value = (item.get("allocation") or {}).get("value")
             if item.get("id") == "rulesets.dynamic_redirect_rule_max" and isinstance(value, int):
                 limits["redirects"] = value
+            elif item.get("id") == "rulesets.cache_settings_rule_max" and isinstance(value, int):
+                limits["cache"] = value
+            elif item.get("id") == "rulesets.config_rule_max" and isinstance(value, int):
+                limits["config"] = value
             elif item.get("id") == "page_rules" and isinstance(value, int):
                 limits["page_rules"] = value
     except CloudflareError:

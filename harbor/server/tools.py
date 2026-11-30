@@ -977,6 +977,10 @@ def os_update(system, scope, health=None):
     system.step(steps[0])
     system.run("dpkg", "--force-confdef", "--force-confold", "--configure", "-a", env=env)
     system.step(steps[1])
+    # SQL Server's repository signed-by Harbor's own keyring: Microsoft's package may have written its keyring anew
+    # with one key only, and apt would leave the repository unread (NO_PUBKEY)
+    from harbor.sql.server import server_keyring
+    server_keyring(system)
     system.run("apt-get", "-o", "DPkg::Lock::Timeout=600", "update", env=env)
     system.step(steps[2])
     if scope == "security":
@@ -992,6 +996,11 @@ def os_update(system, scope, health=None):
     drop_duplicate_list(system)
     found = health.updates()
     health.write_json(health.STATE / "updates.json", found)
+    # Health's alerts read again with it, so Updates waiting (and its badge) goes now, not at the next sample
+    try:
+        health.run()
+    except Exception:  # noqa: BLE001  (the next sample, in 5 minutes, does it then)
+        pass
     done = "No security update waited." if names == [] else f"{len(names)} security update{'' if len(names) == 1 else 's'} installed." if names else "The updates are installed."
     left = f" {found['count']} update{'' if found['count'] == 1 else 's'} still wait{'s' if found['count'] == 1 else ''}." if found["count"] else " Nothing waits now."
     system.say(done + left + (" The server asks to be restarted." if found["reboot"] else ""))

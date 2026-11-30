@@ -250,8 +250,11 @@ class CloudflareTests(unittest.TestCase):
         zone = {"plan": {"legacy_id": "free"}, "meta": {"page_rule_quota": 3}}
         # The entitlements when they are given, exact
         fake = FakeCloudflare({f"/zones/{ZONE}": (zone, 1), f"/zones/{ZONE}/entitlements": ([{"id": "rulesets.dynamic_redirect_rule_max", "allocation": {"value": 12}},
-                                                                                               {"id": "page_rules", "allocation": {"value": 5}}], 1)})
-        self.assertEqual(cloudflare.rule_limits({"token": "t" * 40}, ZONE, opener=fake), {"redirects": 12, "page_rules": 5, "cache": 10, "config": 10})
+                                                                                               {"id": "page_rules", "allocation": {"value": 5}},
+                                                                                               {"id": "rulesets.cache_settings_rule_max", "allocation": {"value": 11}},
+                                                                                               {"id": "rulesets.config_rule_max", "allocation": {"value": 13}}], 1)})
+        # Each kind its own number (10 of each on Free, not 10 in all): the cache and configuration rules' read too
+        self.assertEqual(cloudflare.rule_limits({"token": "t" * 40}, ZONE, opener=fake), {"redirects": 12, "page_rules": 5, "cache": 11, "config": 13})
         # A token that may not read them: the domain's page rules and its plan's redirects
         def refused(request, timeout=None):
             if request.full_url.endswith("/entitlements"):

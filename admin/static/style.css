@@ -357,9 +357,11 @@ a.link:hover:not(:where(:disabled, .disabled, .off)) { text-decoration: underlin
 #form-sql-connection input[type=checkbox] { width: auto; }
 #dlg-sql-connection { min-width: 0; }
 #dlg-sql-restore { width: min(520px, 92vw); min-width: 0; max-height: 90vh; overflow-y: auto; }
-#prompt-checkbox-row, #prompt-login-row { flex-direction: row; align-items: flex-start; gap: 12px; margin: 16px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); color: var(--text); font-size: 14px; line-height: 1.5; cursor: pointer; }
-#prompt-checkbox, #prompt-login-checkbox { flex: none; width: 18px; height: 18px; margin: 2px 0 0; padding: 0; accent-color: var(--blue); }
-#prompt-checkbox-label { min-width: 0; overflow-wrap: anywhere; }
+/* A confirmation's choice: an option card as the dialogs' others (checkOption), its icon, title and what it means */
+#dlg-prompt label.sync-option { flex-direction: row; align-items: center; margin: 16px 0 0; padding-right: 32px; color: var(--text); font-size: 14px; }
+#dlg-prompt label.sync-option[hidden] { display: none; }
+#dlg-prompt .sync-option-text { min-width: 0; overflow-wrap: anywhere; }
+#prompt-checkbox-sub:empty { display: none; }
 #form-sql-connection .sql-option { flex-direction: row; align-items: flex-start; gap: 12px; margin: 0 0 10px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); color: var(--text); cursor: pointer; }
 #form-sql-connection .sql-option input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--blue); }
 #form-sql-connection .sql-option > span { min-width: 0; }
@@ -2093,6 +2095,9 @@ dialog.newsite > form > .ns-head, dialog.newsite > .ns-head { position: sticky; 
 .grant-card-icon.dns { color: #ffb37a; }
 .grant-card-icon.dns svg { width: 18px; height: 18px; }
 .dns-domain-chips { max-height: 260px; overflow-y: auto; }
+/* In a user's window the lists take the room they need: the window scrolls as one, never a list within it (each has its
+   filter where it is long) */
+#dlg-user .dns-domain-chips, #dlg-user .grant-database-list { max-height: none; overflow: visible; }
 #user-dns .grant-search-box { margin-bottom: 10px; }
 .grant-card-icon .ico { width: 19px; height: 19px; margin: 0; }
 .grant-card-text { display: grid; gap: 2px; min-width: 0; }
@@ -2122,9 +2127,11 @@ dialog .switch:focus-visible { outline: 2px solid rgba(88, 166, 255, .6); outlin
 .option-icon.sql { color: #c9b6ff; background: rgba(163, 113, 247, .14); }
 .option-icon.lock { color: #ffa198; background: rgba(248, 81, 73, .14); }
 .option-icon.send { color: #d2a8ff; background: rgba(163, 113, 247, .14); }
+/* A new mailbox: its login mailed to its user, or a password typed (only one of the two shown) */
+#dlg-form label.mail-send-login { margin: 4px 0 12px; }
+#dlg-form .mail-send-login[hidden], #dlg-form .mail-password-grid[hidden], #dlg-form .mail-send-to[hidden] { display: none; }
 #dlg-user .user-send-login { margin: 2px 0 12px; }
 #dlg-user .user-send-login[hidden] { display: none; }
-#dlg-user .user-send-login:has(.switch:checked) { border-color: rgba(163, 113, 247, .5); background: rgba(163, 113, 247, .08); }
 .option-icon .ico { width: 15px; height: 15px; margin: 0; }
 .option-text { display: grid; gap: 1px; min-width: 0; }
 #dlg-user .option-text strong { color: var(--text); font-size: 13px; font-weight: 600; }
@@ -2503,6 +2510,11 @@ dialog label.env-choice:has(input:checked) { border-color: var(--env-tone); back
 .server-nav-badge { flex: none; min-width: 20px; margin-left: auto; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .server-nav-badge.red { background: rgba(248, 81, 73, .16); color: var(--red); box-shadow: 0 0 0 1px rgba(248, 81, 73, .35) inset; }
 .server-nav-badge.amber { background: rgba(210, 153, 34, .16); color: #e3b341; box-shadow: 0 0 0 1px rgba(210, 153, 34, .35) inset; }
+/* The same on Settings in the top menu, solid to stand out on its colour: what waits in all of Settings */
+.switch-badge { flex: none; min-width: 18px; padding: 0 5px; border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums;
+	box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .35); }
+.switch-badge.red { background: #da3633; color: #fff; }
+.switch-badge.amber { background: #d29922; color: #1c1300; }
 .server-nav button:focus-visible { outline: none; box-shadow: 0 0 0 1px rgba(88, 166, 255, .6) inset; }
 .server-content { min-width: 0; }
 .server-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
@@ -2624,22 +2636,16 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .add-first-card.crontab-suggestion { position: relative; width: 100%; min-height: 170px; padding-top: 34px; }
 .crontab-suggestion-tag { position: absolute; top: 12px; left: 14px; padding: 2px 9px; border-radius: 999px; background: rgba(88, 166, 255, .12); color: var(--blue);
 	font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-/* One choice of a few, as cards: a title and a line, the chosen one in the tone of its card */
-.menu-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 1200px) { .menu-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.menu-choice { display: grid; gap: 3px; min-width: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .02);
-	text-align: left; white-space: normal; cursor: pointer; }
-.menu-choice strong { color: var(--text); font-size: 13.5px; }
-.menu-choice small { color: var(--muted); font-size: 12px; line-height: 1.4; }
-.menu-choice:hover:not(:where(:disabled, .disabled, .off, .active)) { border-color: rgba(163, 113, 247, .45); }
-.menu-choice.active { border-color: rgba(163, 113, 247, .7); background: rgba(163, 113, 247, .12); }
-.menu-choice.active strong { color: #c9a8ff; }
-@media (max-width: 560px) { .menu-choices { grid-template-columns: minmax(0, 1fr); } }
-/* Where the admin opens, under the menu's choices */
-.menu-start { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-.menu-start-label { color: var(--muted); font-size: 12.5px; font-weight: 600; }
-.menu-start strong { font-size: 13.5px; }
+/* The settings under the choices: two columns, each row's name (with its icon) and its chips with what they mean under
+   them, so the chips of every row start on one line */
+.menu-start { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: start; gap: 12px 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.menu-start-label { display: inline-flex; align-items: center; gap: 10px; min-height: 34px; color: var(--text); font-size: 13px; font-weight: 600; }
+.menu-start-label > .ico { flex: none; width: 28px; height: 28px; margin: 0; padding: 6px; border-radius: 8px; background: rgba(163, 113, 247, .12); color: #c9a8ff; }
+.menu-start-body { display: grid; gap: 6px; min-width: 0; }
+.menu-start-body .menu-start-note { color: var(--muted); font-size: 12px; }
+.menu-start-only { display: inline-flex; align-items: center; min-height: 34px; font-size: 13.5px; }
 .menu-start .keep-alive-interval { margin: 0; }
+@media (max-width: 700px) { .menu-start { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 .menu-start-note { color: var(--muted); font-size: 12px; }
 /* Another Harbor server's own admin, a link that looks as the buttons beside it do, in blue */
 .tool-open-admin { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid rgba(88, 166, 255, .45); border-radius: 6px;
@@ -3649,10 +3655,17 @@ button.dns-chip.dns-proxy-toggle { border: 1px solid transparent; font-family: i
 button.dns-chip.dns-proxy-toggle:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(139, 148, 158, .45); }
 button.dns-chip.dns-proxy-toggle.proxied:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(240, 136, 62, .55); background: rgba(240, 136, 62, .22); }
 /* Busy: the icon a spinner in the button's own colour, the button still and not reacting to the pointer */
-.btn-spinner { display: inline-block; flex: none; width: 13px; height: 13px; box-sizing: border-box; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: activity-spin .7s linear infinite; }
+/* A whole ring: a faint track all the way round and the turning part in the button's own colour */
+.btn-spinner { display: inline-block; flex: none; width: 13px; height: 13px; box-sizing: border-box; border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+	border-top-color: currentColor; border-radius: 50%; animation: activity-spin .7s linear infinite; }
+/* In a button it takes the icon's place and room, so the text does not move or touch it */
+button .btn-spinner { width: 1.1em; height: 1.1em; margin: 0 6px 0 -2px; vertical-align: -0.2em; }
 @media (prefers-reduced-motion: reduce) { .btn-spinner { animation-duration: 2s; } }
 button.busy { cursor: progress; pointer-events: none; }
 button.busy:disabled { opacity: 1; }
+/* A dialog's button while it works keeps its colour: it is busy, not unusable */
+button.primary.busy:disabled { background: #238636; border-color: #2ea043; color: #fff; }
+button.primary.danger-primary.busy:disabled { background: #da3633; border-color: var(--red); color: #fff; opacity: 1; }
 button.dns-chip.dns-proxy-toggle:focus-visible { outline: 2px solid #f0883e; outline-offset: 2px; }
 .dns-none { padding: 18px 4px; }
 @media (max-width: 900px) {
@@ -4216,6 +4229,8 @@ body.not-admin .admin-only-field { display: none !important; }
 .mail-group-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: #9ecbff; background: rgba(88, 166, 255, .12); }
 .mail-group-icon .ico { width: 14px; height: 14px; margin: 0; }
 .mail-group .dns-group-head > button { margin-left: 8px; }
+.mail-group-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.mail-group-actions:empty { display: none; }
 .mail-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(140px, 1fr) minmax(0, auto) auto; align-items: center; gap: 14px; padding: 10px 16px; }
 .mail-row.alias { grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1.4fr) auto; }
 .mail-row + .mail-row { border-top: 1px solid rgba(255, 255, 255, .05); }
@@ -4229,14 +4244,33 @@ body.not-admin .admin-only-field { display: none !important; }
 .dns-chip.off { background: rgba(139, 148, 158, .16); color: var(--muted); }
 .mail-dns-row { grid-template-columns: minmax(150px, 1fr) 64px minmax(0, 2fr) 110px 90px; }
 .mail-dns-row .dns-type { justify-self: start; }
+/* An alias domain's DNS under its row, inset as part of it */
+.mail-alias-domain-dns { padding: 0 16px 16px; border-bottom: 1px solid var(--line); }
+.mail-alias-domain-dns:last-child { border-bottom: 0; }
 .mail-state.ok { background: rgba(63, 185, 80, .15); color: #7ee787; }
 .mail-state.missing { background: rgba(248, 81, 73, .15); color: #ffa198; }
 .mail-state.differs { background: rgba(210, 153, 34, .16); color: #e3b341; }
 .mail-state.unknown { background: rgba(139, 148, 158, .14); color: var(--muted); }
 .mail-address-field { display: flex; align-items: stretch; }
+/* Addresses as chips in one field (emailChips): the chips and the field to type the next in, as one input */
+.email-chips-field { display: grid; gap: 4px; margin-bottom: 12px; }
+.email-chips-label { color: var(--muted); font-size: 12.5px; }
+.email-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 38px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); cursor: text;
+	transition: border-color .15s; }
+.email-chips:focus-within { border-color: rgba(88, 166, 255, .55); }
+dialog.newsite .email-chips input:not([type=radio]):not([type=checkbox]) { flex: 1 1 160px; width: auto; min-width: 120px; height: 28px; padding: 0 6px; border: 0; background: transparent; }
+.email-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 3px 2px 10px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 999px; background: rgba(88, 166, 255, .12);
+	color: #cfe3ff; font-size: 13px; line-height: 20px; }
+.email-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.email-chip.bad { border-color: rgba(248, 81, 73, .5); background: rgba(248, 81, 73, .12); color: #ffa198; }
+.email-chip-remove { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; opacity: .75; }
+.email-chip-remove:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .14); border: 0; opacity: 1; }
+.email-chip-remove .ico { width: 12px; height: 12px; margin: 0; }
 .mail-address-field input { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .mail-at { display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; background: var(--panel2); color: var(--muted); font-size: 13px; white-space: nowrap; }
 .mail-limits { display: grid; gap: 0; }
+/* The choice under the limits (Make its DNS records) apart from their last fields, as the cards above them are */
+dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { margin-top: 18px; }
 .mail-limit-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
 .mail-limit-row { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 8px 8px 8px 10px; border: 1px solid var(--line); border-radius: 11px;
 	background: linear-gradient(135deg, rgba(88, 166, 255, .06), transparent 70%), rgba(0, 0, 0, .12); }
@@ -4458,7 +4492,8 @@ body.not-admin .admin-only-field { display: none !important; }
 #dlg-user .mail-settings-toggle { display: inline-flex; flex: none; align-items: center; gap: 6px; margin: 0; padding: 6px 10px; border: 1px solid var(--line);
 	border-radius: 9px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
 #dlg-user .mail-settings-toggle .ico { width: 13px; height: 13px; margin: 0; }
-#dlg-user .mail-settings-toggle:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(163, 113, 247, .45); color: var(--text); }
-#dlg-user .mail-settings-toggle[aria-pressed="true"] { border-color: rgba(163, 113, 247, .6); background: rgba(163, 113, 247, .14); color: #d2a8ff; }
+#dlg-user .mail-settings-toggle:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(57, 197, 207, .45); color: var(--text); }
+/* Teal, as a mail domain's Settings… button on Mail */
+#dlg-user .mail-settings-toggle[aria-pressed="true"] { border-color: rgba(57, 197, 207, .6); background: rgba(57, 197, 207, .14); color: #39c5cf; }
 /* A row each: its name, how many mailboxes, and Settings side by side with room for the name */
 .mail-limit-rows { grid-template-columns: minmax(0, 1fr); }

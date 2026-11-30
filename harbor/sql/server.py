@@ -22,14 +22,19 @@ FALLBACK_UBUNTU = "24.04"
 SUPPORTED_UBUNTU = ("22.04", "24.04")
 LIBLDAP = "https://deb.debian.org/debian/pool/main/o/openldap/libldap-2.5-0_2.5.13+dfsg-5_amd64.deb"
 # Microsoft signs newer repositories (e.g. Ubuntu 26.04) with a different key than older ones, so both are added to
-# the same keyring
+# the same keyring. Microsoft's own package (packages-microsoft-prod) writes microsoft-prod.gpg anew with the one key of
+# its Ubuntu version when it is updated: SQL Server's repository (that of an older Ubuntu, signed with the other key)
+# is signed-by Harbor's own keyring, which nothing else writes
+KEYRING = "/usr/share/keyrings/harbor-microsoft.gpg"
 KEYS = r'''set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp}"' EXIT
 for key in microsoft.asc microsoft-2025.asc; do
 	curl -fsSL "https://packages.microsoft.com/keys/${key}" | gpg --dearmor >"${tmp}/${key}.gpg"
 done
-cat "${tmp}"/*.gpg >/usr/share/keyrings/microsoft-prod.gpg
+cat "${tmp}"/*.gpg >"${tmp}/all.gpg"
+install -m 644 "${tmp}/all.gpg" /usr/share/keyrings/harbor-microsoft.gpg
+[ -s /usr/share/keyrings/microsoft-prod.gpg ] || install -m 644 "${tmp}/all.gpg" /usr/share/keyrings/microsoft-prod.gpg
 '''
 SA_LINE = re.compile(r"(-U sa -P )'(?:[^']*'\\'')*[^']*'")
 
@@ -71,6 +76,26 @@ def microsoft_keys(system):
     if not system.which("gpg"):
         system.run("apt-get", "install", "-y", "gnupg")
     system.run("bash", "-c", KEYS)
+
+
+def server_keyring(system, fetch=True):
+    """SQL Server's repository lists signed-by Harbor's keyring (both of Microsoft's keys), not microsoft-prod.gpg, which
+    Microsoft's own package overwrites with one key: apt then cannot read the repository (NO_PUBKEY). The keyring is
+    made where it is missing. True when anything was changed"""
+    changed = False
+    for listing in sorted(system.path("/etc/apt/sources.list.d").glob("mssql-server-*.list")):
+        text = listing.read_text()
+        fixed = text.replace("signed-by=/usr/share/keyrings/microsoft-prod.gpg", f"signed-by={KEYRING}")
+        if fixed != text:
+            listing.write_text(fixed)
+            changed = True
+    uses = any(KEYRING in listing.read_text() for listing in system.path("/etc/apt/sources.list.d").glob("mssql-server-*.list"))
+    if uses and fetch and not system.path(KEYRING).is_file():
+        if not system.which("gpg"):
+            system.run("apt-get", "install", "-y", "gnupg", check=False)
+        system.run("bash", "-c", KEYS, check=False)
+        changed = True
+    return changed
 
 
 def drop_duplicate_list(system):
@@ -440,6 +465,7 @@ def install_server(system, edition="", with_tools=None, assume_yes=None, older_u
         system.step("Add SQL Server repository")
         listing = system.run("curl", "-fsSL", f"{BASE_URL}/config/ubuntu/{repository}/mssql-server-{version}.list", capture=True).stdout
         system.path(f"/etc/apt/sources.list.d/mssql-server-{version}.list").write_text(listing)
+        server_keyring(system)
         system.step("Install mssql-server")
         system.run("apt-get", "update")
         system.run("apt-get", "install", "-y", "mssql-server")
@@ -546,6 +572,8 @@ def uninstall_server(system, assume_yes=None, delete_data=None, with_tools=None)
         sources = [system.path("/etc/apt/sources.list"), *sorted(system.path("/etc/apt/sources.list.d").glob("*"))]
         if not any(path.is_file() and "microsoft-prod.gpg" in path.read_text(errors="replace") for path in sources):
             system.path("/usr/share/keyrings/microsoft-prod.gpg").unlink(missing_ok=True)
+        if not any(path.is_file() and KEYRING in path.read_text(errors="replace") for path in sources):
+            system.path(KEYRING).unlink(missing_ok=True)
         system.run("apt-get", "update")
         system.run("apt-get", "autoremove", "-y")
         system.say("")

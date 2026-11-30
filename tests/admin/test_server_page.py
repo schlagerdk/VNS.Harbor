@@ -107,14 +107,14 @@ class TopMenuOfAUserTests(unittest.TestCase):
     """What the page is given: a master's user with Web Server on a member has it in the menu from the start, not
     after the member has answered (1.0.116)"""
 
-    def top_menu(self, user, members=("web-02",)):
+    def top_menu(self, user, members=("web-02",), cfg=None):
         import ast
         import sys
         sys.path.insert(0, str(ROOT_DIR / "lib"))
         import access
         tree = ast.parse((ROOT_DIR / "admin/app.py").read_text())
         node = next(item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name == "top_menu")
-        ns = {"access": access, "member_names": lambda: list(members), "menu_shown": lambda: {"web": True, "sql": False}, "cfg": {},
+        ns = {"access": access, "member_names": lambda: list(members), "menu_shown": lambda: {"web": True, "sql": False}, "cfg": cfg or {},
               "_cloudflare": type("C", (), {"load": staticmethod(lambda: {"token": "x"})}),
               "_mailcow": type("M", (), {"load": staticmethod(lambda: {"key": "x"})})}
         exec(compile(ast.Module(body=[node], type_ignores=[]), "top_menu", "exec"), ns)
@@ -134,3 +134,8 @@ class TopMenuOfAUserTests(unittest.TestCase):
     def test_an_administrator_as_set(self):
         self.assertEqual(self.top_menu({"id": "root", "role": "admin"}),
                          {"sites": True, "sql": False, "dns": True, "mail": True, "server": True})
+        # Mail taken out of an administrator's menu (Settings, Top menu), as Cloudflare can be; a user given a domain keeps it
+        self.assertFalse(self.top_menu({"id": "root", "role": "admin"}, cfg={"mail_menu": "hide"})["mail"])
+        self.assertFalse(self.top_menu({"id": "root", "role": "admin"}, cfg={"dns_menu": "hide"})["dns"])
+        user = {"id": "u_1", "role": "user", "web": False, "sql": False, "mail": True, "mail_domains": {"example.com": {}}}
+        self.assertTrue(self.top_menu(user, cfg={"mail_menu": "hide"})["mail"])

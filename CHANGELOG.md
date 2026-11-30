@@ -2,6 +2,38 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.121] - 2026-11-30
+
+### Features
+
+- A new mail domain's DKIM key has Harbor's own selector, `vns._domainkey`, not mailcow's `dkim._domainkey`, which a relay domain's own mail server may sign with in the same DNS.
+- Use vns on a mail domain's DKIM record (an administrator's, where its DNS is in Cloudflare): a new key is made, `vns._domainkey` made with it, the key put in the old one's place in mailcow, and then the old key's record taken out. Another server's DKIM record by the old name is left. Should mailcow refuse the key, the new record is taken out again and nothing has changed.
+- Make vns on a mail domain's DKIM record where its DNS is kept elsewhere: a new key is made ready (kept as a secret) and its record, `vns._domainkey`, listed beside the old one with Copy, to send to whoever keeps the DNS. mailcow goes on signing with the old key. Once the new record is seen in public DNS, Switch to vns puts the key in mailcow, and the old record can then be taken out. Discard forgets the new key.
+- Add to mail… on a Cloudflare domain that is not in mailcow (an administrator's, with mailcow set up): New mail domain with its name filled in, right on the DNS page, which then shows its new records. One domain after another can be gone through.
+- Alias domains on a mail domain with mailboxes here: New alias domain… makes another name of it in mailcow (mail to info@ the alias to info@ the domain) with its own DKIM key (vns), and its DNS in Cloudflare where it is in the account. Each shows its own DNS under it; Delete… takes it out with its key and the records Harbor made. mailcow has none for a relay domain. Add to mail… on DNS leaves out a domain that is an alias domain.
+- New mailbox: its address is called Email, and Mail them their login is a card ticked with a click, as the dialogs' other choices (in Users too, no longer a switch). Ticked, the password fields give way to the address to send to, and a strong password is made for its user and sent in that mail alone.
+- Removing a domain from Cloudflare that is in mailcow too asks whether to delete it there as well (off unless chosen; its mailboxes are named). Chosen, it goes from mailcow first, then from Cloudflare.
+- A confirmation's choice (delete in mailcow too, pause the site on Windows, delete its SQL logins) is an option card as the dialogs' others, with its icon and what it means, no longer a bare checkbox.
+
+### Fixes
+
+- SQL Server's repository could no longer be read (`NO_PUBKEY EB3E94ADBE1229CF` in Install updates): Microsoft's own package had written its keyring anew with its newer key alone. SQL Server's repository is signed by Harbor's own keyring with both keys (`harbor-microsoft.gpg`), and Install updates puts a server that has the old list right before it reads the package lists.
+- Health's Updates waiting (and its badge) stayed after the updates were installed, until the next sample: Install updates and Check now read the alerts again at once.
+- Settings in the top menu has a badge when something in Settings waits: how many in all, red when any of it is wrong.
+- New mail domain: Make its DNS records stands apart from the quota fields above it.
+- A mail domain's DNS kept elsewhere: Check again shows only while a record is not right yet.
+- Every filter field has the (X) that empties it: the DNS page's domains and records, Mail's domains and Rspamd's history had none. Rspamd's filter also gets its magnifier.
+- A dialog's button (New mail domain's Make domain and every other) showed nothing while it worked: it shows a spinner (a whole ring, in the icon's place, the button keeping its colour) until it is done.
+- A mail domain's DNS kept elsewhere: Check again and Copy all stand together at the right, Copy all last.
+- New alias: Goes to takes its addresses as chips, each made at Enter, a comma or a space (a pasted list split, the domain's mailboxes offered as it is typed, one that is not an address shown red), with a line saying so; its address is called Email.
+- Cloudflare's Rules: how many cache and configuration rules a domain may have is read from Cloudflare (its entitlements), as the redirects' are, no longer told by its plan.
+- Settings, Top menu: Mail in the menu or not, as Cloudflare (an administrator's; a user given a domain keeps it), and the menu's summary names Mail. Its settings stand in two columns, each with its icon, their chips on one line and what they mean under them. What is in the menu is one row of chips, as Header shows: Automatic, Web Server, SQL Server, and Cloudflare and Mail once they are set up, in place of the four cards (one of Web Server and SQL Server always stays).
+- Settings, Top menu: changing Web Server or SQL Server lost Cloudflare's and Mail's choices in the page, so a Mail taken out showed as in the menu until Cloudflare was changed, as if it went with it. They are kept.
+- Usage: the Sites card is left out where there are no sites (a server with databases only), no longer an empty card.
+- Names with æ, ø and å are shown as they read everywhere on the page (tømrerentreprisen.dk, not xn--tmrerentreprisen-lxb.dk), their punycode in the tooltip; fields and what is typed are left as they are.
+- A user's window scrolls as one: its lists of databases and of DNS and mail domains no longer scroll within it.
+- A mail domain's Settings… button is teal, no longer purple as Copy is; its Settings toggle in a user's window is teal too.
+
 ## [1.0.120] - 2026-11-28
 
 ### Fixes

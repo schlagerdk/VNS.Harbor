@@ -444,6 +444,8 @@ class CronLabelAndClearTests(Server):
         # An update stopped halfway is finished first, and Microsoft's packages need their licence accepted (1.0.92)
         self.assertTrue(system.commands[0].startswith("dpkg --force-confdef --force-confold --configure -a"))
         self.assertEqual(written, {"count": 1, "reboot": True})
+        # Health's alerts are read again at once: Updates waiting (and Settings' badge) goes as soon as nothing waits
+        health.run.assert_called_once_with()
         self.assertIn("1 security update installed. 1 update still waits. The server asks to be restarted.", system.said)
         system = self.system()
         tools.os_update(system, "all", health=mock.Mock(updates=mock.Mock(return_value={"count": 0, "reboot": False}), STATE=self.root, write_json=lambda *a: None))
@@ -459,6 +461,18 @@ class CronLabelAndClearTests(Server):
         tools.os_update(self.system(), "all", health=mock.Mock(updates=mock.Mock(return_value={"count": 0, "reboot": False}), STATE=self.root, write_json=lambda *a: None))
         self.assertFalse((lists / "mssql-release.list").exists())
         self.assertTrue((lists / "microsoft-prod.list").exists())
+        # SQL Server's repository (Ubuntu 24.04's, signed with Microsoft's older key) signed-by microsoft-prod.gpg, which
+        # Microsoft's own package wrote anew with its newer key alone (NO_PUBKEY EB3E94ADBE1229CF): signed-by Harbor's own
+        # keyring with both, made before the package lists are read
+        (lists / "mssql-server-2025.list").write_text("deb [arch=amd64,arm64,armhf signed-by=/usr/share/keyrings/microsoft-prod.gpg] "
+                                                      "https://packages.microsoft.com/ubuntu/24.04/mssql-server-2025 noble main\n")
+        system = self.system()
+        tools.os_update(system, "all", health=mock.Mock(updates=mock.Mock(return_value={"count": 0, "reboot": False}), STATE=self.root, write_json=lambda *a: None))
+        self.assertIn("signed-by=/usr/share/keyrings/harbor-microsoft.gpg]", (lists / "mssql-server-2025.list").read_text())
+        keys = next(index for index, line in enumerate(system.commands) if "harbor-microsoft.gpg" in line)
+        self.assertLess(keys, next(index for index, line in enumerate(system.commands) if line.endswith(" update")))
+        # Microsoft's own list keeps its keyring
+        self.assertIn("signed-by=/usr/share/keyrings/microsoft-prod.gpg", (lists / "microsoft-prod.list").read_text())
 
     def test_each_jobs_log_is_rotated_but_one_another_config_has(self):
         """Keep the logs small (1.0.92): logrotate refuses a file named twice, so one rotated elsewhere is left out"""

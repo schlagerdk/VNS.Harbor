@@ -176,7 +176,7 @@ class MailFixTests(unittest.TestCase):
 		                       delete=mock.Mock(), update=mock.Mock())
 		with tempfile.TemporaryDirectory() as folder:
 			ns = {"json": json, "os": os, "MAIL_LOCK": threading.Lock(), "MAIL_DNS": os.path.join(folder, "mail-dns.json"), "audit": lambda message: None,
-			      "_mailcow": mock.Mock(dkim=lambda settings, name: None, domain=lambda settings, name: {"relay": ""},
+			      "_mailcow": mock.Mock(dkim=lambda settings, name: None, domain=lambda settings, name: {"relay": ""}, pending_dkim=lambda name: None,
 			                            wanted_records=mailcow.wanted_records, check_records=mailcow.check_records,
 			                            record_body=mailcow.record_body),
 			      "_cloudflare": cloudflare, "mail_zone": lambda name: ({"token": "t"}, {"id": "z1", "name": "shop.dk"}),
@@ -212,6 +212,119 @@ class MailFixTests(unittest.TestCase):
 			done = ns["mail_fix"](SETTINGS, "shop.dk", ["autoconfig"], replace=True)
 			self.assertEqual(done, ["Left CNAME autoconfig.shop.dk: it is locked, an administrator changes it"])
 			cloudflare.delete.assert_not_called()
+
+
+class DkimConvertTests(unittest.TestCase):
+	"""A key with mailcow's selector (dkim) made anew as Harbor's (vns): the new record first, then the key in mailcow,
+	then the old key's record out; a refusal by mailcow takes the new record out again"""
+
+	def setUp(self):
+		import ast
+		import os
+		import tempfile
+		import threading
+		from unittest import mock
+		app = ROOT_DIR / "admin/app.py"
+		nodes = [node for node in ast.parse(app.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("mail_dkim_convert", "mail_dns_made", "mail_record_body", "mail_dns_undo")]
+		self.folder = tempfile.TemporaryDirectory()
+		self.addCleanup(self.folder.cleanup)
+		self.order = []
+		self.current = [{"id": "old1", "type": "TXT", "name": "dkim._domainkey.shop.dk", "content": '"v=DKIM1;k=rsa;t=s;s=email;p=OLD"'},
+		                {"id": "other", "type": "TXT", "name": "dkim._domainkey.shop.dk", "content": '"v=DKIM1;k=rsa;p=THEIRS"'}]
+		self.cloudflare = mock.Mock(records=lambda settings, zone: self.current, CloudflareError=type("CloudflareError", (Exception,), {}),
+		                            create=mock.Mock(side_effect=lambda s, z, body: self.order.append(("create", body["name"])) or {"id": "new1"}),
+		                            delete=mock.Mock(side_effect=lambda s, z, record: self.order.append(("delete", record))))
+		self.mailcow = mock.Mock(DKIM_SELECTOR=mailcow.DKIM_SELECTOR, MailcowError=mailcow.MailcowError, dkim_txt=mailcow.dkim_txt, dkim_key=mailcow.dkim_key,
+		                         record_body=mailcow.record_body, dkim=lambda settings, name: {"selector": "dkim", "txt": "v=DKIM1;k=rsa;t=s;s=email;p=OLD"},
+		                         new_dkim_key=lambda: ("-----BEGIN PRIVATE KEY-----\nX\n-----END PRIVATE KEY-----\n", "NEW"),
+		                         import_dkim=mock.Mock(side_effect=lambda settings, name, private: self.order.append(("import", name))))
+		self.ns = {"json": json, "os": os, "MAIL_LOCK": threading.Lock(), "MAIL_DNS": os.path.join(self.folder.name, "mail-dns.json"), "audit": lambda message: None,
+		           "_mailcow": self.mailcow, "_cloudflare": self.cloudflare, "mail_zone": lambda name: ({"token": "t"}, {"id": "z1", "name": "shop.dk"})}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), str(app), "exec"), self.ns)
+
+	def test_the_new_record_comes_first_and_only_the_old_key_goes(self):
+		self.assertEqual(mailcow.DKIM_SELECTOR, "vns")
+		steps = self.ns["mail_dkim_convert"](SETTINGS, "shop.dk")
+		self.assertEqual(self.order, [("create", "vns._domainkey.shop.dk"), ("import", "shop.dk"), ("delete", "old1")])
+		self.cloudflare.create.assert_called_once_with({"token": "t"}, "z1", {"type": "TXT", "name": "vns._domainkey.shop.dk", "content": '"v=DKIM1;k=rsa;t=s;s=email;p=NEW"', "ttl": 1})
+		self.assertIn("Took out TXT dkim._domainkey.shop.dk with the old key", steps)
+		# The new record is Harbor's: taken out with the domain
+		self.assertEqual(self.ns["mail_dns_made"]("shop.dk"), [{"id": "new1", "kind": "dkim", "before": None}])
+
+	def test_a_refusal_by_mailcow_takes_the_new_record_out(self):
+		self.mailcow.import_dkim.side_effect = mailcow.MailcowError("refused")
+		with self.assertRaises(mailcow.MailcowError):
+			self.ns["mail_dkim_convert"](SETTINGS, "shop.dk")
+		self.assertEqual(self.order, [("create", "vns._domainkey.shop.dk"), ("delete", "new1")])
+		self.assertEqual(self.ns["mail_dns_made"]("shop.dk"), [])
+
+	def test_a_key_with_vns_already_is_left(self):
+		self.mailcow.dkim = lambda settings, name: {"selector": "vns", "txt": "v=DKIM1;p=A"}
+		with self.assertRaises(ValueError):
+			self.ns["mail_dkim_convert"](SETTINGS, "shop.dk")
+		self.assertEqual(self.order, [])
+
+	def test_a_new_key_and_its_import(self):
+		private, public = mailcow.new_dkim_key(1024)
+		self.assertIn("PRIVATE KEY", private)
+		self.assertTrue(public.startswith("MI") and "-" not in public)
+		asked = []
+		mailcow.import_dkim(SETTINGS, "Shop.dk", private, opener=opener([{"type": "success", "msg": ["dkim_added", "shop.dk"]}], asked))
+		self.assertEqual(asked[0][1], "https://mail.example.com/api/v1/add/dkim_import")
+		self.assertEqual({key: value for key, value in asked[0][3].items() if key != "private_key_file"}, {"domain": "shop.dk", "dkim_selector": "vns", "overwrite_existing": 1})
+
+
+class DkimPendingTests(unittest.TestCase):
+	"""A domain whose DNS is kept elsewhere: a new key made ready beside the old one, its record wanted with it, and kept
+	as a secret until it is switched to"""
+
+	def test_a_key_made_ready_is_kept_and_wanted_beside_the_old(self):
+		import os
+		import tempfile
+		with tempfile.TemporaryDirectory() as folder:
+			self.assertIsNone(mailcow.pending_dkim("shop.dk", folder))
+			mailcow.save_pending_dkim("Shop.dk", "PRIVATE", "NEW", folder)
+			self.assertEqual(os.stat(os.path.join(folder, "shop.dk.json")).st_mode & 0o777, 0o600)
+			pending = mailcow.pending_dkim("shop.dk", folder)
+			self.assertEqual((pending["selector"], pending["private"], pending["txt"]), ("vns", "PRIVATE", "v=DKIM1;k=rsa;t=s;s=email;p=NEW"))
+			old = {"selector": "dkim", "txt": "v=DKIM1;k=rsa;t=s;s=email;p=OLD"}
+			wanted = {item["kind"]: item for item in mailcow.wanted_records("mail.example.com", "shop.dk", old, "all", pending)}
+			self.assertEqual((wanted["dkim"]["name"], wanted["dkim_new"]["name"]), ("dkim._domainkey.shop.dk", "vns._domainkey.shop.dk"))
+			# Its record checked as the old one is: there with the new key, it is right
+			checked = {item["kind"]: item["state"] for item in mailcow.check_records(list(wanted.values()), [
+				{"id": "", "type": "TXT", "name": "vns._domainkey.shop.dk", "content": '"v=DKIM1;k=rsa;t=s;s=email;p=NEW"'}])}
+			self.assertEqual((checked["dkim"], checked["dkim_new"]), ("missing", "ok"))
+			# Once switched to (the key in mailcow is vns), it is the domain's only DKIM record
+			now = {"selector": "vns", "txt": pending["txt"]}
+			self.assertEqual([item["kind"] for item in mailcow.wanted_records("mail.example.com", "shop.dk", now, "all", pending)], ["spf", "dmarc", "dkim"])
+			mailcow.drop_pending_dkim("shop.dk", folder)
+			self.assertIsNone(mailcow.pending_dkim("shop.dk", folder))
+
+
+class AliasDomainTests(unittest.TestCase):
+	"""Another name of a domain: made with Harbor's DKIM selector, listed by its domain, and its key deleted with it
+	(mailcow leaves it)"""
+
+	def test_made_listed_and_deleted_with_its_key(self):
+		asked = []
+		made = mailcow.add_alias_domain(SETTINGS, "Example.NET", "shop.dk", opener=opener([{"type": "success", "msg": ["aliasd_added", "example.net"]}], asked))
+		self.assertEqual(made, "example.net")
+		self.assertEqual(asked[0][1], "https://mail.example.com/api/v1/add/alias-domain")
+		self.assertEqual(asked[0][3], {"alias_domain": "example.net", "target_domain": "shop.dk", "active": 1, "dkim_selector": "vns", "key_size": 2048})
+		with self.assertRaises(ValueError):
+			mailcow.add_alias_domain(SETTINGS, "shop.dk", "shop.dk", opener=opener([]))
+		listing = [{"alias_domain": "example.net", "target_domain": "shop.dk", "active_int": 1}, {"alias_domain": "other.dk", "target_domain": "else.dk", "active": 0}]
+		self.assertEqual(mailcow.alias_domains(SETTINGS, "shop.dk", opener=opener(listing)), [{"domain": "example.net", "target": "shop.dk", "active": 1}])
+		self.assertEqual(len(mailcow.alias_domains(SETTINGS, opener=opener(listing))), 2)
+		self.assertEqual(mailcow.alias_domains(SETTINGS, "shop.dk", opener=opener({})), [])
+		asked = []
+		mailcow.delete_alias_domain(SETTINGS, "example.net", opener=opener([{"type": "success", "msg": "ok"}], asked))
+		self.assertEqual([(url.rsplit("/", 2)[-2:], body) for _method, url, _key, body in asked],
+		                 [(["delete", "alias-domain"], ["example.net"]), (["delete", "dkim"], ["example.net"])])
+		# A relay domain refused by mailcow, said in words
+		with self.assertRaises(mailcow.MailcowError) as refused:
+			mailcow.add_alias_domain(SETTINGS, "example.net", "relay.dk", opener=opener([{"type": "danger", "msg": ["targetd_relay_domain", "relay.dk"]}]))
+		self.assertIn("relay domain", str(refused.exception))
 
 
 class RspamdTests(unittest.TestCase):

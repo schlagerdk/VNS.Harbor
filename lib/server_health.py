@@ -372,10 +372,13 @@ def main():
 		run()
 	elif args.updates:
 		write_json(STATE / "updates.json", updates())
+		# The alerts read again with them (Updates waiting gone once nothing waits), not at the next sample
+		run()
 		print(json.dumps(read_json(STATE / "updates.json", {})))
 	elif args.unattended:
 		turn_on_unattended()
 		write_json(STATE / "updates.json", updates())
+		run()
 	elif args.json:
 		print(json.dumps(overview()))
 	elif args.test:

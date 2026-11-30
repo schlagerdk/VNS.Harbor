@@ -565,21 +565,78 @@ def mail_zone(name):
     return settings, max(found, key=lambda zone: len(zone["name"])) if found else None
 
 
-def mail_dns(mailcow, name):
+def mail_dns(mailcow, name, relay=None):
     """A domain's DNS as mailcow wants it, checked against its zone: {zone, relay, records: [{..., state}]}. A relay
-    domain's MX stays with its own mail server"""
+    domain's MX stays with its own mail server. An alias domain is given its relay ("": its mail comes here)"""
     key = _mailcow.dkim(mailcow, name)
-    relay = _mailcow.domain(mailcow, name)["relay"]
-    wanted = _mailcow.wanted_records(mailcow["host"], name, key, relay)
+    relay = _mailcow.domain(mailcow, name)["relay"] if relay is None else relay
+    pending = _mailcow.pending_dkim(name)
+    wanted = _mailcow.wanted_records(mailcow["host"], name, key, relay, pending)
+    selector = key["selector"] if key else None
     cloudflare, zone = mail_zone(name)
     if not zone:
         # Kept elsewhere: checked in public DNS as it answers now (fixed there, not here)
         public = _mailcow.public_records(wanted)
         if public is None:
-            return {"zone": None, "relay": relay, "public": False, "records": [{**item, "state": "unknown", "current": []} for item in wanted]}
-        return {"zone": None, "relay": relay, "public": True, "records": _mailcow.check_records(wanted, public, _mailcow.Resolver())}
+            return {"zone": None, "relay": relay, "public": False, "records": [{**item, "state": "unknown", "current": []} for item in wanted],
+                    "selector": selector, "pending": bool(pending)}
+        return {"zone": None, "relay": relay, "public": True, "records": _mailcow.check_records(wanted, public, _mailcow.Resolver()),
+                "selector": selector, "pending": bool(pending)}
     return {"zone": zone, "relay": relay, "records": _mailcow.check_records(wanted, _cloudflare.records(cloudflare, zone["id"]), _mailcow.Resolver()),
-            "settings": cloudflare}
+            "settings": cloudflare, "selector": selector, "pending": bool(pending)}
+
+
+def mail_dkim_convert(mailcow, name):
+    """The domain's DKIM key made anew with Harbor's selector (vns): the new key's record made in Cloudflare first, then
+    the key put in the place of the old one in mailcow (it signs with it at once), then the old key's record taken out
+    (one Harbor changed put back as it was). [what was done]"""
+    selector = _mailcow.DKIM_SELECTOR
+    old = _mailcow.dkim(mailcow, name)
+    if old and old["selector"] == selector:
+        raise ValueError(f"{name}'s DKIM key has the selector {selector} already.")
+    cloudflare, zone = mail_zone(name)
+    if not zone:
+        raise ValueError(f"{name} is not in the Cloudflare account: its DKIM key is changed where Harbor keeps its DNS.")
+    private, public = _mailcow.new_dkim_key()
+    item = {"kind": "dkim", "type": "TXT", "name": f"{selector}._domainkey.{name}", "content": _mailcow.dkim_txt(public)}
+    records = _cloudflare.records(cloudflare, zone["id"])
+    # One by that name already (made by hand): changed to the new key, and what it was kept
+    there = next((record for record in records if record["name"].lower() == item["name"].lower() and record["type"] == "TXT"), None)
+    if there:
+        made = _cloudflare.update(cloudflare, zone["id"], there["id"], _mailcow.record_body(item))
+        entry = {"id": made["id"], "kind": "dkim", "before": mail_record_body(there)}
+    else:
+        made = _cloudflare.create(cloudflare, zone["id"], _mailcow.record_body(item))
+        entry = {"id": made["id"], "kind": "dkim", "before": None}
+    try:
+        _mailcow.import_dkim(mailcow, name, private)
+    except _mailcow.MailcowError:
+        # mailcow kept its old key: the new record goes again
+        mail_dns_undo(cloudflare, zone, [entry])
+        raise
+    mail_dns_made(name, [entry])
+    _mailcow.drop_pending_dkim(name)
+    steps = [f"Made TXT {item['name']} with a new key", f"mailcow signs {name}'s mail with it"]
+    if old:
+        old_name = f"{old['selector']}._domainkey.{name}".lower()
+        kept = {saved["id"]: saved for saved in mail_dns_made(name)}
+        for record in records:
+            # Only the record of the old key itself: another server's key by the same name is left
+            if record["name"].lower() != old_name or record["type"] != "TXT" or _mailcow.dkim_key(record["content"]) != _mailcow.dkim_key(old["txt"]):
+                continue
+            saved = kept.get(record["id"])
+            try:
+                if saved and saved.get("before") is not None:
+                    mail_dns_undo(cloudflare, zone, [saved])
+                    steps.append(f"Put TXT {record['name']} back as it was")
+                else:
+                    _cloudflare.delete(cloudflare, zone["id"], record["id"])
+                    steps.append(f"Took out TXT {record['name']} with the old key")
+                mail_dns_made(name, drop=[record["id"]])
+            except (_cloudflare.CloudflareError, ValueError) as exc:
+                steps.append(f"Left TXT {record['name']} with the old key: {exc}")
+    audit(f"Mail: DKIM of {name} made anew with the selector {selector}: " + "; ".join(steps))
+    return steps
 
 
 def mail_dns_made(name, entries=None, forget=False, drop=()):
@@ -696,11 +753,11 @@ def mail_dns_access(name):
     return bool(zone) and access.dns_zone(user, zone["name"])
 
 
-def mail_fix(mailcow, name, kinds=None, replace=False):
+def mail_fix(mailcow, name, kinds=None, replace=False, relay=None):
     """The domain's records made in Cloudflare: the missing ones (those of kinds, or all), and with replace the ones
     that differ, changed to what mailcow wants (an SPF record keeps its other senders): [what was done]. What each
     changed one was is kept, to be put back when the domain is deleted"""
-    checked = mail_dns(mailcow, name)
+    checked = mail_dns(mailcow, name, relay)
     if not checked["zone"]:
         raise ValueError(f"{name} is not in the Cloudflare account: make its records where its DNS is kept.")
     settings, zone_id = checked["settings"], checked["zone"]["id"]
@@ -760,7 +817,9 @@ def api_mail_domains():
             found = [item for item in _mailcow.domains(mailcow) if access.mail_domain(user, item["domain"])]
             for item in found:
                 item["limit"] = access.mail_limit(user, item["domain"])
-            return jsonify(domains=found, admin=is_admin(), host=mailcow["host"])
+            # The alias domains, for an administrator: a Cloudflare domain that is one is in mailcow already
+            aliases = [item["domain"] for item in _mailcow.alias_domains(mailcow)] if is_admin() else []
+            return jsonify(domains=found, alias_domains=aliases, admin=is_admin(), host=mailcow["host"])
         return mail_errors(listing)
     require_admin()
     data = request.get_json(silent=True) or {}
@@ -789,6 +848,7 @@ def api_mail_domain(name):
     if request.method == "GET":
         def read():
             found = {"domain": _mailcow.domain(mailcow, name), "mailboxes": _mailcow.mailboxes(mailcow, name), "aliases": _mailcow.aliases(mailcow, name),
+                     "alias_domains": [{**item, "dns": mail_dns_access(item["domain"])} for item in _mailcow.alias_domains(mailcow, name)],
                      "limit": access.mail_limit(me(), name), "admin": is_admin(), "host": mailcow["host"], "dns": mail_dns_access(name),
                      "settings": access.mail_settings(me(), name)}
             return jsonify(found)
@@ -842,6 +902,7 @@ def api_mail_domain(name):
             if back:
                 steps.append(f"Put {back} DNS record{'s' if back != 1 else ''} Harbor changed back as {'they' if back != 1 else 'it'} were")
         mail_dns_made(name, forget=True)
+        _mailcow.drop_pending_dkim(name)
         audit(f"Mail: deleted the domain {name} ({count} mailboxes)")
         return jsonify(steps=steps)
     return mail_errors(remove)
@@ -859,11 +920,145 @@ def api_mail_domain_dns(name):
         def check():
             found = mail_dns(mailcow, name)
             found.pop("settings", None)
+            # A key with mailcow's old selector: where Harbor keeps the DNS, an administrator may make it anew as vns at
+            # once; where it is kept elsewhere, a new key is made ready beside the old (prepare), and switched to once its
+            # record is seen in public DNS
+            old = bool(is_admin() and found.get("selector") and found["selector"] != _mailcow.DKIM_SELECTOR)
+            found["convert"] = old and bool(found["zone"])
+            found["prepare"] = old and not found["zone"] and not found["pending"]
+            found["switch"] = bool(is_admin() and found["pending"] and any(item["kind"] == "dkim_new" and item["state"] == "ok" for item in found["records"]))
             return jsonify(found)
         return mail_errors(check)
     data = request.get_json(silent=True) or {}
     kinds = data.get("kinds") if isinstance(data.get("kinds"), list) else None
     return mail_errors(lambda: jsonify(steps=mail_fix(mailcow, name, kinds, replace=data.get("replace") is True)))
+
+
+def mail_alias_domain_of(mailcow, name, alias):
+    """An alias domain of the domain, by its name"""
+    try:
+        alias = _mailcow.domain_name(alias)
+    except ValueError:
+        abort(404, "No such alias domain.")
+    if not any(item["domain"] == alias for item in _mailcow.alias_domains(mailcow, name)):
+        abort(404, "No such alias domain.")
+    return alias
+
+
+@app.route("/api/mail/domains/<name>/alias-domains", methods=["POST"])
+@app.route("/api/mail/domains/<name>/alias-domains/<alias>", methods=["DELETE"])
+def api_mail_alias_domains(name, alias=None):
+    """POST: another name of the domain (an alias domain) made in mailcow with its DKIM key, and its DNS made in
+    Cloudflare where it is in the account; DELETE: it goes, with its key and the records Harbor made for it. An
+    administrator's"""
+    mailcow = mail_server()
+    name = mail_domain_of(name)
+    require_admin()
+    data = request.get_json(silent=True) or {}
+    if request.method == "POST":
+        def make():
+            made = _mailcow.add_alias_domain(mailcow, data.get("alias"), name)
+            audit(f"Mail: made {made} an alias domain of {name}")
+            steps = [f"Made {made} an alias domain of {name}, with its DKIM key"]
+            if data.get("dns", True) is not False:
+                try:
+                    steps += mail_fix(mailcow, made, relay="")
+                except ValueError as exc:
+                    steps.append(str(exc))
+                except _cloudflare.CloudflareError as exc:
+                    steps.append(f"Its DNS was not made: Cloudflare said {exc}")
+            return jsonify(alias=made, steps=steps)
+        return mail_errors(make)
+
+    def remove():
+        gone = mail_alias_domain_of(mailcow, name, alias)
+        if data.get("confirmation") != gone:
+            raise ValueError("Type the alias domain's name to delete it.")
+        _mailcow.delete_alias_domain(mailcow, gone)
+        steps = [f"Deleted the alias domain {gone} and its DKIM key"]
+        made = mail_dns_made(gone)
+        cloudflare, zone = mail_zone(gone)
+        if made and zone:
+            out, back, _undone = mail_dns_undo(cloudflare, zone, [entry for entry in made if mail_dns_kind(entry) not in MAIL_DNS_KEPT])
+            if out:
+                steps.append(f"Took out {out} DNS record{'s' if out != 1 else ''} Harbor made for it")
+            if back:
+                steps.append(f"Put {back} DNS record{'s' if back != 1 else ''} Harbor changed back as {'they' if back != 1 else 'it'} were")
+        mail_dns_made(gone, forget=True)
+        audit(f"Mail: deleted the alias domain {gone} of {name}")
+        return jsonify(steps=steps)
+    return mail_errors(remove)
+
+
+@app.route("/api/mail/domains/<name>/alias-domains/<alias>/dns", methods=["GET", "POST"])
+def api_mail_alias_domain_dns(name, alias):
+    """An alias domain's DNS against what mailcow wants (its mail comes here, as the domain's); POST: its records made,
+    as the domain's are. One who keeps the domain and the alias domain's zone"""
+    mailcow = mail_server()
+    name = mail_domain_of(name)
+    alias = mail_alias_domain_of(mailcow, name, alias)
+    if not mail_dns_access(alias):
+        abort(403, "Its DNS is not yours.")
+    if request.method == "GET":
+        def check():
+            found = mail_dns(mailcow, alias, "")
+            found.pop("settings", None)
+            found["convert"] = found["prepare"] = found["switch"] = False
+            return jsonify(found)
+        return mail_errors(check)
+    data = request.get_json(silent=True) or {}
+    kinds = data.get("kinds") if isinstance(data.get("kinds"), list) else None
+    return mail_errors(lambda: jsonify(steps=mail_fix(mailcow, alias, kinds, replace=data.get("replace") is True, relay="")))
+
+
+@app.route("/api/mail/domains/<name>/dkim", methods=["POST"])
+def api_mail_domain_dkim(name):
+    """The domain's DKIM key made anew with Harbor's selector: an administrator's. Where its DNS is in Cloudflare, at once
+    (convert); where it is kept elsewhere, a new key made ready beside the old one (prepare), switched to in mailcow once
+    its record is seen in public DNS (switch), or forgotten (discard)"""
+    mailcow = mail_server()
+    name = mail_domain_of(name)
+    require_admin()
+    mode = (request.get_json(silent=True) or {}).get("mode") or "convert"
+    if mode == "prepare":
+        return mail_errors(lambda: jsonify(steps=mail_dkim_prepare(mailcow, name)))
+    if mode == "switch":
+        return mail_errors(lambda: jsonify(steps=mail_dkim_switch(mailcow, name)))
+    if mode == "discard":
+        _mailcow.drop_pending_dkim(name)
+        audit(f"Mail: the new DKIM key made ready for {name} is discarded")
+        return jsonify(steps=["The new key is discarded: mailcow goes on signing with the old one"])
+    return mail_errors(lambda: jsonify(steps=mail_dkim_convert(mailcow, name)))
+
+
+def mail_dkim_prepare(mailcow, name):
+    """A new key with Harbor's selector made ready for a domain whose DNS is kept elsewhere: mailcow goes on signing with
+    the old key until its record is there"""
+    old = _mailcow.dkim(mailcow, name)
+    if old and old["selector"] == _mailcow.DKIM_SELECTOR:
+        raise ValueError(f"{name}'s DKIM key has the selector {_mailcow.DKIM_SELECTOR} already.")
+    private, public = _mailcow.new_dkim_key()
+    _mailcow.save_pending_dkim(name, private, public)
+    audit(f"Mail: a new DKIM key made ready for {name} ({_mailcow.DKIM_SELECTOR})")
+    return [f"A new key is made ready: send {_mailcow.DKIM_SELECTOR}._domainkey.{name} to whoever keeps its DNS. mailcow signs with the old key until it is switched to"]
+
+
+def mail_dkim_switch(mailcow, name):
+    """The key made ready put in mailcow's place of the old one, once its record is seen in public DNS"""
+    pending = _mailcow.pending_dkim(name)
+    if not pending:
+        raise ValueError(f"No new DKIM key is made ready for {name}.")
+    checked = mail_dns(mailcow, name)
+    if not any(item["kind"] == "dkim_new" and item["state"] == "ok" for item in checked["records"]):
+        raise ValueError(f"{pending['selector']}._domainkey.{name} is not seen in its DNS yet: it is switched to once it is there.")
+    old = _mailcow.dkim(mailcow, name)
+    _mailcow.import_dkim(mailcow, name, pending["private"], pending["selector"])
+    _mailcow.drop_pending_dkim(name)
+    steps = [f"mailcow signs {name}'s mail with {pending['selector']}._domainkey now"]
+    if old and old["selector"] != pending["selector"]:
+        steps.append(f"{old['selector']}._domainkey.{name} is no longer used: it can be taken out of its DNS")
+    audit(f"Mail: DKIM of {name} switched to the selector {pending['selector']}")
+    return steps
 
 
 def mail_mailbox_of(address):
@@ -2230,8 +2425,9 @@ def top_menu(user):
             # DNS: where a Cloudflare account is set up, for a user given domains, and for an administrator unless it
             # is taken out of the menu (Settings, Top menu)
             "dns": bool(_cloudflare.load()) and access.has_dns(user) and not (admin and cfg.get("dns_menu") == "hide"),
-            # Mail: where a mailcow server is set up, for an administrator and a user given domains
-            "mail": bool(_mailcow.load()) and access.has_mail(user),
+            # Mail: where a mailcow server is set up, for a user given domains, and for an administrator unless it is
+            # taken out of the menu (Settings, Top menu), as DNS
+            "mail": bool(_mailcow.load()) and access.has_mail(user) and not (admin and cfg.get("mail_menu") == "hide"),
             "server": admin}
 
 
@@ -2270,6 +2466,15 @@ def api_preferences():
             cfg["dns_menu"] = data["dns_menu"]
             save_config()
         return jsonify(dns=data["dns_menu"])
+    if "mail_menu" in data:
+        # Mail in the top menu for administrators: while a mailcow server is set up (auto), or not (hide)
+        require_admin()
+        if data["mail_menu"] not in ("auto", "hide"):
+            return error("Mail in the menu is auto or hide.")
+        with CONFIG_LOCK:
+            cfg["mail_menu"] = data["mail_menu"]
+            save_config()
+        return jsonify(mail=data["mail_menu"])
     if "sql_menu" in data or "web_menu" in data:
         # Whether Web Server and SQL Server are in the top menu: the server's, for its administrators
         require_admin()
@@ -2279,7 +2484,8 @@ def api_preferences():
         with CONFIG_LOCK:
             cfg.update(changes)
             save_config()
-        return jsonify(menu={"web": cfg.get("web_menu", "auto"), "sql": cfg.get("sql_menu", "auto")}, shown=menu_shown())
+        return jsonify(menu={"web": cfg.get("web_menu", "auto"), "sql": cfg.get("sql_menu", "auto"), "dns": cfg.get("dns_menu", "auto"),
+                             "mail": cfg.get("mail_menu", "auto")}, shown=menu_shown())
     if "header" in data:
         # What the header shows beside the menu: each administrator's own (root's is the server's)
         require_admin()
@@ -6275,7 +6481,7 @@ def api_me():
                    connections={} if admin else {connection: dict(grant, full=bool(access.may_make(user, "databases", connection=connection)))
                                                   for connection, grant in (user.get("connections") or {}).items()},
                    menu=menu_shown() if admin else {"web": access.has_web(user), "sql": access.has_sql(user)},
-                   menu_setting={"web": cfg.get("web_menu", "auto"), "sql": cfg.get("sql_menu", "auto"), "dns": cfg.get("dns_menu", "auto")},
+                   menu_setting={"web": cfg.get("web_menu", "auto"), "sql": cfg.get("sql_menu", "auto"), "dns": cfg.get("dns_menu", "auto"), "mail": cfg.get("mail_menu", "auto")},
                    # DNS and Mail in the menu, as the page has them from the start (top_menu)
                    dns=top_menu(user)["dns"], mail=top_menu(user)["mail"], mail_server=admin and bool(_mailcow.load()),
                    # Harbor's own mail server (Settings, Notifications): a mailbox's setup can be mailed with it
