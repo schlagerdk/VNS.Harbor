@@ -4786,20 +4786,76 @@ HARBOR_COMMAND = os.path.join(HARBOR_DIR, "bin", "harbor")
 SQL_EDITIONS = ("Developer", "Express", "Evaluation", "Standard", "Enterprise")
 
 
-@app.route("/api/servers")
-def api_servers():
-    """The other servers and what each runs (harbor servers status), and the release this server would install"""
-    require_admin()
+# The servers as last read (Servers, or behind the badge on Settings every half hour): what each runs, so the badge can
+# tell which have an older Harbor without asking each of them over SSH
+SERVERS_STATUS = {"at": 0.0, "servers": None, "reading": False}
+SERVERS_STATUS_LOCK = threading.Lock()
+SERVERS_STATUS_EVERY = 1800
+
+
+def servers_status():
+    """[server] as harbor servers status says them: ValueError where it cannot be read. Kept for the badge"""
     if not os.path.isfile(HARBOR_COMMAND):
-        return error("Harbor is missing. Update VNS first.", 500)
+        raise ValueError("Harbor is missing. Update VNS first.")
     try:
         result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "status"], capture_output=True, text=True, timeout=90)
         found = json.loads(result.stdout or "[]")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         app.logger.error("harbor servers status: %s", exc)
-        return error("The servers could not be read.", 502)
+        raise ValueError("The servers could not be read.") from None
+    with SERVERS_STATUS_LOCK:
+        SERVERS_STATUS.update(at=time.time(), servers=found)
+    return found
+
+
+def this_release():
     current = os.path.realpath("/opt/harbor/current")
-    return jsonify(servers=found, release=os.path.basename(current) if os.path.islink("/opt/harbor/current") else "")
+    return os.path.basename(current) if os.path.islink("/opt/harbor/current") else ""
+
+
+def release_numbers(name):
+    """A release's version as numbers (1.0.123-307ad15d5b53: [1, 0, 123]), as the page compares them"""
+    return [int(part) if part.isdigit() else 0 for part in str(name or "").split("-")[0].split(".")]
+
+
+def servers_behind(servers, release):
+    """The other Linux servers whose Harbor is older than this one's, as Servers' Update all takes them"""
+    mine = release_numbers(release)
+    return [item for item in servers or [] if isinstance(item, dict) and not item.get("this") and item.get("kind") != "windows"
+            and item.get("reachable") and item.get("compatible") and (item.get("harbor") or {}).get("name") and release
+            and mine > release_numbers(item["harbor"]["name"])]
+
+
+def servers_status_kept():
+    """The servers as last read, and read again behind the page where that is half an hour ago (never waited for)"""
+    with SERVERS_STATUS_LOCK:
+        stale = time.time() - SERVERS_STATUS["at"] >= SERVERS_STATUS_EVERY and not SERVERS_STATUS["reading"]
+        if stale:
+            SERVERS_STATUS["reading"] = True
+        kept = SERVERS_STATUS["servers"]
+    if stale:
+        def read():
+            try:
+                servers_status()
+            except ValueError:
+                with SERVERS_STATUS_LOCK:
+                    SERVERS_STATUS["at"] = time.time()
+            finally:
+                with SERVERS_STATUS_LOCK:
+                    SERVERS_STATUS["reading"] = False
+        threading.Thread(target=read, daemon=True).start()
+    return kept
+
+
+@app.route("/api/servers")
+def api_servers():
+    """The other servers and what each runs (harbor servers status), and the release this server would install"""
+    require_admin()
+    try:
+        found = servers_status()
+    except ValueError as exc:
+        return error(str(exc), 500 if "missing" in str(exc) else 502)
+    return jsonify(servers=found, release=this_release())
 
 
 def member_entry(name):
@@ -5154,6 +5210,11 @@ def api_attention():
             note("updates", "red", "The last automatic update failed")
     except (ImportError, OSError, ValueError, AttributeError):
         pass
+    # The other servers with an older Harbor, as Servers last read them (read again behind it every half hour)
+    behind = servers_behind(servers_status_kept(), this_release())
+    if behind:
+        note("servers", "amber", (f"{len(behind)} servers have" if len(behind) != 1 else "1 server has") + " an older Harbor: "
+             + ", ".join(str(item.get("name", "")) for item in behind), len(behind))
     health = saved(_health.read_json, _health.STATE / "alerts.json")
     opened = health.get("open") if isinstance(health.get("open"), dict) else {}
     if opened:

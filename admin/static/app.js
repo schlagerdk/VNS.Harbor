@@ -9588,6 +9588,59 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 	}
 }
 // As the SQL Server page's filter: every word typed is in the site's name, its environments or its databases
+// Usage's filter: a site with its environments, or a database, kept where it has every word typed; a card with nothing
+// kept is left out. Kept as the list is drawn again (measured anew, a member's part come in)
+const USAGE_UNITS = ".usage-site-group, .usage-overview > .usage-meter";
+let usageFiltering = 0;
+function applyUsageFilter() {
+	usageFiltering = 0;
+	const list = $("#server-usage-list");
+	const words = $("#usage-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const units = [...list.querySelectorAll(USAGE_UNITS)];
+	// Shown where there is more than one thing to look for in
+	$("#usage-filter-box").hidden = units.length < 2 && !words.length;
+	let kept = 0;
+	const has = (text) => words.every((word) => text.toLowerCase().includes(word));
+	for (const unit of units) {
+		// On Harbor Master every member's part is here: a customer is found on all of them at once, and a server's name
+		// keeps all of that server's
+		const server = unit.closest(".member-pane")?.dataset.harborServer || "";
+		let shown;
+		if (unit.matches(".usage-site-group")) {
+			// A site: what its own line says (its name, owner and kind, not the parts listed under its bar), and each of
+			// its environments kept where it, with the site's own words, has them all: searching production keeps the
+			// site and its production environment, not its test and staging
+			const own = [...unit.querySelectorAll(":scope > .usage-meter .usage-meter-head")].map((head) => head.textContent).join(" ") + " " + server;
+			const envs = [...unit.querySelectorAll(".usage-site-envs > *")];
+			let envsKept = 0;
+			for (const env of envs) {
+				const keep = !words.length || has(own + " " + env.textContent);
+				env.classList.toggle("sql-filtered", !keep);
+				if (keep) envsKept += 1;
+			}
+			shown = !words.length || has(own) || envsKept > 0;
+		} else {
+			shown = !words.length || has(unit.textContent + " " + server);
+		}
+		unit.classList.toggle("sql-filtered", !shown);
+		if (shown) kept += 1;
+	}
+	const anyShown = (box) => box.querySelector(`:is(${USAGE_UNITS}):not(.sql-filtered)`);
+	for (const section of list.querySelectorAll(".usage-overview")) {
+		const any = section.querySelector(USAGE_UNITS);
+		section.classList.toggle("sql-filtered", Boolean(words.length && any && !anyShown(section)));
+	}
+	// A server with nothing kept is left out, its heading with it
+	for (const pane of list.querySelectorAll(".member-pane")) pane.classList.toggle("sql-filtered", Boolean(words.length && !anyShown(pane)));
+	$("#usage-filter-none").hidden = !words.length || kept > 0;
+}
+$("#usage-filter").addEventListener("input", applyUsageFilter);
+$("#usage-filter").addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyUsageFilter(); }
+});
+$("#usage-filter-clear").onclick = () => { $("#usage-filter").value = ""; applyUsageFilter(); $("#usage-filter").focus(); };
+new MutationObserver(() => { if (!usageFiltering) usageFiltering = requestAnimationFrame(applyUsageFilter); })
+	.observe($("#server-usage-list"), { childList: true, subtree: true });
 function applyConvertFilter() {
 	const words = $("#convert-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
 	for (const group of document.querySelectorAll("#server-convert-list .convert-group")) {

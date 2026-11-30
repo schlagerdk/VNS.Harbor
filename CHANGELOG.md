@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.124] - 2026-11-30
+
+### Features
+
+- Servers in Settings' menu has a badge while other servers have an older Harbor than this one (as Update all counts them), their names in its tooltip. Read from the servers as Servers last read them, and again behind the page every half hour, so the badge never waits on SSH.
+- Usage has a filter beside Measure now: a site, each of its environments, or a database kept where it has every word typed (its name, its owner, its kind, its server). An environment is kept with its site's own words, so production keeps a site's production environment, not its test and staging, and a site's name keeps all of it. On Harbor Master it looks through every member at once, so a customer's use is found across all servers; a server with nothing that matches is left out, and its name keeps all of it.
+
 ## [1.0.123] - 2026-11-30
 
 ### Fixes

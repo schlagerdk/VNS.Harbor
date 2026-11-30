@@ -24,15 +24,16 @@ def read_json(path, default):
 		return default
 
 
-def lifted(state, update=None, auto=None):
+def lifted(state, update=None, auto=None, servers=None, release="1.0.123-abc"):
 	tree = ast.parse(APP.read_text())
-	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention", "mail_error_shown")]
+	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention", "mail_error_shown", "servers_behind", "release_numbers")]
 	health = types.SimpleNamespace(read_json=read_json, STATE=state / "health")
 	jobs = types.SimpleNamespace(read_json=read_json, STATE=state / "cron-watch")
 	keep_alive = types.SimpleNamespace(report=types.SimpleNamespace(read_json=read_json, MAIL=state / "mail.json"), STATE=state / "keep-alive")
 	namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda data: data, "Path": Path, "DATA": str(state / "data"),
 				 "_health": health, "_cron_watch": jobs, "_keep_alive_module": keep_alive,
-				 "system_update_status": lambda: update or {"status": "current"}, "os": __import__("os")}
+				 "system_update_status": lambda: update or {"status": "current"}, "os": __import__("os"),
+				 "servers_status_kept": lambda: servers, "this_release": lambda: release}
 	exec(compile(ast.Module(body=nodes, type_ignores=[]), "attention", "exec"), namespace)
 	return namespace["api_attention"]
 
@@ -85,6 +86,21 @@ class AttentionTests(unittest.TestCase):
 		self.write("cron-watch/alerts.json", {"open": {}})
 		self.write("data/usage-state.json", {"open": {}, "mail_error": "No mail server is set up"})
 		self.assertEqual(lifted(self.state)()["notifications"]["title"], "Could not be mailed: Usage alerts")
+
+	def test_servers_with_an_older_harbor(self):
+		"""Servers had no badge while servers waited for Harbor's update (1.0.123): counted as Update all takes them, from
+		the servers as last read"""
+		harbor = lambda name: {"name": name}
+		servers = [{"name": "HARBOR", "this": True, "reachable": True, "compatible": True, "harbor": harbor("1.0.123-abc")},
+				   {"name": "sql-01", "reachable": True, "compatible": True, "harbor": harbor("1.0.120-def")},
+				   {"name": "test-01", "reachable": True, "compatible": True, "harbor": harbor("1.0.99-aaa")},
+				   {"name": "new-01", "reachable": True, "compatible": True, "harbor": harbor("1.0.124-bbb")},
+				   {"name": "off-01", "reachable": False, "compatible": True, "harbor": harbor("1.0.1-ccc")},
+				   {"name": "win", "kind": "windows", "reachable": True}]
+		found = lifted(self.state, servers=servers)()["servers"]
+		self.assertEqual(found, {"count": 2, "tone": "amber", "title": "2 servers have an older Harbor: sql-01, test-01"})
+		# Not read yet: no badge, and nothing waits for it
+		self.assertNotIn("servers", lifted(self.state, servers=None)())
 
 	def test_only_updates_waiting_is_amber(self):
 		self.write("health/updates.json", {"security": 0, "reboot": True})

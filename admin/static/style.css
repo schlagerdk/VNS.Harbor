@@ -3322,6 +3322,12 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 #server-pane-convert .server-pane-head, #server-pane-export .server-pane-head { display: flex; align-items: center; gap: 16px; }
 .convert-filter-box { flex: 0 1 340px; margin-left: auto; }
 .convert-filter-box[hidden] { display: none; }
+/* Usage's filter beside Measure now, as Convert's beside its heading */
+#server-pane-usage .server-pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+#server-pane-usage .server-pane-head > div:first-child { flex: 1 1 360px; min-width: 0; }
+#server-pane-usage .usage-filter-box { flex: 0 1 320px; min-width: 200px; margin-left: auto; }
+#server-pane-usage .usage-filter-box + .usage-measured { margin-left: 0; }
+.usage-filter-none { margin: 12px 0 0; }
 .convert-filter-box:has(.sql-filter:not(:placeholder-shown)) .search-clear { display: grid; }
 @media (max-width: 800px) { #server-pane-convert .server-pane-head, #server-pane-export .server-pane-head { flex-wrap: wrap; } .convert-filter-box { flex: 1 1 100%; margin-left: 0; } }
 /* The environment's badge centred in its column, as small as its word; the engine's dot and name from the start of its own */
