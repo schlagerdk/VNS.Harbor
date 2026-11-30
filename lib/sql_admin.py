@@ -73,7 +73,23 @@ def ssh_settings(data, existing=None):
         raise ValueError("Invalid SSH port")
     if not isinstance(password, str) or len(password) > 4096 or "\0" in password:
         raise ValueError("Invalid SSH password")
-    return dict(ssh_enabled=True, ssh_host=host, ssh_username=user, ssh_port=port, ssh_password=password)
+    found = dict(ssh_enabled=True, ssh_host=host, ssh_username=user, ssh_port=port, ssh_password=password)
+    # A connection another server in Servers lends is reached as Harbor reaches that server: with Harbor's own key and
+    # known hosts, and no others (a connection cannot point SSH at a key of its choosing)
+    if data.get("ssh_identity") == HARBOR_KEY and data.get("ssh_known_hosts") == HARBOR_KNOWN_HOSTS:
+        found.update(ssh_identity=HARBOR_KEY, ssh_known_hosts=HARBOR_KNOWN_HOSTS)
+    return found
+
+
+HARBOR_KEY = "/etc/harbor/ssh/id_ed25519"
+HARBOR_KNOWN_HOSTS = "/etc/harbor/ssh/known_hosts"
+
+
+def ssh_identity_args(config):
+    """Harbor's key and known hosts, for a connection lent by a server in Servers"""
+    if config.get("ssh_identity"):
+        return ["-i", config["ssh_identity"], "-o", "IdentitiesOnly=yes", "-o", f"UserKnownHostsFile={config['ssh_known_hosts']}"]
+    return []
 
 
 def connections(path):
@@ -639,7 +655,7 @@ def backup_file_pipe(settings, path, write):
         args = [sshpass, "-e", *args]
         env["SSHPASS"] = config["ssh_password"]
     else:
-        args += ["-o", "BatchMode=yes"]
+        args += ["-o", "BatchMode=yes", *ssh_identity_args(config)]
     sudo = "" if config["ssh_username"] == "root" else "sudo -n "
     command = f"{sudo}sh -c " + shlex.quote(("cat > " if write else "cat ") + shlex.quote(path))
     return [*args, config["ssh_username"] + "@" + config["ssh_host"], command], env
@@ -665,7 +681,7 @@ def file_operation(settings, operation, files, skip_missing=False):
         args = [sshpass, "-e", *args]
         env["SSHPASS"] = config["ssh_password"]
     else:
-        args += ["-o", "BatchMode=yes"]
+        args += ["-o", "BatchMode=yes", *ssh_identity_args(config)]
     source = Path(__file__).with_name("backup_files.py").read_text()
     command = "python3 -c " + shlex.quote(source)
     if operation.startswith("prepare_") and config["ssh_username"] != "root":

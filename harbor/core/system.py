@@ -107,6 +107,40 @@ class System:
         """What a program prints, without its trailing line break"""
         return self.run(*argv, check=check, capture=True, env=env).stdout.rstrip("\n")
 
+    def stream(self, *argv, on_line, input=None):
+        """Run a program and hand each line it prints (\\r ends one too, as progress is written) to on_line as it comes.
+        Its output and errors as one, the last lines kept in the result's stderr for what is said when it fails"""
+        argv = [str(item) for item in argv]
+        try:
+            process = subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT)
+        except FileNotFoundError:
+            return Result(127, "", f"{argv[0]}: command not found")
+        if input is not None:
+            process.stdin.write(input.encode())
+            process.stdin.close()
+        last, pending = [], b""
+        while True:
+            chunk = process.stdout.read1(65536) if hasattr(process.stdout, "read1") else process.stdout.read(4096)
+            if not chunk:
+                break
+            pending += chunk
+            *lines, pending = pending.replace(b"\r", b"\n").split(b"\n")
+            for raw in lines:
+                line = raw.decode("utf-8", "replace").strip()
+                if line:
+                    on_line(line)
+                    last = (last + [line])[-20:]
+        if pending.strip():
+            line = pending.decode("utf-8", "replace").strip()
+            on_line(line)
+            last = (last + [line])[-20:]
+        return Result(process.wait(), "", "\n".join(last))
+
+    def detail(self, text, percent=None):
+        """How far the step that runs has come (a copy's size and speed, say): shown under it in the admin's window"""
+        self.progress({"type": "detail", "text": text, **({"percent": percent} if percent is not None else {})})
+
     def sleep(self, seconds):
         time.sleep(seconds)
 
@@ -240,6 +274,17 @@ class RecordingSystem(System):
         if check and not result.ok:
             raise CommandFailed(argv, result)
         return result
+
+    def stream(self, *argv, on_line, input=None):
+        """As run, each line of the answer's output handed to on_line; what it says when it fails in stderr"""
+        result = self.run(*argv, input=input, check=False, capture=True)
+        for line in (result.stdout or "").replace("\r", "\n").splitlines():
+            if line.strip():
+                on_line(line.strip())
+        return result
+
+    def detail(self, text, percent=None):
+        self.events.append(("detail", text))
 
     def sleep(self, seconds):
         self.slept.append(seconds)

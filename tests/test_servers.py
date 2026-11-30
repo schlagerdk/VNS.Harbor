@@ -82,6 +82,13 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(any(command.startswith("sshpass") for command in system.commands))
         self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["host"], "10.0.0.2")
 
+    def test_a_server_that_takes_keys_only_is_said_so_with_harbors_key(self):
+        """Password logins off there (cloud-init's default) and Harbor's key not there: said so, with the key to put there"""
+        system = self.system(ssh=self.keyless()["ssh"], sshpass=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."))
+        self.assertEqual(self.add(system), 1)
+        self.assertIn("takes SSH keys only", system.said[-1])
+        self.assertIn("ssh-ed25519 AAAAharbor harbor@one", system.said[-1])
+
     def test_a_password_that_is_refused(self):
         system = self.system(ssh=self.keyless()["ssh"], sshpass=Result(5, "", "Permission denied"))
         self.assertEqual(self.add(system), 1)

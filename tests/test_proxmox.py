@@ -1,0 +1,233 @@
+"""Proxmox in Harbor: the API token kept, a VM cloned from a cloud-init template, started and added as an empty server"""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import urllib.parse
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from harbor.cli import main  # noqa: E402
+from harbor.core.system import RecordingSystem, Result  # noqa: E402
+from harbor.server import proxmox  # noqa: E402
+
+SETTINGS = {"host": "pve01.example.com", "port": 8006, "token_id": "harbor@pve!harbor", "secret": "0b9e3c1a-1111-2222-3333-444455556666",
+	"fingerprint": "AA:" * 31 + "AA", "pool": "harbor"}
+TEMPLATE = {"name": "ubuntu-2604-template", "boot": "order=scsi0", "scsi0": "ceph-vm:base-9000-disk-0,discard=on,size=10G",
+	"ide2": "ceph-vm:vm-9000-cloudinit,media=cdrom", "sshkeys": urllib.parse.quote("ssh-rsa AAAAnode root@pve01\nssh-ed25519 AAAAme me@mac\n", safe="")}
+
+
+class FakeProxmox:
+	"""Proxmox's API as Harbor calls it: each call recorded, the answers kept to what a cluster would say"""
+
+	def __init__(self, template=TEMPLATE):
+		self.calls = []
+		self.template = template
+
+	def request(self, method, path, body=None):
+		self.calls.append((method, path, body))
+		data = None
+		if path == "/version":
+			data = {"version": "9.1.2"}
+		elif path == "/cluster/resources?type=vm":
+			data = [{"type": "qemu", "vmid": 9000, "name": "ubuntu-2604-template", "node": "pve01", "template": 1},
+				{"type": "qemu", "vmid": 201, "name": "web-01", "node": "pve03", "template": 0}, {"type": "lxc", "vmid": 300, "node": "pve02"}]
+		elif path == "/nodes":
+			data = [{"node": "pve02", "status": "online"}, {"node": "pve01", "status": "online"}, {"node": "pve04", "status": "offline"}]
+		elif path == "/cluster/nextid":
+			data = "205"
+		elif path == "/nodes/pve01/qemu/9000/config":
+			data = self.template
+		elif path == "/nodes/pve02/qemu/205/config" and method == "GET":
+			# The clone: its own MAC address, on the template's bridge
+			data = {"net0": "virtio=BC:24:11:00:00:05,bridge=vmbr0,firewall=1"}
+		elif path.endswith("/network?type=any_bridge"):
+			data = [{"iface": "vmbr0"}, {"iface": "vmbr1"}]
+		elif path.endswith("/clone") or path.endswith("/status/start") or path.endswith("/status/reboot"):
+			data = "UPID:pve01:0001:clone"
+		elif "/tasks/" in path:
+			data = {"status": "stopped", "exitstatus": "OK"}
+		elif path == "/denied":
+			return 403, "Permission check failed", json.dumps({"data": None, "message": "Permission check failed (/vms/9000, VM.Clone)\n"})
+		return 200, "OK", json.dumps({"data": data})
+
+
+VALUES = {"name": "web-03", "template": 9000, "vmid": 205, "node": "pve02", "sockets": 2, "cores": 8, "memory": 16, "disk": 40,
+	"address": "10.0.0.15/24", "gateway": "10.0.0.1", "bridge": "vmbr1", "vlan": 3}
+
+
+class ProxmoxTests(unittest.TestCase):
+	def test_settings_are_checked_and_the_secret_is_kept_when_left_empty(self):
+		kept = proxmox.validate({"host": "PVE01.example.com", "token_id": "harbor@pve!harbor", "secret": SETTINGS["secret"], "pool": "harbor"})
+		self.assertEqual(kept["host"], "pve01.example.com")
+		self.assertEqual(kept["port"], 8006)
+		again = proxmox.validate({"host": "pve01.example.com", "token_id": "harbor@pve!harbor", "secret": ""}, kept)
+		self.assertEqual(again["secret"], SETTINGS["secret"])
+		for bad in ({"token_id": "harbor"}, {"host": "pve;id"}, {"secret": "x"}, {"pool": "a b"}):
+			with self.assertRaises(ValueError):
+				proxmox.validate({"host": "pve01", "token_id": "harbor@pve!harbor", "secret": SETTINGS["secret"], **bad})
+		self.assertNotIn("secret", proxmox.shown(kept))
+
+	def test_what_proxmox_refuses_is_said_as_it_said_it(self):
+		with self.assertRaises(proxmox.ProxmoxError) as said:
+			proxmox.call(SETTINGS, "GET", "/denied", connection=FakeProxmox())
+		self.assertIn("VM.Clone", str(said.exception))
+
+	def test_the_choices(self):
+		fake = FakeProxmox()
+		self.assertEqual(proxmox.templates(SETTINGS, fake), [{"vmid": 9000, "name": "ubuntu-2604-template", "node": "pve01"}])
+		self.assertEqual(proxmox.nodes(SETTINGS, fake), ["pve01", "pve02"])
+		self.assertEqual(proxmox.next_id(SETTINGS, fake), 205)
+		self.assertEqual(proxmox.bridges(SETTINGS, fake), ["vmbr0", "vmbr1"])
+		self.assertEqual(proxmox.network("virtio=AA,bridge=vmbr1,tag=3", "vmbr0", 0), "virtio=AA,bridge=vmbr0")
+
+	def test_a_vm_is_cloned_given_its_address_and_keys_grown_and_started(self):
+		fake = FakeProxmox()
+		proxmox.create(SETTINGS, VALUES, ["ssh-ed25519 AAAAharbor harbor@one", "ssh-ed25519 AAAAme me@mac"], connection=fake, sleep=lambda seconds: None)
+		clone = next(body for method, path, body in fake.calls if path.endswith("/clone"))
+		self.assertEqual(clone, {"newid": 205, "name": "web-03", "full": 1, "target": "pve02", "pool": "harbor"})
+		config = next(body for method, path, body in fake.calls if method == "PUT" and path == "/nodes/pve02/qemu/205/config")
+		self.assertEqual(config["ipconfig0"], "ip=10.0.0.15/24,gw=10.0.0.1")
+		self.assertEqual(config["memory"], 16384)
+		self.assertEqual(config["sockets"], 2)
+		# Its own MAC address kept, on the bridge and VLAN chosen
+		self.assertEqual(config["net0"], "virtio=BC:24:11:00:00:05,bridge=vmbr1,tag=3,firewall=1")
+		keys = urllib.parse.unquote(config["sshkeys"]).splitlines()
+		# The template's keys, Harbor's added once
+		self.assertEqual(keys, ["ssh-rsa AAAAnode root@pve01", "ssh-ed25519 AAAAme me@mac", "ssh-ed25519 AAAAharbor harbor@one"])
+		self.assertIn(("PUT", "/nodes/pve02/qemu/205/resize", {"disk": "scsi0", "size": "40G"}), fake.calls)
+		# Its cloud-init drive made again after its address is set, before it starts: else it boots with the template's
+		order = [path for _, path, _ in fake.calls]
+		self.assertLess(order.index("/nodes/pve02/qemu/205/cloudinit"), order.index("/nodes/pve02/qemu/205/status/start"))
+		self.assertLess([i for i, (m, path, _) in enumerate(fake.calls) if m == "PUT" and path == "/nodes/pve02/qemu/205/config"][0],
+			order.index("/nodes/pve02/qemu/205/cloudinit"))
+		self.assertEqual(fake.calls[-2][1], "/nodes/pve02/qemu/205/status/start")
+
+	def test_a_template_without_cloud_init_is_refused(self):
+		fake = FakeProxmox({**TEMPLATE, "ide2": "none,media=cdrom"})
+		with self.assertRaises(proxmox.ProxmoxError) as said:
+			proxmox.create(SETTINGS, VALUES, [], connection=fake, sleep=lambda seconds: None)
+		self.assertIn("no cloud-init drive", str(said.exception))
+		self.assertFalse(any(path.endswith("/clone") for _, path, _ in fake.calls))
+
+	def test_values_are_checked(self):
+		self.assertEqual(proxmox.checked(VALUES)["address"], "10.0.0.15/24")
+		for bad in ({"name": "Web 03"}, {"address": "10.0.0.15"}, {"gateway": "x"}, {"memory": 0}, {"vmid": 5}, {"bridge": ""}, {"bridge": "vmbr1;x"},
+				{"vlan": 5000}, {"sockets": 9}):
+			with self.assertRaises(ValueError):
+				proxmox.checked({**VALUES, **bad})
+
+	def test_new_vm_restarts_once_when_its_first_boot_did_not_take_its_address(self):
+		"""Ubuntu 26.04's cloud image: DHCP before cloud-init names the card, at the first boot only. Restarted once, it answers"""
+		with tempfile.TemporaryDirectory() as folder:
+			root = Path(folder)
+			(root / "etc/harbor/secrets").mkdir(parents=True)
+			(root / "etc/harbor/secrets/proxmox.json").write_text(json.dumps(SETTINGS))
+			(root / "etc/harbor/ssh").mkdir(parents=True)
+			(root / "etc/harbor/ssh/id_ed25519").write_text("private")
+			(root / "etc/harbor/ssh/id_ed25519.pub").write_text("ssh-ed25519 AAAAharbor harbor@one\n")
+			fake = FakeProxmox()
+			restarted = []
+			original = fake.request
+
+			def request(method, path, body=None):
+				if path.endswith("/status/reboot"):
+					restarted.append(path)
+				return original(method, path, body)
+			fake.request = request
+
+			def ssh(argv):
+				if argv[-1].startswith("test -f /var/lib/cloud/instance/boot-finished"):
+					return "" if restarted else Result(255, "", "No route to host")
+				return json.dumps({"python": "3.14.0", "os_id": "ubuntu", "harbor": None, "admin": "", "own_sites": []}) if argv[-1] == "python3 -" else ""
+			system = RecordingSystem(root=root, answers={"ssh": ssh, "hostname": "one"})
+			with mock.patch.object(proxmox, "Connection", lambda settings, timeout=30: fake):
+				code = main(["servers", "new-vm", "web-03", "--template", "9000", "--vmid", "205", "--node", "pve02", "--address", "10.0.0.15/24",
+					"--gateway", "10.0.0.1", "--bridge", "vmbr1"], system)
+			self.assertEqual(code, 0, system.said)
+			self.assertEqual(restarted, ["/nodes/pve02/qemu/205/status/reboot"])
+
+	def test_new_vm_waits_for_its_first_boot_and_adds_it_as_an_empty_server(self):
+		with tempfile.TemporaryDirectory() as folder:
+			root = Path(folder)
+			(root / "etc/harbor/secrets").mkdir(parents=True)
+			(root / "etc/harbor/secrets/proxmox.json").write_text(json.dumps(SETTINGS))
+			(root / "etc/harbor/ssh").mkdir(parents=True)
+			(root / "etc/harbor/ssh/id_ed25519").write_text("private")
+			(root / "etc/harbor/ssh/id_ed25519.pub").write_text("ssh-ed25519 AAAAharbor harbor@one\n")
+			booted = []
+
+			def ssh(argv):
+				if argv[-1].startswith("test -f /var/lib/cloud/instance/boot-finished"):
+					booted.append(True)
+					return "" if len(booted) > 2 else Result(255, "", "Connection refused")
+				return json.dumps({"python": "3.14.0", "os_id": "ubuntu", "harbor": None, "admin": "", "own_sites": []}) if argv[-1] == "python3 -" else ""
+			system = RecordingSystem(root=root, answers={"ssh": ssh, "hostname": "one"})
+			fake = FakeProxmox()
+			with mock.patch.object(proxmox, "Connection", lambda settings, timeout=30: fake):
+				code = main(["servers", "new-vm", "web-03", "--template", "9000", "--vmid", "205", "--node", "pve02", "--cores", "8",
+					"--memory", "16", "--disk", "40", "--address", "10.0.0.15/24", "--gateway", "10.0.0.1", "--bridge", "vmbr1", "--vlan", "3"], system)
+			self.assertEqual(code, 0, system.said)
+			self.assertEqual(len(booted), 3)
+			saved = json.loads((root / "var/lib/harbor/servers.json").read_text())
+			self.assertEqual(saved["web-03"]["host"], "10.0.0.15")
+			self.assertIn("It is empty: set it up from its card", system.said[-1])
+			# No password: Harbor's key went in through cloud-init
+			self.assertFalse(any(command.startswith("sshpass") for command in system.commands))
+			# The guest agent, which the cloud image has not
+			self.assertTrue(any("apt-get install -y -q qemu-guest-agent" in command for command in system.commands))
+
+
+	def test_a_server_s_health_and_its_move_to_another_node(self):
+		calls = []
+
+		class Fake(FakeProxmox):
+			def request(self, method, path, body=None):
+				calls.append((method, path, body))
+				data = None
+				if path == "/cluster/resources?type=vm":
+					data = [{"type": "qemu", "vmid": 201, "node": "pve03", "name": "test-01", "status": "running"}]
+				elif path == "/nodes/pve03/qemu/201/config":
+					data = {"ipconfig0": "ip=10.0.0.19/24,gw=10.0.0.1"}
+				elif path == "/nodes/pve03/qemu/201/status/current":
+					data = {"status": "running", "uptime": 3600, "cpu": 0.125, "cpus": 8, "mem": 4 * 2**30, "maxmem": 16 * 2**30}
+				elif path == "/nodes/pve03/status":
+					data = {"cpu": 0.3, "memory": {"used": 100, "total": 400}, "loadavg": ["1.0", "0.9", "0.8"]}
+				elif path.startswith("/nodes/pve03/rrddata"):
+					data = [{"cpu": 0.3}, {"cpu": 0.35}]
+				elif path.startswith("/nodes/pve03/qemu/201/rrddata"):
+					data = [{"cpu": 0.1, "mem": 2**30, "maxmem": 2**32}, {"cpu": None}, {"cpu": 0.2, "mem": 2**31, "maxmem": 2**32}]
+				elif path == "/nodes":
+					data = [{"node": "pve01", "status": "online"}, {"node": "pve03", "status": "online"}]
+				elif path.endswith("/migrate"):
+					data = "UPID:migrate"
+				elif "/tasks/" in path:
+					data = {"status": "stopped", "exitstatus": "OK"}
+				return 200, "OK", json.dumps({"data": data})
+		fake = Fake()
+		guest = proxmox.find_guest(SETTINGS, "10.0.0.19", fake)
+		self.assertEqual((guest["kind"], guest["node"], guest["vmid"]), ("qemu", "pve03", 201))
+		found = proxmox.health(SETTINGS, guest, fake)
+		self.assertEqual(found["now"]["cpu"], 12.5)
+		# A VM's disk is inside it: no line for it; the node's CPU has one
+		self.assertEqual(found["history"], {"cpu": [10.0, 20.0], "memory": [25.0, 50.0], "disk": [], "node": [30.0, 35.0]})
+		with tempfile.TemporaryDirectory() as folder:
+			root = Path(folder)
+			(root / "etc/harbor/secrets").mkdir(parents=True)
+			(root / "etc/harbor/secrets/proxmox.json").write_text(json.dumps(SETTINGS))
+			(root / "var/lib/harbor").mkdir(parents=True)
+			(root / "var/lib/harbor/servers.json").write_text(json.dumps({"test-01": {"host": "10.0.0.19", "user": "root", "port": 22}}))
+			system = RecordingSystem(root=root)
+			with mock.patch.object(proxmox, "Connection", lambda settings, timeout=30: fake):
+				self.assertEqual(main(["servers", "proxmox-migrate", "test-01", "--node", "pve01"], system), 0, system.said)
+				# Live, as a VM that runs; not to the node it is on
+				self.assertIn(("POST", "/nodes/pve03/qemu/201/migrate", {"target": "pve01", "online": 1}), calls)
+				system = RecordingSystem(root=root)
+				self.assertEqual(main(["servers", "proxmox-migrate", "test-01", "--node", "pve03"], system), 1)
+				self.assertIn("runs on pve03 already", system.said[-1])
+
+if __name__ == "__main__":
+	unittest.main()

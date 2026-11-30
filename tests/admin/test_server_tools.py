@@ -101,10 +101,27 @@ class ServerToolCommandTests(unittest.TestCase):
                          ["servers", "move", "web-03", "start", "--from", "test-01"])
         self.assertEqual(self.ns["servers_command"]({"action": "move_start", "name": "web-03", "from": "this"})[1][2:],
                          ["servers", "move", "web-03", "start", "--from", "this"])
-        for step in ("sync", "finish", "cancel"):
+        for step in ("sync", "finish", "switch", "cancel"):
             self.assertEqual(self.ns["servers_command"]({"action": f"move_{step}", "name": "web-03"})[1][2:], ["servers", "move", "web-03", step])
         with self.assertRaises(BadRequest):
             self.ns["servers_command"]({"action": "move_start", "name": "web-03", "from": "x; id"})
+
+    def test_new_vm(self):
+        """A VM from a Proxmox template: its values checked here, each an option of its own on the command line"""
+        data = {"action": "new_vm", "name": "web-03", "template": 9000, "vmid": 205, "node": "pve02", "sockets": 2, "cores": 8, "memory": 16, "disk": 40,
+                "address": "10.0.0.15/24", "gateway": "10.0.0.1", "bridge": "vmbr1", "vlan": 3}
+        self.assertEqual(self.ns["servers_command"](data)[1][2:], ["servers", "new-vm", "web-03", "--template", "9000", "--vmid", "205", "--node", "pve02",
+                                                                  "--sockets", "2", "--cores", "8", "--memory", "16", "--disk", "40", "--address", "10.0.0.15/24",
+                                                                  "--gateway", "10.0.0.1", "--bridge", "vmbr1", "--vlan", "3"])
+        for bad in ({"address": "10.0.0.15"}, {"node": "pve02; id"}, {"cores": "many"}, {"gateway": "x"}, {"bridge": "vmbr1 x"}, {"vlan": "-1"}):
+            with self.assertRaises(BadRequest):
+                self.ns["servers_command"]({**data, **bad})
+
+    def test_proxmox_migrate(self):
+        self.assertEqual(self.ns["servers_command"]({"action": "proxmox_migrate", "name": "test-01", "node": "pve01"})[1][2:],
+                         ["servers", "proxmox-migrate", "test-01", "--node", "pve01"])
+        with self.assertRaises(BadRequest):
+            self.ns["servers_command"]({"action": "proxmox_migrate", "name": "test-01", "node": "pve01; id"})
 
     def test_only_administrators_start_them(self):
         source = (APP / "app.py").read_text()

@@ -4946,6 +4946,80 @@ def api_servers():
     return jsonify(servers=found, release=this_release())
 
 
+@app.route("/api/proxmox/settings", methods=["GET", "PUT", "DELETE"])
+def api_proxmox_settings():
+    """The Proxmox cluster Harbor's servers run on (harbor/server/proxmox.py): its host and token (never its secret), tried
+    before it is kept. Its certificate's fingerprint is kept as it is seen when it is saved, and every call checks it"""
+    require_admin()
+    from harbor.server import proxmox
+    current = proxmox.load()
+    if request.method == "DELETE":
+        proxmox.remove()
+        audit("Removed the Proxmox cluster")
+        return jsonify(proxmox.shown({}))
+    if request.method == "PUT":
+        try:
+            settings = proxmox.validate(request.get_json(silent=True), current)
+            settings["fingerprint"] = proxmox.fingerprint(settings["host"], settings["port"])
+            version = proxmox.verify(settings)
+        except ValueError as exc:
+            return error(str(exc))
+        except proxmox.ProxmoxError as exc:
+            return error(f"Proxmox did not take it: {exc}")
+        proxmox.save(settings)
+        audit(f"Set the Proxmox cluster {settings['host']} ({settings['token_id']})")
+        return jsonify(**proxmox.shown(settings), version=version)
+    if not current:
+        return jsonify(proxmox.shown({}))
+    try:
+        version = proxmox.verify(current)
+    except proxmox.ProxmoxError as exc:
+        return jsonify(**proxmox.shown(current), error=str(exc))
+    return jsonify(**proxmox.shown(current), version=version)
+
+
+@app.route("/api/proxmox/guest")
+def api_proxmox_guest():
+    """A server's VM or container in Proxmox, found by its address: its health now and over the last hour, its node's,
+    and the other nodes online it can be moved to"""
+    require_admin()
+    from harbor.server import proxmox
+    settings = proxmox.load()
+    if not settings:
+        return error("No Proxmox cluster is connected.", 404)
+    host = request.args.get("host", "")
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
+        return error("Give the server's address.")
+    try:
+        guest = proxmox.find_guest(settings, host)
+        if not guest:
+            return error(f"Proxmox gives no VM or container the address {host}.", 404)
+        found = proxmox.health(settings, guest)
+        found["nodes"] = [node for node in proxmox.nodes(settings) if node != guest["node"]]
+        # How busy each is now, to choose where it goes
+        found["loads"] = proxmox.node_loads(settings)
+    except proxmox.ProxmoxError as exc:
+        return error(f"Proxmox: {exc}", 502)
+    return jsonify(found)
+
+
+@app.route("/api/proxmox/choices")
+def api_proxmox_choices():
+    """What New VM chooses among: the templates, the nodes online, the bridges and the next free ID (nothing is chosen for
+    the one who makes the VM, and nothing of this server's own network is shown)"""
+    require_admin()
+    from harbor.server import proxmox
+    settings = proxmox.load()
+    if not settings:
+        return error("No Proxmox cluster is connected.", 404)
+    try:
+        found = {"templates": proxmox.templates(settings), "nodes": proxmox.nodes(settings), "next_id": proxmox.next_id(settings),
+                 "bridges": proxmox.bridges(settings)}
+    except proxmox.ProxmoxError as exc:
+        return error(f"Proxmox: {exc}", 502)
+    return jsonify(found)
+
+
 def member_entry(name):
     """A member of this master, from Servers: its entry, or 404"""
     try:
@@ -5097,7 +5171,25 @@ def servers_command(data):
             abort(400, "Choose HTTPS or HTTP")
         return f"Set up {name}", harbor + ["setup", name, "--binding", binding, "--user", user, "--https", data["https"],
                                            *(["--member"] if has_members() and not member_of() else [])], {"VNS_ADMIN_PASSWORD": password}
-    if action in ("move_start", "move_sync", "move_finish", "move_cancel"):
+    if action == "proxmox_migrate":
+        # Its VM moved to another node while it runs, a container with a short restart
+        node = data.get("node", "")
+        if not isinstance(node, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", node):
+            abort(400, "Choose the node it goes to")
+        return f"Move {name} to {node}", harbor + ["proxmox-migrate", name, "--node", node], {}
+    if action == "trust_key":
+        # Its SSH host key changed: the one it shows now trusted
+        return f"Trust {name}'s new key", harbor + ["trust-key", name], {}
+    if action == "new_vm":
+        # A VM cloned from a Proxmox template, added as an empty server (harbor servers new-vm), its values checked first
+        from harbor.server import proxmox
+        try:
+            values = proxmox.checked({**data, "name": name})
+        except (ValueError, TypeError) as exc:
+            abort(400, str(exc))
+        return f"New VM {name}", harbor + ["new-vm", name, *[part for key in ("template", "vmid", "node", "sockets", "cores", "memory", "disk", "address", "gateway", "bridge", "vlan")
+                                                          for part in (f"--{key}", str(values[key]))]], {}
+    if action in ("move_start", "move_sync", "move_finish", "move_switch", "move_cancel"):
         # Another server moved to an empty one: copied in standby, copied again, the last copy and the take-over, or undone
         step = action.removeprefix("move_")
         if step == "start":
@@ -5105,7 +5197,8 @@ def servers_command(data):
             if not isinstance(source, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", source):
                 abort(400, "Choose the server moved there")
             return f"Move {source} to {name}", harbor + ["move", name, "start", "--from", source], {}
-        titles = {"sync": f"Copy what changed to {name}", "finish": f"Finish the move to {name}", "cancel": f"Cancel the move to {name}"}
+        titles = {"sync": f"Copy what changed to {name}", "finish": f"Finish the move to {name}", "switch": f"Switch over to {name}",
+                  "cancel": f"Cancel the move to {name}"}
         return titles[step], harbor + ["move", name, step], {}
     if action == "add_windows":
         # A Windows server's share and login, kept for Import from Windows; the password in the task's environment
@@ -9274,7 +9367,11 @@ def borrowed_connections():
                 continue
             engine = connection.get("engine") or "mssql"
             port = str(connection.get("port") or SQL_DEFAULT_PORTS.get(engine, ""))
-            found.append({**connection, "id": f"lent:{name}:{engine}:{port}", "host": entry["host"], "lent_by": name})
+            # Its backup files over SSH as Harbor reaches that server (its key, its known hosts): Move carries a backup there
+            found.append({**connection, "id": f"lent:{name}:{engine}:{port}", "host": entry["host"], "lent_by": name,
+                          "ssh_enabled": True, "ssh_host": entry["host"], "ssh_username": entry.get("user") or "root",
+                          "ssh_port": int(entry.get("port") or 22), "ssh_password": "", "ssh_identity": servers.KEY,
+                          "ssh_known_hosts": servers.KNOWN_HOSTS})
         with _BORROWED_LOCK:
             _BORROWED[name] = (time.time() + 60, found)
         return found
@@ -9627,12 +9724,13 @@ def convert_connections_public():
         # Whether its server keeps its databases: no place to convert, move or copy one to (it is still read from)
         public["closed"] = keeps_its_databases(public)
     # The database servers' own, lent by the servers in Servers (one this admin has a connection to is not twice): Move
-    # does not carry backups with them
+    # carries a backup to them over SSH, as Harbor reaches that server
     for item in borrowed_connections():
         if any((entry.get("engine") or "mssql") == item.get("engine", "mssql") and same_host(entry.get("host"), item["host"])
                and str(entry.get("port") or "") == str(item.get("port") or "") for entry in found):
             continue
-        found.append({**{key: item[key] for key in ("id", "name", "host", "port", "engine") if key in item}, "files": False, "lent_by": item["lent_by"],
+        found.append({**{key: item[key] for key in ("id", "name", "host", "port", "engine") if key in item}, "files": item.get("engine", "mssql") == "postgres" or bool(item.get("ssh_enabled")),
+                      "lent_by": item["lent_by"],
                       "closed": keeps_its_databases(item)})
     return found
 

@@ -30,6 +30,23 @@ spec.loader.exec_module(sql)
 
 
 class BackupAccessTests(unittest.TestCase):
+    def test_a_lent_connection_reaches_its_backups_with_harbors_key_only(self):
+        """A connection lent by a server in Servers: its backup files over SSH as Harbor reaches that server (Move carries a
+        backup there); another key or known hosts named in a connection is never used"""
+        lent = {"host": "10.0.0.21", "backup_directory": "/var/opt/mssql/backup", "ssh_enabled": True, "ssh_host": "10.0.0.21",
+                "ssh_username": "root", "ssh_port": 22, "ssh_password": "", "ssh_identity": sql.HARBOR_KEY, "ssh_known_hosts": sql.HARBOR_KNOWN_HOSTS}
+        with patch.object(sql.shutil, "which", return_value="/usr/bin/ssh"):
+            argv, _ = sql.backup_file_pipe(lent, "/var/opt/mssql/backup/site.bak", write=True)
+        self.assertEqual(argv[argv.index("-i") + 1], "/etc/harbor/ssh/id_ed25519")
+        self.assertIn("UserKnownHostsFile=/etc/harbor/ssh/known_hosts", argv)
+        self.assertIn("IdentitiesOnly=yes", argv)
+        self.assertEqual(argv[-2], "root@10.0.0.21")
+        other = {**lent, "ssh_identity": "/root/.ssh/someone_else", "ssh_known_hosts": "/tmp/hosts"}
+        with patch.object(sql.shutil, "which", return_value="/usr/bin/ssh"):
+            argv, _ = sql.backup_file_pipe(other, "/var/opt/mssql/backup/site.bak", write=True)
+        self.assertNotIn("-i", argv)
+        self.assertNotIn("/root/.ssh/someone_else", " ".join(argv))
+
     def test_local_and_ssh_preparation_use_specific_file(self):
         for local, ssh in ((True, False), (False, True)):
             settings = {"backup_directory": "/backup", "ssh_enabled": ssh}

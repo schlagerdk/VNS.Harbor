@@ -28,7 +28,7 @@ INVENTORY = {**FACTS, "packages": {"apache2": "2.4", "mssql-server": "17.0.5065.
 	"unit_files": ["/etc/systemd/system/www.example.com.service", "/etc/systemd/system/admin.old.example.com.service"],
 	"dropins": [], "paths": ["/var/www", "/var/lib/harbor", "/etc/harbor", "/etc/apache2", "/etc/cron.d/vns-health"],
 	"data": ["/var/opt/mssql"], "mounts": ["/srv/harbor-sftp/anna/www"], "size": 10 * 2**30, "admin": "admin.old.example.com",
-	"host_keys": ["/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_ed25519_key.pub"]}
+	"host_keys": ["/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_ed25519_key.pub"], "hosts": ["10.0.0.21 sql-01"]}
 
 
 class MoveTests(unittest.TestCase):
@@ -137,6 +137,9 @@ class MoveTests(unittest.TestCase):
 		self.assertIn("ssh_host_ed25519_key", copies[-1])
 		self.assertIn("ssh_host_ed25519_key", self.remote[-1][1])
 		self.assertIn("give new its address (10.0.0.19) and name (old)", system.said[-1])
+		# The old server's own names in /etc/hosts go to the new one
+		take_over = next(json.loads(given) for host, command, given in self.remote if host == "10.0.0.15" and "standby" in command and given)
+		self.assertEqual(take_over["hosts"], ["10.0.0.21 sql-01"])
 		# Then it is that server: its card is not asked, and Remove does nothing there
 		from harbor.server import servers
 		self.assertEqual(servers.status(self.system(), "new")["error"], ["it is old now"])
@@ -146,6 +149,93 @@ class MoveTests(unittest.TestCase):
 		self.assertEqual(self.remote, [])
 		self.assertNotIn("new", json.loads((self.root / "var/lib/harbor/servers.json").read_text()))
 		self.assertNotIn("new", self.moves())
+
+	def test_a_changed_host_key_is_trusted_here_and_where_the_copy_comes_from(self):
+		main(["servers", "move", "new", "start", "--from", "old"], self.system())
+		(self.root / "etc/harbor/ssh/known_hosts").write_text("10.0.0.15 ssh-ed25519 AAAAold\n")
+		self.remote.clear()
+		system = self.system()
+		self.assertEqual(main(["servers", "trust-key", "new"], system), 0, system.said)
+		self.assertIn("ssh-keygen -f \"$f\" -R 10.0.0.15", self.on("10.0.0.19")[0])
+		self.assertTrue(any(command.startswith("ssh-keygen") and "-R 10.0.0.15" in command for command in system.commands))
+		# Started fresh, the copy keeps its host keys from the start: cloud-init makes none when its settings change
+		self.remote.clear()
+		forget = mock.patch.object(server_move, "moves", return_value={})
+		with forget:
+			main(["servers", "move", "new", "start", "--from", "old"], self.system())
+		self.assertTrue(any("99-harbor-host-keys.cfg" in command for command in self.on("10.0.0.15")))
+
+	def test_finish_stops_when_the_source_is_the_target_itself(self):
+		"""The new server given the old one's address too soon: what answers there is itself, and nothing is stopped or copied"""
+		main(["servers", "move", "new", "start", "--from", "old"], self.system())
+		self.facts["10.0.0.19"] = {**INVENTORY, "machine_id": "same"}
+		self.facts["10.0.0.15"] = {**FACTS, "machine_id": "same"}
+		self.remote.clear()
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "finish"], system), 1)
+		self.assertIn("is new itself", system.said[-1])
+		self.assertFalse(any("systemctl stop" in command or command.startswith("rsync") for _, command, _ in self.remote))
+		self.assertEqual(self.moves()["new"]["state"], "copied")
+
+	def test_switch_over_through_proxmox(self):
+		"""After Finish: the old container shut down and kept from starting, the VM given its address and name and restarted,
+		waited for until it answers there as the old one, and its own name taken out of Servers"""
+		main(["servers", "move", "new", "start", "--from", "old"], self.system())
+		main(["servers", "move", "new", "finish"], self.system())
+		(self.root / "etc/harbor/secrets").mkdir(parents=True, exist_ok=True)
+		(self.root / "etc/harbor/secrets/proxmox.json").write_text(json.dumps({"host": "pve01", "port": 8006, "token_id": "harbor@pve!harbor",
+			"secret": "0b9e3c1a-1111-2222-3333-444455556666", "fingerprint": "AA"}))
+		self.facts["10.0.0.15"] = {**FACTS, "machine_id": "vm-id"}
+		calls = []
+
+		class Fake:
+			def request(self, method, path, body=None):
+				calls.append((method, path, body))
+				data = None
+				if path == "/cluster/resources?type=vm":
+					data = [{"type": "lxc", "vmid": 300, "node": "pve02", "name": "old", "status": "running"},
+						{"type": "qemu", "vmid": 201, "node": "pve03", "name": "new", "status": "running"}]
+				elif path == "/nodes/pve02/lxc/300/config" and method == "GET":
+					data = {"net0": "name=eth0,bridge=vmbr1,gw=10.0.0.1,ip=10.0.0.19/24,tag=3,type=veth"}
+				elif path == "/nodes/pve03/qemu/201/config" and method == "GET":
+					data = {"ipconfig0": "ip=10.0.0.15/24,gw=10.0.0.1"}
+				elif path.endswith("/status/shutdown") or path.endswith("/status/reboot"):
+					data = "UPID:task"
+				elif "/tasks/" in path:
+					data = {"status": "stopped", "exitstatus": "OK"}
+				return 200, "OK", json.dumps({"data": data})
+		ssh = self.ssh
+
+		def answering(argv, given):
+			if "boot-finished && cat /etc/machine-id" in argv[-1]:
+				return "vm-id"
+			if "list-units --state=failed" in argv[-1]:
+				return "inactive:nmbd.service\ninactive:www.example.com.service"
+			return ssh(argv, given)
+		system = RecordingSystem(root=self.root, answers={"ssh": answering, "hostname": "master"})
+		from harbor.server import proxmox
+		with mock.patch.object(proxmox, "Connection", lambda settings, timeout=30: Fake()):
+			self.assertEqual(main(["servers", "move", "new", "switch"], system), 0, system.said)
+		self.assertIn(("PUT", "/nodes/pve02/lxc/300/config", {"onboot": 0}), calls)
+		self.assertIn(("POST", "/nodes/pve02/lxc/300/status/shutdown", {"timeout": 120, "forceStop": 1}), calls)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"name": "old", "ipconfig0": "ip=10.0.0.19/24,gw=10.0.0.1", "onboot": 1}), calls)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/cloudinit", {}), calls)
+		# The old one is shut down before the new one takes its address
+		order = [path for _, path, _ in calls]
+		self.assertLess(order.index("/nodes/pve02/lxc/300/status/shutdown"), order.index("/nodes/pve03/qemu/201/cloudinit"))
+		self.assertIn("Not running on old: www.example.com.service", system.said)
+		self.assertNotIn("new", json.loads((self.root / "var/lib/harbor/servers.json").read_text()))
+		self.assertNotIn("new", self.moves())
+
+	def test_switch_over_needs_a_finished_move_and_proxmox(self):
+		main(["servers", "move", "new", "start", "--from", "old"], self.system())
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "switch"], system), 1)
+		self.assertIn("Finish first", system.said[-1])
+		main(["servers", "move", "new", "finish"], self.system())
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "switch"], system), 1)
+		self.assertIn("No Proxmox cluster is connected", system.said[-1])
 
 	def test_cancel_starts_what_finish_stopped(self):
 		main(["servers", "move", "new", "start", "--from", "old"], self.system())
@@ -166,19 +256,44 @@ class MoveTests(unittest.TestCase):
 		self.assertEqual(main(["servers", "move", "new", "finish"], system), 1)
 		self.assertIn("connection unexpectedly closed", system.said[-1])
 		self.assertEqual(self.moves()["new"]["state"], "copied")
+		# The card says the old server's sites were stopped: Finish again or Cancel move
+		self.assertTrue(self.moves()["new"]["halfway"])
 
 	def test_setup_installs_harbor_and_the_admin_without_the_password_on_a_command_line(self):
 		system = self.system()
 		with mock.patch("harbor.server.servers.install") as install, mock.patch("harbor.server.master.join") as join, \
 				mock.patch.dict(os.environ, {"VNS_ADMIN_PASSWORD": "secret pw"}):
 			self.assertEqual(main(["servers", "setup", "new", "--binding", "admin.new.example.com", "--member"], system), 0, system.said)
+		# Not brought up to it before the server is set up: there is no Apache yet
 		install.assert_called_once()
+		self.assertEqual(install.call_args.kwargs, {"after_update": False})
 		join.assert_called_once()
 		self.assertTrue(any(command.endswith("harbor server init") for command in self.on("10.0.0.15")))
 		admin = next((command, given) for host, command, given in self.remote if "admin install" in command)
 		self.assertIn("admin.new.example.com", admin[0])
 		self.assertNotIn("secret pw", " ".join(system.commands))
 		self.assertEqual(admin[1], "secret pw")
+
+	def test_the_copy_tells_how_far_it_has_come(self):
+		ssh = self.ssh
+
+		def copying(argv, given):
+			if argv[-1].startswith("rsync ") and "--info=progress2" in argv[-1]:
+				return "  1,073,741,824  45%   48.12MB/s    0:01:23\r  2,147,483,648 100%   50.00MB/s    0:00:41 (xfr#9, to-chk=0/9)\n"
+			return ssh(argv, given)
+		system = RecordingSystem(root=self.root, answers={"ssh": copying, "hostname": "master"})
+		with mock.patch.object(server_move.time, "monotonic", side_effect=[10.0, 20.0, 30.0, 40.0]):
+			self.assertEqual(main(["servers", "move", "new", "start", "--from", "old"], system), 0, system.said)
+		details = [text for kind, text in system.events if kind == "detail"]
+		self.assertEqual(details, ["1.0 GB copied · 45 % · 48.12 MB/s", "2.0 GB copied · 100 % · 50.00 MB/s"])
+
+	def test_a_program_s_lines_are_read_as_they_come(self):
+		from harbor.core.system import System
+		seen = []
+		result = System().stream("sh", "-c", "printf 'one\\rtwo\\nthree\\n'; echo oops >&2; exit 3", on_line=seen.append)
+		self.assertEqual(seen, ["one", "two", "three", "oops"])
+		self.assertEqual(result.returncode, 3)
+		self.assertIn("oops", result.stderr)
 
 	def test_the_system_is_left_out(self):
 		packages = {"linux-image-6": "1", "cloud-init": "1", "systemd": "1", "openssh-server": "1", "postgresql-17": "17.2", "samba": "4"}

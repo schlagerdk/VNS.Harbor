@@ -330,7 +330,13 @@ Then in Harbor, on the server's own page, without a reboot:
 - Change IP: netplan changed with `netplan try`, so it rolls back by itself if the connection is lost; then what in
   Harbor knows the server's address (Apache, `/etc/hosts`, the master's member list).
 - Hostname: changed, with what depends on it.
-- Later, maybe: Proxmox's API (a token kept as Harbor's other secrets), so a resize or a new IP is one step from Harbor.
+- Proxmox's API (1.0.137, `harbor/server/proxmox.py`): the cluster connected with a token (Servers, Proxmox), its certificate
+  pinned by fingerprint; New VM clones the cloud-init template, sets address, size and keys (Harbor's added), starts it
+  and adds it as an empty server. The master must reach the nodes on port 8006 (on VNS's network the nodes are on the
+  LAN and the master on VLAN 3: the firewall must let it through). Switch over after a move's Finish (1.0.137): the source shut down
+  and onboot off, the VM given its address and name, cloud-init made again, restarted, waited for by machine-id, its
+  services checked, its own name taken out of Servers. Still to do: a resize with growpart, the VM's node and size on
+  its server card.
 
 ## Phase 17: Set up an empty server, or move a whole server to it (asked 2026-11-30, started 2026-11-30)
 How it is used: a new VM is made in Proxmox from the cloud-init template (phase 16) with an internal address, booted,

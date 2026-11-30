@@ -2,6 +2,30 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.137] - 2026-11-30
+
+### Features
+
+- Servers: a card with more than three actions keeps its main ones as buttons (Open admin, Update, Set up, Trust new key) and the rest in More, a menu as the custom scripts' with each action's icon in its colour and Remove last, apart. Roll back is gray everywhere, Make member pink, so no two of a card's actions share a colour, and the Proxmox dialog is compact.
+- Proxmox… on each Linux server's card (this server's too) while the cluster is connected: its VM or container, found by its address, with its state, uptime, CPU and memory now and as a line over the last hour, its disk (a container's) and its node's load; and Migrate to another node online, live for a VM (it does not stop), with a short restart for a container (`harbor servers proxmox-migrate`). The token's role needs VM.Migrate for it.
+- Switch over… after a server move's Finish, through Proxmox: the old server (a VM or a container) is shut down and kept from starting with its node, the new VM is given its address and name, its cloud-init drive made again and restarted, Harbor waits until it answers at that address as the same machine, says which enabled services do not run there, and takes the new server's own name out of Servers. The old one stays in Proxmox, shut down, as the way back (`harbor servers move NAME switch`).
+- Servers: Proxmox. Connect the cluster with an API token of Harbor's own (Connect…: host, token, pool), tried before it is kept; Proxmox's own certificate is trusted by its fingerprint as it is seen then, and every call checks it. New VM… makes a server from a cloud-init template: the template and node chosen as cards (none chosen for you), its ID (the next free one) and name, sockets, cores per socket, memory and disk, and its network: the bridge as chips (read from the nodes), the VLAN (or none), address and gateway; Harbor clones it, gives it its address, size and the template's SSH keys with its own, grows its disk, starts it, waits for its first boot installs the QEMU guest agent (which Ubuntu's cloud image has not), and adds it under Servers as an empty server, ready for Set up (`harbor servers new-vm`).
+- The window of a task shows how far a long copy has come under its step: the GB copied, the percent and the speed, with a bar (Migrate and Sync of a server move).
+- A server whose SSH host key changed (set up again, or new keys from cloud-init) has Trust new key… on its card, which trusts the key it shows now, also on the server a move copies from (`harbor servers trust-key`). A server Harbor makes or moves to keeps its host keys when its Cloud-Init settings change, so this does not happen in the middle of a move.
+
+### Fixes
+
+- Convert DB's filter finds a site by the server its database is on too (sql-01 finds every site with a database there), and leaves out a card and, on Harbor Master, a server with nothing found, saying when nothing matches, as Usage's filter does.
+- Set up's New no longer says Apache's ServerName, TLS policy and configs could not be set: Harbor is installed there without being brought up to it, since the server has no Apache yet, and the server's own setup then sets them.
+- Move to another server works with a connection another server in Servers lends (its own SQL Server, as sql-01's): the backup is carried to that server's backup folder over SSH as Harbor reaches it, with its own key and known hosts, where it said there was no access to its backup files. A connection cannot name another key for it.
+- Open admin on a server's card opens the admin where Apache serves it, by its name there and over HTTP or HTTPS as it is set up, not by its folder's name: an admin in admin.sql01 that answers as http://sql-01 was opened as https://admin.sql01.
+- A server move takes the old server's own names in /etc/hosts with it (the other servers' addresses, where DNS does not have them), into the new server's /etc/hosts and cloud-init's template of it: the new one reached sql-01 and the others by their public addresses, so a database there was no longer matched to its connection (Add connection… on the Convert page).
+- New VM restarts a new VM once when it does not answer at its address after its first boot: Ubuntu 26.04's cloud image brings its network card up with DHCP before cloud-init can name it (the rename is "busy"), at its first boot only, so it came up at an address of DHCP's and New VM gave up. It also makes the cloud-init drive again before the first start.
+- A server move no longer runs when the server it comes from is the new one itself (the new one given the old one's address before Finish was done): Migrate, Sync and Finish compare the two machines and stop before anything is stopped or copied. Finish there before took the new server's standby for the old one's, and left most of its sites and cron turned off.
+- A Finish that stops halfway, after the old server's sites, SQL Server and jobs were stopped, is said on the new server's card (Finish stopped halfway), with Finish again and Cancel move, which starts them again.
+- Add server on a server that takes SSH keys only (password logins off, as on a VM from a cloud-init template) and does not have Harbor's key yet now says so, instead of "Permission denied (publickey)": no password can help there, and it shows Harbor's public key to put there (the VM's Cloud-Init, SSH public key, or ~/.ssh/authorized_keys).
+- Set up no longer shows New underlined as if it were chosen when the dialog opens, and has no empty room under its two cards until one is chosen. A dialog whose only text field is in a part not shown yet gives the focus to nothing, not to its first card.
+
 ## [1.0.136] - 2026-11-30
 
 ### Fixes

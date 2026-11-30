@@ -2578,7 +2578,9 @@ function scriptSelect(site, env = null, className = "") {
 		panel.hidden = !open;
 		if (open) panel.place();
 		trigger.setAttribute("aria-expanded", String(open));
-		if (open) panel.querySelector('[role="menuitem"]')?.focus();
+		// Its first item has the focus only when it was opened with the keyboard (a click from a key has no detail): opened
+		// with the pointer, nothing in it looks chosen before anything is done
+		if (open && event.detail === 0) panel.querySelector('[role="menuitem"]')?.focus();
 	};
 	menu.append(trigger, panel);
 	menu.addEventListener("click", (event) => event.stopPropagation());
@@ -7729,6 +7731,10 @@ function renderTask(t) {
 		const shown = problems.length && (kind === "done" || kind === "active") ? `${kind} warning` : kind;
 		return el("li", { className: `task-step ${shown}` }, el("span", { className: "task-step-mark", "aria-hidden": "true" }),
 			el("span", { className: "task-step-text" }, el("span", { textContent: text }),
+				// How far it came: its words, and a bar while it runs
+				...(step.detail ? [el("span", { className: "task-step-detail", textContent: step.detail })] : []),
+				...(step.percent != null && kind === "active" ? [el("span", { className: "task-step-bar", role: "progressbar", ariaValueNow: String(step.percent),
+					ariaValueMin: "0", ariaValueMax: "100" }, el("span", { style: `width: ${Math.max(0, Math.min(100, step.percent))}%` }))] : []),
 				...problems.map((problem) => el("span", { className: "task-step-problem", textContent: problem }))));
 	}));
 	$("#task-steps").hidden = !t.steps.length;
@@ -7929,6 +7935,11 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 		try {
 			const event = JSON.parse(data.slice("harbor;".length));
 			if (["step", "warning", "plan", "skip"].includes(event.type)) addTaskStep(t, event);
+			// How far the step that runs has come (a copy's size, percent and speed): under it, with a bar where there is a percent
+			if (event.type === "detail") {
+				const step = lastReachedStep(t);
+				if (step) Object.assign(step, { detail: String(event.text || ""), percent: Number.isFinite(event.percent) ? event.percent : null });
+			}
 			if (event.type === "problem" && event.site) addTaskProblem(t, event);
 			// Multi action: a site has started or ended (several run at once)
 			if (event.type === "site" && event.site) (t.siteStates ||= {})[event.site] = String(event.state || "");
@@ -9561,7 +9572,9 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		const groups = new Map();
 		for (const item of withDatabase) groups.set(item.site, [...(groups.get(item.site) || []), item]);
 		// What the filter finds a site by: its name, its environments, and the databases it runs on and kept
-		const searchOf = (site, items) => [site, ...items.flatMap((item) => [item.unit, item.label, item.file, item.database, item.where, item.managed, DATABASE_ENGINES[item.engine]]),
+		// (the server a database is on too, as its line says it: "on sql-01")
+		const searchOf = (site, items) => [site, ...items.flatMap((item) => [item.unit, item.label, item.file, item.database, item.server, item.database ? databaseServer(item) : "",
+			item.where, item.managed, DATABASE_ENGINES[item.engine]]),
 			...data.kept.filter((kept) => items.some((item) => keyOf(item) === keyOf(kept))).flatMap((kept) => [kept.file, kept.database])].filter(Boolean).join(" ").toLowerCase();
 		const group = ([site, items]) => {
 			const node = el("li", { className: "convert-group" },
@@ -9657,9 +9670,28 @@ new MutationObserver(() => { if (!usageFiltering) usageFiltering = requestAnimat
 	.observe($("#server-usage-list"), { childList: true, subtree: true });
 function applyConvertFilter() {
 	const words = $("#convert-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	for (const group of document.querySelectorAll("#server-convert-list .convert-group")) {
-		group.classList.toggle("sql-filtered", words.length > 0 && !words.every((word) => group.dataset.search.includes(word)));
+	const list = $("#server-convert-list");
+	let kept = 0;
+	for (const group of list.querySelectorAll(".convert-group")) {
+		const shown = !words.length || words.every((word) => group.dataset.search.includes(word));
+		group.classList.toggle("sql-filtered", !shown);
+		if (shown) kept += 1;
 	}
+	// A card, and on Harbor Master a server with its heading, where none of its sites is kept: left out, as Usage's are
+	const anyShown = (box) => box.querySelector(".convert-group:not(.sql-filtered)");
+	for (const card of list.querySelectorAll(".convert-card")) {
+		card.classList.toggle("sql-filtered", Boolean(words.length && card.querySelector(".convert-group") && !anyShown(card)));
+	}
+	for (const pane of list.querySelectorAll(".member-pane")) {
+		pane.classList.toggle("sql-filtered", Boolean(words.length && pane.querySelector(".convert-group") && !anyShown(pane)));
+	}
+	// Said when nothing is kept, under the filter
+	let none = $("#convert-filter-none");
+	if (!none) {
+		none = el("p", { id: "convert-filter-none", className: "muted usage-filter-none", textContent: "Nothing matches the filter.", hidden: true });
+		list.after(none);
+	}
+	none.hidden = !words.length || kept > 0;
 }
 $("#convert-filter").addEventListener("input", applyConvertFilter);
 $("#convert-filter").addEventListener("keydown", (event) => {
@@ -10568,7 +10600,10 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 	if (!formDialog.open) formDialog.showModal();
 	// A field to type in has the focus; without one, nothing has: the dialog would give it to its first card, which
 	// then looks chosen before anything is done
-	const typed = form.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea");
+	// (one that is off, in a part not shown until a card is chosen, cannot have it: then nothing has)
+	// A field marked to be typed in first (data-focus) has it before the first one
+	const typed = form.querySelector("[data-focus]:not(:disabled)")
+		|| form.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not(:disabled), textarea:not(:disabled)");
 	if (typed) typed.focus();
 	else if (formDialog.contains(document.activeElement)) document.activeElement.blur();
 }
@@ -11888,9 +11923,10 @@ function askMail(mail) {
 // The same action looks the same everywhere on the Settings page: its icon and colour by what it says. A primary
 // button (the one thing to do) keeps its own green.
 const SETTINGS_BUTTONS = [[/^Edit…?$/, "pencil", "amber"], [/^(Delete|Remove)…?$/, "trash", "red"], [/^Turn off$/, "stop", "red"],
-	[/^Log$/, "file", "blue"], [/^New password…$/, "key", "blue"], [/^Roll back to /, "undo", "purple"]];
+	[/^Log$/, "file", "blue"], [/^New password…$/, "key", "blue"], [/^Roll back to /, "undo", "gray"]];
 function decorateSettingsButtons(root) {
-	for (const button of root.querySelectorAll("button:not(.primary):not([data-tone]):not(.add-first-card)")) {
+	// A menu's items are rows, not buttons: More on a card gives each its icon itself
+	for (const button of root.querySelectorAll("button:not(.primary):not([data-tone]):not(.add-first-card):not([role=menuitem])")) {
 		const found = SETTINGS_BUTTONS.find(([match]) => match.test(button.textContent.trim()));
 		if (!found) continue;
 		button.dataset.tone = found[2];
@@ -18029,7 +18065,7 @@ async function openServers() {
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Asking the servers…"));
 	try {
-		const data = await api("/api/servers");
+		const [data] = await Promise.all([api("/api/servers"), pickedServer ? null : loadProxmoxSettings()]);
 		// Kept for Set up: the servers one can be moved from
 		serversListed = data.servers;
 		$("#servers-release").textContent = data.release ? `This server runs Harbor ${data.release}` : "Other servers this Harbor works with";
@@ -18066,9 +18102,16 @@ async function openServers() {
 		const master = currentUser.master && !serverContext;
 		const addWindows = addFirstCard("Add a Windows server", master ? "A share and its login, to list its sites on Web Server" : "A share and its login, to import, copy or list sites",
 			() => askAddServer({ kind: "windows" }));
+		// The Proxmox cluster the servers run on: new VMs made from its template, here only (not on a member chosen at the top)
+		const proxmox = pickedServer ? [] : [el("div", { className: "servers-group" },
+			el("span", { className: "servers-group-icon" }, svgIcon("cloud")),
+			el("span", { className: "servers-group-title", textContent: "Proxmox" }),
+			el("span", { className: "servers-group-sub", textContent: "The cluster the servers run on: a new VM from its template, added here as an empty server" })),
+		belowActions(await proxmoxCard())];
 		list.replaceChildren(...group("server", "Linux", master ? "Its members, and the servers Harbor installs and updates from here"
 			: pickedServer ? "The other members, made known here by Harbor Master, and the servers of its own" : "Harbor runs there: it installs and updates it from here", linux), addLinux,
-			...group("windows", "Windows", master ? "Shares and their logins: their sites listed on Web Server" : "Shares and their logins, to import, copy or list sites from", windows), addWindows);
+			...group("windows", "Windows", master ? "Shares and their logins: their sites listed on Web Server" : "Shares and their logins, to import, copy or list sites from", windows), addWindows,
+			...proxmox);
 	} catch (error) {
 		list.replaceChildren(el("div", { className: "server-tools-loading", textContent: error.message }));
 	} finally {
@@ -18153,11 +18196,12 @@ function serverCard(item, release) {
 	if (item.this) {
 		return toolCard({ icon: "server", tone: "purple", title: item.name, detail: item.host || "Installs and updates the others",
 			state: "This server", stateClass: "ok", rows,
-			actions: item.rollback ? [toolButton(`Roll back to ${item.rollback.version}`, () => rollbackHarbor(item.rollback))] : [] });
+			actions: [...(proxmoxReached() && !pickedServer && item.host ? [proxmoxButton(item)] : []),
+				...(item.rollback ? [tonedButton(`Roll back to ${item.rollback.version}`, "undo", "gray", () => rollbackHarbor(item.rollback))] : [])] });
 	}
 	if (fellow) return toolCard({ icon: "server", tone: "blue", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions: [] });
-	const actions = [];
+	const actions = hostKeyChanged(item) ? [trustKeyButton(item)] : [];
 	// Nothing on it yet: a new Harbor of its own, or another server moved there
 	if (item.empty) actions.push(tonedButton("Set up…", "play", "green", () => askSetupServer(item)));
 	else if (item.reachable && item.compatible && release && !current) {
@@ -18165,7 +18209,7 @@ function serverCard(item, release) {
 	}
 	// The release installed there before the one in use, while it is still there
 	if (item.reachable && item.rollback) {
-		actions.push(toolButton(`Roll back to ${item.rollback.version}`, async () => {
+		actions.push(tonedButton(`Roll back to ${item.rollback.version}`, "undo", "gray", async () => {
 			if (!(await ask({ title: `Roll back ${item.name} to ${item.rollback.version}?`,
 				message: `${item.name} goes back to Harbor ${item.rollback.name}, the release installed there before ${harbor}. Its sites keep running.`,
 				input: false, ok: "Roll back" }))) return;
@@ -18174,7 +18218,8 @@ function serverCard(item, release) {
 	}
 	// Its own admin, in a tab of its own: what is done there is done by that server's Harbor
 	const admin = item.reachable && harbor && (item.admin_names?.[0] || item.admin);
-	if (admin) actions.unshift(el("a", { className: "button-link tool-open-admin", href: `https://${admin}/`, target: "_blank", rel: "noopener noreferrer",
+	// Where the server says its admin is (its name in Apache, http or https); an older Harbor there does not say: its name
+	if (admin) actions.unshift(el("a", { className: "button-link tool-open-admin", href: item.admin_url || `https://${admin}/`, target: "_blank", rel: "noopener noreferrer",
 		title: `The admin of ${item.name}, in a new tab` }, svgIcon("external"), "Open admin"));
 	// A member of this master (phase 13): its sites shown here. Joined once it runs this server's Harbor, which answers
 	if (item.member) {
@@ -18189,12 +18234,300 @@ function serverCard(item, release) {
 		})));
 	} else if (item.reachable && harbor && current && !currentUser.member_of) {
 		// Only a server that is no one's member makes members
-		actions.push(tonedButton("Make member", "users", "purple", () => runServers({ action: "join", name: item.name })));
+		actions.push(tonedButton("Make member", "users", "pink", () => runServers({ action: "join", name: item.name })));
 	}
-	actions.push(toolButton("Edit…", () => askEditServer(item)));
-	actions.push(toolButton("Remove…", () => askRemoveServer(item), "tool-danger"));
+	// Its VM or container in Proxmox: its health, and Migrate to another node
+	if (proxmoxReached() && !pickedServer && item.host) actions.push(proxmoxButton(item));
+	actions.push(tonedButton("Edit…", "pencil", "amber", () => askEditServer(item)));
+	actions.push(Object.assign(tonedButton("Remove…", "trash", "red", () => askRemoveServer(item)), { className: "tool-danger" }));
+	// Its main actions as buttons (Open admin, Update, Set up, Trust new key), the rest in More
+	for (const action of actions) if (/^(Set up|Trust new key)/.test(action.textContent.trim())) action.dataset.keep = "";
 	return toolCard({ icon: "server", tone: item.reachable ? "blue" : "amber", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
-		state: state[0], stateClass: state[1], rows, actions });
+		state: state[0], stateClass: state[1], rows, actions: compactActions(actions) });
+}
+
+// ---- Proxmox (harbor/server/proxmox.py): the cluster, its API token tried before it is kept, and New VM from its template
+let proxmoxSettings = {};
+async function loadProxmoxSettings() {
+	proxmoxSettings = await api("/api/proxmox/settings").catch((failure) => ({ configured: false, error: failure.message }));
+}
+const proxmoxReached = () => Boolean(proxmoxSettings.configured && !proxmoxSettings.error);
+async function proxmoxCard() {
+	const configured = proxmoxSettings.configured;
+	const reached = configured && !proxmoxSettings.error;
+	// Teal, as the Proxmox… button on the servers' cards
+	const card = toolCard({ icon: "cloud", tone: "teal", title: "Proxmox",
+		detail: configured ? `${proxmoxSettings.host}:${proxmoxSettings.port}` : "Not connected",
+		state: !configured ? "Not set up" : reached ? `Proxmox ${proxmoxSettings.version}` : "Not reached", stateClass: !configured ? "" : reached ? "ok" : "bad",
+		text: configured ? "" : "Connect the cluster with an API token, and New VM makes a server from its cloud-init template: cloned, given its address, size and Harbor's key, started and added here, ready to be set up.",
+		rows: configured ? [toolRow("Token", proxmoxSettings.token_id, { on: reached }),
+			toolRow("Pool", proxmoxSettings.pool || "None: new VMs are in no pool", { on: Boolean(proxmoxSettings.pool) }),
+			toolRow("Certificate", `${proxmoxSettings.fingerprint.slice(0, 23)}…`, { on: reached }),
+			...(reached ? [] : [toolRow("Error", proxmoxSettings.error)])] : [],
+		actions: [...(reached ? [tonedButton("New VM…", "plus", "green", () => run(askNewVm))] : []),
+			tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "cloud", configured ? "blue" : "green", askProxmox),
+			...(configured ? [tonedButton("Remove…", "trash", "red", () => run(removeProxmox))] : [])] });
+	card.classList.add("tool-card-wide");
+	return card;
+}
+function askProxmox() {
+	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
+	const input = (name, props) => el("input", { name, type: "text", ...ignore, autocapitalize: "off", ...props });
+	const host = input("proxmox_host", { placeholder: "pve01.example.com", value: proxmoxSettings.host || "", required: true });
+	const port = input("proxmox_port", { inputMode: "numeric", pattern: "[0-9]{1,5}", value: String(proxmoxSettings.port || 8006), required: true });
+	const token = input("proxmox_token", { placeholder: "harbor@pve!harbor", value: proxmoxSettings.token_id || "", required: true });
+	const secret = el("input", { name: "proxmox_secret", type: "password", ...ignore, required: !proxmoxSettings.configured,
+		placeholder: proxmoxSettings.configured ? "Kept: leave empty to keep it" : "Paste the token's secret" });
+	const pool = input("proxmox_pool", { placeholder: "Optional, such as harbor", value: proxmoxSettings.pool || "" });
+	openFormDialog({ icon: "cloud", title: proxmoxSettings.configured ? "Proxmox cluster" : "Connect Proxmox", ok: proxmoxSettings.configured ? "Save" : "Connect",
+		text: "Harbor tries the token against Proxmox before it is kept, and trusts the certificate Proxmox shows now from then on. The secret is kept for root only.",
+		fields: [el("div", { className: "ns-grid" }, el("label", {}, "Host", host), el("label", {}, "Port", port)),
+			el("div", { className: "ns-grid" }, el("label", {}, "Token ID", token), el("label", {}, "Secret", secret)),
+			el("label", {}, "Pool", pool),
+			el("p", { className: "hint", textContent: "Datacenter, Permissions: a user and API token of Harbor's own, with a role that may clone, configure, start and stop VMs (VM.Clone, VM.Allocate, VM.Config.*, VM.PowerMgmt, VM.Audit, Datastore.AllocateSpace, Sys.Audit), on the pool Harbor's VMs are put in and on the template." })],
+		submit: async () => {
+			const saved = await api("/api/proxmox/settings", { method: "PUT", json: { host: host.value.trim(), port: port.value.trim(), token_id: token.value.trim(),
+				secret: secret.value.trim(), pool: pool.value.trim() } });
+			toast(`Proxmox ${saved.version} reached. Its certificate ${saved.fingerprint.slice(0, 23)}… is trusted from now on.`, "ok");
+			if (serverTabOpen("servers")) await openServers();
+		} });
+}
+async function removeProxmox() {
+	if (!await ask({ title: "Remove the Proxmox cluster?", message: "New VM goes until it is connected again. Nothing in Proxmox is touched, and the servers keep running.",
+		input: false, danger: true, ok: "Remove" })) return;
+	await api("/api/proxmox/settings", { method: "DELETE" });
+	if (serverTabOpen("servers")) await openServers();
+}
+// Cards to choose one of, as the servers in other dialogs: a hidden field holds the one chosen
+function pickCards(name, items, icon, label, chosen = "", onpick = null) {
+	const field = el("input", { type: "hidden", name, value: chosen });
+	const box = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: label });
+	const draw = () => box.replaceChildren(...items.map((item) => el("button", {
+		type: "button", className: "server-card" + (field.value === String(item.value) ? " chosen" : ""), role: "radio", ariaChecked: String(field.value === String(item.value)),
+		onclick: () => { field.value = String(item.value); draw(); onpick?.(field.value); },
+	}, el("span", { className: "server-card-icon" }, svgIcon(icon)),
+		el("span", { className: "server-card-text" }, el("strong", { textContent: item.title }), el("small", { textContent: item.sub || "" })),
+		el("span", { className: "server-card-check" }, svgIcon("check")))));
+	draw();
+	return [box, field];
+}
+async function askNewVm() {
+	const choices = await api("/api/proxmox/choices");
+	if (!choices.templates.length) {
+		toast("Proxmox has no template the token can clone: make one from Ubuntu's cloud image with a cloud-init drive.", "error");
+		return;
+	}
+	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, required: true, ...props }));
+	// The node and bridge are each picked; the template too, unless there is only one, which there is nothing to choose among
+	const [templates, template] = pickCards("template", choices.templates.map((item) => ({ value: item.vmid, title: item.name || `VM ${item.vmid}`, sub: `${item.vmid} on ${item.node}` })),
+		"package", "Template", choices.templates.length === 1 ? String(choices.templates[0].vmid) : "");
+	const [nodes, node] = pickCards("node", choices.nodes.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node");
+	// The bridges as cards, as the template and node are
+	// A bridge chosen: on to its address, the next thing to type
+	const [bridges, bridge] = pickCards("bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "Network bridge" })), "link", "Bridge", "", () => {
+		const address = $("#form-dialog").elements.address;
+		address.focus({ preventScroll: true });
+		address.scrollIntoView({ block: "center", behavior: "smooth" });
+	});
+	const name = field("Name", { name: "vm_name", pattern: "[a-z0-9][a-z0-9\\-]{0,62}", maxLength: 63, placeholder: "Such as web-03", "data-focus": "" });
+	name.querySelector("input").oninput = (event) => { event.target.value = event.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-"); };
+	// The gateway follows the address: the first address of its network (10.0.0.1 for 10.0.0.15/24), as most gateways are,
+	// while it is the one filled in; one typed is the one typed
+	const filledGateway = (form) => {
+		const address = form.elements.address, gateway = form.elements.gateway;
+		const match = address.value.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+		const prefix = match ? Number(match[5]) : -1;
+		if (!match || match.slice(1, 5).some((part) => Number(part) > 255) || prefix < 8 || prefix > 30) return;
+		if (gateway.value && gateway.dataset.filled !== gateway.value) return;
+		const ip = match.slice(1, 5).reduce((sum, part) => sum * 256 + Number(part), 0);
+		const first = ((ip & (prefix ? (0xffffffff << (32 - prefix)) >>> 0 : 0)) >>> 0) + 1;
+		gateway.value = [24, 16, 8, 0].map((shift) => (first >>> shift) & 255).join(".");
+		gateway.dataset.filled = gateway.value;
+	};
+	openFormDialog({ icon: "cloud", title: "New VM", ok: "Make VM",
+		text: "Cloned from the template, given its address, size and Harbor's key, started, and added under Servers as an empty server, to be set up as a new Harbor or with another server moved there.",
+		fields: [el("div", { className: "ns-section", textContent: "Template" }), templates, template,
+			el("div", { className: "ns-section", textContent: "Node" }), nodes, node,
+			el("div", { className: "ns-section", textContent: "The server" }),
+			el("div", { className: "ns-grid id-name" }, field("VM ID", { name: "vmid", inputMode: "numeric", pattern: "[0-9]{3,9}", value: String(choices.next_id) }), name),
+			el("div", { className: "ns-grid" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
+				field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" })),
+			el("div", { className: "ns-grid" }, field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
+				field("Disk (GB)", { name: "disk", type: "number", min: 4, max: 16384, value: "40" })),
+			el("div", { className: "ns-section", textContent: "Network" }), bridges, bridge,
+			el("div", { className: "ns-grid three new-vm-address" },
+				// Examples from the range kept for documentation (192.0.2.0/24), nobody's network
+				field("Address", { name: "address", placeholder: "192.0.2.15/24", pattern: "\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}" }),
+				field("Gateway", { name: "gateway", placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" }),
+				el("label", {}, "VLAN", el("input", { name: "vlan", type: "number", min: 1, max: 4094, placeholder: "None", autocomplete: "off" }))),
+			el("p", { className: "hint", textContent: "The address with its prefix. Leave VLAN empty for none. The VM gets the template's SSH keys, with this Harbor's added." })],
+		submit: async (form) => {
+			if (!template.value) throw new Error("Choose the template.");
+			if (!node.value) throw new Error("Choose the node it runs on.");
+			if (!bridge.value) throw new Error("Choose the bridge its network card is on.");
+			const values = form.elements;
+			formDialog.close();
+			await runServers({ action: "new_vm", name: values.vm_name.value.trim(), template: Number(template.value), node: node.value, vmid: Number(values.vmid.value),
+				sockets: Number(values.sockets.value), cores: Number(values.cores.value), memory: Number(values.memory.value), disk: Number(values.disk.value),
+				address: values.address.value.trim(), gateway: values.gateway.value.trim(), bridge: bridge.value, vlan: Number(values.vlan.value) || 0 });
+		} });
+	const form = $("#form-dialog");
+	form.elements.address.addEventListener("input", () => filledGateway(form));
+}
+
+// A card with many actions keeps its main ones as buttons and the rest in More, a menu as the custom scripts' (the same
+// panel, keys and placing): each with its icon in its colour, what deletes last and apart. The main ones: links (Open
+// admin), primary buttons (Update) and those marked data-keep (Set up, Trust new key)
+function compactActions(actions, room = 3) {
+	if (actions.length <= room) return actions;
+	const kept = actions.filter((action) => action.tagName === "A" || action.classList.contains("primary") || action.dataset.keep !== undefined);
+	const rest = actions.filter((action) => !kept.includes(action));
+	if (rest.length < 2) return actions;
+	return [...kept, moreMenu(rest)];
+}
+function moreMenu(buttons) {
+	const menu = el("div", { className: "script-menu card-menu open-end" });
+	const trigger = el("button", { type: "button", className: "small script-menu-trigger", ariaExpanded: "false" },
+		svgIcon("rows"), el("span", { textContent: "More" }), el("span", { className: "script-menu-chevron" }));
+	trigger.lastChild.setAttribute("aria-hidden", "true");
+	trigger.setAttribute("aria-haspopup", "menu");
+	trigger.setAttribute("aria-expanded", "false");
+	const panel = el("div", { className: "script-menu-panel card-menu-panel", hidden: true });
+	panel.setAttribute("role", "menu");
+	panel.setAttribute("aria-label", "More actions");
+	const close = () => { panel.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
+	const item = (button) => {
+		const danger = button.classList.contains("tool-danger");
+		const entry = el("button", { type: "button", className: "script-menu-item card-menu-item" + (danger ? " danger" : ""),
+			onclick: (event) => { event.stopPropagation(); close(); button.click(); } },
+		el("span", { className: "card-menu-icon" }, (button.querySelector("svg")?.cloneNode(true)) || svgIcon(danger ? "trash" : "pencil")),
+		el("span", { className: "script-menu-item-label", textContent: button.textContent.trim() }));
+		entry.setAttribute("role", "menuitem");
+		// Its colour on its icon only (not data-tone, which colours a whole button): the rows stay quiet, as the scripts' are
+		entry.style.setProperty("--item-tone", `var(--tone-${danger ? "red" : button.dataset.tone || "blue"})`);
+		return entry;
+	};
+	// The most used first, the rare and risky last: Proxmox, what it hosts, its membership, Edit, then Roll back
+	const order = [/^Proxmox/, /^Web Server/, /^SQL Server/, /^(Make member|Leave)/, /^Edit/, /^Roll back/];
+	const rank = (button) => { const at = order.findIndex((match) => match.test(button.textContent.trim())); return at < 0 ? order.length : at; };
+	const plain = buttons.filter((button) => !button.classList.contains("tool-danger")).sort((a, b) => rank(a) - rank(b));
+	const danger = buttons.filter((button) => button.classList.contains("tool-danger"));
+	panel.append(...[plain, danger].filter((group) => group.length).map((group) => el("section", { className: "script-menu-group" }, ...group.map(item))));
+	panel.place = () => {
+		menu.classList.remove("open-up");
+		const rect = trigger.getBoundingClientRect();
+		menu.classList.toggle("open-up", rect.bottom + 8 + panel.offsetHeight > window.innerHeight - 8 && rect.top - 8 - panel.offsetHeight >= 8);
+	};
+	trigger.onclick = (event) => {
+		event.stopPropagation();
+		const open = panel.hidden;
+		document.querySelectorAll(".script-menu-panel:not([hidden])").forEach((other) => { other.hidden = true; });
+		document.querySelectorAll(".script-menu-trigger[aria-expanded=true]").forEach((other) => other.setAttribute("aria-expanded", "false"));
+		panel.hidden = !open;
+		if (open) panel.place();
+		trigger.setAttribute("aria-expanded", String(open));
+		if (open) panel.querySelector('[role="menuitem"]')?.focus();
+	};
+	menu.append(trigger, panel);
+	menu.addEventListener("click", (event) => event.stopPropagation());
+	return menu;
+}
+
+// A server's VM or container in Proxmox (found by its address): its health now and over the last hour, its node's, and
+// Migrate to another node, live for a VM. A tile each, as Health has them, with the hour as a line under it
+function sparkline(values, tone) {
+	const ns = "http://www.w3.org/2000/svg";
+	const svg = document.createElementNS(ns, "svg");
+	svg.setAttribute("viewBox", "0 0 100 16");
+	svg.setAttribute("preserveAspectRatio", "none");
+	svg.setAttribute("class", "proxmox-spark");
+	svg.setAttribute("aria-hidden", "true");
+	if (values.length > 1) {
+		// Scaled to its own highest (at least 5 %), so a quiet hour still shows how it went, not a flat line at the bottom
+		const top = Math.max(5, ...values) * 1.15;
+		const line = document.createElementNS(ns, "polyline");
+		line.setAttribute("points", values.map((value, index) => `${(index / (values.length - 1) * 100).toFixed(1)},${(15 - Math.min(top, value) / top * 14).toFixed(1)}`).join(" "));
+		line.setAttribute("stroke", tone);
+		// A soft area under the line, in its colour
+		const area = document.createElementNS(ns, "polygon");
+		area.setAttribute("points", `0,16 ${line.getAttribute("points")} 100,16`);
+		area.setAttribute("fill", tone);
+		area.setAttribute("class", "proxmox-spark-area");
+		svg.append(area, line);
+	}
+	return svg;
+}
+// A tile as Health's: its value and bar, the last hour as a line (an empty one where Proxmox has none), and what it is of
+function proxmoxTile(title, value, percent, detail, tone, history = []) {
+	return el("div", { className: "health-tile proxmox-tile" },
+		el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${tone}` }), title,
+			el("span", { className: "proxmox-tile-span", textContent: history.length > 1 ? "1 h" : "" })),
+		el("strong", { className: "health-tile-value", textContent: value }),
+		el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, percent))}%;background:${tone}` })),
+		sparkline(history, tone),
+		el("small", { textContent: detail }));
+}
+async function askProxmoxGuest(item) {
+	const found = await api(`/api/proxmox/guest?host=${encodeURIComponent(item.host)}`);
+	const { guest, now, node, history } = found;
+	const kind = guest.kind === "qemu" ? "VM" : "Container";
+	const percent = (used, total) => total ? Math.round(used / total * 1000) / 10 : 0;
+	// A row each: what it is, the last hour as a line (a bar for a disk, which hardly moves), how much now and of what
+	const row = (title, icon, value, detail, tone, line) => el("div", { className: "proxmox-row", style: `--row-tone:${tone}` },
+		el("span", { className: "proxmox-row-title" }, el("span", { className: "proxmox-row-icon" }, svgIcon(icon)), title),
+		line, el("strong", { className: "proxmox-row-value", textContent: value }), el("small", { textContent: detail }));
+	const bar = (value, tone) => el("div", { className: "health-bar proxmox-row-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, value))}%;background:${tone}` }));
+	const rows = el("div", { className: "proxmox-rows" },
+		row("CPU", "activity", `${now.cpu} %`, `of ${now.cpus} CPU${now.cpus === 1 ? "" : "s"}`, HEALTH_TONES.load, sparkline(history.cpu, HEALTH_TONES.load)),
+		row("Memory", "rows", `${percent(now.mem, now.maxmem)} %`, `${bytesText(now.mem)} of ${bytesText(now.maxmem)}`, HEALTH_TONES.memory, sparkline(history.memory, HEALTH_TONES.memory)),
+		...(now.maxdisk && guest.kind === "lxc" ? [row("Disk", "archive", `${percent(now.disk, now.maxdisk)} %`, `${bytesText(now.disk)} of ${bytesText(now.maxdisk)}`, HEALTH_TONES.disk,
+			bar(percent(now.disk, now.maxdisk), HEALTH_TONES.disk))] : []),
+		row(node.name, "server", `${node.cpu} %`, `node CPU · ${bytesText(node.mem)} used`, "var(--purple)", sparkline(history.node, "var(--purple)")));
+	// The nodes to move it to as option cards, each with how busy it is now: none chosen, Migrate off until one is
+	const target = el("input", { type: "hidden", name: "proxmox_node" });
+	const chips = el("div", { className: "proxmox-nodes", role: "radiogroup", ariaLabel: "Move to" }, ...found.nodes.map((name) => {
+		const load = (found.loads || {})[name];
+		return el("label", { className: "sync-option action-option tone-blue proxmox-node" },
+			el("input", { type: "radio", name: "proxmox_node_choice", value: name, onchange: () => {
+				target.value = name;
+				const ok = $("#form-dialog-ok");
+				ok.disabled = false;
+				ok.replaceChildren(svgIcon("check"), `Migrate to ${name}`);
+			} }),
+			el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("server")),
+			el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: name }),
+				el("span", { className: "sync-option-sub", textContent: load ? `CPU ${load.cpu} % · ${bytesText(load.free)} free` : "Online" })));
+	}));
+	const migrate = found.nodes.length ? [el("div", { className: "ns-section proxmox-migrate-head", textContent: "Migrate to another node" }), chips, target,
+		el("p", { className: "hint proxmox-migrate-hint", textContent: guest.kind === "qemu" ? "A VM moves while it runs: its memory is copied over, and it does not stop."
+			: "A container is shut down, moved and started on the other node: a short stop for its sites." })]
+		: [el("p", { className: "hint", textContent: "No other node is online to move it to." })];
+	const state = now.status === "running" ? `running, up ${durationText(now.uptime)}` : now.status || "not running";
+	openFormDialog({ icon: "cloud", title: `${item.name} in Proxmox`,
+		text: `${kind} ${guest.vmid} on ${node.name} · ${state} · ${guest.address}`,
+		fields: [el("div", { className: "ns-section proxmox-rows-head" }, "Health", el("span", { textContent: "Now, and the last hour as a line" })), rows, ...migrate],
+		ok: found.nodes.length ? "Migrate" : "", submit: async () => {
+			if (!target.value) throw new Error("Choose the node it moves to, or close the window.");
+			formDialog.close();
+			await runServers({ action: "proxmox_migrate", name: item.this ? "this" : item.name, node: target.value });
+		} });
+	// Off until a node is chosen: nothing to migrate to before that
+	$("#form-dialog-ok").disabled = true;
+}
+function proxmoxButton(item) {
+	// Teal: a colour of its own beside the card's other buttons (Make member and Roll back are purple)
+	return tonedButton("Proxmox…", "cloud", "teal", () => run(() => askProxmoxGuest(item)));
+}
+
+// A server whose SSH host key changed since Harbor last logged in (set up again, or new keys from cloud-init): Harbor
+// refuses it until told the new key is its own
+const hostKeyChanged = (item) => !item.reachable && (item.error || []).join(" ").includes("Host key verification failed");
+function trustKeyButton(item) {
+	return tonedButton("Trust new key…", "key", "amber", () => run(async () => {
+		if (!(await ask({ title: `Trust ${item.name}'s new key?`, input: false, ok: "Trust it",
+			message: `${item.name} shows another SSH host key than the one Harbor knows. That is as it should be when it was set up again, or when cloud-init made new keys after its Cloud-Init settings were changed. If neither happened, do not trust it: someone else may answer at ${item.host}.` }))) return;
+		await runServers({ action: "trust_key", name: item.name });
+	}));
 }
 
 // A server another is being moved to (harbor servers move): its copy in standby until Finish, then that server itself,
@@ -18205,27 +18538,42 @@ function movingServerCard(item) {
 	const when = (value) => value ? new Date(value).toLocaleString() : "—";
 	const detail = `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`;
 	if (move.state === "finished") {
+		// Through Proxmox, Harbor switches over itself; without it, by hand in Proxmox, then Remove
+		const switchable = proxmoxReached() && move.from !== "this";
 		return toolCard({ icon: "server", tone: "green", title: item.name, detail, state: `Is ${from} now`, stateClass: "ok",
 			rows: [toolRow("Took over", `From ${from} · ${when(move.finished)}`, { on: true }),
-				toolRow("Next", `Shut ${from} down, give ${item.name} its address and name, and restart it. Then remove ${item.name} here: it is ${from} now.`)],
-			actions: [toolButton("Remove…", () => askRemoveServer(item), "tool-danger")] });
+				toolRow("Next", switchable ? `Switch over: Harbor shuts ${from} down in Proxmox, gives ${item.name} its address and name, restarts it and checks it.`
+					: `Shut ${from} down, give ${item.name} its address and name, and restart it. Then remove ${item.name} here: it is ${from} now.`)],
+			actions: [...(switchable ? [tonedButton("Switch over…", "play", "green", () => run(() => askSwitchOver(item, from)))] : []),
+				toolButton("Remove…", () => askRemoveServer(item), "tool-danger")] });
 	}
 	const copied = move.state === "copied";
+	// A Finish that stopped halfway: the source's sites, SQL Server and jobs were stopped, and stay so until Finish again or Cancel
+	const halfway = copied && Boolean(move.halfway);
 	const rows = [toolRow("Taking over", from, { on: true }),
 		toolRow("Copy", copied ? `In standby · last copied ${when(move.synced)}` : "Not complete: Migrate again", { on: copied }),
+		...(halfway ? [toolRow("Finish", `Stopped halfway ${when(move.finished)}: ${from}'s sites may be stopped. Finish again, or Cancel move to start them.`, { on: false })] : []),
 		...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer")])];
-	const actions = copied ? [
+	const actions = hostKeyChanged(item) ? [trustKeyButton(item)] : [];
+	actions.push(...(copied ? [
 		tonedButton("Sync", "sync", "blue", () => runServers({ action: "move_sync", name: item.name })),
-		tonedButton("Finish…", "flag", "green", () => run(() => askFinishMove(item, from))),
-	] : [tonedButton("Migrate again", "play", "green", () => runServers({ action: "move_start", name: item.name, from: move.from }))];
+		tonedButton(halfway ? "Finish again…" : "Finish…", "flag", "green", () => run(() => askFinishMove(item, from))),
+	] : [tonedButton("Migrate again", "play", "green", () => runServers({ action: "move_start", name: item.name, from: move.from }))]));
 	actions.push(tonedButton("Cancel move…", "undo", "amber", () => run(async () => {
 		if (!(await ask({ title: `Cancel moving ${from} to ${item.name}?`,
 			message: `${from} runs on as before: what Finish stopped there is started again. ${item.name} keeps what was copied, in standby; remove it here, or Migrate again.`,
 			input: false, ok: "Cancel move" }))) return;
 		await runServers({ action: "move_cancel", name: item.name });
 	})));
-	return toolCard({ icon: "server", tone: copied ? "blue" : "amber", title: item.name, detail,
-		state: copied ? `Standby: a copy of ${from}` : `Copying ${from}`, stateClass: copied ? "ok" : "warn", rows, actions });
+	return toolCard({ icon: "server", tone: copied && !halfway ? "blue" : "amber", title: item.name, detail,
+		state: halfway ? "Finish stopped halfway" : copied ? `Standby: a copy of ${from}` : `Copying ${from}`, stateClass: halfway ? "bad" : copied ? "ok" : "warn", rows, actions });
+}
+
+async function askSwitchOver(item, from) {
+	if (!(await ask({ title: `Switch over from ${from} to ${item.name}?`, danger: true, ok: "Switch over", match: from,
+		message: `${from} is shut down in Proxmox and kept from starting with its node. ${item.name} gets its address and name, and is restarted: `
+			+ `its sites, SQL Server and jobs start there, and it is ${from} from then on. ${from} stays in Proxmox, shut down, as the way back. Type ${from} to confirm.` }))) return;
+	await runServers({ action: "move_switch", name: item.name });
 }
 
 async function askFinishMove(item, from) {

@@ -4547,8 +4547,80 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .mail-limit-rows { grid-template-columns: minmax(0, 1fr); }
 
 /* Set up an empty server: New or Migrate side by side, then what the one chosen needs, with room between its parts */
-.server-setup-choice { margin: 0 0 18px; }
+/* Room under the choice only once a part shows under it: with nothing chosen yet, the cards end the dialog */
+.server-setup-choice { margin: 0; }
+.server-setup-fields:not([hidden]) { margin-top: 18px; }
 .server-setup-fields .ns-section { margin-top: 2px; }
 .server-setup-fields .sync-options-row { margin: 0 0 16px; }
 .server-setup-fields .server-cards { margin-bottom: 12px; }
 .server-setup-fields > .hint { margin: 0; line-height: 1.5; }
+/* Three fields side by side (New VM's cores, memory and disk); one under another on a phone */
+.ns-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 560px) { .ns-grid.three { grid-template-columns: minmax(0, 1fr); } }
+/* How far a step that runs has come (a copy's size, percent and speed), and its bar while it runs */
+.task-step-detail { color: var(--muted); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 400; font-variant-numeric: tabular-nums; }
+.task-step-bar { display: block; height: 4px; max-width: 320px; border-radius: 2px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.task-step-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--blue); transition: width .6s ease; }
+/* New VM's ID, short, before its name, which has the room */
+.ns-grid.id-name { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
+@media (max-width: 560px) { .ns-grid.id-name { grid-template-columns: minmax(0, 1fr); } }
+/* New VM: room between the bridge's cards and the address under them */
+.new-vm-address { margin-top: 14px; }
+/* A server in Proxmox: its facts in a row, and the hour as a line under each tile */
+.proxmox-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.proxmox-spark { display: block; width: 100%; height: 26px; }
+.proxmox-spark polyline { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+#form-dialog-fields .health-tiles + .ns-section { margin-top: 18px; }
+.proxmox-facts .service-fact { border: 1px solid var(--line); border-radius: 10px; }
+/* Each tile alike: its span of time at the title's end, the line before what it is of */
+.proxmox-tile .health-tile-title { justify-content: flex-start; }
+.proxmox-tile-span { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 500; }
+.proxmox-migrate-hint { margin-top: 10px; }
+/* More on a card: the custom scripts' menu, its items a row each with their icon in their colour, opened from its right edge */
+.card-menu .script-menu-panel { width: min(260px, calc(100vw - 40px)); }
+.card-menu { --tone-blue: var(--blue); --tone-green: var(--green); --tone-red: var(--red); --tone-amber: #d29922; --tone-teal: #39c5cf;
+	--tone-purple: var(--purple); --tone-pink: #db61a2; --tone-gray: #9da7b3; }
+.card-menu-panel .script-menu-group { display: grid; gap: 1px; padding: 4px; }
+.card-menu-item { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; padding: 6px 8px; border-color: transparent; background: transparent; color: var(--text); }
+.card-menu-item .script-menu-item-label { font-weight: 500; }
+.card-menu-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: color-mix(in srgb, var(--item-tone, var(--blue)) 14%, transparent); color: var(--item-tone, var(--blue)); }
+.card-menu-icon .ico { width: 14px; height: 14px; margin: 0; }
+.card-menu-item.danger .script-menu-item-label { color: var(--red); }
+.card-menu-item.danger:hover:not(:where(:disabled, .disabled, .off)), .card-menu-item.danger:focus-visible { border-color: rgba(248, 81, 73, .3); background: rgba(248, 81, 73, .1); }
+button[data-tone="red"] { --tone: var(--red); }
+.tool-card:has(.script-menu-panel:not([hidden])) { z-index: 10; overflow: visible; }
+/* The server in Proxmox, compact: its facts and tiles low, the hour's line a thin strip right under the bar */
+.proxmox-facts { gap: 8px; margin-bottom: 10px; }
+.proxmox-facts .service-fact { padding: 8px 12px; gap: 2px; }
+.proxmox-facts .service-fact-value { font-size: 14px; }
+.proxmox-tile { gap: 5px; padding: 10px 12px; }
+.proxmox-tile .health-tile-value { font-size: 18px; }
+.proxmox-tile .proxmox-spark { height: 16px; margin-top: -1px; }
+.proxmox-tile small { font-size: 11.5px; }
+/* The server in Proxmox as a list: a row each, what it is, the hour's line, how much now and of what; one under another on a phone */
+.proxmox-rows-head { display: flex; justify-content: space-between; }
+.proxmox-rows-head span { font-weight: 500; letter-spacing: 0; text-transform: none; }
+.proxmox-rows { display: grid; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.proxmox-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) 64px 170px; align-items: center; gap: 12px; padding: 9px 12px; }
+.proxmox-row + .proxmox-row { border-top: 1px solid var(--line); }
+.proxmox-row-title { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.proxmox-row .proxmox-spark { height: 18px; }
+.proxmox-row-bar { margin: 0; }
+.proxmox-row-value { font-size: 14px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.proxmox-row small { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .proxmox-row { grid-template-columns: minmax(0, 1fr) auto; } .proxmox-row .proxmox-spark, .proxmox-row-bar { grid-column: 1 / -1; grid-row: 2; } .proxmox-row small { grid-column: 1 / -1; } }
+/* Premium: each row its icon in its colour, a soft area under the hour's line, the box lit a little */
+.proxmox-rows { background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .01)); }
+.proxmox-row { padding: 10px 14px; transition: background .15s; }
+.proxmox-row:hover { background: rgba(255, 255, 255, .025); }
+.proxmox-row-title { gap: 9px; color: var(--text); font-weight: 600; }
+.proxmox-row-icon { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, var(--row-tone) 15%, transparent); color: var(--row-tone); }
+.proxmox-row-icon .ico { width: 13px; height: 13px; margin: 0; }
+.proxmox-spark-area { opacity: .12; stroke: none; }
+.proxmox-row .proxmox-spark { height: 22px; }
+.proxmox-rows-head span { color: var(--muted); font-size: 11.5px; }
+.proxmox-migrate-head { margin-top: 20px; }
+/* The nodes to migrate to: option cards side by side, each with how busy it is */
+.proxmox-nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.proxmox-node { padding: 10px 12px; }
+.proxmox-node .sync-option-icon { width: 30px; height: 30px; }

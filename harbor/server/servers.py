@@ -101,8 +101,14 @@ found["own_sites"] = own
 # The names the admin is reached by (its ServerName and aliases): a site's temporary alias goes under the one that
 # reaches the server now
 found["admin_names"] = []
+found["admin_url"] = ""
 try:
     text = open(f"/etc/apache2/sites-available/{admin}.conf").read() if admin else ""
+    # Where its admin is opened: the name Apache serves it by, over HTTPS where it has a certificate (the folder's
+    # name need not be one: admin.sql01 answers as sql-01)
+    served = re.search(r"(?mi)^\s*ServerName\s+(\S+)", text)
+    if served:
+        found["admin_url"] = ("https://" if re.search(r"<VirtualHost[^>]*:443>", text) else "http://") + served.group(1).split(":")[0].lower() + "/"
     for line in re.findall(r"(?mi)^\s*Server(?:Name|Alias)\s+(.+)$", text):
         for item in line.split():
             item = item.lower().split(":")[0]
@@ -246,11 +252,18 @@ def add(system, name, host, user="root", port="22", password=""):
                    f"(grep -qxF '{public}' ~/.ssh/authorized_keys || echo '{public}' >> ~/.ssh/authorized_keys)")
         result = system.run(*ssh(entry, password=True), f"{user}@{host}", command, env={"SSHPASS": password}, check=False, capture=True)
         if not result.ok:
-            raise Stop(f"Could not log in to {user}@{host}: {(result.stderr or result.stdout).strip() or 'the password was not accepted'}")
+            said = (result.stderr or result.stdout).strip()
+            # Password logins off there (a VM from a cloud-init template): no password can help, only the key put there
+            if re.search(r"Permission denied \(publickey\)", said):
+                raise Stop(f"{host} takes SSH keys only: password logins are off there. Put Harbor's key there (Proxmox: the VM's "
+                           f"Cloud-Init, SSH public key, then Regenerate Image and restart it; or ~/.ssh/authorized_keys), and add it "
+                           f"without a password. Harbor's key: {public}")
+            raise Stop(f"Could not log in to {user}@{host}: {said.splitlines()[-1] if said else 'the password was not accepted'}")
     system.step(f"Log in to {host} with Harbor's key")
     if not remote(system, entry, "true", check=False).ok:
         raise Stop(f"Harbor's key does not let it in as root on {user}@{host} (a login other than root needs passwordless "
-                   f"sudo). Add the server with its password, or put {KEY}.pub in ~/.ssh/authorized_keys there.")
+                   f"sudo). Add the server with its password, or put Harbor's key in ~/.ssh/authorized_keys there "
+                   f"(Proxmox: the VM's Cloud-Init, SSH public key): {public}")
     entry["added"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     found = servers(system)
     found[name] = entry
@@ -620,6 +633,25 @@ def status(system, name):
     return found
 
 
+def trust_key(system, name):
+    """harbor servers trust-key NAME: a server whose SSH host key changed (set up again, or new keys from cloud-init) is
+    trusted with the key it shows now. Where another server copies to it (a move), that one forgets the old key too"""
+    from harbor.server.server_move import Side, moves
+    entry = server(system, name)
+    move = moves(system).get(name)
+    source = move["from"] if move and move.get("state") != "finished" else ""
+    system.plan([*([f"Forget its old key on {source}"] if source else []), f"Trust the key {name} shows now"])
+    if source:
+        system.step(f"Forget its old key on {source}")
+        Side(system, source).run(f"for f in {KNOWN_HOSTS} /root/.ssh/known_hosts; do [ -f \"$f\" ] && ssh-keygen -f \"$f\" -R {shlex.quote(entry['host'])} "
+                                 f">/dev/null 2>&1; true; done")
+    system.step(f"Trust the key {name} shows now")
+    forget_host_key(system, entry["host"], entry["port"])
+    if not remote(system, entry, "true", check=False).ok:
+        raise Stop(f"{name} does not let Harbor in with its key: put Harbor's key there again.")
+    system.say(f"{name}'s new host key is trusted.")
+
+
 def remember_public(system, name, public, fqdn=None, admin_names=None):
     """The server's public address, kept with it: DNS for a site there is checked against it (its own may be internal).
     And its full name, when it has one with a domain ("" when not, so it is not asked again)"""
@@ -653,9 +685,11 @@ def rollback(system, name):
     system.say(f"{name} runs Harbor {found['rollback']['name']} again.")
 
 
-def install(system, name):
+def install(system, name, after_update=True):
     """This server's Harbor release on the other server, made current there: an agent, the harbor command. The same
-    again updates it. A release that is there already is only made current (a working copy, -dev, is copied again)."""
+    again updates it. A release that is there already is only made current (a working copy, -dev, is copied again).
+    after_update=False leaves out bringing the server up to it (an empty server being set up: it has no Apache yet,
+    and harbor server init then sets up what that would)."""
     import os
     from harbor.install.release import CURRENT, RELEASES
     entry = server(system, name)
@@ -670,7 +704,8 @@ def install(system, name):
         raise Stop(f"{name} cannot run Harbor: " + "; ".join(found["problems"]))
     there = f"{RELEASES}/{release}"
     copy = release.endswith("-dev") or not remote(system, entry, f"test -d {there}", check=False).ok
-    system.plan([*([f"Copy Harbor {release} to {name}"] if copy else []), f"Use Harbor {release} on {name}", f"Bring {name} up to Harbor {release}"])
+    system.plan([*([f"Copy Harbor {release} to {name}"] if copy else []), f"Use Harbor {release} on {name}",
+                 *([f"Bring {name} up to Harbor {release}"] if after_update else [])])
     if copy:
         system.step(f"Copy Harbor {release} to {name}")
         if not remote(system, entry, "command -v rsync", check=False).ok:
@@ -684,8 +719,9 @@ def install(system, name):
     remote(system, entry, f"python3 {there}/bin/harbor self use {release}", capture=False)
     # Then the server is brought up to the release, as an update there does: its sites, its admin, and the old
     # installation removed when nothing uses it
-    system.step(f"Bring {name} up to Harbor {release}")
-    remote(system, entry, f"python3 {CURRENT}/bin/harbor self after-update", capture=False)
+    if after_update:
+        system.step(f"Bring {name} up to Harbor {release}")
+        remote(system, entry, f"python3 {CURRENT}/bin/harbor self after-update", capture=False)
     system.say(f"{name} runs Harbor {release}.")
 
 

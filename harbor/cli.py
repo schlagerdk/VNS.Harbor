@@ -371,6 +371,21 @@ def _servers(args, system):
                 return
             servers.install(system, args.name)
             master.join(system, args.name)
+    elif args.command == "proxmox-migrate":
+        from harbor.server import proxmox
+        proxmox.migrate(system, args.name, args.node)
+    elif args.command == "trust-key":
+        servers.trust_key(system, args.name)
+    elif args.command == "new-vm":
+        # A VM from a Proxmox template, added here as an empty server
+        from harbor.server import proxmox
+        try:
+            values = proxmox.checked({"name": args.name, "template": args.template, "vmid": args.vmid, "node": args.node, "sockets": args.sockets,
+                                      "cores": args.cores, "memory": args.memory, "disk": args.disk, "address": args.address, "gateway": args.gateway,
+                                      "bridge": args.bridge, "vlan": args.vlan})
+        except ValueError as error:
+            raise Stop(str(error)) from None
+        proxmox.new_server(system, values)
     elif args.command == "setup":
         from harbor.server.server_move import setup
         setup(system, args.name, args.site, args.binding, args.user, args.https == "y", args.member, os.environ.get("VNS_ADMIN_PASSWORD", ""))
@@ -1256,6 +1271,27 @@ def parser():
     command.set_defaults(handler=_servers)
     command = other.add_parser("list", help="the servers, as JSON")
     command.set_defaults(handler=_servers)
+    command = other.add_parser("proxmox-migrate", help="a server's VM moved to another Proxmox node while it runs (a container with a short restart)")
+    command.add_argument("name", help="the server, as in Servers; this: this server")
+    command.add_argument("--node", required=True)
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("trust-key", help="a server whose SSH host key changed is trusted with the one it shows now (and forgotten where a move copies to it)")
+    command.add_argument("name")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("new-vm", help="a VM cloned from a Proxmox template, started and added here as an empty server, to be set up")
+    command.add_argument("name", help="its name, in Proxmox and here")
+    command.add_argument("--template", type=int, required=True, help="the template's VM ID")
+    command.add_argument("--vmid", type=int, required=True, help="the new VM's ID")
+    command.add_argument("--node", required=True, help="the node it runs on")
+    command.add_argument("--sockets", type=int, default=1)
+    command.add_argument("--cores", type=int, default=4, help="per socket")
+    command.add_argument("--memory", type=int, default=8, help="GB")
+    command.add_argument("--disk", type=int, default=40, help="GB")
+    command.add_argument("--address", required=True, help="its address with its prefix, such as 10.0.0.15/24")
+    command.add_argument("--gateway", required=True)
+    command.add_argument("--bridge", required=True, help="the bridge its network card is on, such as vmbr0")
+    command.add_argument("--vlan", type=int, default=0, help="its VLAN tag (0: none)")
+    command.set_defaults(handler=_servers)
     command = other.add_parser("setup", help="an empty server made a Harbor of its own: installed, set up for sites, its admin added (password in VNS_ADMIN_PASSWORD)")
     command.add_argument("name")
     command.add_argument("--binding", required=True, help="the admin site's address, such as admin.web-03.example.com")
@@ -1264,9 +1300,9 @@ def parser():
     command.add_argument("--https", default="y", choices=("y", "n"))
     command.add_argument("--member", action="store_true", help="(on a master) made a member once it is set up")
     command.set_defaults(handler=_servers)
-    command = other.add_parser("move", help="another server moved to an empty one: start (--from NAME, or this), sync, finish, cancel")
+    command = other.add_parser("move", help="another server moved to an empty one: start (--from NAME, or this), sync, finish, switch (through Proxmox), cancel")
     command.add_argument("name", help="the empty server it goes to")
-    command.add_argument("action", choices=("start", "sync", "finish", "cancel"))
+    command.add_argument("action", choices=("start", "sync", "finish", "switch", "cancel"))
     command.add_argument("--from", dest="source", default="", help="(start) the server moved there; this: this server")
     command.set_defaults(handler=_servers)
     command = other.add_parser("join", help="make a server a member of this master: its sites are shown and administered here")

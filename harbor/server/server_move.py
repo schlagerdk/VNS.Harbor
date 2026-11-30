@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 import json
 import re
 import shlex
+import time
 
 from harbor.core.system import Stop
 from harbor.state.store import read_json, write_json
@@ -57,6 +58,11 @@ SERVICES = ("cron", "apache2", "mssql-server", "postgresql", "smbd", "nmbd")
 STOPPED = ("cron", "mssql-server", "postgresql", "smbd", "nmbd")
 # The database engines: installed on the target at the version the source has, or the move stops
 ENGINES = re.compile(r"mssql-server|postgresql-\d+")
+# cloud-init makes new SSH host keys whenever a VM's Cloud-Init settings change (it takes it for a new machine): Harbor,
+# which knows each server by its host key, would then be refused. Written on a server Harbor makes or moves to
+KEEP_HOST_KEYS = ("[ -d /etc/cloud/cloud.cfg.d ] && printf '%s\\n' '# Made by Harbor: this server keeps its SSH host keys when its "
+	"Cloud-Init settings change, so Harbor and the other servers still know it' 'ssh_deletekeys: false' 'ssh_genkeytypes: []' "
+	"> /etc/cloud/cloud.cfg.d/99-harbor-host-keys.cfg; true")
 # rsync: some files vanished while copying (a site writes its logs): the copy is still good
 VANISHED = 24
 # The system's own units and packages: the target has its own (a VM's kernel, network and cloud-init, where the source
@@ -76,6 +82,11 @@ try:
 	found["version_id"] = release.get("VERSION_ID", "").strip('"')
 except OSError:
 	found["os_id"] = found["version_id"] = ""
+# Which machine it is: a move to itself (the target answering at the source's address) is told from this
+try:
+	found["machine_id"] = open("/etc/machine-id").read().strip()
+except OSError:
+	found["machine_id"] = ""
 stat = os.statvfs("/")
 found["free"] = stat.f_bavail * stat.f_frsize
 found["cloud_init"] = os.path.isdir("/etc/cloud")
@@ -155,6 +166,23 @@ if given.get("inventory"):
 	found["size"] = size
 	found["admin"] = given.get("admin", "")
 	found["host_keys"] = sorted(glob.glob("/etc/ssh/ssh_host_*"))
+	# Names of its own in /etc/hosts (the other servers', say, where DNS does not have them): not the system's own lines,
+	# nor those Proxmox keeps (its BEGIN PVE block)
+	hosts, pve = [], False
+	try:
+		for line in open("/etc/hosts"):
+			text = line.rstrip("\n")
+			if "BEGIN PVE" in text:
+				pve = True
+			if pve:
+				pve = "END PVE" not in text
+				continue
+			parts = text.split("#", 1)[0].split()
+			if text.lstrip().startswith("#") and "SERVERS" in text or (parts and not parts[0].startswith(("127.", "::1", "ff02::", "fe00::"))):
+				hosts.append(text)
+	except OSError:
+		pass
+	found["hosts"] = hosts
 print(json.dumps(found))
 '''
 
@@ -273,6 +301,14 @@ class Side:
 		self.entry = None if name == THIS else server(system, name)
 		self.label = (system.output("hostname", check=False) or "this server") if self.entry is None else name
 
+	def stream(self, command, on_line):
+		"""A command there whose output is read as it comes (a copy's progress)"""
+		from harbor.server.servers import ssh
+		if self.entry is None:
+			return self.system.stream("sh", "-c", command, on_line=on_line)
+		sudo = "" if self.entry["user"] == "root" else "sudo -n "
+		return self.system.stream(*ssh(self.entry), f"{self.entry['user']}@{self.entry['host']}", sudo + command, on_line=on_line)
+
 	def run(self, command, input=None, check=True):
 		from harbor.server.servers import remote
 		if self.entry is None:
@@ -329,8 +365,23 @@ def source_key(source):
 	return lines[-1]
 
 
-def rsync(source, target_entry, paths, *, mirror=True, excludes=(), extra=(), dest="/"):
-	"""Run on the source: the paths copied to the same place on the target (or into dest), as root, owners by name"""
+def progress(system):
+	"""rsync's --info=progress2 lines (bytes so far, percent, speed) told under the step that runs, once a second at most"""
+	said = [0.0]
+
+	def on_line(line):
+		match = re.match(r"([\d,.]+)\s+(\d{1,3})%\s+(\S+/s)", line)
+		if not match or time.monotonic() - said[0] < 1:
+			return
+		said[0] = time.monotonic()
+		done = int(re.sub(r"[,.]", "", match.group(1))) / 2**30
+		system.detail(f"{done:.1f} GB copied · {match.group(2)} % · {re.sub(r'(?<=\d)(?=[kKMGT]?B/s)', ' ', match.group(3))}", int(match.group(2)))
+	return on_line
+
+
+def rsync(source, target_entry, paths, *, mirror=True, excludes=(), extra=(), dest="/", progress_shown=False):
+	"""Run on the source: the paths copied to the same place on the target (or into dest), as root, owners by name. With
+	progress_shown, how far it has come is told as it copies (the whole list read first, so the percent is of all)"""
 	from harbor.server.servers import KEY, KNOWN_HOSTS
 	if not paths:
 		return
@@ -338,9 +389,9 @@ def rsync(source, target_entry, paths, *, mirror=True, excludes=(), extra=(), de
 		f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={KNOWN_HOSTS} -o ConnectTimeout=10 "
 		"-o ServerAliveInterval=15 -o ServerAliveCountMax=4")
 	argv = ["rsync", "-aHAX", *(["-R"] if dest == "/" else []), "--ignore-missing-args", *(["--delete"] if mirror else []),
-		*extra, *[f"--exclude={item}" for item in excludes], "-e", shell, *paths, f"root@{target_entry['host']}:{dest}"]
+		*(["--info=progress2", "--no-inc-recursive"] if progress_shown else []), *extra, *[f"--exclude={item}" for item in excludes], "-e", shell, *paths, f"root@{target_entry['host']}:{dest}"]
 	command = " ".join(shlex.quote(item) for item in argv)
-	result = source.run(command, check=False)
+	result = source.stream(command, progress(source.system)) if progress_shown else source.run(command, check=False)
 	if not result.ok and result.returncode != VANISHED:
 		lines = (result.stderr or result.stdout).strip().splitlines()
 		raise Stop(f"The copy from {source.label} stopped: {lines[-1] if lines else 'rsync failed'}")
@@ -375,7 +426,7 @@ def copy(system, source, target_entry, found, *, data=False):
 	paths = [*found["paths"], *found["unit_files"], *found["dropins"], *(found["data"] if data else [])]
 	excludes = found.get("mounts", [])
 	# The homes are added to the target's (a user cloud-init made there keeps theirs), the rest mirrored
-	rsync(source, target_entry, [path for path in paths if path not in KEPT], excludes=excludes)
+	rsync(source, target_entry, [path for path in paths if path not in KEPT], excludes=excludes, progress_shown=True)
 	rsync(source, target_entry, [path for path in paths if path in KEPT], mirror=False, excludes=excludes)
 
 
@@ -404,6 +455,7 @@ def start(system, target, source_name):
 	system.step(f"Check {source.label} and {target}")
 	found_source = inventory(source, admin_of(system, source, there))
 	found_target = target_side.python(FACTS, {})
+	not_itself(source, found_source, target, found_target)
 	problems = []
 	if (found_source.get("os_id"), found_source.get("version_id")) != (found_target.get("os_id"), found_target.get("version_id")):
 		problems.append(f"{target} runs {found_target.get('os_id')} {found_target.get('version_id')}, {source.label} "
@@ -418,7 +470,7 @@ def start(system, target, source_name):
 	public = source_key(source)
 	put = ("umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && "
 		f"(grep -qxF {shlex.quote(public)} ~/.ssh/authorized_keys || echo {shlex.quote(public)} >> ~/.ssh/authorized_keys); "
-		"command -v rsync >/dev/null || env DEBIAN_FRONTEND=noninteractive apt-get install -y -q rsync")
+		"command -v rsync >/dev/null || env DEBIAN_FRONTEND=noninteractive apt-get install -y -q rsync; " + KEEP_HOST_KEYS)
 	target_side.run(put)
 	system.step(f"Install {source.label}'s packages on {target}")
 	# Its package sources first (Microsoft's, say), then what the source has that the target lacks
@@ -435,6 +487,14 @@ def start(system, target, source_name):
 	remember(system, target, state="copied", synced=now())
 	system.say(f"{target} has a copy of {source.label}, in standby: nothing runs there yet. Sync copies what changed; "
 		f"Finish stops {source.label} and makes the last copy.")
+
+
+def not_itself(source, found_source, target, found_target):
+	"""Stop when the source is the target itself: the target answers at the source's address (it was given it too soon)"""
+	mine, theirs = found_source.get("machine_id"), found_target.get("machine_id")
+	if mine and mine == theirs:
+		raise Stop(f"{source.label} at {source.entry['host'] if source.entry else 'this server'} is {target} itself: {target} has been given its "
+			f"address already. Give {target} its own address back and start {source.label} again first.")
 
 
 def known_move(system, target):
@@ -455,6 +515,7 @@ def sync(system, target):
 	system.plan([f"Read {source.label}", f"Copy what changed to {target}", f"Keep {target} in standby"])
 	system.step(f"Read {source.label}")
 	found = inventory(source, admin_of(system, source))
+	not_itself(source, found, target, target_side.python(FACTS, {}))
 	system.step(f"Copy what changed to {target}")
 	target_side.script(USERS, {key: found.get(key) for key in ("users", "groups", "shadow")})
 	copy(system, source, entry, found)
@@ -486,8 +547,8 @@ for name, state in sorted(given["units"].items()):
 	elif state in ("disabled", "masked"):
 		run("systemctl", "disable", name)
 if os.path.isdir("/etc/cloud/cloud.cfg.d"):
-	with open("/etc/cloud/cloud.cfg.d/99-harbor-move.cfg", "w") as stream:
-		stream.write("# Made by Harbor (harbor servers move): this server took over another's SSH host keys\nssh_deletekeys: false\nssh_genkeytypes: []\n")
+	with open("/etc/cloud/cloud.cfg.d/99-harbor-host-keys.cfg", "w") as stream:
+		stream.write("# Made by Harbor: this server keeps its SSH host keys when its Cloud-Init settings change (it took over another's)\nssh_deletekeys: false\nssh_genkeytypes: []\n")
 # Root's keys and known hosts: the source's added to the target's (Proxmox's keys stay)
 folder = "/root/.ssh"
 os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -505,6 +566,16 @@ for name in os.listdir(os.path.join(given["work"], "root-ssh")) if os.path.isdir
 	path = os.path.join(folder, name)
 	if name not in ("authorized_keys", "known_hosts") and not os.path.exists(path):
 		os.rename(os.path.join(given["work"], "root-ssh", name), path)
+# The source's own names in /etc/hosts, where the target lacks them: in the file, and in cloud-init's template of it,
+# which it is written from at every boot
+for path in ("/etc/hosts", "/etc/cloud/templates/hosts.debian.tmpl"):
+	if not given.get("hosts") or not os.path.isfile(path):
+		continue
+	have = open(path).read()
+	missing = [line for line in given["hosts"] if line.strip() and line not in have.splitlines()]
+	if missing:
+		with open(path, "a") as stream:
+			stream.write(("" if have.endswith("\n") else "\n") + "\n".join(missing) + "\n")
 try:
 	os.unlink(os.path.join(given["work"], "standby"))
 except OSError:
@@ -528,6 +599,7 @@ def finish(system, target):
 		f"Turn on {source.label}'s services on {target}", f"Give {target} {source.label}'s host keys"])
 	system.step(f"Read {source.label}")
 	found = inventory(source, admin_of(system, source))
+	not_itself(source, found, target, target_side.python(FACTS, {}))
 	system.step(f"Stop the sites, SQL and jobs on {source.label}")
 	names = [*site_units(found), *(f"{name}.service" for name in STOPPED if f"{name}.service" in found.get("units", {}))]
 	stop = (f"mkdir -p {WORK}; : > {WORK}/stopped; "
@@ -543,16 +615,84 @@ def finish(system, target):
 		target_side.run(f"rm -rf {WORK}/root-ssh && mkdir -p -m 700 {WORK}/root-ssh")
 		rsync(source, entry, ["/root/.ssh/"], mirror=False, dest=f"{WORK}/root-ssh/")
 	except Stop:
-		remember(system, target, state="copied")
+		# The source's services stay stopped: the card says so, with Finish again and Cancel move
+		remember(system, target, state="copied", halfway=True)
 		raise
 	system.step(f"Turn on {source.label}'s services on {target}")
-	target_side.script(TAKE_OVER, {"units": found.get("units", {}), "work": WORK})
+	target_side.script(TAKE_OVER, {"units": found.get("units", {}), "work": WORK, "hosts": found.get("hosts", [])})
 	# The last thing done there: after it the target is known by the source's host keys, not its own
 	system.step(f"Give {target} {source.label}'s host keys")
 	rsync(source, entry, found.get("host_keys", []), mirror=False)
 	address = source.entry["host"] if source.entry else (system.output("hostname", "-I", check=False).split() or [""])[0]
 	system.say(f"{target} takes over at its next boot. Shut {source.label} down, give {target} its address ({address}) and "
 		f"name ({source.label}), restart it, and remove {target} here: it is {source.label} now.")
+
+
+def switch(system, target):
+	"""harbor servers move TARGET switch: after Finish, through Proxmox, the old server shut down (and kept from starting
+	at its node's boot), the new one given its address and name and restarted, waited for until it answers there as the
+	old one, its services checked, and its own name taken out of Servers: it is the old server now"""
+	from harbor.server import proxmox
+	from harbor.server.servers import SERVERS, forget_host_key, remote, servers
+	move = known_move(system, target)
+	if move.get("state") != "finished":
+		raise Stop(f"{target} has not taken over yet: Finish first.")
+	if move["from"] == THIS:
+		raise Stop("This server cannot shut itself down for another to take its place: switch it over in Proxmox by hand.")
+	settings = proxmox.load(system.path(str(proxmox.SETTINGS)))
+	if not settings:
+		raise Stop("No Proxmox cluster is connected (Servers, Proxmox): switch over by hand.")
+	entry, _ = target_of(system, target)
+	source = Side(system, move["from"])
+	label = source.label
+	system.plan([f"Find {label} and {target} in Proxmox", f"Shut {label} down", f"Give {target} {label}'s address and name",
+		f"Wait for {target} to answer as {label}", f"Check the services on {label}", f"Take {target} out of Servers"])
+	system.step(f"Find {label} and {target} in Proxmox")
+	try:
+		old = proxmox.find_guest(settings, source.entry["host"])
+		new = proxmox.find_guest(settings, entry["host"])
+	except proxmox.ProxmoxError as error:
+		raise Stop(f"Proxmox: {error}") from None
+	if not old or not new:
+		missing = [name for name, found in ((label, old), (target, new)) if not found]
+		raise Stop(f"Proxmox gives no VM or container the address of {' or '.join(missing)}: switch over in Proxmox by hand.")
+	if new["kind"] != "qemu":
+		raise Stop(f"{target} is a container: only a VM is given an address with cloud-init.")
+	machine = Side(system, target).python(FACTS, {}).get("machine_id", "")
+	try:
+		system.step(f"Shut {label} down")
+		proxmox.shut_down(settings, old, sleep=system.sleep)
+		system.step(f"Give {target} {label}'s address and name")
+		proxmox.take_over(settings, new, label if proxmox.NAME.fullmatch(label) else new["name"], old["address"], old["gateway"] or new["gateway"],
+			sleep=system.sleep)
+	except proxmox.ProxmoxError as error:
+		raise Stop(f"Proxmox: {error}") from None
+	system.step(f"Wait for {target} to answer as {label}")
+	for _ in range(60):
+		answer = remote(system, source.entry, "test -f /var/lib/cloud/instance/boot-finished && cat /etc/machine-id", check=False)
+		if answer.ok and answer.stdout.strip() == machine:
+			break
+		system.sleep(5)
+	else:
+		raise Stop(f"{target} did not answer at {old['address'].split('/')[0]} as {label} within 5 minutes: look at its console in Proxmox. "
+			f"{label} ({old['kind']} {old['vmid']}) is shut down, and can be started again there.")
+	system.step(f"Check the services on {label}")
+	check = remote(system, source.entry, "systemctl list-units --state=failed --no-legend --plain | awk '{print $1}'; "
+		"for u in $(systemctl list-unit-files --state=enabled --no-legend --type=service | awk '{print $1}'); do "
+		"systemctl is-active --quiet \"$u\" || echo \"inactive:$u\"; done", check=False)
+	quiet = {"nmbd.service", "cloud-init.service", "cloud-config.service", "cloud-final.service", "cloud-init-local.service",
+		"systemd-networkd-wait-online.service", "e2scrub_reap.service"}
+	down = sorted({line.removeprefix("inactive:") for line in (check.stdout or "").split() if line} - quiet)
+	if down:
+		system.warn(f"Not running on {label}: {', '.join(down)}")
+	system.step(f"Take {target} out of Servers")
+	found = servers(system)
+	found.pop(target, None)
+	write_json(system.path(SERVERS), found)
+	forget(system, target)
+	forget_host_key(system, entry["host"], entry["port"])
+	system.say(f"{label} runs on the VM now ({new['kind']} {new['vmid']} on {new['node']}). The old one ({old['kind']} {old['vmid']} on {old['node']}) is "
+		"shut down and does not start with its node: delete it in Proxmox once all is well.")
 
 
 def cancel(system, target):
@@ -579,7 +719,9 @@ def setup(system, name, site, binding, user, https, member, password):
 		raise Stop("Give the admin's first password (VNS_ADMIN_PASSWORD).")
 	side = Side(system, name)
 	system.plan([f"Set up {name} for sites", f"Add the admin site {binding} on {name}"])
-	known.install(system, name)
+	# Harbor there, not yet brought up to it: the server has no Apache before harbor server init, which sets up what that
+	# would (Apache's ServerName, TLS policy and Harbor's configs)
+	known.install(system, name, after_update=False)
 	system.step(f"Set up {name} for sites")
 	side.run(f"{REMOTE_HARBOR} server init")
 	system.step(f"Add the admin site {binding} on {name}")
