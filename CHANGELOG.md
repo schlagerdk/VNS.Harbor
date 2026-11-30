@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.130] - 2026-11-30
+
+### Fixes
+
+- Install updates' What it restarts says it in colour: green when nothing the sites need is restarted, amber for a service away a moment (Apache, SQL Server, .NET, SSH), red when the server itself must be restarted (a new kernel).
+
 ## [1.0.129] - 2026-11-30
 
 ### Features

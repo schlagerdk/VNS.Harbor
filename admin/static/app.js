@@ -10804,7 +10804,10 @@ function askOsUpdate(updates) {
 	const said = () => {
 		const names = (scope === "security" ? security : updates.packages).map((item) => item.name);
 		const found = OS_UPDATE_RESTARTS.filter(([pattern]) => names.some((name) => pattern.test(name))).map(([, text]) => text);
-		restarts.replaceChildren(...(found.length ? found.map((text) => el("li", {}, svgIcon("restart"), text)) : [el("li", {}, svgIcon("check"), "Nothing the sites need is restarted")]));
+		// Green when nothing is restarted; amber for a service away a moment; red for the whole server (a new kernel)
+		const tone = (text) => /^A new kernel/.test(text) ? "bad" : "warn";
+		restarts.replaceChildren(...(found.length ? found.map((text) => el("li", { className: tone(text) }, svgIcon(tone(text) === "bad" ? "alert" : "restart"), text))
+			: [el("li", { className: "ok" }, svgIcon("check"), "Nothing the sites need is restarted")]));
 	};
 	const choice = (value, title, sub, count) => el("label", { className: "type-card" + (count ? "" : " disabled") },
 		el("input", { type: "radio", name: "scope", value, checked: value === scope, disabled: !count, onchange: () => { scope = value; said(); } }),
