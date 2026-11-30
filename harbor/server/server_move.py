@@ -1,0 +1,592 @@
+"""A whole server moved to an empty one, and an empty one set up (phase 17 of dev/HARBOR.md).
+
+An empty server is one in Servers with no Harbor, no admin and no sites: a new VM booted from a cloud-init template,
+with an internal address and Harbor's key. Its card offers Set up:
+
+  New        harbor servers setup NAME: Harbor installed there, the server made ready for sites, its admin site
+             added (its binding, HTTPS, first user; the password in VNS_ADMIN_PASSWORD), and on a master made a member.
+  Migrate    harbor servers move NAME start --from SOURCE: what Harbor has on SOURCE copied to NAME while SOURCE runs
+             on. NAME is kept in standby: nothing of it runs (no site, no SQL Server, no cron), so no job runs twice.
+             harbor servers move NAME sync copies what changed since, as often as wanted.
+             harbor servers move NAME finish: SOURCE's sites, SQL Server and jobs stopped, the last copy made (the
+             databases too), SOURCE's SSH host keys put on NAME, and its services turned on there as they were on
+             SOURCE, to start at NAME's next boot. Then SOURCE is shut down by hand, NAME given its address and name
+             (Proxmox: Cloud-Init) and restarted: it is SOURCE now, and NAME's entry here is removed (no SSH: the server
+             it named is SOURCE now). harbor servers move NAME cancel starts SOURCE's services again.
+
+The copy goes straight from SOURCE to NAME (rsync over SSH with SOURCE's Harbor key, put on NAME for it), and is made
+by name: a user or group is made on NAME first where it is missing, so files keep their owners where the numbers
+differ. Only Harbor's own (sites, state, secrets, Apache, certificates, .NET, the units of its sites, its jobs) and
+the data of the services it runs (SQL Server, PostgreSQL, Samba) go: not the system, which NAME has of its own (its
+kernel, network, cloud-init). The packages SOURCE has are installed on NAME first, the database engines at the same
+version, so their data is read as it was written.
+
+  /var/lib/harbor/moves.json        (here) {target: {from, state, started, synced, finished}}; state is copying,
+                                    copied (standby), finishing, finished
+  /var/lib/harbor-move/             (on both, outside what is copied) standby on NAME; what was stopped on SOURCE
+"""
+from datetime import datetime, timezone
+import json
+import re
+import shlex
+
+from harbor.core.system import Stop
+from harbor.state.store import read_json, write_json
+
+MOVES = "/var/lib/harbor/moves.json"
+WORK = "/var/lib/harbor-move"
+THIS = "this"
+
+# Folders that are Harbor's (or of what it runs) as a whole: mirrored, so what is gone on the source goes on the target
+TREES = ("/var/www", "/var/lib/harbor", "/etc/harbor", "/opt/harbor", "/etc/apache2", "/etc/acmesh", "/etc/ssl/data",
+	"/var/lib/vns", "/var/lib/vns-roots", "/var/lib/vns-managed", "/var/lib/vns-build", "/var/lib/vns-incoming", "/etc/vns",
+	"/vns", "/usr/lib/dotnet", "/home", "/root/.acme.sh", "/etc/samba", "/etc/postfix", "/usr/local/bin/.store")
+# Single files of Harbor's in folders that are the system's
+FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/sbin/harbor-cron-shell", "/usr/bin/dotnet",
+	"/etc/profile.d/dotnet.sh", "/etc/profile.d/mssql-tools.sh", "/etc/logrotate.d/vns-harbor-jobs",
+	"/var/spool/cron/crontabs/root", "/etc/apt/apt.conf.d/20auto-upgrades", "/etc/apt/apt.conf.d/50unattended-upgrades",
+	"/etc/ssh/sshd_config.d/01-harbor-root-login.conf", "/etc/ssh/sshd_config.d/harbor-sftp.conf",
+	"/etc/postgresql-common/createcluster.conf")
+# Folders added to on the target, never mirrored
+KEPT = ("/home",)
+# The data of the database engines and of Samba: copied only while they are stopped, by finish
+DATA = ("/var/opt/mssql", "/var/opt/postgresql", "/var/lib/postgresql", "/etc/postgresql", "/var/lib/samba")
+# The services of the packages Harbor runs: stopped on the target until finish, then as they were on the source
+SERVICES = ("cron", "apache2", "mssql-server", "postgresql", "smbd", "nmbd")
+# Stopped on the source by finish (with every site's unit), so nothing changes there after the last copy
+STOPPED = ("cron", "mssql-server", "postgresql", "smbd", "nmbd")
+# The database engines: installed on the target at the version the source has, or the move stops
+ENGINES = re.compile(r"mssql-server|postgresql-\d+")
+# rsync: some files vanished while copying (a site writes its logs): the copy is still good
+VANISHED = 24
+# The system's own units and packages: the target has its own (a VM's kernel, network and cloud-init, where the source
+# may be a container), and they are never copied, stopped or installed by a move
+SYSTEM_UNITS = r"(ssh|sshd|systemd-|dbus|getty|serial-getty|console-getty|container-getty|cloud-|qemu-guest-agent|networkd|chrony|syslog|rsyslog|ctrl-alt-del|sys-)"
+SYSTEM_PACKAGES = re.compile(r"linux-.*|grub.*|shim.*|cloud-.*|qemu-guest-agent|lxc.*|lxcfs|systemd.*|netplan.*|dhcpcd.*|isc-dhcp-.*"
+	r"|.*-from-uutils|gnu-coreutils|coreutils|sudo(-rs)?|ubuntu-.*|openssh-.*|ssh|init|init-system-helpers|udev|libc.*|base-.*")
+
+# What a server tells about itself for a move: read there with its own python3, sent back as JSON
+FACTS = r'''
+import glob, json, os, re, subprocess, sys
+given = json.loads(sys.argv[1])
+found = {}
+try:
+	release = dict(line.rstrip("\n").split("=", 1) for line in open("/etc/os-release") if "=" in line)
+	found["os_id"] = release.get("ID", "").strip('"')
+	found["version_id"] = release.get("VERSION_ID", "").strip('"')
+except OSError:
+	found["os_id"] = found["version_id"] = ""
+stat = os.statvfs("/")
+found["free"] = stat.f_bavail * stat.f_frsize
+found["cloud_init"] = os.path.isdir("/etc/cloud")
+if given.get("inventory"):
+	def output(*argv):
+		try:
+			return subprocess.run(argv, capture_output=True, text=True, timeout=600).stdout
+		except (OSError, subprocess.SubprocessError):
+			return ""
+	manual = output("apt-mark", "showmanual").split()
+	versions = {}
+	for line in output("dpkg-query", "-W", "-f", "${Package}\t${Version}\t${db:Status-Abbrev}\n").splitlines():
+		parts = line.split("\t")
+		if len(parts) == 3 and parts[2].startswith("ii"):
+			versions[parts[0]] = parts[1]
+	found["packages"] = {name: versions[name] for name in manual if name in versions}
+	# The engines are kept at their version even when they came in as a dependency
+	found["packages"].update({name: version for name, version in versions.items() if re.fullmatch(r"mssql-server|postgresql-\d+", name)})
+	sources = sorted(path for path in glob.glob("/etc/apt/sources.list.d/*") if os.path.isfile(path) and os.path.basename(path) != "ubuntu.sources")
+	keyrings = set()
+	for path in sources:
+		try:
+			text = open(path).read()
+		except OSError:
+			continue
+		for key in re.findall(r"(?:signed-by=|Signed-By:\s*)(/[^\s\]]+)", text):
+			if os.path.isfile(key):
+				keyrings.add(key)
+	found["apt"] = sources + sorted(keyrings)
+	def entries(path):
+		try:
+			return [line.rstrip("\n").split(":") for line in open(path) if line.strip() and not line.startswith("#")]
+		except OSError:
+			return []
+	found["users"] = [{"name": item[0], "uid": int(item[2]), "gid": int(item[3]), "gecos": item[4], "home": item[5], "shell": item[6]}
+		for item in entries("/etc/passwd") if len(item) >= 7 and item[2].isdigit() and item[3].isdigit()]
+	found["groups"] = [{"name": item[0], "gid": int(item[2]), "members": [name for name in item[3].split(",") if name]}
+		for item in entries("/etc/group") if len(item) >= 4 and item[2].isdigit()]
+	found["shadow"] = {item[0]: item[1] for item in entries("/etc/shadow") if len(item) >= 2}
+	units = []
+	folder = "/etc/systemd/system"
+	for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+		path = os.path.join(folder, name)
+		# The system's own are the target's (its SSH, network, consoles, cloud-init): never copied or stopped there
+		if re.match(given.get("system_units", "^$"), name):
+			continue
+		if re.fullmatch(r"[A-Za-z0-9@._-]+\.(service|timer|socket)", name) and os.path.isfile(path) and not os.path.islink(path):
+			units.append(name)
+	for name in given.get("services", []):
+		if output("systemctl", "cat", name + ".service").strip() and name + ".service" not in units:
+			units.append(name + ".service")
+	states = output("systemctl", "is-enabled", *units).splitlines() if units else []
+	found["units"] = {name: (states[index].strip() if index < len(states) else "") for index, name in enumerate(units)}
+	found["dropins"] = [os.path.join(folder, name + ".d") for name in units if os.path.isdir(os.path.join(folder, name + ".d"))]
+	found["unit_files"] = [os.path.join(folder, name) for name in units if os.path.isfile(os.path.join(folder, name)) and not os.path.islink(os.path.join(folder, name))]
+	found["paths"] = [path for path in given.get("paths", []) if os.path.lexists(path)]
+	found["paths"] += sorted(glob.glob("/etc/cron.d/vns-*"))
+	# acme.sh keeps each certificate in a folder of its own beside the system's certificates
+	found["paths"] += sorted(path for path in glob.glob("/etc/ssl/certs/*") if os.path.isdir(path) and not os.path.islink(path))
+	found["data"] = [path for path in given.get("data", []) if os.path.lexists(path)]
+	# SFTP's bind mounts: made again at boot (harbor-sftp-mounts), never copied as the folders they show
+	mounts = []
+	try:
+		for line in open("/proc/self/mountinfo"):
+			point = line.split()[4].replace("\\040", " ")
+			if point.startswith("/srv/harbor-sftp/"):
+				mounts.append(point)
+	except OSError:
+		pass
+	found["mounts"] = mounts
+	if os.path.isdir("/srv/harbor-sftp"):
+		found["paths"].append("/srv/harbor-sftp")
+	size = 0
+	for path in found["paths"] + found["data"]:
+		text = output("du", "-sbx", *[f"--exclude={point}" for point in mounts], path).split()
+		size += int(text[0]) if text and text[0].isdigit() else 0
+	found["size"] = size
+	found["admin"] = given.get("admin", "")
+	found["host_keys"] = sorted(glob.glob("/etc/ssh/ssh_host_*"))
+print(json.dumps(found))
+'''
+
+# On the target: the users and groups the source has that it does not, by name, with the same number where it is free
+USERS = r'''
+import json, subprocess, sys
+given = json.loads(sys.stdin.read())
+def run(*argv):
+	return subprocess.run(argv, capture_output=True, text=True)
+have_users = {line.split(":")[0]: line.split(":") for line in open("/etc/passwd") if ":" in line}
+have_groups = {line.split(":")[0]: line.split(":") for line in open("/etc/group") if ":" in line}
+uids = {int(item[2]) for item in have_users.values() if item[2].isdigit()}
+gids = {int(item[2]) for item in have_groups.values() if item[2].isdigit()}
+made = []
+for group in given["groups"]:
+	if group["name"] in have_groups:
+		continue
+	argv = ["groupadd"] + (["--system"] if group["gid"] < 1000 else []) + (["--gid", str(group["gid"])] if group["gid"] not in gids else []) + [group["name"]]
+	if run(*argv).returncode == 0:
+		made.append("group " + group["name"])
+		gids.add(group["gid"])
+		have_groups[group["name"]] = [group["name"], "x", str(group["gid"]), ""]
+names = {group["gid"]: group["name"] for group in given["groups"]}
+for user in given["users"]:
+	if user["name"] in have_users:
+		continue
+	argv = ["useradd", "--no-create-home", "--home-dir", user["home"], "--shell", user["shell"], "--comment", user["gecos"]]
+	argv += ["--system"] if user["uid"] < 1000 else []
+	argv += ["--uid", str(user["uid"])] if user["uid"] not in uids else []
+	group = names.get(user["gid"])
+	argv += ["--gid", group] if group and group in have_groups else ["--no-user-group"]
+	if run(*argv, user["name"]).returncode == 0:
+		made.append("user " + user["name"])
+		uids.add(user["uid"])
+		password = given["shadow"].get(user["name"], "")
+		if password and password not in ("*", "!", "!*", "x"):
+			run("usermod", "-p", password, user["name"])
+# Each group's members as on the source, where the user is here
+have_users = {line.split(":")[0] for line in open("/etc/passwd") if ":" in line}
+for group in given["groups"]:
+	for member in group["members"]:
+		if member in have_users:
+			run("gpasswd", "-a", member, group["name"])
+print(json.dumps(made))
+'''
+
+# On the target: the packages the source has that it lacks, the engines at the source's version
+PACKAGES = r'''
+import json, os, re, subprocess, sys
+given = json.loads(sys.stdin.read())
+env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", ACCEPT_EULA="Y")
+def run(*argv, check=True):
+	result = subprocess.run(argv, capture_output=True, text=True, env=env)
+	if check and result.returncode:
+		print(json.dumps({"error": " ".join(argv[:3]) + ": " + ((result.stderr or result.stdout).strip().splitlines() or ["failed"])[-1]}))
+		sys.exit(0)
+	return result
+run("apt-get", "update", "-q")
+have = {}
+for line in run("dpkg-query", "-W", "-f", "${Package}\t${Version}\t${db:Status-Abbrev}\n", check=False).stdout.splitlines():
+	parts = line.split("\t")
+	if len(parts) == 3 and parts[2].startswith("ii"):
+		have[parts[0]] = parts[1]
+wanted, missing = [], []
+for name, version in sorted(given["packages"].items()):
+	engine = re.fullmatch(r"mssql-server|postgresql-\d+", name)
+	if name in have and (not engine or have[name] == version):
+		continue
+	policy = run("apt-cache", "policy", name, check=False).stdout
+	if engine:
+		if version not in policy:
+			missing.append(f"{name} {version}")
+			continue
+		wanted.append(f"{name}={version}")
+	elif re.search(r"Candidate: (?!\(none\))", policy):
+		wanted.append(name)
+if missing:
+	print(json.dumps({"error": "Not to be had here at the version the source runs: " + ", ".join(missing)}))
+	sys.exit(0)
+if wanted:
+	run("apt-get", "install", "-y", "-q", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold", *wanted)
+print(json.dumps({"installed": wanted}))
+'''
+
+
+def moves(system):
+	found = read_json(system.path(MOVES))
+	return found if isinstance(found, dict) else {}
+
+
+def remember(system, target, **change):
+	found = moves(system)
+	found[target] = {**found.get(target, {}), **change}
+	write_json(system.path(MOVES), found)
+	return found[target]
+
+
+def forget(system, target):
+	found = moves(system)
+	if target in found:
+		del found[target]
+		write_json(system.path(MOVES), found)
+
+
+def now():
+	return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Side:
+	"""A server of the move: one in Servers (over SSH with Harbor's key), or this server itself"""
+
+	def __init__(self, system, name):
+		from harbor.server.servers import server
+		self.system = system
+		self.name = name
+		self.entry = None if name == THIS else server(system, name)
+		self.label = (system.output("hostname", check=False) or "this server") if self.entry is None else name
+
+	def run(self, command, input=None, check=True):
+		from harbor.server.servers import remote
+		if self.entry is None:
+			return self.system.run("sh", "-c", command, input=input, check=check, capture=True)
+		return remote(self.system, self.entry, command, input=input, check=check)
+
+	def python(self, code, given):
+		"""A script of this module run there with its own python3, its argument as JSON; its last line read as JSON"""
+		result = self.run(f"python3 - {shlex.quote(json.dumps(given))}", input=code, check=False)
+		return parsed(result, self.label)
+
+	def script(self, code, given):
+		"""A script of this module run there with given on its stdin"""
+		quoted = shlex.quote(code)
+		result = self.run(f"python3 -c {quoted}", input=json.dumps(given), check=False)
+		return parsed(result, self.label)
+
+
+def parsed(result, label):
+	if not result.ok:
+		lines = (result.stderr or result.stdout).strip().splitlines()
+		raise Stop(f"{label} did not answer: {lines[-1] if lines else 'no answer'}")
+	try:
+		return json.loads(result.stdout.strip().splitlines()[-1])
+	except (ValueError, IndexError):
+		raise Stop(f"{label} answered something Harbor does not understand.") from None
+
+
+def empty(found):
+	"""A server Harbor can set up or move a server to: it answers, can run Harbor, and has no Harbor, admin or sites"""
+	return bool(found.get("reachable") and found.get("compatible") and not found.get("harbor") and not found.get("admin")
+		and not found.get("own_sites"))
+
+
+def target_of(system, name):
+	"""The empty server, from Servers: a Linux server logged in to as root (rsync writes there as root)"""
+	from harbor.server.servers import server, status
+	entry = server(system, name)
+	if entry.get("user") != "root":
+		raise Stop(f"{name} is logged in to as {entry.get('user')}: a server moved to is logged in to as root.")
+	return entry, status(system, name)
+
+
+def source_key(source):
+	"""The source's Harbor key (made the first time), which logs in to the target for the copy"""
+	from harbor.server.master import KEY_OF
+	from harbor.server.servers import key
+	if source.entry is None:
+		return key(source.system)
+	result = source.run(KEY_OF, check=False)
+	lines = (result.stdout or "").strip().splitlines()
+	if not result.ok or not lines or not lines[-1].startswith("ssh-"):
+		raise Stop(f"{source.label}'s Harbor key could not be read: update Harbor there.")
+	return lines[-1]
+
+
+def rsync(source, target_entry, paths, *, mirror=True, excludes=(), extra=(), dest="/"):
+	"""Run on the source: the paths copied to the same place on the target (or into dest), as root, owners by name"""
+	from harbor.server.servers import KEY, KNOWN_HOSTS
+	if not paths:
+		return
+	shell = (f"ssh -p {int(target_entry['port'])} -i {KEY} -o BatchMode=yes -o IdentitiesOnly=yes "
+		f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={KNOWN_HOSTS} -o ConnectTimeout=10 "
+		"-o ServerAliveInterval=15 -o ServerAliveCountMax=4")
+	argv = ["rsync", "-aHAX", *(["-R"] if dest == "/" else []), "--ignore-missing-args", *(["--delete"] if mirror else []),
+		*extra, *[f"--exclude={item}" for item in excludes], "-e", shell, *paths, f"root@{target_entry['host']}:{dest}"]
+	command = " ".join(shlex.quote(item) for item in argv)
+	result = source.run(command, check=False)
+	if not result.ok and result.returncode != VANISHED:
+		lines = (result.stderr or result.stdout).strip().splitlines()
+		raise Stop(f"The copy from {source.label} stopped: {lines[-1] if lines else 'rsync failed'}")
+
+
+def inventory(source, admin=""):
+	found = source.python(FACTS, {"inventory": True, "paths": list(TREES + FILES), "data": list(DATA), "services": list(SERVICES),
+		"admin": admin, "system_units": SYSTEM_UNITS})
+	found["packages"] = {name: version for name, version in (found.get("packages") or {}).items()
+		if ENGINES.fullmatch(name) or not SYSTEM_PACKAGES.fullmatch(name)}
+	return found
+
+
+def standby(target_side, units):
+	"""Nothing of it runs on the target until finish: its services and the units copied stopped and not started at boot"""
+	names = sorted({*(f"{name}.service" for name in SERVICES), *units})
+	script = (f"mkdir -p {WORK} && touch {WORK}/standby; systemctl daemon-reload; "
+		+ "".join(f"systemctl disable --now {shlex.quote(name)} >/dev/null 2>&1; " for name in names) + "true")
+	target_side.run(script)
+
+
+def site_units(found):
+	"""The units of Harbor's on the source (its sites, its jobs): every unit file copied but the admin's, which keeps
+	the admin on the source answering"""
+	admin = f"{found.get('admin')}.service" if found.get("admin") else ""
+	names = [path.rsplit("/", 1)[-1] for path in found.get("unit_files", [])]
+	return [name for name in names if name != admin and name.removesuffix(".service") not in SERVICES]
+
+
+def copy(system, source, target_entry, found, *, data=False):
+	"""Everything of Harbor's from the source to the target; with data the databases' too"""
+	paths = [*found["paths"], *found["unit_files"], *found["dropins"], *(found["data"] if data else [])]
+	excludes = found.get("mounts", [])
+	# The homes are added to the target's (a user cloud-init made there keeps theirs), the rest mirrored
+	rsync(source, target_entry, [path for path in paths if path not in KEPT], excludes=excludes)
+	rsync(source, target_entry, [path for path in paths if path in KEPT], mirror=False, excludes=excludes)
+
+
+def start(system, target, source_name):
+	"""harbor servers move TARGET start --from SOURCE: the target set up and given a copy of the source, in standby"""
+	from harbor.server.servers import status
+	if target == source_name:
+		raise Stop("A server is not moved to itself.")
+	entry, found = target_of(system, target)
+	known = moves(system).get(target)
+	if known and known.get("from") != source_name:
+		raise Stop(f"{target} is being given {known['from']} already: cancel that first.")
+	if known and known.get("state") in ("finishing", "finished"):
+		raise Stop(f"{target} has taken over from {known['from']}: remove it here, it is {known['from']} now.")
+	if not known and not empty(found):
+		raise Stop(f"{target} is not empty: a server is moved only to one without Harbor, an admin or sites.")
+	source = Side(system, source_name)
+	there = status(system, source_name) if source.entry is not None else {"reachable": True, "harbor": True}
+	if not there.get("reachable"):
+		raise Stop(f"{source.label} does not answer.")
+	if not there.get("harbor"):
+		raise Stop(f"{source.label} runs no Harbor: only a Harbor server is moved this way.")
+	target_side = Side(system, target)
+	system.plan([f"Check {source.label} and {target}", f"Let {source.label} reach {target}", f"Install {source.label}'s packages on {target}",
+		f"Make {source.label}'s users on {target}", f"Copy Harbor and the sites to {target}", f"Keep {target} in standby"])
+	system.step(f"Check {source.label} and {target}")
+	found_source = inventory(source, admin_of(system, source, there))
+	found_target = target_side.python(FACTS, {})
+	problems = []
+	if (found_source.get("os_id"), found_source.get("version_id")) != (found_target.get("os_id"), found_target.get("version_id")):
+		problems.append(f"{target} runs {found_target.get('os_id')} {found_target.get('version_id')}, {source.label} "
+			f"{found_source.get('os_id')} {found_source.get('version_id')}: the same release is needed")
+	need = int(found_source.get("size", 0) * 1.1)
+	if found_target.get("free", 0) < need:
+		problems.append(f"{target} has {found_target.get('free', 0) // 2**30} GB free, {need // 2**30 + 1} GB is needed")
+	if problems:
+		raise Stop("; ".join(problems) + ".")
+	remember(system, target, **{"from": source_name, "state": "copying", "started": known.get("started") if known else now()})
+	system.step(f"Let {source.label} reach {target}")
+	public = source_key(source)
+	put = ("umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && "
+		f"(grep -qxF {shlex.quote(public)} ~/.ssh/authorized_keys || echo {shlex.quote(public)} >> ~/.ssh/authorized_keys); "
+		"command -v rsync >/dev/null || env DEBIAN_FRONTEND=noninteractive apt-get install -y -q rsync")
+	target_side.run(put)
+	system.step(f"Install {source.label}'s packages on {target}")
+	# Its package sources first (Microsoft's, say), then what the source has that the target lacks
+	rsync(source, entry, found_source.get("apt", []), mirror=False)
+	installed = target_side.script(PACKAGES, {"packages": found_source.get("packages", {})})
+	if installed.get("error"):
+		raise Stop(f"{target}: {installed['error']}")
+	system.step(f"Make {source.label}'s users on {target}")
+	target_side.script(USERS, {key: found_source.get(key) for key in ("users", "groups", "shadow")})
+	system.step(f"Copy Harbor and the sites to {target}")
+	copy(system, source, entry, found_source)
+	system.step(f"Keep {target} in standby")
+	standby(target_side, list(found_source.get("units", {})))
+	remember(system, target, state="copied", synced=now())
+	system.say(f"{target} has a copy of {source.label}, in standby: nothing runs there yet. Sync copies what changed; "
+		f"Finish stops {source.label} and makes the last copy.")
+
+
+def known_move(system, target):
+	found = moves(system).get(target)
+	if not found:
+		raise Stop(f"{target} is not being given another server: start with Migrate.")
+	return found
+
+
+def sync(system, target):
+	"""harbor servers move TARGET sync: what changed on the source copied again, the target still in standby"""
+	move = known_move(system, target)
+	if move.get("state") not in ("copied", "copying"):
+		raise Stop(f"{target} has taken over from {move['from']} already.")
+	entry, _ = target_of(system, target)
+	source = Side(system, move["from"])
+	target_side = Side(system, target)
+	system.plan([f"Read {source.label}", f"Copy what changed to {target}", f"Keep {target} in standby"])
+	system.step(f"Read {source.label}")
+	found = inventory(source, admin_of(system, source))
+	system.step(f"Copy what changed to {target}")
+	target_side.script(USERS, {key: found.get(key) for key in ("users", "groups", "shadow")})
+	copy(system, source, entry, found)
+	system.step(f"Keep {target} in standby")
+	standby(target_side, list(found.get("units", {})))
+	remember(system, target, state="copied", synced=now())
+	system.say(f"{target} has what changed on {source.label}.")
+
+
+def admin_of(system, source, there=None):
+	"""The source's admin site: its unit is left running there by finish"""
+	from harbor.server.servers import here, status
+	if source.entry is None:
+		return here(system).get("admin", "")
+	return (there or status(system, source.name)).get("admin", "")
+
+
+# On the target, by finish: its services as they were on the source, cloud-init kept from making new host keys at the
+# next boot (its address and name change there, which cloud-init takes as a new machine), root's SSH as the source's
+TAKE_OVER = r'''
+import json, os, subprocess, sys
+given = json.loads(sys.stdin.read())
+def run(*argv):
+	return subprocess.run(argv, capture_output=True, text=True)
+run("systemctl", "daemon-reload")
+for name, state in sorted(given["units"].items()):
+	if state == "enabled":
+		run("systemctl", "enable", name)
+	elif state in ("disabled", "masked"):
+		run("systemctl", "disable", name)
+if os.path.isdir("/etc/cloud/cloud.cfg.d"):
+	with open("/etc/cloud/cloud.cfg.d/99-harbor-move.cfg", "w") as stream:
+		stream.write("# Made by Harbor (harbor servers move): this server took over another's SSH host keys\nssh_deletekeys: false\nssh_genkeytypes: []\n")
+# Root's keys and known hosts: the source's added to the target's (Proxmox's keys stay)
+folder = "/root/.ssh"
+os.makedirs(folder, mode=0o700, exist_ok=True)
+for name in ("authorized_keys", "known_hosts"):
+	moved = os.path.join(given["work"], "root-ssh", name)
+	if not os.path.isfile(moved):
+		continue
+	path = os.path.join(folder, name)
+	have = open(path).read().splitlines() if os.path.isfile(path) else []
+	lines = have + [line for line in open(moved).read().splitlines() if line.strip() and line not in have]
+	with open(path, "w") as stream:
+		stream.write("\n".join(lines) + "\n")
+	os.chmod(path, 0o600)
+for name in os.listdir(os.path.join(given["work"], "root-ssh")) if os.path.isdir(os.path.join(given["work"], "root-ssh")) else []:
+	path = os.path.join(folder, name)
+	if name not in ("authorized_keys", "known_hosts") and not os.path.exists(path):
+		os.rename(os.path.join(given["work"], "root-ssh", name), path)
+try:
+	os.unlink(os.path.join(given["work"], "standby"))
+except OSError:
+	pass
+print(json.dumps({"ok": True}))
+'''
+
+
+def finish(system, target):
+	"""harbor servers move TARGET finish: the source stopped, the last copy made, the target made to take over at its
+	next boot"""
+	move = known_move(system, target)
+	if move.get("state") == "finished":
+		raise Stop(f"{target} has taken over from {move['from']} already: shut {move['from']} down, give {target} its address and name, and restart it.")
+	if move.get("state") not in ("copied", "finishing"):
+		raise Stop(f"{target} has no full copy of {move['from']} yet: run Migrate again.")
+	entry, _ = target_of(system, target)
+	source = Side(system, move["from"])
+	target_side = Side(system, target)
+	system.plan([f"Read {source.label}", f"Stop the sites, SQL and jobs on {source.label}", f"Make the last copy to {target}",
+		f"Turn on {source.label}'s services on {target}", f"Give {target} {source.label}'s host keys"])
+	system.step(f"Read {source.label}")
+	found = inventory(source, admin_of(system, source))
+	system.step(f"Stop the sites, SQL and jobs on {source.label}")
+	names = [*site_units(found), *(f"{name}.service" for name in STOPPED if f"{name}.service" in found.get("units", {}))]
+	stop = (f"mkdir -p {WORK}; : > {WORK}/stopped; "
+		+ "".join(f"if systemctl is-active --quiet {shlex.quote(name)}; then echo {shlex.quote(name)} >> {WORK}/stopped; "
+			f"systemctl stop {shlex.quote(name)}; fi; " for name in names) + "true")
+	source.run(stop)
+	# Here it is finished before the last copy, so a master moved this way knows on the target that it is done
+	remember(system, target, state="finished", finished=now())
+	try:
+		system.step(f"Make the last copy to {target}")
+		copy(system, source, entry, found, data=True)
+		# Root's keys and known hosts beside the target's own, merged there next
+		target_side.run(f"rm -rf {WORK}/root-ssh && mkdir -p -m 700 {WORK}/root-ssh")
+		rsync(source, entry, ["/root/.ssh/"], mirror=False, dest=f"{WORK}/root-ssh/")
+	except Stop:
+		remember(system, target, state="copied")
+		raise
+	system.step(f"Turn on {source.label}'s services on {target}")
+	target_side.script(TAKE_OVER, {"units": found.get("units", {}), "work": WORK})
+	# The last thing done there: after it the target is known by the source's host keys, not its own
+	system.step(f"Give {target} {source.label}'s host keys")
+	rsync(source, entry, found.get("host_keys", []), mirror=False)
+	address = source.entry["host"] if source.entry else (system.output("hostname", "-I", check=False).split() or [""])[0]
+	system.say(f"{target} takes over at its next boot. Shut {source.label} down, give {target} its address ({address}) and "
+		f"name ({source.label}), restart it, and remove {target} here: it is {source.label} now.")
+
+
+def cancel(system, target):
+	"""harbor servers move TARGET cancel: the source's services started again, the target back in standby"""
+	move = known_move(system, target)
+	source = Side(system, move["from"])
+	steps = [f"Start the sites, SQL and jobs on {source.label} again"]
+	system.plan(steps)
+	system.step(steps[0])
+	source.run(f"if [ -f {WORK}/stopped ]; then while read -r name; do systemctl start \"$name\"; done < {WORK}/stopped; rm -f {WORK}/stopped; fi")
+	forget(system, target)
+	system.say(f"{source.label} runs as before. {target} keeps what was copied, in standby; remove it here, or Migrate again.")
+
+
+def setup(system, name, site, binding, user, https, member, password):
+	"""harbor servers setup NAME: an empty server made a Harbor of its own: Harbor installed, the server set up for
+	sites, its admin site added, and on a master made a member"""
+	from harbor.server import servers as known
+	from harbor.server.master import REMOTE_HARBOR, join
+	entry, found = target_of(system, name)
+	if not empty(found):
+		raise Stop(f"{name} is not empty: it has Harbor, an admin or sites already.")
+	if not password:
+		raise Stop("Give the admin's first password (VNS_ADMIN_PASSWORD).")
+	side = Side(system, name)
+	system.plan([f"Set up {name} for sites", f"Add the admin site {binding} on {name}"])
+	known.install(system, name)
+	system.step(f"Set up {name} for sites")
+	side.run(f"{REMOTE_HARBOR} server init")
+	system.step(f"Add the admin site {binding} on {name}")
+	command = (f"VNS_ADMIN_PASSWORD=\"$(cat)\" {REMOTE_HARBOR} admin install {shlex.quote(site or binding)} {shlex.quote(binding)} "
+		f"{shlex.quote(user)} {'y' if https else 'n'}")
+	side.run(command, input=password)
+	if member:
+		join(system, name)
+	system.say(f"{name} runs Harbor with its admin at {'https' if https else 'http'}://{binding}.")
+

@@ -63,6 +63,14 @@ Where the work stands, so it can go on from here after any interruption.
    its DNS records itself (phase 14). A user is given their domain and how many mailboxes they may make, and makes
    their own mailboxes. See Phase 15 below.
 
+16. **Harbor servers as Proxmox VMs, not containers** (asked 2026-11-30): what a container gets from Proxmox for free
+   (a new IP, a bigger disk, a hostname) done from Harbor in a VM. Not started: first one server moved by hand from a
+   cloud-init template, to see what is really missing. See Phase 16 below.
+
+17. **Set up an empty server, or move a whole server to it** (asked 2026-11-30, started 2026-11-30): a new VM with an
+   internal address is added on the master; its card offers New (a Harbor of its own) or Migrate (another server moved
+   there, which it then takes over from). See Phase 17 below.
+
 ## Phase 10: PostgreSQL beside Microsoft SQL Server (asked 2026-11-25)
 Everything the admin does with Microsoft SQL Server, also with PostgreSQL, for C# and Python sites (Umbraco does not
 support PostgreSQL). A server may have either, both or none; connections to either here or on another server.
@@ -301,6 +309,62 @@ Steps:
 2. DNS in the top menu: zones and records, new, edit, delete, proxied and purge for an administrator.
 3. Users: DNS and the domains given, in the user dialog; a user sees and keeps only those.
 4. New site and Add environment: the record made with the site where its domain is in the account.
+
+## Phase 16: Harbor servers as Proxmox VMs, not containers (asked 2026-11-30, not started)
+Why: on 2026-11-30 a container with SQL Server would not start after a restart migration to another Proxmox node. That
+node has 8 NUMA nodes, and `cores: 20` pinned the container to 20 scattered CPUs, so some NUMA nodes had none; SQL
+Server's PAL asserts at startup (`sqlpalstubs.cpp Line=887`, `sched_setaffinity` with an empty mask). Fixed by
+`pct set <id> --delete cores --cpulimit 20` (all CPUs visible, CPU time capped). A VM has none of this: its own kernel
+and virtual CPUs, live migration (`qm migrate --online`, a container only restarts), and SQL Server is supported there
+(not in LXC). The cost: some RAM for the guest's kernel, and a new IP or a bigger disk is done inside the guest.
+
+First, by hand (no code):
+- A VM template from Ubuntu's cloud image (not the live-server ISO) with a cloud-init drive. Proxmox then sets IP,
+  gateway, DNS, hostname, user and SSH key (`qm set <id> --ipconfig0 ip=…/24,gw=…`), and cloud-init grows the root
+  partition and filesystem on boot after `qm resize <id> scsi0 +10G`. Both take effect at the next boot.
+- One test server moved into such a VM, Harbor installed as on any server, its sites and databases moved over; note
+  what was awkward.
+
+Then in Harbor, on the server's own page, without a reboot:
+- Grow disk: free space found after `qm resize`, then `growpart` and `resize2fs` live, steps shown as other tasks.
+- Change IP: netplan changed with `netplan try`, so it rolls back by itself if the connection is lost; then what in
+  Harbor knows the server's address (Apache, `/etc/hosts`, the master's member list).
+- Hostname: changed, with what depends on it.
+- Later, maybe: Proxmox's API (a token kept as Harbor's other secrets), so a resize or a new IP is one step from Harbor.
+
+## Phase 17: Set up an empty server, or move a whole server to it (asked 2026-11-30, started 2026-11-30)
+How it is used: a new VM is made in Proxmox from the cloud-init template (phase 16) with an internal address, booted,
+and added on the master under Servers. An empty server (no Harbor, admin or sites) is not set up when it is added: its
+card says Empty and has Set up…:
+- **New**: Harbor installed there, `harbor server init`, its admin added (address, HTTPS or HTTP, first user and
+  password, the password only in the task's environment), and on a master made a member. The admin's address must
+  reach it from outside first (DNS, the firewall) for HTTPS.
+- **Migrate**: another Harbor server chosen (a member, or the master itself) and moved there. The copy goes straight
+  from it to the new server (rsync over SSH with its Harbor key, put on the new one for that), owners by name (users
+  and groups made there first where missing). The new server is kept in standby: none of the services Harbor runs nor
+  the units copied are started or enabled, cron is off, so no job runs twice. **Sync** copies what changed, as often as
+  wanted. **Finish** (the name typed) stops the source's sites, SQL Server, PostgreSQL, Samba and cron (its admin keeps
+  answering), makes the last copy with the databases' data, merges root's SSH keys and known hosts, turns the services
+  on as they were on the source for the next boot, keeps cloud-init from making new host keys, and as the last thing
+  puts the source's SSH host keys there. Then by hand: shut the source down, give the new server its address and name
+  (Proxmox, Cloud-Init), restart it: it is the source now, reached by the master and the other servers as before. Its
+  own name is then removed from Servers (nothing done there). **Cancel move** starts what Finish stopped.
+
+What is copied (`harbor/server/server_move.py`): Harbor's folders as a whole (sites, `/var/lib/harbor`, `/etc/harbor`,
+`/opt/harbor`, Apache, acme.sh's folders and certificates, `/var/lib/vns*`, .NET, `/home` added to, Samba and Postfix
+config), Harbor's files in the system's folders (its commands, cron.d jobs, root's crontab, sshd and apt snippets),
+the units of its sites with their drop-ins, the packages the source has that the new server lacks (its system ones
+left out: kernel, systemd, network, cloud-init, ssh), the database engines at the same version, and at Finish the data
+of SQL Server, PostgreSQL and Samba. Not copied: the system (kernel, network, cloud-init, its own SSH and units),
+SFTP's bind mounts (made again at boot).
+
+Steps:
+1. [x] `harbor servers setup` and `harbor servers move NAME start|sync|finish|cancel`, an empty server left for Set up
+   on a master, Remove of one that took over does nothing there; the card and its dialogs (1.0.134).
+   Tests: tests/test_server_move.py, tests/admin/test_server_tools.py.
+2. [ ] Tried for real: test-02 (VM) given test-01 (container), first start and sync only, then Finish.
+3. [ ] Later: from the master, a member's card offers Migrate to an empty server too; the address and name changed by
+   Harbor (Proxmox's API, phase 16) instead of by hand; progress of a long first copy (bytes).
 
 ## Phase 8 steps (users on the server)
 Harbor only ever touches the Linux users in its group `harbor-users`; other users of the server are left alone. Which

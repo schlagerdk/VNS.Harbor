@@ -12,7 +12,9 @@ namespace VNS.Harbor;
 public sealed class HarborComposer: IComposer {
 	public void Compose(IUmbracoBuilder builder) {
 		builder.Services.AddMemoryCache();
-		builder.Services.AddHttpClient("VNS.Harbor");
+		// A redirect is not followed: Harbor answers the site itself, and an admin site kept to some addresses sends others
+		// elsewhere (a page that answers 200), which must be seen as Harbor not reached
+		builder.Services.AddHttpClient("VNS.Harbor").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 		builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, HarborGroup>();
 	}
 }

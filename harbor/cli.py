@@ -362,10 +362,26 @@ def _servers(args, system):
     if args.command == "add":
         servers.add(system, args.name, args.host, args.user, args.port, os.environ.get("HARBOR_SSH_PASSWORD", ""))
         if args.member:
-            # A master's new server is its member at once: its Harbor this one's, then joined and made known to the others
+            # A master's new server is its member at once: its Harbor this one's, then joined and made known to the others.
+            # An empty one (no Harbor, admin or sites) waits for Set up on its card: a new Harbor, or another server moved there
             from harbor.server import master
+            from harbor.server.server_move import empty
+            if empty(servers.status(system, args.name)):
+                system.say(f"{args.name} is empty: set it up from its card, as a new Harbor or with another server moved there.")
+                return
             servers.install(system, args.name)
             master.join(system, args.name)
+    elif args.command == "setup":
+        from harbor.server.server_move import setup
+        setup(system, args.name, args.site, args.binding, args.user, args.https == "y", args.member, os.environ.get("VNS_ADMIN_PASSWORD", ""))
+    elif args.command == "move":
+        from harbor.server import server_move
+        if args.action == "start":
+            if not args.source:
+                raise Stop("Name the server moved there: --from NAME (this: this server).")
+            server_move.start(system, args.name, args.source)
+        else:
+            getattr(server_move, args.action)(system, args.name)
     elif args.command == "remove":
         # A member leaves first (its users and their access go, on both sides), while it can still be asked; not when
         # it stays in Servers anyway (an environment here runs there)
@@ -1239,6 +1255,19 @@ def parser():
     command.add_argument("name")
     command.set_defaults(handler=_servers)
     command = other.add_parser("list", help="the servers, as JSON")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("setup", help="an empty server made a Harbor of its own: installed, set up for sites, its admin added (password in VNS_ADMIN_PASSWORD)")
+    command.add_argument("name")
+    command.add_argument("--binding", required=True, help="the admin site's address, such as admin.web-03.example.com")
+    command.add_argument("--site", default="", help="the admin site's folder (default: its binding)")
+    command.add_argument("--user", default="admin", help="the admin's first user")
+    command.add_argument("--https", default="y", choices=("y", "n"))
+    command.add_argument("--member", action="store_true", help="(on a master) made a member once it is set up")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("move", help="another server moved to an empty one: start (--from NAME, or this), sync, finish, cancel")
+    command.add_argument("name", help="the empty server it goes to")
+    command.add_argument("action", choices=("start", "sync", "finish", "cancel"))
+    command.add_argument("--from", dest="source", default="", help="(start) the server moved there; this: this server")
     command.set_defaults(handler=_servers)
     command = other.add_parser("join", help="make a server a member of this master: its sites are shown and administered here")
     command.add_argument("name")

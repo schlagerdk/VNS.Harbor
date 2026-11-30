@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -30,8 +31,12 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		if (connection is null || string.IsNullOrEmpty(connection.Harbor)) {
 			return Ok(new { allowed = true, connected = false });
 		}
-		var (status, body) = await Ask(connection, HttpMethod.Get, "site", null);
-		return Ok(new { allowed = true, connected = true, harbor = connection.Harbor, reachable = status == 200, site = status == 200 ? body : null });
+		var (status, body, redirect, signed) = await Ask(connection, HttpMethod.Get, "site", null);
+		// Reached only when Harbor itself answered (signed): a page from elsewhere (a redirect, a proxy's error) is not
+		// its answer, and the dashboard tells what came instead
+		var reachable = status == 200 && body?.ValueKind == JsonValueKind.Object;
+		return Ok(new { allowed = true, connected = true, harbor = connection.Harbor, reachable, site = reachable ? body : null,
+			answer = reachable ? 0 : status, redirect = reachable ? null : redirect, unsigned = !reachable && status != 0 && redirect is null && !signed });
 	}
 
 	public sealed record SyncRequest(string Destination, string What);
@@ -44,8 +49,8 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		}
 		// Who asked, for Harbor's sync history: the Umbraco user, by name
 		var who = security.BackOfficeSecurity?.CurrentUser?.Name ?? "";
-		var (status, body) = await Ask(connection, HttpMethod.Post, "sync", new { destination = request.Destination, what = request.What, who });
-		return StatusCode(status == 0 ? StatusCodes.Status502BadGateway : status, body);
+		var (status, body, _, _) = await Ask(connection, HttpMethod.Post, "sync", new { destination = request.Destination, what = request.What, who });
+		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
 	[HttpGet("task/{id}")]
@@ -54,14 +59,19 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		if (!Allowed || connection is null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{12}$")) {
 			return Forbid();
 		}
-		var (status, body) = await Ask(connection, HttpMethod.Get, "task/" + id, null);
-		return StatusCode(status == 0 ? StatusCodes.Status502BadGateway : status, body);
+		var (status, body, _, _) = await Ask(connection, HttpMethod.Get, "task/" + id, null);
+		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
-	/// <summary>Harbor's answer as JSON, or status 0 when it could not be reached</summary>
-	private async Task<(int Status, JsonElement? Body)> Ask(HarborConnection connection, HttpMethod method, string path, object? content) {
+	/// <summary>Harbor's answer as JSON, or status 0 when it could not be reached. Body is null unless Harbor itself
+	/// answered: its X-Harbor-Signature is an HMAC-SHA256 with this site's token over the nonce sent here and the answer's
+	/// bytes, so a page from elsewhere (a proxy's error, another server's JSON) or an earlier answer is never taken.
+	/// A redirect is not followed: where it pointed is told.</summary>
+	private async Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(HarborConnection connection, HttpMethod method, string path, object? content) {
 		using var message = new HttpRequestMessage(method, connection.Harbor.TrimEnd('/') + "/api/harbor/v1/" + path);
 		message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.Token);
+		var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+		message.Headers.Add("X-Harbor-Nonce", nonce);
 		if (content is not null) {
 			message.Content = new StringContent(JsonSerializer.Serialize(content), Encoding.UTF8, "application/json");
 		}
@@ -69,15 +79,36 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 			using var client = clients.CreateClient("VNS.Harbor");
 			client.Timeout = TimeSpan.FromSeconds(15);
 			using var response = await client.SendAsync(message);
-			var text = await response.Content.ReadAsStringAsync();
+			var bytes = await response.Content.ReadAsByteArrayAsync();
+			var status = (int)response.StatusCode;
+			var redirect = status is >= 300 and < 400 ? response.Headers.Location?.ToString() : null;
+			var signed = Signed(connection.Token, nonce, bytes, response.Headers.TryGetValues("X-Harbor-Signature", out var values) ? values.FirstOrDefault() : null);
 			JsonElement? body = null;
-			try {
-				body = JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text).RootElement.Clone();
-			} catch (JsonException) {
+			if (signed) {
+				try {
+					body = JsonDocument.Parse(bytes.Length == 0 ? "{}"u8.ToArray() : bytes).RootElement.Clone();
+				} catch (JsonException) {
+				}
 			}
-			return ((int)response.StatusCode, body);
+			return (status, body, redirect, signed);
 		} catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException) {
-			return (0, null);
+			return (0, null, null, false);
+		}
+	}
+
+	/// <summary>Whether Harbor signed this answer to this request (Ask)</summary>
+	internal static bool Signed(string token, string nonce, byte[] body, string? signature) {
+		if (string.IsNullOrEmpty(token) || signature is null || signature.Length != 64) {
+			return false;
+		}
+		var signedBytes = new byte[nonce.Length + 1 + body.Length];
+		Encoding.ASCII.GetBytes(nonce + "\n").CopyTo(signedBytes, 0);
+		body.CopyTo(signedBytes, nonce.Length + 1);
+		var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), signedBytes);
+		try {
+			return CryptographicOperations.FixedTimeEquals(expected, Convert.FromHexString(signature));
+		} catch (FormatException) {
+			return false;
 		}
 	}
 }

@@ -497,6 +497,21 @@ def remove(system, name, uninstall=False):
         system.path(f"{SECRETS}/{name}.json").unlink(missing_ok=True)
         system.say(f"{name} is removed here, with its password. Nothing on it was changed.")
         return
+    from harbor.server.server_move import forget, moves
+    move = moves(system).get(name)
+    if move and move.get("state") == "finished":
+        # It took over from another server: the machine is that one now. Nothing is done there (Harbor's key stays: the
+        # server it is now is reached with it), only this name forgotten, with the host key it had at its old address
+        del found[name]
+        write_json(system.path(SERVERS), found)
+        forget(system, name)
+        if not any(other.get("host") == entry["host"] for other in found.values()):
+            forget_host_key(system, entry["host"], entry["port"])
+        system.say(f"{name} is removed here: it is {move['from']} now.")
+        return
+    if move:
+        # Being given another server: that move ends with it (the server it came from runs on)
+        forget(system, name)
     # An environment here runs on it: it stays in Servers (and its key there) while it does, so what runs where is known
     using = environments_on(system, entry["host"])
     if using:
@@ -575,18 +590,30 @@ def status(system, name):
             return {**base, "reachable": False, "error": [str(error) or "the share could not be opened"]}
         return {**base, "reachable": True}
     entry = server(system, name)
+    from harbor.server.server_move import empty, moves
+    # A server another is being moved to (its move), and one being moved (where it goes)
+    known = moves(system)
+    move = {"move": known[name]} if name in known else {}
+    move.update({"moving_to": target for target, item in known.items() if item.get("from") == name and item.get("state") != "finished"})
+    if known.get(name, {}).get("state") == "finished":
+        # It took over from another: the server at its old address is that one now, and is not asked as this one
+        return {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "reachable": False,
+                "error": [f"it is {known[name]['from']} now"], **move}
     result = remote(system, entry, "python3 -", input=STATUS, check=False)
     if not result.ok:
         return {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": False,
-                "error": (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no answer"]}
+                "error": (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no answer"], **move}
     try:
         found = json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         found = {}
     remember_public(system, name, found.get("public", ""), found.get("fqdn"), found.get("admin_names"))
     # Why Harbor must stay there, for Remove: sites of its own, or SQL connections here that reach it
-    return {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": True, **judged(found),
-            "keep_harbor": uninstall_blockers(system, name, entry, found)}
+    found = {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": True, **judged(found),
+             "keep_harbor": uninstall_blockers(system, name, entry, found), **move}
+    # Nothing on it yet: its card offers Set up (a new Harbor, or another server moved there)
+    found["empty"] = empty(found) and name not in known
+    return found
 
 
 def remember_public(system, name, public, fqdn=None, admin_names=None):

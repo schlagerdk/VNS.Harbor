@@ -86,6 +86,26 @@ class ServerToolCommandTests(unittest.TestCase):
             with self.assertRaises(BadRequest):
                 self.ns["servers_command"](data)
 
+    def test_set_up_and_move(self):
+        """An empty server set up as a Harbor of its own (the password only in the task's environment), or given another"""
+        title, argv, env = self.ns["servers_command"]({"action": "setup", "name": "web-03", "binding": "admin.web-03.example.com", "https": "y",
+                                                       "user": "admin", "password": "secret pw 1"})
+        self.assertEqual(argv[2:], ["servers", "setup", "web-03", "--binding", "admin.web-03.example.com", "--user", "admin", "--https", "y"])
+        self.assertEqual(env, {"VNS_ADMIN_PASSWORD": "secret pw 1"})
+        self.assertNotIn("secret pw 1", " ".join(argv))
+        for bad in ({"binding": "x;id"}, {"password": "short"}, {"https": "maybe"}, {"user": "a b"}):
+            with self.assertRaises(BadRequest):
+                self.ns["servers_command"]({"action": "setup", "name": "web-03", "binding": "admin.example.com", "https": "y", "user": "admin",
+                                            "password": "secret pw 1", **bad})
+        self.assertEqual(self.ns["servers_command"]({"action": "move_start", "name": "web-03", "from": "test-01"})[1][2:],
+                         ["servers", "move", "web-03", "start", "--from", "test-01"])
+        self.assertEqual(self.ns["servers_command"]({"action": "move_start", "name": "web-03", "from": "this"})[1][2:],
+                         ["servers", "move", "web-03", "start", "--from", "this"])
+        for step in ("sync", "finish", "cancel"):
+            self.assertEqual(self.ns["servers_command"]({"action": f"move_{step}", "name": "web-03"})[1][2:], ["servers", "move", "web-03", step])
+        with self.assertRaises(BadRequest):
+            self.ns["servers_command"]({"action": "move_start", "name": "web-03", "from": "x; id"})
+
     def test_only_administrators_start_them(self):
         source = (APP / "app.py").read_text()
         self.assertRegex(source, r'ADMIN_TASKS = \{"servers", "server_tool"')

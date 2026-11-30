@@ -210,6 +210,15 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			</tr>`)}</table></div>`;
 	}
 
+	// What Harbor's address answered instead of Harbor: a redirect (an admin site kept to some addresses sends others
+	// elsewhere), an answer Harbor did not sign, or another status; nothing when it did not answer at all
+	#unreachableWhy(state) {
+		if (state.redirect) return html` ${this.#t("redirectedBefore")} <code>${state.redirect}</code>${this.#t("redirectedAfter")}`;
+		if (state.unsigned) return html` ${this.#t("unsigned")}`;
+		if (state.answer) return html` ${this.#t("answeredBefore")} ${state.answer}${this.#t("answeredAfter")}`;
+		return nothing;
+	}
+
 	#notice(icon, title, text) {
 		return html`<uui-box class="notice"><div class="notice-body"><uui-icon name=${icon}></uui-icon>
 			<div><strong>${title}</strong><p>${text}</p></div></div></uui-box>`;
@@ -368,7 +377,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		if (state.failed) body = this.#notice("icon-alert", this.#t("failedTitle"), this.#t("failedText"));
 		else if (!state.allowed) body = this.#notice("icon-lock", this.#t("noAccessTitle"), this.#t("noAccessText"));
 		else if (!state.connected) body = this.#notice("icon-plug", this.#t("notConnectedTitle"), this.#t("notConnectedText"));
-		else if (!state.reachable) body = this.#notice("icon-wifi", this.#t("unreachableTitle"), html`${this.#t("unreachableBefore")} <code>${state.harbor}</code> ${this.#t("unreachableAfter")}`);
+		else if (!state.reachable) body = this.#notice("icon-wifi", this.#t("unreachableTitle"), html`${this.#t("unreachableBefore")} <code>${state.harbor}</code> ${this.#t("unreachableAfter")}${this.#unreachableWhy(state)}`);
 		else if (!state.site.destinations.length && !(state.site.sources || []).length) body = this.#notice("icon-settings", this.#t("noSyncTitle"), this.#t("noSyncText"));
 		else {
 			const site = state.site;

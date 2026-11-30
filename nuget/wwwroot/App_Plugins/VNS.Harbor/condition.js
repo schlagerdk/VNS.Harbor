@@ -1,7 +1,8 @@
 // The VNS Harbor Sync tab is only shown when the site takes part in a sync: Harbor is asked, as the dashboard asks it,
 // and the tab stays away when Sync setup lets this site neither send to nor receive from any environment. A site that
 // only receives keeps it: it shows when it last received and what has not reached it yet. A site Harbor does not answer
-// for (not connected, out of reach, or a user without access) keeps the tab, so the dashboard can tell why.
+// for (not connected, out of reach, an answer it did not sign, or a user without access) keeps the tab, so the dashboard
+// can tell why.
 import { UmbConditionBase } from "@umbraco-cms/backoffice/extension-registry";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
 

@@ -5,6 +5,7 @@ Runs as root behind Apache (HTTPS). Everything except /login and /static require
 import codecs
 import base64
 import glob
+import hashlib
 import hmac
 import io
 import ipaddress
@@ -1940,6 +1941,16 @@ def harbor_token_site(header):
     return None
 
 
+HARBOR_NONCE = re.compile(r"[0-9a-f]{32,64}")
+
+
+def harbor_signature(token, nonce, body):
+    """Harbor's signature of an answer to a site (X-Harbor-Signature): HMAC-SHA256 with the site's own token, over the
+    nonce it sent and the answer's bytes, so the package takes only what Harbor itself answered to that very request,
+    never a page from elsewhere (a redirect, a proxy's error) or an earlier answer"""
+    return hmac.new(token.encode(), nonce.encode() + b"\n" + body, hashlib.sha256).hexdigest()
+
+
 def csrf_token():
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
@@ -2117,6 +2128,7 @@ def protect():
         g.harbor_site = harbor_token_site(request.headers.get("Authorization", ""))
         if g.harbor_site is None:
             return jsonify(error="Not a site Harbor knows"), 401
+        g.harbor_token = request.headers["Authorization"][len("Bearer "):].strip()
         return None
     # A publish from a machine without SSH: a user's publish token, no session (publish_api below)
     if request.path.startswith("/api/publish/"):
@@ -2191,6 +2203,10 @@ def require_site(site, env, action):
 
 @app.after_request
 def headers(response):
+    # An answer to the VNS.Harbor package, signed for the nonce it sent (harbor_signature)
+    nonce = request.headers.get("X-Harbor-Nonce", "")
+    if g.get("harbor_token") and HARBOR_NONCE.fullmatch(nonce) and not response.direct_passthrough:
+        response.headers["X-Harbor-Signature"] = harbor_signature(g.harbor_token, nonce, response.get_data())
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     if response.headers.pop("X-Harbor-Preview", None):
@@ -5067,6 +5083,30 @@ def servers_command(data):
         return f"Add server {name}", harbor + ["add", name, host, "--user", user, "--port", port, *(["--member"] if has_members() else [])], {"HARBOR_SSH_PASSWORD": password}
     if action == "install":
         return f"Install Harbor on {name}", harbor + ["install", name], {}
+    if action == "setup":
+        # An empty server made a Harbor of its own: its admin's address, HTTPS and first user; the password in the task's
+        # environment, never on a command line. On a master it is made a member too
+        binding, user, password = data.get("binding", ""), data.get("user") or "admin", data.get("password", "")
+        if not isinstance(binding, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", binding):
+            abort(400, "Give the admin's address")
+        if not isinstance(user, str) or not re.fullmatch(r"[A-Za-z0-9._@-]{1,64}", user):
+            abort(400, "Give the first user's name: letters, digits and . _ @ -")
+        if not isinstance(password, str) or not 8 <= len(password) <= 256:
+            abort(400, "Give the first user a password of at least 8 characters")
+        if data.get("https") not in ("y", "n"):
+            abort(400, "Choose HTTPS or HTTP")
+        return f"Set up {name}", harbor + ["setup", name, "--binding", binding, "--user", user, "--https", data["https"],
+                                           *(["--member"] if has_members() and not member_of() else [])], {"VNS_ADMIN_PASSWORD": password}
+    if action in ("move_start", "move_sync", "move_finish", "move_cancel"):
+        # Another server moved to an empty one: copied in standby, copied again, the last copy and the take-over, or undone
+        step = action.removeprefix("move_")
+        if step == "start":
+            source = data.get("from", "")
+            if not isinstance(source, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", source):
+                abort(400, "Choose the server moved there")
+            return f"Move {source} to {name}", harbor + ["move", name, "start", "--from", source], {}
+        titles = {"sync": f"Copy what changed to {name}", "finish": f"Finish the move to {name}", "cancel": f"Cancel the move to {name}"}
+        return titles[step], harbor + ["move", name, step], {}
     if action == "add_windows":
         # A Windows server's share and login, kept for Import from Windows; the password in the task's environment
         share, user, domain = windows_login(data)

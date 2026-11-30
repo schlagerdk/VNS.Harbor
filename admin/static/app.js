@@ -3585,6 +3585,8 @@ function serverCardsFor(select, kind, added, labelOf = (option) => option.title 
 const serverPickers = [];
 // The servers in Servers, as last asked: a DNS check uses a server's public address when its own is internal
 let keptServers = [];
+// The servers as the Servers page last read them (with what each runs): Set up chooses the one moved from among them
+let serversListed = [];
 // Servers in the order chosen for the members (the master's Servers, Order…), everywhere one is chosen: the members
 // first as ordered, then the others by name
 function inServerOrder(items) {
@@ -18028,6 +18030,8 @@ async function openServers() {
 	if (!list.childElementCount) list.replaceChildren(loadingState("Asking the servers…"));
 	try {
 		const data = await api("/api/servers");
+		// Kept for Set up: the servers one can be moved from
+		serversListed = data.servers;
 		$("#servers-release").textContent = data.release ? `This server runs Harbor ${data.release}` : "Other servers this Harbor works with";
 		const others = data.servers.filter((item) => !item.this).length;
 		$("#servers-count").textContent = others ? String(others) : "";
@@ -18055,7 +18059,7 @@ async function openServers() {
 		// Each kind its own dashed card after its servers, which adds one of that kind
 		// On a master, one added becomes its member at once
 		const addLinux = addFirstCard(currentUser.master && !serverContext ? "Add a member" : "Add a Linux server",
-			currentUser.master && !serverContext ? "A Linux server: Harbor is installed there, and it joins this master at once" : "Harbor installs and updates it from here, over SSH",
+			currentUser.master && !serverContext ? "A Linux server: one with Harbor joins this master at once, an empty one is set up from its card" : "Harbor installs and updates it from here, over SSH",
 			() => askAddServer({ kind: "linux" }));
 		// A master's own: its members are Linux servers; a Windows server there lists its sites on Web Server (importing
 		// and copying them is a member's, which hosts them)
@@ -18119,10 +18123,12 @@ function serverCard(item, release) {
 		card.querySelector(".tool-icon").classList.add("os-icon");
 		return card;
 	}
+	// Another server being moved to it, or one that has taken over: its own card, with the steps of the move
+	if (item.move) return movingServerCard(item);
 	const harbor = item.harbor && item.harbor.name;
 	const order = harbor && release ? compareVersions(releaseVersion(release), releaseVersion(harbor)) : 0;
 	const current = harbor && order <= 0;
-	const state = !item.reachable ? ["Not reachable", "bad"] : !item.compatible ? ["Cannot run Harbor", "bad"]
+	const state = !item.reachable ? ["Not reachable", "bad"] : !item.compatible ? ["Cannot run Harbor", "bad"] : item.empty ? ["Empty", "warn"]
 		: !harbor ? ["No Harbor", "warn"] : order < 0 ? ["Newer than this server", "ok"] : current ? ["Up to date", "ok"] : ["Update available", "warn"];
 	// On a member chosen at the top: another member there was made known to it by Harbor Master (so its sites publish to
 	// its environments there, and copy and move to it): the master updates, rolls back and removes it, not this one
@@ -18138,6 +18144,8 @@ function serverCard(item, release) {
 		// The system's own state too: lit where it can run Harbor (its Ubuntu and Python), as Member and Harbor are lit
 		toolRow("System", `${item.os || "—"} · Python ${item.python || "—"}`, { on: Boolean(item.compatible) }),
 		toolRow("Harbor", harbor || "Not installed", { on: Boolean(harbor) }),
+		// Being moved to another server (Migrate on that one's card): it runs on here until Finish
+		...(item.moving_to ? [toolRow("Moving to", `${item.moving_to}: it runs here until the move is finished`, { on: true })] : []),
 		...(item.vns ? [toolRow("Old installation", item.vns + (item.admin ? ` · admin ${item.admin}` : ""))] : []),
 		...(item.problems || []).map((problem) => toolRow("Needs", problem)),
 	] : [toolRow("Error", (item.error || []).join(" ") || "No answer")];
@@ -18150,7 +18158,9 @@ function serverCard(item, release) {
 	if (fellow) return toolCard({ icon: "server", tone: "blue", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions: [] });
 	const actions = [];
-	if (item.reachable && item.compatible && release && !current) {
+	// Nothing on it yet: a new Harbor of its own, or another server moved there
+	if (item.empty) actions.push(tonedButton("Set up…", "play", "green", () => askSetupServer(item)));
+	else if (item.reachable && item.compatible && release && !current) {
 		actions.push(toolButton(harbor ? `Update to ${release.split("-")[0]}` : "Install Harbor", () => runServers({ action: "install", name: item.name }), "primary"));
 	}
 	// The release installed there before the one in use, while it is still there
@@ -18185,6 +18195,107 @@ function serverCard(item, release) {
 	actions.push(toolButton("Remove…", () => askRemoveServer(item), "tool-danger"));
 	return toolCard({ icon: "server", tone: item.reachable ? "blue" : "amber", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions });
+}
+
+// A server another is being moved to (harbor servers move): its copy in standby until Finish, then that server itself,
+// which takes over at its next boot with that one's address and name. Its card says where the move is, and has its steps.
+function movingServerCard(item) {
+	const move = item.move;
+	const from = move.from === "this" ? (serversListed.find((other) => other.this)?.name || "this server") : move.from;
+	const when = (value) => value ? new Date(value).toLocaleString() : "—";
+	const detail = `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`;
+	if (move.state === "finished") {
+		return toolCard({ icon: "server", tone: "green", title: item.name, detail, state: `Is ${from} now`, stateClass: "ok",
+			rows: [toolRow("Took over", `From ${from} · ${when(move.finished)}`, { on: true }),
+				toolRow("Next", `Shut ${from} down, give ${item.name} its address and name, and restart it. Then remove ${item.name} here: it is ${from} now.`)],
+			actions: [toolButton("Remove…", () => askRemoveServer(item), "tool-danger")] });
+	}
+	const copied = move.state === "copied";
+	const rows = [toolRow("Taking over", from, { on: true }),
+		toolRow("Copy", copied ? `In standby · last copied ${when(move.synced)}` : "Not complete: Migrate again", { on: copied }),
+		...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer")])];
+	const actions = copied ? [
+		tonedButton("Sync", "sync", "blue", () => runServers({ action: "move_sync", name: item.name })),
+		tonedButton("Finish…", "flag", "green", () => run(() => askFinishMove(item, from))),
+	] : [tonedButton("Migrate again", "play", "green", () => runServers({ action: "move_start", name: item.name, from: move.from }))];
+	actions.push(tonedButton("Cancel move…", "undo", "amber", () => run(async () => {
+		if (!(await ask({ title: `Cancel moving ${from} to ${item.name}?`,
+			message: `${from} runs on as before: what Finish stopped there is started again. ${item.name} keeps what was copied, in standby; remove it here, or Migrate again.`,
+			input: false, ok: "Cancel move" }))) return;
+		await runServers({ action: "move_cancel", name: item.name });
+	})));
+	return toolCard({ icon: "server", tone: copied ? "blue" : "amber", title: item.name, detail,
+		state: copied ? `Standby: a copy of ${from}` : `Copying ${from}`, stateClass: copied ? "ok" : "warn", rows, actions });
+}
+
+async function askFinishMove(item, from) {
+	if (!(await ask({ title: `Finish moving ${from} to ${item.name}?`, danger: true, ok: "Finish", match: from,
+		message: `${from}'s sites, SQL Server and jobs stop now, and its visitors see the page that says it is updating until ${item.name} takes over. `
+			+ `The last copy is made, the databases too, and ${item.name} gets ${from}'s host keys. Then shut ${from} down, give ${item.name} its address and name, and restart it. Type ${from} to confirm.` }))) return;
+	await runServers({ action: "move_finish", name: item.name });
+}
+
+// Set up an empty server: a new Harbor of its own (its admin's address, HTTPS and first user), or another server moved
+// there (chosen among those with Harbor). The choice is two cards; what each needs shows under the one chosen.
+function askSetupServer(item) {
+	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, ...props }));
+	const kind = (value, title, sub, icon) => el("label", { className: "type-card" },
+		el("input", { type: "radio", name: "setup_kind", value, required: true, onchange: () => show() }),
+		el("span", { className: "tc-title" }, svgIcon(icon), title), el("span", { className: "tc-sub", textContent: sub }));
+	const https = el("div", { className: "samba-field" }, el("span", { className: "samba-field-label", textContent: "The admin is reached over" }),
+		el("div", { className: "samba-segments", role: "radiogroup", ariaLabel: "The admin is reached over" },
+			...[["y", "HTTPS", "With a Let's Encrypt certificate"], ["n", "HTTP", "No certificate: inside the network only"]].map(([value, title, sub]) =>
+				el("label", { className: "samba-segment" }, el("input", { type: "radio", name: "https", value, checked: value === "y" }),
+					el("strong", { textContent: title }), el("small", { textContent: sub })))));
+	const fresh = el("div", { className: "server-kind-fields" },
+		field("Admin address", { name: "binding", placeholder: `admin.${item.name}.example.com`, maxLength: 253, pattern: "[A-Za-z0-9.\\-]+" }),
+		https,
+		el("div", { className: "ns-grid" },
+			field("First user", { name: "user", value: "admin", maxLength: 64, pattern: "[A-Za-z0-9._@\\-]+" }),
+			field("Password", { name: "password", type: "password", autocomplete: "new-password", minLength: 8, maxLength: 256 })),
+		el("p", { className: "hint", textContent: "With HTTPS, the address must reach this server from outside (DNS, and the firewall's ports 80 and 443) before it is set up." }));
+	// The servers one can be moved from: with Harbor, answering, not being moved already; this server too
+	const sources = serversListed.filter((other) => other.kind !== "windows" && other.name !== item.name && other.reachable && other.harbor && !other.move && !other.moving_to);
+	const from = el("input", { type: "hidden", name: "from" });
+	const cards = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: "The server moved there" });
+	const drawSources = () => cards.replaceChildren(...sources.map((other) => {
+		const value = other.this ? "this" : other.name;
+		return el("button", { type: "button", className: "server-card" + (from.value === value ? " chosen" : ""), role: "radio", ariaChecked: String(from.value === value),
+			onclick: () => { from.value = value; drawSources(); } },
+		el("span", { className: "server-card-icon" }, svgIcon("server")),
+		el("span", { className: "server-card-text" }, el("strong", { textContent: other.name }),
+			el("small", { textContent: other.this ? "This server" : `${other.host} · ${(other.own_sites || []).length} sites` })),
+		el("span", { className: "server-card-check" }, svgIcon("check")));
+	}));
+	drawSources();
+	const migrate = el("div", { className: "server-kind-fields" }, el("div", { className: "ns-section", textContent: "The server moved there" }), cards, from,
+		el("p", { className: "hint", textContent: `Its sites, databases, users, jobs and Harbor are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.` }));
+	const choice = el("div", { className: "type-cards" }, kind("new", "New", "A Harbor of its own, with its own admin", "plus"),
+		kind("migrate", "Migrate", "Another server moved here, which it then takes over from", "arrow-right"));
+	const show = () => {
+		const chosen = choice.querySelector("input:checked")?.value;
+		for (const [part, on] of [[fresh, chosen === "new"], [migrate, chosen === "migrate"]]) {
+			part.hidden = !on;
+			for (const input of part.querySelectorAll("input")) input.disabled = !on;
+		}
+		for (const name of ["binding", "user", "password"]) fresh.querySelector(`[name="${name}"]`).required = chosen === "new";
+	};
+	show();
+	openFormDialog({ icon: "server", title: `Set up ${item.name}`, text: `${item.name} has no Harbor, admin or sites yet.`,
+		fields: [choice, fresh, migrate], ok: "Set up", submit: async (form) => {
+			const chosen = form.elements.setup_kind.value;
+			if (!chosen) throw new Error("Choose New or Migrate.");
+			if (chosen === "migrate") {
+				if (!from.value) throw new Error("Choose the server moved there.");
+				formDialog.close();
+				await runServers({ action: "move_start", name: item.name, from: from.value });
+				return;
+			}
+			const values = form.elements;
+			formDialog.close();
+			await runServers({ action: "setup", name: item.name, binding: values.binding.value.trim(), https: values.https.value,
+				user: values.user.value.trim(), password: values.password.value });
+		} });
 }
 
 // The order of a master's members: dragged, or moved with the arrows (a keyboard's too), saved for every list
@@ -18395,6 +18506,9 @@ function askRemoveServer(item) {
 			}, el("span", { className: "badge env-" + environmentLabel(site, env).toLowerCase(), textContent: environmentLabel(site, env) }),
 				el("span", { className: "used-by-text" }, el("strong", { textContent: siteLabel(site) }), el("small", { textContent: bindingLabel(env) || env.folder || "" })),
 				el("span", { className: "used-by-open", textContent: "Open" }, svgIcon("chevron"))))));
+	} else if (item.move?.state === "finished") {
+		// It took over from another server: only its name here goes, nothing is done there (it is that server now)
+		$("#server-action-text").textContent = `${item.name} is ${item.move.from === "this" ? "this server" : item.move.from} now: only its old name is forgotten here. Nothing on it is changed, and Harbor's key stays there.`;
 	} else if (!windows) {
 		const sql = (item.keep_harbor || []).find((reason) => reason.startsWith("SQL connections"));
 		fields.push(checkOption("uninstall", "Uninstall Harbor there", !item.harbor ? "Harbor is not installed there"

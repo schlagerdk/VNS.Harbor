@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.134] - 2026-11-30
+
+### Features
+
+- Servers: an empty server (no Harbor, admin or sites, such as a new VM from a cloud-init template with only an internal address and Harbor's key) is no longer set up when it is added to a master: its card says Empty and has Set up…, with two choices. New installs Harbor there, makes it ready for sites, adds its admin (its address, HTTPS or HTTP, the first user and password) and on a master makes it a member. Migrate moves another Harbor server there: its sites, Harbor, settings, secrets, certificates, Apache, .NET, users, jobs and the packages it has (the database engines at the same version) are copied straight from it while it runs on, and the empty server is kept in standby, with nothing of it running so no job runs twice. Sync copies what changed since, as often as wanted. Finish (the server's name typed) stops its sites, SQL Server and jobs, makes the last copy with the databases, gives the new server its SSH host keys and turns its services on for its next boot; then the old one is shut down, the new one given its address and name and restarted, and it is that server, with Harbor and every other server knowing it as before. Cancel move starts what Finish stopped. The new server's own name is then removed from Servers without anything done there (`harbor servers setup`, `harbor servers move NAME start|sync|finish|cancel`).
+
+### Fixes
+
+- Harbor Sync in Umbraco no longer disappears when the admin site is kept to some addresses and the site's own server is not one of them: the package took the page others are redirected to as Harbor's answer, with nothing to sync. Harbor now signs each answer to a site (X-Harbor-Signature, with the site's own token over a nonce the package sends and the answer), and the package takes only an answer Harbor signed, follows no redirect, and shows Harbor cannot be reached with what came instead: where it was sent on to, an answer not signed by Harbor, or the status (VNS.Harbor, the next version after 18.3.3.1; it needs Harbor 1.0.134).
+
 ## [1.0.133] - 2026-11-30
 
 ### Fixes
