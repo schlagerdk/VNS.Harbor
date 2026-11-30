@@ -102,6 +102,16 @@ class AttentionTests(unittest.TestCase):
 		# Not read yet: no badge, and nothing waits for it
 		self.assertNotIn("servers", lifted(self.state, servers=None)())
 
+	def test_an_open_alert_is_not_counted_twice(self):
+		"""One security update showed 2 on Health: its alert (Updates waiting) and the updates themselves (1.0.129)"""
+		self.write("health/alerts.json", {"open": {"updates": "1 security update waiting", "reboot": "The server asks to be restarted"}})
+		self.write("health/updates.json", {"security": 1, "reboot": True})
+		self.assertEqual(lifted(self.state)()["health"]["count"], 2)
+		self.write("health/alerts.json", {"open": {"updates": "1 security update waiting"}})
+		self.assertEqual(lifted(self.state)()["health"]["count"], 2)
+		self.write("health/updates.json", {"security": 1, "reboot": False})
+		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "red", "title": "1 security update waiting"})
+
 	def test_only_updates_waiting_is_amber(self):
 		self.write("health/updates.json", {"security": 0, "reboot": True})
 		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "amber", "title": "The server needs a restart"})

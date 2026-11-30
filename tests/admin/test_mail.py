@@ -301,6 +301,29 @@ class DkimPendingTests(unittest.TestCase):
 			self.assertIsNone(mailcow.pending_dkim("shop.dk", folder))
 
 
+class SpfByNameTests(unittest.TestCase):
+	"""An SPF right by the server's own address (ip4:185.150.199.46): told, and put by the server's name, every other
+	sender kept; one that has it only in a range or through an include is not"""
+
+	def resolver(self):
+		return type("R", (), {"addresses": lambda self, host: {"185.150.199.46"}, "txt": lambda self, name: ["v=spf1 ip4:185.150.199.46 -all"]})()
+
+	def test_the_address_named_is_put_by_name(self):
+		item = mailcow.wanted_records("mail.example.com", "shop.dk", relay="all")[0]
+		self.assertEqual(item["kind"], "spf")
+		resolver = self.resolver()
+		record = '"v=spf1 ip4:185.150.199.46 include:_spf.google.com ~all"'
+		self.assertEqual(mailcow.spf_addresses_named(record, item, resolver), ["ip4:185.150.199.46"])
+		# In a range or through an include: right, but nothing to put by name
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 ip4:185.150.199.0/24 ~all"', item, self.resolver()), [])
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 include:_spf.example.net ~all"', item, self.resolver()), [])
+		self.assertEqual(mailcow.spf_named(record, ["ip4:185.150.199.46"], "a:mail.example.com"), "v=spf1 a:mail.example.com include:_spf.google.com ~all")
+		# Its name there already: the address only taken out
+		self.assertEqual(mailcow.spf_named("v=spf1 a:mail.example.com ip4:185.150.199.46 -all", ["ip4:185.150.199.46"], "a:mail.example.com"), "v=spf1 a:mail.example.com -all")
+		checked = mailcow.check_records([item], [{"id": "r1", "type": "TXT", "name": "shop.dk", "content": record}], self.resolver())[0]
+		self.assertEqual((checked["state"], checked["by_address"], checked["by_address_id"]), ("ok", ["ip4:185.150.199.46"], "r1"))
+
+
 class UnicodeNameTests(unittest.TestCase):
 	def test_cloudflare_names_with_letters_are_mailcows_punycode(self):
 		"""tømrerentreprisen.dk: Cloudflare gives its zone and records with æ, ø and å as they read, mailcow the punycode.

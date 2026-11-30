@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.129] - 2026-11-30
+
+### Features
+
+- Use name… on a mail domain's SPF that is right by the server's own address (ip4:185.150.199.46) where Harbor keeps its DNS: the address taken out and the server by its name put in its place (a:mailserver… for a relay domain, mx for one with mailboxes), every other sender and its all kept, so a new address of the server needs no change. One that has it only in a range or through an include is left; so is one whose DNS is kept elsewhere.
+
+### Fixes
+
+- Health's badge counted one security update twice (2): its alert, Updates waiting, and the update itself. What an open alert says (Updates waiting, Restart needed) is counted once.
+- A message (copied, saved, …) goes sooner: a short one in under a second, a long one in two at most, no longer three and a half for all; kept while the pointer is on it. An error stays until closed, as before. A message coming in no longer brings up a scrollbar for a moment.
+- Cloudflare's records: the TTL stands first on every row, an MX's priority after it, so it is in the same place on all.
+- With every record of a mail domain's DNS right and nothing to do, its card has no empty column of buttons: the values take all the room there is, a DKIM key shown whole. A text record longer than three lines (a DKIM key) scrolls in its box, its whole value there to read, no longer cut with part of a fourth line showing.
+
 ## [1.0.128] - 2026-11-30
 
 ### Fixes

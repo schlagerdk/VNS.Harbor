@@ -983,7 +983,12 @@ function toast(message, type) {
 		node.append(close);
 		console.error(message);
 	} else {
-		setTimeout(dismiss, 3500);
+		// Gone as soon as it is read: a short one in under a second, a long one (a few steps) in two at most; kept while
+		// the pointer is on it
+		const shown = Math.min(2000, Math.max(700, 300 + String(message).length * 7));
+		let timer = setTimeout(dismiss, shown);
+		node.addEventListener("mouseenter", () => clearTimeout(timer));
+		node.addEventListener("mouseleave", () => { timer = setTimeout(dismiss, 400); });
 	}
 	container.append(node);
 	positionToasts();
@@ -13667,7 +13672,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 		return [el("div", { className: "dns-record mail-dns-row" + (now.length ? " has-now" : ""), title: item.what },
 			el("div", { className: "dns-record-name" }, el("strong", { textContent: short }), el("small", { textContent: item.what })),
 			el("span", { className: "badge dns-type dns-type-" + item.type.toLowerCase(), textContent: item.type }),
-			el("code", { className: "dns-record-content wraps", textContent: shownValue, title: shownValue }),
+			el("code", { className: "dns-record-content wraps", title: shownValue }, el("span", { textContent: shownValue })),
 			el("div", { className: "dns-record-chips" }, el("span", { className: "dns-chip mail-state " + tone, textContent: label })),
 			el("div", { className: "dns-record-actions" }, ...(!found.zone && (item.state === "missing" || item.state === "differs")
 				? [Object.assign(tonedButton("Copy", "copy", "purple", () => copyMailDns([item], `${item.type} ${short}`)), { title: "What to add or change, as text to send on" })] : []),
@@ -13678,6 +13683,12 @@ async function drawMailDns(box, after = null, quiet = false) {
 				await fixMailDns(box, { kinds: [item.kind], replace: true });
 			})] : []), ...(found.convert && item.kind === "dkim" ? [Object.assign(busyButton("Use vns", "key", "pink", () => convertMailDkim(box, short)),
 				{ title: `Switch to a new DKIM key as vns._domainkey, and take ${short} out of ${found.zone.name}` })] : []),
+				// Right by the server's address (ip4:…): put by its name, so a new address of it needs no change here
+				...(found.spf_name && item.kind === "spf" && item.by_address?.length ? [Object.assign(busyButton("Use name…", "globe", "blue", async () => {
+					if (!await ask({ title: "Name the server in its SPF?", input: false, ok: "Use the name",
+						message: `${item.by_address.join(", ")} is taken out of the SPF, and ${item.allow} put in its place: the server by its name, so a new address of it needs no change here. Every other sender and its all stay as they are.` })) return;
+					await fixMailDns(box, { spf_name: true });
+				}), { title: `Put ${item.allow} in place of ${item.by_address.join(", ")}` })] : []),
 				...(found.prepare && item.kind === "dkim" ? [Object.assign(busyButton("Make vns", "key", "teal", () => mailDkimStep(box, "prepare")),
 				{ title: "Make a new key ready as vns._domainkey, to send on: mailcow signs with this one until it is switched to" })] : []),
 				...(found.switch && item.kind === "dkim_new" ? [Object.assign(busyButton("Switch to vns", "sync", "green", () => mailDkimStep(box, "switch")),
@@ -13698,7 +13709,11 @@ async function drawMailDns(box, after = null, quiet = false) {
 		el("div", { className: "dns-group-rows" }, ...rows.flat())));
 	// A row with two buttons (Copy and Make vns, Switch to vns and Discard): the column of buttons wider in every row, so
 	// none lies over its state and the states stay in one line
-	box.querySelector(".dns-group").classList.toggle("wide-actions", [...box.querySelectorAll(".mail-dns-row .dns-record-actions")].some((actions) => actions.children.length > 1));
+	const actionCounts = [...box.querySelectorAll(".mail-dns-row .dns-record-actions")].map((actions) => actions.children.length);
+	box.querySelector(".dns-group").classList.toggle("wide-actions", actionCounts.some((count) => count > 1));
+	// Every record right and nothing to do on any row: no empty column of buttons, its room the values'. One not right
+	// (or not checked) keeps the columns as they are
+	box.querySelector(".dns-group").classList.toggle("no-actions", found.records.every((item) => item.state === "ok") && actionCounts.every((count) => count === 0));
 }
 // A record as it is sent to whoever keeps the domain's DNS: what to make (or change), its name, type and value. An SPF
 // record there keeps its other senders: what lets this server send is put in after v=spf1
@@ -14597,10 +14612,12 @@ function dnsRecordRow(record) {
 	return el("div", { className: "dns-record", "data-search": `${record.type} ${record.name} ${record.content}`.toLowerCase() },
 		el("div", { className: "dns-record-name", title: record.name }, el("strong", { textContent: short }), ...(short !== record.name ? [el("small", { textContent: record.name })] : [])),
 		el("span", { className: "dns-record-arrow", ariaHidden: "true", textContent: "→" }),
-		el("code", { className: "dns-record-content" + (record.type === "TXT" ? " wraps" : ""), title: content, textContent: content }),
+		record.type === "TXT" ? el("code", { className: "dns-record-content wraps", title: content }, el("span", { textContent: content }))
+			: el("code", { className: "dns-record-content", title: content, textContent: content }),
 		el("div", { className: "dns-record-chips" },
-			...(record.type === "MX" && record.priority != null ? [el("span", { className: "dns-chip", title: "Priority: lower is tried first", textContent: `Priority ${record.priority}` })] : []),
+			// Its TTL first, in the same place on every row; then what only some have (an MX's priority, the proxy)
 			el("span", { className: "dns-chip", title: "TTL" }, svgIcon("clock"), dnsTtl(record.ttl)),
+			...(record.type === "MX" && record.priority != null ? [el("span", { className: "dns-chip", title: "Priority: lower is tried first", textContent: `Priority ${record.priority}` })] : []),
 			// Proxied: turned on and off with a click, as the lock, by anyone the record is open to; locked, it is only shown
 			...(record.proxiable ? [!locked
 				? el("button", { type: "button", className: "dns-chip dns-proxy-toggle" + (record.proxied ? " proxied" : ""),

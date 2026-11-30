@@ -581,6 +581,39 @@ def spf_allows(text, item, resolver, seen=None):
 	return False
 
 
+def spf_addresses_named(text, item, resolver):
+	"""The server's own addresses an SPF record names itself (ip4:185.150.199.46), not by a range or through an include:
+	those Harbor can say by the server's name (item["allow"]), so a new address of the server needs no change in it"""
+	import ipaddress
+	if not resolver:
+		return []
+	addresses = getattr(resolver, "_found", None)
+	if addresses is None:
+		addresses = resolver._found = {ipaddress.ip_address(address) for address in resolver.addresses(item["host"])}
+	found = []
+	for word in flat_text(text).split()[1:]:
+		qualifier, bare = (word[0], word[1:]) if word[:1] in "+-~?" else ("+", word)
+		mechanism, _, value = bare.partition(":")
+		if qualifier != "+" or mechanism.lower() not in ("ip4", "ip6") or not value:
+			continue
+		try:
+			network = ipaddress.ip_network(value, strict=False)
+		except ValueError:
+			continue
+		if network.num_addresses == 1 and network.network_address in addresses:
+			found.append(word)
+	return found
+
+
+def spf_named(text, words, allow):
+	"""An SPF record with the server's addresses (words) taken out and its name (allow) after v=spf1 in their place,
+	where it is not there already: every other sender and its all kept as they are"""
+	parts = [word for word in flat_text(text).split() if word not in words]
+	if not any(word.lower().lstrip("+") == allow.lower() for word in parts[1:]):
+		parts.insert(1, allow)
+	return " ".join(parts)
+
+
 def flat_text(text):
 	"""A TXT record's text as it reads: its parts joined, without the quotes"""
 	return re.sub(r'"\s*"', "", str(text or "")).strip().strip('"')
@@ -601,6 +634,7 @@ def check_records(wanted, current, resolver=None):
 	An SPF record that has other senders keeps them: ok when it lets the mailcow server send (spf_allows)"""
 	checked = []
 	for item in wanted:
+		extra = {}
 		same = [record for record in current if ascii_host(record["name"]) == ascii_host(item["name"])]
 		if item["kind"] == "mx":
 			there = [record for record in same if record["type"] == "MX"]
@@ -615,13 +649,19 @@ def check_records(wanted, current, resolver=None):
 		elif item["kind"] == "spf":
 			there = [record for record in same if record["type"] == "TXT" and flat(record["content"]).startswith("v=spf1")]
 			ok = any(spf_allows(record["content"], item, resolver) for record in there)
+			# Right, but by the server's address: said, so it can be put by its name (where Harbor keeps the DNS)
+			for record in there if ok else []:
+				named = spf_addresses_named(record["content"], item, resolver)
+				if named:
+					extra = {"by_address": named, "by_address_id": record["id"]}
+					break
 		elif item["kind"] == "dmarc":
 			there = [record for record in same if record["type"] == "TXT" and flat(record["content"]).startswith("v=dmarc1")]
 			ok = bool(there)
 		else:
 			there = [record for record in same if record["type"] == "TXT" and flat(record["content"]).startswith("v=dkim1")]
 			ok = any(dkim_key(record["content"]) == dkim_key(item["content"]) for record in there)
-		checked.append({**item, "state": "ok" if ok else "differs" if there else "missing",
+		checked.append({**item, **extra, "state": "ok" if ok else "differs" if there else "missing",
 		                "current": [{"id": record["id"], "type": record["type"], "content": record["content"]} for record in there]})
 	return checked
 

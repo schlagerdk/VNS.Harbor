@@ -477,7 +477,8 @@ dialog.danger .primary:not(:disabled) { background: #da3633; border-color: var(-
 #dlg-prompt .prompt-extra-row { margin-top: 16px; }
 #dlg-prompt #prompt-extra { width: 100%; height: 160px; resize: none; overflow-y: auto; font: inherit; }
 
-#toasts { position: fixed; inset: auto 18px 18px auto; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; max-width: calc(100vw - 36px); max-height: calc(100vh - 36px); overflow: auto; display: flex; flex-direction: column; gap: 8px; z-index: 50; pointer-events: none; }
+#toasts { position: fixed; inset: auto 18px 18px auto; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; max-width: calc(100vw - 36px); max-height: calc(100vh - 36px); overflow: visible; display: flex; flex-direction: column; gap: 8px; z-index: 50; pointer-events: none; }
+/* No scroll of its own: a message coming in (its animation a little larger for a moment) never brings up a scrollbar */
 .toast { background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--blue); border-radius: 8px; padding: 10px 14px; box-shadow: var(--shadow); max-width: 420px; animation: pop .15s ease-out; }
 .toast.error { border-left-color: var(--red); }
 .toast { display: flex; align-items: flex-start; gap: 12px; pointer-events: auto; }
@@ -3656,10 +3657,14 @@ button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-ac
 .dns-record-arrow { justify-content: center; font-size: 15px; }
 .dns-record-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border-radius: 8px;
 	background: rgba(0, 0, 0, .25); color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-/* A text record (an SPF with several senders) shown on up to three lines, not cut after one; longer (a DKIM key) cut
-   after the third, whole in its tooltip */
-.dns-record-content.wraps { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; white-space: normal; overflow-wrap: anywhere;
-	text-overflow: clip; }
+/* A text record (an SPF with several senders) shown on up to three lines, not cut after one; longer (a DKIM key)
+   scrolled in its box */
+.dns-record-content.wraps { white-space: normal; text-overflow: clip; }
+/* Up to three lines high, the rest scrolled to in it (a DKIM key): the whole value there to read, nothing cut */
+.dns-record-content.wraps > span { display: block; max-height: 4.5em; line-height: 1.5; overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+	scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
+.dns-record-content.wraps > span::-webkit-scrollbar { width: 6px; }
+.dns-record-content.wraps > span::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(255, 255, 255, .25); }
 .dns-record-chips { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
 .dns-record-actions { display: flex; justify-content: flex-end; }
 .dns-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: rgba(139, 148, 158, .12); color: #c9d1d9;
@@ -4264,6 +4269,12 @@ body.not-admin .admin-only-field { display: none !important; }
 .dns-chip.full { background: rgba(248, 81, 73, .14); color: #ffa198; }
 .dns-chip.off { background: rgba(139, 148, 158, .16); color: var(--muted); }
 .mail-dns-row { grid-template-columns: minmax(150px, 1fr) 64px minmax(0, 2fr) 110px 90px; }
+@media (min-width: 721px) {
+	/* Every record right: the values take all the room there is, a DKIM key shown whole */
+	.mail-group.no-actions .mail-dns-row { grid-template-columns: minmax(150px, 230px) 64px minmax(0, 1fr) max-content; }
+	.mail-group.no-actions .dns-record-content.wraps > span { max-height: none; overflow: visible; }
+	.mail-group.no-actions .mail-dns-row > .dns-record-actions { display: none; }
+}
 @media (min-width: 721px) { .mail-group.wide-actions .mail-dns-row { grid-template-columns: minmax(150px, 1fr) 64px minmax(0, 2fr) 110px 290px; } }
 .mail-dns-row .dns-record-actions { flex-wrap: nowrap; }
 .mail-dns-row .dns-type { justify-self: start; }

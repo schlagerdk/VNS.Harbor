@@ -808,6 +808,30 @@ def mail_fix(mailcow, name, kinds=None, replace=False, relay=None):
     return done
 
 
+def mail_spf_name(mailcow, name, relay=None):
+    """The domain's SPF, right by the server's address (ip4:185.150.199.46), put by its name instead: the address taken
+    out and what Harbor writes (a:mailserver.example.com, or mx) put after v=spf1, every other sender kept. What it was is
+    kept with the domain's DNS. [what was done]"""
+    checked = mail_dns(mailcow, name, relay)
+    if not checked["zone"]:
+        raise ValueError(f"{name} is not in the Cloudflare account: its SPF is changed where its DNS is kept.")
+    item = next((item for item in checked["records"] if item["kind"] == "spf" and item.get("by_address")), None)
+    if not item:
+        return [f"The SPF of {name} names no address of the server: nothing to change"]
+    settings, zone_id = checked["settings"], checked["zone"]["id"]
+    record = next((record for record in _cloudflare.records(settings, zone_id) if record["id"] == item["by_address_id"]), None)
+    if not record:
+        raise ValueError("Its SPF record was not found: check its DNS again.")
+    before = mail_record_body(record)
+    content = _mailcow.spf_named(record["content"], item["by_address"], item["allow"])
+    result = _cloudflare.update(settings, zone_id, record["id"], {**before, "content": f'"{content}"'})
+    if isinstance(result, dict) and result.get("id"):
+        mail_dns_made(name, [{"id": result["id"], "kind": "spf", "before": before}])
+    done = f"Changed TXT {item['name']}: {', '.join(item['by_address'])} is {item['allow']} now"
+    audit(f"Mail: DNS of {name}: {done}")
+    return [done]
+
+
 @app.route("/api/mail/domains", methods=["GET", "POST"])
 def api_mail_domains():
     """The domains the user keeps; POST (an administrator): a new domain with its DKIM key, and its DNS made in
@@ -925,6 +949,8 @@ def api_mail_domain_dns(name):
             # A key with mailcow's old selector: where Harbor keeps the DNS, an administrator may make it anew as vns at
             # once; where it is kept elsewhere, a new key is made ready beside the old (prepare), and switched to once its
             # record is seen in public DNS
+            # An SPF right by the server's address, where Harbor keeps the DNS: an administrator may put it by its name
+            found["spf_name"] = bool(is_admin() and found["zone"] and any(item["kind"] == "spf" and item.get("by_address") for item in found["records"]))
             old = bool(is_admin() and found.get("selector") and found["selector"] != _mailcow.DKIM_SELECTOR)
             found["convert"] = old and bool(found["zone"])
             found["prepare"] = old and not found["zone"] and not found["pending"]
@@ -932,6 +958,9 @@ def api_mail_domain_dns(name):
             return jsonify(found)
         return mail_errors(check)
     data = request.get_json(silent=True) or {}
+    if data.get("spf_name") is True:
+        require_admin()
+        return mail_errors(lambda: jsonify(steps=mail_spf_name(mailcow, name)))
     kinds = data.get("kinds") if isinstance(data.get("kinds"), list) else None
     return mail_errors(lambda: jsonify(steps=mail_fix(mailcow, name, kinds, replace=data.get("replace") is True)))
 
@@ -1006,9 +1035,13 @@ def api_mail_alias_domain_dns(name, alias):
             found = mail_dns(mailcow, alias, "")
             found.pop("settings", None)
             found["convert"] = found["prepare"] = found["switch"] = False
+            found["spf_name"] = bool(is_admin() and found["zone"] and any(item["kind"] == "spf" and item.get("by_address") for item in found["records"]))
             return jsonify(found)
         return mail_errors(check)
     data = request.get_json(silent=True) or {}
+    if data.get("spf_name") is True:
+        require_admin()
+        return mail_errors(lambda: jsonify(steps=mail_spf_name(mailcow, alias, "")))
     kinds = data.get("kinds") if isinstance(data.get("kinds"), list) else None
     return mail_errors(lambda: jsonify(steps=mail_fix(mailcow, alias, kinds, replace=data.get("replace") is True, relay="")))
 
@@ -5221,10 +5254,11 @@ def api_attention():
     opened = health.get("open") if isinstance(health.get("open"), dict) else {}
     if opened:
         note("health", "red", "; ".join(str(why) for why in opened.values()), len(opened))
+    # What an open alert says already (Updates waiting, Restart needed) is not counted twice
     os_updates = saved(_health.read_json, _health.STATE / "updates.json")
-    if os_updates.get("security"):
+    if os_updates.get("security") and "updates" not in opened:
         note("health", "amber", plural(os_updates["security"], "security update") + " for the OS")
-    if os_updates.get("reboot"):
+    if os_updates.get("reboot") and "reboot" not in opened:
         note("health", "amber", "The server needs a restart")
     jobs = saved(_cron_watch.read_json, _cron_watch.STATE / "alerts.json")
     failing = jobs.get("open") if isinstance(jobs.get("open"), dict) else {}
