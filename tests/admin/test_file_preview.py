@@ -15,7 +15,8 @@ class FilePreviewTests(unittest.TestCase):
 	def setUp(self):
 		self.app = Flask(__name__)
 		self.app.testing = True
-		ns = {"app": self.app, "os": os, "send_file": send_file, "abort": abort, "request": __import__("flask").request}
+		# g: headers() signs an answer to the VNS.Harbor package only when a site's token is on it (none here)
+		ns = {"app": self.app, "os": os, "send_file": send_file, "abort": abort, "request": __import__("flask").request, "g": __import__("flask").g}
 		tree = ast.parse(APP.read_text())
 		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("file_response", "headers")
 				 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "PREVIEW_TYPES"]
