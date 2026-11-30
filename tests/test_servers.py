@@ -40,8 +40,22 @@ class ServerTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HARBOR_SSH_PASSWORD": "pw 1"}):
             return main(["servers", "add", "two", "10.0.0.2"], system)
 
+    def keyless(self, status=STATUS):
+        """A server where Harbor's key logs in only once the password has put it there"""
+        put = []
+
+        def ssh(argv):
+            if not put and argv[-1] == "true":
+                return Result(255, "", "Permission denied (publickey,password).")
+            return json.dumps(status) if argv[-1] == "python3 -" else ""
+
+        def sshpass(argv):
+            put.append(True)
+            return ""
+        return {"ssh": ssh, "sshpass": sshpass}
+
     def test_add_puts_the_key_there_and_keeps_no_password(self):
-        system = self.system(ssh=lambda argv: json.dumps(STATUS) if argv[-1] == "python3 -" else "")
+        system = self.system(**self.keyless())
         self.assertEqual(self.add(system), 0, system.said)
         put = next(index for index, command in enumerate(system.commands) if command.startswith("sshpass -e ssh"))
         self.assertEqual(system.environments[put], {"SSHPASS": "pw 1"})
@@ -60,8 +74,16 @@ class ServerTests(unittest.TestCase):
         found = json.loads(printed.call_args[0][0])[0]
         self.assertEqual((found["reachable"], found["compatible"], found["vns"]), (True, True, "1.1.16"))
 
+    def test_a_password_is_not_tried_where_harbors_key_works_already(self):
+        """A VM whose cloud-init put Harbor's key there takes keys only: the password given anyway is not tried"""
+        system = self.system(ssh=lambda argv: json.dumps(STATUS) if argv[-1] == "python3 -" else "",
+                             sshpass=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."))
+        self.assertEqual(self.add(system), 0, system.said)
+        self.assertFalse(any(command.startswith("sshpass") for command in system.commands))
+        self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["host"], "10.0.0.2")
+
     def test_a_password_that_is_refused(self):
-        system = self.system(sshpass=Result(5, "", "Permission denied"))
+        system = self.system(ssh=self.keyless()["ssh"], sshpass=Result(5, "", "Permission denied"))
         self.assertEqual(self.add(system), 1)
         self.assertIn("Could not log in to root@10.0.0.2", system.said[-1])
         self.assertFalse((self.root / "var/lib/harbor/servers.json").exists())

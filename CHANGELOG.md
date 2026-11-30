@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.136] - 2026-11-30
+
+### Fixes
+
+- Add server with a password no longer fails on a server that takes SSH keys only (a VM from a cloud-init template, say) when Harbor's key is there already: the password is then not tried, and the server is added with the key.
+
 ## [1.0.135] - 2026-11-30
 
 ### Fixes

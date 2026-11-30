@@ -235,6 +235,10 @@ def add(system, name, host, user="root", port="22", password=""):
     # again has a new one), and this one is learnt as it logs in now
     if not any(other["host"] == host and int(other["port"]) == int(port) for other in servers(system, "linux").values()):
         forget_host_key(system, host, port)
+    # Harbor's key there already (put there by cloud-init, say): the password is not needed, and is not tried, since a
+    # server that takes keys only would refuse it
+    if password and remote(system, entry, "true", check=False).ok:
+        password = ""
     system.plan([*([f"Put Harbor's key on {host}"] if password else []), f"Log in to {host} with Harbor's key"])
     if password:
         system.step(f"Put Harbor's key on {host}")
