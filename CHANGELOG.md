@@ -6,7 +6,9 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ### Fixes
 
-- A confirmation's button (Make anew, Change, Refresh, …) has its check before its word, as the dialogs' own button has; one that deletes stays the plain red one.
+- Use vns asks Switch its DKIM key to vns?, its button Switch to vns (it said Make anew).
+- The badges in Settings stayed until the next minute after an update: they are read again as soon as a task ends and as Servers has read its servers, so Servers' badge goes once they are updated.
+- A confirmation's button (Change, Refresh, …) has its check before its word, as the dialogs' own button has; one that deletes stays the plain red one.
 
 ## [1.0.126] - 2026-11-30
 

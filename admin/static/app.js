@@ -7782,6 +7782,9 @@ function finishTask(t, code, problem) {
 	t.taskState = code === 0 && !problem ? "done" : code === 0 ? "warning" : "failed";
 	t.ended = Date.now();
 	updateProcesses();
+	// What waits in Settings read again: an update, a restart or a job may have put it right (the members' too)
+	membersAttentionAt = 0;
+	refreshAttention();
 	// Not done, or output a custom script asked to be read: shown, and closed by the one reading it
 	if (t.taskState !== "done" || keepOpen) {
 		if (taskShown !== t) showTaskWindow(t);
@@ -13670,7 +13673,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 					message: `It is now ${item.current.map((record) => record.content).join(", ")}. It becomes ${item.kind === "spf" ? `the same, with ${item.allow} added so this server may send` : item.content}.` })) return;
 				await fixMailDns(box, { kinds: [item.kind], replace: true });
 			})] : []), ...(found.convert && item.kind === "dkim" ? [Object.assign(busyButton("Use vns", "key", "pink", () => convertMailDkim(box, short)),
-				{ title: `Make its DKIM key anew as vns._domainkey, and take ${short} out of ${found.zone.name}` })] : []),
+				{ title: `Switch to a new DKIM key as vns._domainkey, and take ${short} out of ${found.zone.name}` })] : []),
 				...(found.prepare && item.kind === "dkim" ? [Object.assign(busyButton("Make vns", "key", "pink", () => mailDkimStep(box, "prepare")),
 				{ title: "Make a new key ready as vns._domainkey, to send on: mailcow signs with this one until it is switched to" })] : []),
 				...(found.switch && item.kind === "dkim_new" ? [Object.assign(busyButton("Switch to vns", "sync", "green", () => mailDkimStep(box, "switch")),
@@ -13714,7 +13717,7 @@ function busyButton(text, icon, tone, work) {
 // A DKIM key with mailcow's old selector (dkim) made anew as Harbor's (vns): the new record made first, the key changed
 // in mailcow, then the old record taken out
 async function convertMailDkim(box, short) {
-	if (!await ask({ title: "Make its DKIM key anew as vns?", input: false, ok: "Make anew",
+	if (!await ask({ title: "Switch its DKIM key to vns?", input: false, ok: "Switch to vns",
 		message: `A new key is made, vns._domainkey is made in Cloudflare with it, and mailcow signs ${mailDomain}'s mail with it from then on. The old key's record (${short}) is then taken out: mail sent with the old key and still on its way may fail DKIM.` })) return;
 	const done = await api(`/api/mail/domains/${mailPath(mailDomain)}/dkim`, { method: "POST" });
 	toast(done.steps.join(". ") + ".", "ok");
@@ -17971,6 +17974,8 @@ async function openServers() {
 		list.replaceChildren(el("div", { className: "server-tools-loading", textContent: error.message }));
 	} finally {
 		list.removeAttribute("aria-busy");
+		// Its badge read again from the servers just read: one updated is no longer counted
+		refreshAttention();
 	}
 }
 
