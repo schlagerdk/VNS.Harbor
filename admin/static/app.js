@@ -18239,17 +18239,19 @@ async function askFinishMove(item, from) {
 // there (chosen among those with Harbor). The choice is two cards; what each needs shows under the one chosen.
 function askSetupServer(item) {
 	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, ...props }));
-	const kind = (value, title, sub, icon) => el("label", { className: "type-card" },
-		el("input", { type: "radio", name: "setup_kind", value, required: true, onchange: () => show() }),
-		el("span", { className: "tc-title" }, svgIcon(icon), title), el("span", { className: "tc-sub", textContent: sub }));
-	const https = el("div", { className: "samba-field" }, el("span", { className: "samba-field-label", textContent: "The admin is reached over" }),
-		el("div", { className: "samba-segments", role: "radiogroup", ariaLabel: "The admin is reached over" },
-			...[["y", "HTTPS", "With a Let's Encrypt certificate"], ["n", "HTTP", "No certificate: inside the network only"]].map(([value, title, sub]) =>
-				el("label", { className: "samba-segment" }, el("input", { type: "radio", name: "https", value, checked: value === "y" }),
-					el("strong", { textContent: title }), el("small", { textContent: sub })))));
-	const fresh = el("div", { className: "server-kind-fields" },
+	// A choice as the other option cards: its icon in its colour, what it is and what it means, a tick once chosen
+	const option = (name, value, title, sub, icon, tone, checked = false, onchange = null) => el("label", { className: `sync-option action-option tone-${tone}` },
+		el("input", { type: "radio", name, value, checked, ...(onchange ? { onchange } : {}) }),
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon(icon)),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: title }),
+			el("span", { className: "sync-option-sub", textContent: sub })));
+	const https = [el("div", { className: "ns-section", textContent: "The admin is reached over" }),
+		el("div", { className: "sync-options-row", role: "radiogroup", ariaLabel: "The admin is reached over" },
+			option("https", "y", "HTTPS", "With a Let's Encrypt certificate", "lock", "green", true),
+			option("https", "n", "HTTP", "No certificate: inside the network only", "unlock", "amber"))];
+	const fresh = el("div", { className: "server-kind-fields server-setup-fields" },
 		field("Admin address", { name: "binding", placeholder: `admin.${item.name}.example.com`, maxLength: 253, pattern: "[A-Za-z0-9.\\-]+" }),
-		https,
+		...https,
 		el("div", { className: "ns-grid" },
 			field("First user", { name: "user", value: "admin", maxLength: 64, pattern: "[A-Za-z0-9._@\\-]+" }),
 			field("Password", { name: "password", type: "password", autocomplete: "new-password", minLength: 8, maxLength: 256 })),
@@ -18258,20 +18260,28 @@ function askSetupServer(item) {
 	const sources = serversListed.filter((other) => other.kind !== "windows" && other.name !== item.name && other.reachable && other.harbor && !other.move && !other.moving_to);
 	const from = el("input", { type: "hidden", name: "from" });
 	const cards = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: "The server moved there" });
+	// What each one is: its sites, or its SQL Server where it has none; its address only where it is not its name
+	const what = (other) => {
+		const sites = (other.own_sites || []).length;
+		const kind = sites ? `${sites} site${sites === 1 ? "" : "s"}` : other.sql_server ? "SQL Server" : "No sites";
+		return [other.this ? "This server" : other.host !== other.name ? other.host : "", kind].filter(Boolean).join(" · ");
+	};
 	const drawSources = () => cards.replaceChildren(...sources.map((other) => {
 		const value = other.this ? "this" : other.name;
 		return el("button", { type: "button", className: "server-card" + (from.value === value ? " chosen" : ""), role: "radio", ariaChecked: String(from.value === value),
 			onclick: () => { from.value = value; drawSources(); } },
 		el("span", { className: "server-card-icon" }, svgIcon("server")),
 		el("span", { className: "server-card-text" }, el("strong", { textContent: other.name }),
-			el("small", { textContent: other.this ? "This server" : `${other.host} · ${(other.own_sites || []).length} sites` })),
+			el("small", { textContent: what(other) })),
 		el("span", { className: "server-card-check" }, svgIcon("check")));
 	}));
 	drawSources();
-	const migrate = el("div", { className: "server-kind-fields" }, el("div", { className: "ns-section", textContent: "The server moved there" }), cards, from,
-		el("p", { className: "hint", textContent: `Its sites, databases, users, jobs and Harbor are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.` }));
-	const choice = el("div", { className: "type-cards" }, kind("new", "New", "A Harbor of its own, with its own admin", "plus"),
-		kind("migrate", "Migrate", "Another server moved here, which it then takes over from", "arrow-right"));
+	const migrate = el("div", { className: "server-kind-fields server-setup-fields" }, el("div", { className: "ns-section", textContent: "The server moved there" }), cards, from,
+		el("p", { className: "hint", textContent: sources.length ? `Its sites, databases, users, jobs and Harbor are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`
+			: "No server with Harbor answers to be moved here." }));
+	const choice = el("div", { className: "sync-options-row server-setup-choice", role: "radiogroup", ariaLabel: "How it is set up" },
+		option("setup_kind", "new", "New", "A Harbor of its own, with its own admin", "plus", "green", false, () => show()),
+		option("setup_kind", "migrate", "Migrate", "Another server moved here, which it then takes over from", "arrow-right", "purple", false, () => show()));
 	const show = () => {
 		const chosen = choice.querySelector("input:checked")?.value;
 		for (const [part, on] of [[fresh, chosen === "new"], [migrate, chosen === "migrate"]]) {
@@ -18283,7 +18293,7 @@ function askSetupServer(item) {
 	show();
 	openFormDialog({ icon: "server", title: `Set up ${item.name}`, text: `${item.name} has no Harbor, admin or sites yet.`,
 		fields: [choice, fresh, migrate], ok: "Set up", submit: async (form) => {
-			const chosen = form.elements.setup_kind.value;
+			const chosen = choice.querySelector("input:checked")?.value;
 			if (!chosen) throw new Error("Choose New or Migrate.");
 			if (chosen === "migrate") {
 				if (!from.value) throw new Error("Choose the server moved there.");

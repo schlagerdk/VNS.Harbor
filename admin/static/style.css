@@ -4545,3 +4545,10 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 #dlg-user .mail-settings-toggle[aria-pressed="true"] { border-color: rgba(57, 197, 207, .6); background: rgba(57, 197, 207, .14); color: #39c5cf; }
 /* A row each: its name, how many mailboxes, and Settings side by side with room for the name */
 .mail-limit-rows { grid-template-columns: minmax(0, 1fr); }
+
+/* Set up an empty server: New or Migrate side by side, then what the one chosen needs, with room between its parts */
+.server-setup-choice { margin: 0 0 18px; }
+.server-setup-fields .ns-section { margin-top: 2px; }
+.server-setup-fields .sync-options-row { margin: 0 0 16px; }
+.server-setup-fields .server-cards { margin-bottom: 12px; }
+.server-setup-fields > .hint { margin: 0; line-height: 1.5; }

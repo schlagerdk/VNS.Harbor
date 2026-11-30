@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.135] - 2026-11-30
+
+### Fixes
+
+- Set up on an empty server: New and Migrate, and HTTPS or HTTP, are option cards as elsewhere (an icon in its colour, a tick once chosen), side by side, with room between the dialog's parts; each server Migrate offers says what it is (its sites, or SQL Server), with its address only where it is not its name.
+
 ## [1.0.134] - 2026-11-30
 
 ### Features
