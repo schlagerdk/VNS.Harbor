@@ -1279,6 +1279,8 @@ def carry_backups(system, engine, source, target, database):
 				system.say(f"{name} is on {target.get('host')} already: left as it is")
 				continue
 			_copy_backup(sql, source, path, target, destination)
+			# SQL Server's own once it is there, as its backups are: its backup job writes over it later
+			sql.file_operation(target, "prepare_read", {destination: []})
 			carried += 1
 			system.say(f"Carried {name} to {target.get('host')}")
 		except (RuntimeError, ValueError, OSError) as error:

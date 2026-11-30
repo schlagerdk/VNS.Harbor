@@ -415,7 +415,16 @@ def current_sets(history):
     for item in history:
         key = str(item.get("path", "")).casefold()
         newest[key] = max(newest.get(key, 0), int(item.get("media_set_id") or 0))
-    return [item for item in history if int(item.get("media_set_id") or 0) == newest[str(item.get("path", "")).casefold()]]
+    current = [item for item in history if int(item.get("media_set_id") or 0) == newest[str(item.get("path", "")).casefold()]]
+    # WITH INIT can keep the file's media set and write over its first backup: each of them then has the same set and
+    # position, and only the newest of them is in the file (sql-01: fourteen older lines of 2dm.dk.bak, one backup there)
+    last = {}
+    for item in current:
+        key = (str(item.get("path", "")).casefold(), int(item.get("position") or 1))
+        if key not in last or int(item.get("id") or 0) > int(last[key].get("id") or 0):
+            last[key] = item
+    kept = {id(item) for item in last.values()}
+    return [item for item in current if id(item) in kept]
 
 
 def backups(settings):

@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.140] - 2026-12-01
+
+### Fixes
+
+- Move on the SQL Server page of a database whose site is on another member no longer says there is no other server when the dialog was opened as Copy and turned into Move: that member's servers are read when it opens, whichever it opens as.
+- A database's server is named as Servers names it (sql-02), where the site's connection string has its address (172.23.3.22,1433, as Move writes it): in Convert DB and in a site's Datasource, its address in their tooltips; the filter finds it by either.
+- A backup Move takes along is SQL Server's on the new server (mssql, 0640) as its other backups are: it was root's, so the server's own backup job could not write over it.
+- The SQL Server page's backups no longer list as Older the backups a file once held and that were written over: where SQL Server keeps the file's media set when Harbor's backup writes over it, each earlier one stood at the same set and position, fourteen of them for each database on sql-01, none there any more. Backups appended to one file are all still listed.
+
 ## [1.0.139] - 2026-12-01
 
 ### Fixes

@@ -564,6 +564,8 @@ class CarryBackupsTests(unittest.TestCase):
 				mock.patch.object(convert, "_copy_backup") as copied:
 			convert.carry_backups(system, "mssql", source, target, "shop")
 		copied.assert_called_once_with(sql, source, "/var/opt/mssql/backup/shop_20261130.bak", target, "/var/opt/mssql/backup/shop_20261130.bak")
+		# Given to SQL Server once it is there (it was root's, and its backup job could not write over it)
+		self.assertIn(mock.call(target, "prepare_read", {"/var/opt/mssql/backup/shop_20261130.bak": []}), sql.file_operation.call_args_list)
 		said = [call.args[0] for call in system.say.call_args_list]
 		self.assertIn("shop_20261201.bak is on 10.0.0.22 already: left as it is", said)
 		self.assertEqual(said[-1], "1 backup of shop on 10.0.0.22 now")

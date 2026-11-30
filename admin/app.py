@@ -6727,6 +6727,34 @@ def members_no_web():
     return members_marked("no_web")
 
 
+_SERVER_NAMES = {"at": 0.0, "names": {}}
+
+
+def server_names():
+    """The servers in Servers by the addresses a connection string can name them by (their address, and the address their
+    name resolves to here): {address: name}, so a database on 172.23.3.22,1433 is said to be on sql-02. Kept a minute"""
+    if time.time() - _SERVER_NAMES["at"] < 60:
+        return _SERVER_NAMES["names"]
+    try:
+        with open("/var/lib/harbor/servers.json", encoding="utf-8") as stream:
+            found = json.load(stream)
+    except (OSError, ValueError):
+        found = {}
+    names = {}
+    for name, entry in (found.items() if isinstance(found, dict) else []):
+        host = str(entry.get("host") or "").strip().lower() if isinstance(entry, dict) and (entry.get("kind") or "linux") == "linux" else ""
+        if not host:
+            continue
+        names[host] = name
+        if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
+            try:
+                names.setdefault(socket.gethostbyname(host), name)
+            except OSError:
+                pass
+    _SERVER_NAMES.update(at=time.time(), names=names)
+    return names
+
+
 def member_hosts():
     """Each member's own admin host (admin.<its name>, as Servers learnt it), for the page working on it"""
     try:
@@ -6756,6 +6784,8 @@ def api_me():
                    members=member_names() if admin else [name for name in member_names() if (user.get("servers") or {}).get(name)],
                    # Where each member's own admin is (admin.<its name>): the page names things on it by it, not the master's
                    member_hosts=member_hosts(),
+                   # The servers by their addresses: a database on one is said to be on it by its name
+                   server_names=server_names() if admin else {},
                    # The members that host no sites (a SQL Server's): no New site there, no Web Server there for a user
                    members_no_web=members_no_web(),
                    # The members that keep their sites and take no new one: no New site or environment there

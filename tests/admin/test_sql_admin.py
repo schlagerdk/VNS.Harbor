@@ -420,6 +420,11 @@ class SqlAdminTests(unittest.TestCase):
                    {"id": 5, "path": "/var/opt/mssql/backup/copy.bak", "media_set_id": 40, "position": 1},
                    {"id": 6, "path": "/var/opt/mssql/backup/copy.bak", "media_set_id": 40, "position": 2}]
         self.assertEqual([item["id"] for item in sql.current_sets(history)], [3, 4, 5, 6])
+        # Written over in the same media set (sql-01's 2dm.dk.bak): each at position 1, only the newest is there
+        history = [{"id": 9, "path": "/var/opt/mssql/backup/2dm.dk.bak", "media_set_id": 50, "position": 1},
+                   {"id": 8, "path": "/var/opt/mssql/backup/2dm.dk.bak", "media_set_id": 50, "position": 1},
+                   {"id": 7, "path": "/var/opt/mssql/backup/2dm.dk.bak", "media_set_id": 50, "position": 1}]
+        self.assertEqual([item["id"] for item in sql.current_sets(history)], [9])
 
     def test_directory_filenames_cannot_escape_backup_directory(self):
         with patch.object(sql, "query_json", side_effect=[[], [{"name": "../other.bak"}]]):

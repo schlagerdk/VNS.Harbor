@@ -3036,8 +3036,9 @@ function envPanel(site, env) {
 	if ((site.kind === "csharp" || site.kind === "umbraco") && env.database) {
 		meta.append(el("dt", { textContent: "Datasource" }), el("dd", {
 			className: "database-name",
-			textContent: env.database + (env.database_server ? ` (${env.database_server.replace(/^\.(?=$|[\\,])/, "localhost")})` : ""),
-			title: "Inferred from database configuration; connection and server edition are not tested.",
+			// The server by its name in Servers where the connection string has its address (Move writes it so)
+			textContent: env.database + (env.database_server ? ` (${serverNameOf(env.database_server) || env.database_server.replace(/^\.(?=$|[\\,])/, "localhost")})` : ""),
+			title: (serverNameOf(env.database_server) ? `On ${env.database_server} in its connection string. ` : "") + "Inferred from database configuration; connection and server edition are not tested.",
 		}));
 		if (env.database_name) meta.append(el("dt", { textContent: "Database" }), el("dd", {
 			className: "database-name", textContent: env.database_name,
@@ -8888,7 +8889,8 @@ async function askSqlTransfer(database, mode) {
 	};
 	if (!formDialog.open || !sqlTransferInfo || sqlTransferInfo.key !== `${connection}|${database.name}`) {
 		convertConnectionsOf[actionServer || serverContext || ""] = (await api("/api/convert/connections")).connections || [];
-		if (siteServer && mode === "move") convertConnectionsOf[siteServer] = (await viaSite(() => api("/api/convert/connections"))).connections || [];
+		// Read at once, whichever it opens as: Copy turned into Move draws again from what was read here
+		if (siteServer) convertConnectionsOf[siteServer] = (await viaSite(() => api("/api/convert/connections"))).connections || [];
 		// What a move with its site needs (its login, and whether only it has it): read at once, while Copy is shown
 		sqlTransferInfo = { key: `${connection}|${database.name}`, info: siteUser ? viaSite(() => api(`/api/convert/move?${new URLSearchParams({ unit: siteUser.unit, ...(siteUser.where ? { where: siteUser.where } : {}) })}`)) : null };
 		sqlTransferInfo.info?.catch(() => {});
@@ -9537,7 +9539,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		// Convert… (or why it cannot be)
 		const row = (item) => {
 			const targets = convertTargets(item, data.connections);
-			const detail = item.engine === "sqlite" ? `${item.file} · ${bytesText(item.size)}` : item.database ? `${item.database} on ${databaseServer(item)}` : "";
+			const detail = item.engine === "sqlite" ? `${item.file} · ${bytesText(item.size)}` : item.database ? `${item.database} on ${databaseServer(item, data.connections)}` : "";
 			// Why it cannot be converted, in full; without a connection to convert with, a button to the SQL Server page
 			// where one is added, in Convert…'s place
 			const note = !item.convertible ? item.reason : "";
@@ -9573,7 +9575,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 								: item.managed ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${item.managed}` }, svgIcon("link"), `From ${item.managed}`)] : []))),
 					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + item.label.toLowerCase(), textContent: item.label })),
 					el("span", { className: "convert-engine" }, item.unreached ? el("span", { className: "badge engine-badge engine-none", textContent: "Unknown" }) : engineBadge(item.engine)),
-					el("span", { className: "convert-detail", textContent: detail, title: detail }),
+					el("span", { className: "convert-detail", textContent: detail, title: item.server && !detail.includes(item.server) ? `${detail} (${item.server} in its connection string)` : detail }),
 					// Without a Kept chip the reason takes its column too
 					...(kept.length && !needs || !note && !needs ? [toggle] : []),
 					note ? el("span", { className: "convert-note" + (kept.length ? "" : " wide"), textContent: note, title: note })
@@ -9593,7 +9595,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		for (const item of withDatabase) groups.set(item.site, [...(groups.get(item.site) || []), item]);
 		// What the filter finds a site by: its name, its environments, and the databases it runs on and kept
 		// (the server a database is on too, as its line says it: "on sql-01")
-		const searchOf = (site, items) => [site, ...items.flatMap((item) => [item.unit, item.label, item.file, item.database, item.server, item.database ? databaseServer(item) : "",
+		const searchOf = (site, items) => [site, ...items.flatMap((item) => [item.unit, item.label, item.file, item.database, item.server, item.database ? databaseServer(item) : "", item.database ? databaseServer(item, data.connections) : "",
 			item.where, item.managed, DATABASE_ENGINES[item.engine]]),
 			...data.kept.filter((kept) => items.some((item) => keyOf(item) === keyOf(kept))).flatMap((kept) => [kept.file, kept.database])].filter(Boolean).join(" ").toLowerCase();
 		const group = ([site, items]) => {
@@ -9739,8 +9741,18 @@ function databaseHost(item) {
 	return { host, port: (item.server.match(/,(\d+)$/) || [])[1] || "" };
 }
 // The server a site's database is on, as its connection string names it: its own server's in words
-function databaseServer(item) {
+// A database server as Servers names it (sql-02 for 172.23.3.22,1433): its name, or null where it is none of them
+function serverNameOf(server) {
+	const host = String(server || "").split(/[,\\]/)[0].replace(/^tcp:/i, "").trim().toLowerCase();
+	return (host && currentUser?.server_names?.[host]) || null;
+}
+function databaseServer(item, connections = null) {
 	if (!item.server) return "its server";
+	if (serverNameOf(item.server)) return serverNameOf(item.server);
+	// A server Harbor has a connection to (its own, or one a server in Servers lends): by its name, not its address, as
+	// the connection string may name it (sql-02, where Move wrote 172.23.3.22,1433)
+	const known = connections && item.source ? connections.find((connection) => connection.id === item.source) : null;
+	if (known && !LOCAL_DATABASE_HOSTS.includes(String(known.host).toLowerCase())) return known.lent_by || known.name;
 	return LOCAL_DATABASE_HOSTS.includes(item.server.toLowerCase().split(/[,\\]/)[0]) ? (item.where ? `${item.where} itself` : "this server") : item.server;
 }
 // Add connection from Convert, Delete site and Kept: the SQL Server page's dialog of the kind the site can use (one it
