@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.127] - 2026-11-30
+
+### Fixes
+
+- A confirmation's button (Make anew, Change, Refresh, …) has its check before its word, as the dialogs' own button has; one that deletes stays the plain red one.
+
 ## [1.0.126] - 2026-11-30
 
 ### Fixes

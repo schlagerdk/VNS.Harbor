@@ -1149,7 +1149,8 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 		extraField.placeholder = extra.placeholder || "";
 	}
 	okButton.value = "ok";
-	okButton.textContent = ok;
+	// Its check before its word, as the dialogs' own button has it; one that deletes is the plain red one, no icon
+	okButton.replaceChildren(...(danger ? [] : [svgIcon("check")]), ok);
 	const updateConfirmation = () => { okButton.disabled = (match !== null && field.value !== match) || !dnsReady || Boolean(valid && !valid(field.value)); };
 	updateConfirmation();
 	dlg.classList.toggle("danger", danger);
