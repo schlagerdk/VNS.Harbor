@@ -800,6 +800,8 @@ def run(data_dir, mail=True, now=None, **measure):
     new = [item for item in new if not mailed_there(item)]
     solved = [item for item in solved if not mailed_there(item)]
     mail_error = state.get("mail_error")
+    # When it failed: a mail server saved since puts it right (the page leaves it out then)
+    mail_error_at = state.get("mail_error_at")
     if mail:
         settings = load_settings(data_dir)
         if settings["enabled"] and settings["emails"] and (new or solved):
@@ -807,15 +809,15 @@ def run(data_dir, mail=True, now=None, **measure):
                 report.send(report.load_mail(), settings["emails"], f"[{socket.gethostname()}] " + ("\U0001F534 " if new else "\u2705 ") + "Usage limits: "
                             + (f"{len(new)} over" if new else "") + (", " if new and solved else "") + (f"{len(solved)} under again" if solved else ""),
                             mail_body(new, solved, everything), html=mail_html(new, solved, everything, now=now))
-                mail_error = None
+                mail_error = mail_error_at = None
             except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
-                mail_error = str(exc)
+                mail_error, mail_error_at = str(exc), now
                 # Not mailed: still shown (Needs attention, Usage), and mailed next time, as if it were new
                 unmailed |= {item["key"] for item in new}
             else:
                 unmailed = set()
         unmailed &= set(current)
-        write_json(state_path, {"checked": now, "open": current, "mail_error": mail_error, "unmailed": sorted(unmailed)})
+        write_json(state_path, {"checked": now, "open": current, "mail_error": mail_error, "mail_error_at": mail_error_at, "unmailed": sorted(unmailed)})
         tell_others(set(current) ^ set(before))
     return {"checked": now, "over": over, "mail_error": mail_error, "all": everything}
 

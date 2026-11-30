@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.122] - 2026-11-30
+
+### Fixes
+
+- A mail that could not be sent before the mail server was set up or put right ("No mail server is set up") kept a badge on Notifications and Settings, and its line under the card, until that part next had something to mail. Such an error is left out once the mail server has been saved since; Usage alerts keep when theirs failed.
+
 ## [1.0.121] - 2026-11-30
 
 ### Features

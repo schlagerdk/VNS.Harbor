@@ -26,13 +26,13 @@ def read_json(path, default):
 
 def lifted(state, update=None, auto=None):
 	tree = ast.parse(APP.read_text())
-	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "api_attention"]
+	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention", "mail_error_shown")]
 	health = types.SimpleNamespace(read_json=read_json, STATE=state / "health")
 	jobs = types.SimpleNamespace(read_json=read_json, STATE=state / "cron-watch")
-	keep_alive = types.SimpleNamespace(report=types.SimpleNamespace(read_json=read_json), STATE=state / "keep-alive")
+	keep_alive = types.SimpleNamespace(report=types.SimpleNamespace(read_json=read_json, MAIL=state / "mail.json"), STATE=state / "keep-alive")
 	namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda data: data, "Path": Path, "DATA": str(state / "data"),
 				 "_health": health, "_cron_watch": jobs, "_keep_alive_module": keep_alive,
-				 "system_update_status": lambda: update or {"status": "current"}}
+				 "system_update_status": lambda: update or {"status": "current"}, "os": __import__("os")}
 	exec(compile(ast.Module(body=nodes, type_ignores=[]), "attention", "exec"), namespace)
 	return namespace["api_attention"]
 
@@ -66,6 +66,25 @@ class AttentionTests(unittest.TestCase):
 		self.assertEqual(found["usage"]["tone"], "amber")
 		self.assertEqual(found["notifications"]["title"], "Could not be mailed: Job alerts")
 		self.assertEqual(found["updates"], {"count": 1, "tone": "amber", "title": "Harbor v9.9.9 is out"})
+
+	def test_a_mail_error_put_right_since_shows_no_badge(self):
+		"""Usage alerts said "No mail server is set up" from before there was one: a badge on Notifications stayed after the
+		mail server was set up, until Usage next had something to mail (1.0.122)"""
+		import os
+		self.write("mail.json", {"host": "mail.example.com"})
+		saved = os.path.getmtime(self.state / "mail.json")
+		# From before its time was kept, and with its time before the mail server was saved: both put right
+		self.write("data/usage-state.json", {"open": {}, "mail_error": "No mail server is set up"})
+		self.write("cron-watch/alerts.json", {"open": {}, "mail_error": {"at": saved - 60, "error": "refused"}})
+		self.assertNotIn("notifications", lifted(self.state)())
+		# One after it: still told
+		self.write("data/usage-state.json", {"open": {}, "mail_error": "refused", "mail_error_at": saved + 60})
+		self.assertEqual(lifted(self.state)()["notifications"]["title"], "Could not be mailed: Usage alerts")
+		# No mail server at all: told as it is
+		(self.state / "mail.json").unlink()
+		self.write("cron-watch/alerts.json", {"open": {}})
+		self.write("data/usage-state.json", {"open": {}, "mail_error": "No mail server is set up"})
+		self.assertEqual(lifted(self.state)()["notifications"]["title"], "Could not be mailed: Usage alerts")
 
 	def test_only_updates_waiting_is_amber(self):
 		self.write("health/updates.json", {"security": 0, "reboot": True})

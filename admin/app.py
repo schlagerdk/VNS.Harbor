@@ -193,7 +193,7 @@ def api_keep_alive_log():
     opened = saved.get("open", {}) if isinstance(saved.get("open"), dict) else {}
     problems = [{"name": key.split("|", 1)[0], "check": key.split("|", 1)[1], **value} for key, value in sorted(opened.items())]
     return jsonify(problems=problems, events=list(reversed(site_report.events(state)[-200:])), checked=saved.get("checked"),
-                   mail_error=saved.get("mail_error"), checks=site_report.CHECKS)
+                   mail_error=mail_error_shown(saved.get("mail_error")), checks=site_report.CHECKS)
 
 
 @app.route("/api/keep-alive/test", methods=["POST"])
@@ -231,7 +231,7 @@ def api_usage():
     state = _keep_alive_module.report.read_json(Path(DATA) / "usage-state.json", {})
     opened = state.get("open") if isinstance(state.get("open"), dict) else {}
     return jsonify(**settings, installed=os.path.isfile(str(_usage.CRON)), checked=state.get("checked"), over=list(opened.values()),
-                   mail_error=state.get("mail_error"), mail=bool(_keep_alive_module.report.load_mail().get("host")),
+                   mail_error=mail_error_shown(state.get("mail_error"), state.get("mail_error_at")), mail=bool(_keep_alive_module.report.load_mail().get("host")),
                    **(pushed_notification("usage") if request.method == "PUT" else {}))
 
 
@@ -1754,6 +1754,25 @@ def api_mail():
         audit("Changed the mail server")
     return jsonify(**{key: current.get(key, default) for key, default in (("host", ""), ("port", 587), ("security", "starttls"), ("user", ""), ("sender", ""))},
                    password_set=bool(current.get("password")), **pushed_notification("mail"))
+
+
+def mail_error_shown(error, at=None):
+    """A mail that could not be sent, as the page tells it: left out once the mail server has been saved since (it was
+    put right, or set up where there was none), so no badge stays for a mail server that works now. at: when it failed,
+    where the error does not say it ({at, error} does)"""
+    if not error:
+        return None
+    when = error.get("at") if isinstance(error, dict) else at
+    try:
+        saved = os.path.getmtime(_keep_alive_module.report.MAIL)
+    except OSError:
+        return error
+    if isinstance(when, (int, float)) and when < saved:
+        return None
+    # From before its time was kept: "no mail server" is wrong once there is one
+    if when is None and "no mail server" in str(error).lower():
+        return None
+    return error
 
 
 def save_mail_server(data):
@@ -5048,7 +5067,7 @@ def api_health_alerts():
         audit("Changed the health alerts")
     saved = _health.read_json(_health.STATE / "alerts.json", {})
     return jsonify(**settings, installed=_health.CRON.is_file(), mail=bool(_keep_alive_module.report.load_mail().get("host")),
-                   open=saved.get("open") or {}, mail_error=saved.get("mail_error"), **(pushed_notification("health") if request.method == "PUT" else {}))
+                   open=saved.get("open") or {}, mail_error=mail_error_shown(saved.get("mail_error")), **(pushed_notification("health") if request.method == "PUT" else {}))
 
 
 def save_health_alerts(data):
@@ -5096,7 +5115,7 @@ def api_cron_alerts():
         audit("Turned the job alerts " + ("on" if settings["enabled"] else "off"))
     saved = _cron_watch.read_json(_cron_watch.STATE / "alerts.json", {})
     return jsonify(**settings, installed=_cron_watch.CHECK.is_file(), mail=bool(_keep_alive_module.report.load_mail().get("host")),
-                   failing=len(saved.get("open") or {}), mail_error=saved.get("mail_error"), **(pushed_notification("jobs") if request.method == "PUT" else {}))
+                   failing=len(saved.get("open") or {}), mail_error=mail_error_shown(saved.get("mail_error")), **(pushed_notification("jobs") if request.method == "PUT" else {}))
 
 
 @app.route("/api/attention")
@@ -5153,7 +5172,8 @@ def api_attention():
     if over:
         note("usage", "amber", plural(len(over), "site or database") + " over its limit", len(over))
     report = saved(_keep_alive_module.report.read_json, _keep_alive_module.STATE / "report.json")
-    unsent = [name for name, state in (("Site problems", report), ("Usage alerts", usage), ("Health alerts", health), ("Job alerts", jobs)) if state.get("mail_error")]
+    unsent = [name for name, state in (("Site problems", report), ("Usage alerts", usage), ("Health alerts", health), ("Job alerts", jobs))
+              if mail_error_shown(state.get("mail_error"), state.get("mail_error_at"))]
     if unsent:
         note("notifications", "red", "Could not be mailed: " + ", ".join(unsent), len(unsent))
     return jsonify({tab: {"count": item["count"], "tone": item["tone"], "title": "\n".join(item["titles"])} for tab, item in found.items()})
