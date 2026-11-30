@@ -6,6 +6,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ### Fixes
 
+- Use vns (done here at once, in Cloudflare) is teal and Make vns (a key made ready for whoever keeps the DNS to put in) pink: the colours the other way round, the easy one the calm colour.
 - Install updates' What it restarts says it in colour: green when nothing the sites need is restarted, amber for a service away a moment (Apache, SQL Server, .NET, SSH), red when the server itself must be restarted (a new kernel).
 
 ## [1.0.129] - 2026-11-30
