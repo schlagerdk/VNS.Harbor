@@ -1748,6 +1748,24 @@ function svgIcon(name) {
 	svg.append(path);
 	return svg;
 }
+// The header fitted to the window: as much of it as there is room for, never wider than the page. Each step leaves
+// out what is least missed (fit-1 to fit-5 in style.css: the tools' words, a narrower search, the server's name, the
+// menu's words, the addresses), only as many as it takes
+const FIT_STEPS = 5;
+let fitting = 0;
+function fitHeader() {
+	const header = document.querySelector(".page-header");
+	if (!header || fitting) return;
+	fitting = requestAnimationFrame(() => {
+		for (let step = 1; step <= FIT_STEPS; step++) header.classList.remove("fit-" + step);
+		for (let step = 1; step <= FIT_STEPS && header.scrollWidth > header.clientWidth + 1; step++) header.classList.add("fit-" + step);
+		fitting = 0;
+	});
+}
+addEventListener("resize", fitHeader);
+new MutationObserver(fitHeader).observe(document.querySelector(".page-header"), { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"], characterData: true });
+document.fonts?.ready.then(fitHeader);
+fitHeader();
 // The SQL logins' choice in a confirmation: its icon, as the other option cards have theirs
 $("#prompt-login-row .sync-option-icon").replaceChildren(svgIcon("user"));
 
@@ -12921,7 +12939,10 @@ async function checkSystemUpdate(refresh = false) {
 	const badge = $("#system-update-badge");
 	const available = result.status === "available";
 	const unknown = result.status === "unknown";
-	badge.hidden = !available && !unknown;
+	// Told by the badge on Settings (its Updates part), not a label of its own in the header
+	badge.hidden = true;
+	// What waits in Settings read again as soon as this changes, so its badge comes without a reload
+	const changed = lastUpdateCheck?.status !== result.status;
 	badge.textContent = unknown ? "Version unknown" : "Update available";
 	badge.classList.toggle("system-update-available", available);
 	// At the bottom of the menu: the version, and an update when there is one
@@ -12935,6 +12956,7 @@ async function checkSystemUpdate(refresh = false) {
 	$("#settings-version").textContent = result.installed_version ? `v${result.installed_version}` : installedText || "";
 	$("#header-version").textContent = $("#settings-version").textContent ? " · " + $("#settings-version").textContent : "";
 	lastUpdateCheck = { ...result, checkedAt: Date.now() };
+	if (changed) refreshAttention();
 	if (serverTabOpen("updates")) drawUpdates();
 	if (available) $("#settings-update").replaceChildren(svgIcon("sync"), result.mode === "release" ? `Update to ${latestText}` : "Update to the latest");
 	if (result.status === "error") throw new Error(result.error);

@@ -2237,8 +2237,6 @@ button.primary.danger-primary:disabled { opacity: .5; }
 	.page-header .search-box #search { height: 36px; }
 	.page-header .btn-label { display: none; }
 	#btn-settings { padding: 6px 10px; }
-	/* An update is a dot on the gear, not a label */
-	#system-update-badge:not([hidden]) { display: inline-block; width: 8px; height: 8px; padding: 0; margin-left: 2px; border-radius: 50%; background: var(--orange); font-size: 0; vertical-align: top; }
 	main { padding: 12px; }
 	#view-sites > .toolbar .stats { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 	#view-sites > .toolbar .stats::-webkit-scrollbar { display: none; }
@@ -2563,6 +2561,15 @@ dialog label.env-choice:has(input:checked) { border-color: var(--env-tone); back
 .header-tools:not(:has(> button:not([hidden]), .processes > button:not([hidden]))) { display: none; }
 body:not([data-role="user"]) .header-tools { display: inline-flex; }
 @media (max-width: 1600px) { .header-tools .btn-label { display: none; } .header-tools button { padding: 6px 9px; } }
+/* A header that does not fit (fitHeader): made smaller a step at a time, what is least missed first, until it does.
+   The page itself never scrolls sideways for it */
+.page-header.fit-1 .header-tools .btn-label { display: none; }
+.page-header.fit-1 .header-tools button { padding: 6px 9px; }
+.page-header.fit-2 .search-box { flex-basis: 220px; min-width: 150px; }
+.page-header.fit-3 .brand .host { display: none; }
+.page-header.fit-4 .view-switch button > span:not(.switch-badge) { display: none; }
+.page-header.fit-4 .view-switch button { padding: 6px 10px; }
+.page-header.fit-5 .server-ips { display: none; }
 .header-update { display: inline-flex; align-items: center; margin-left: 12px; padding: 4px 10px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 999px;
 	background: rgba(210, 153, 34, .9); color: #1b1300; font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .header-update:hover:not(:where(:disabled, .disabled, .off)) { background: #e3a92a; }

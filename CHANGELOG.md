@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.123] - 2026-11-30
+
+### Fixes
+
+- The header could grow wider than the window (Cloudflare, Mail and Settings' badge beside the search, addresses and tools), and the whole page scrolled sideways. It now fits itself: where there is no room, a step at a time, Files and Terminal are icons, the search narrower, the server's name left out, the menu icons only (each its name as its tooltip), then the addresses, only as many steps as it takes.
+- Update available is no longer a label in the header: the badge on Settings tells it (its Updates part). That badge comes as soon as an update is found, without a reload.
+
 ## [1.0.122] - 2026-11-30
 
 ### Fixes
