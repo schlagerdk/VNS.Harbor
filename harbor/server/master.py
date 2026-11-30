@@ -222,6 +222,8 @@ def join(system, name):
             system.say(f"{name} did not take the master's notifications: {(sent.get('body') or {}).get('error') or sent.get('status')}")
     except (Stop, OSError) as exc:
         system.say(f"{name} did not take the master's notifications: {exc}")
+    # Its name in the members' /etc/hosts and theirs in its, where that is kept
+    keep_hosts(system)
     system.say(f"{name} is a member: its sites are shown here, and its users are made here.")
 
 
@@ -321,6 +323,7 @@ def leave(system, name):
             system.warn(f"The access on {name} could not be taken off the users here: {(said.get('body') or {}).get('error') or said.get('status')}")
     except (Stop, OSError) as error:
         system.warn(f"The access on {name} could not be taken off the users here: {error}")
+    keep_hosts(system)
     system.say(f"{name} is no longer a member: the master's users are gone from it, and its access from them.")
 
 
@@ -546,3 +549,94 @@ def sites(system):
     found = members(system)
     with ThreadPoolExecutor(max_workers=8) as executor:
         return list(executor.map(lambda item: member_sites(system, *item), sorted(found.items())))
+
+
+# The members' names in each member's /etc/hosts (and cloud-init's template of it, which a VM's is written from at every
+# boot), so they reach one another by name at their internal addresses where DNS gives others (a public one). Off
+# until it is turned on: it changes a file on every server. Kept up to date when a member joins, leaves, is renamed
+# or moved, once it is on.
+HOSTS_SETTING = "/var/lib/harbor/hosts-names.json"
+HOSTS_BEGIN = "# --- BEGIN SERVERS ---"
+HOSTS_END = "# --- END SERVERS ---"
+IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+# Run on each server with the block on its stdin: the block put in place of the one there, or after the file
+HOSTS_WRITE = r'''
+import json, os, re, sys
+block = sys.stdin.read()
+changed = []
+for path in ("/etc/hosts", "/etc/cloud/templates/hosts.debian.tmpl"):
+    if not os.path.isfile(path):
+        continue
+    text = open(path).read()
+    pattern = re.compile(r"(?ms)^# --- BEGIN SERVERS ---\n.*?^# --- END SERVERS ---\n?")
+    new = pattern.sub(lambda match: block, text) if pattern.search(text) else text.rstrip("\n") + "\n\n" + block
+    if new != text:
+        temporary = path + ".harbor"
+        with open(temporary, "w") as stream:
+            stream.write(new)
+        os.chmod(temporary, os.stat(path).st_mode & 0o7777)
+        os.replace(temporary, path)
+        changed.append(path)
+print(json.dumps(changed))
+'''
+
+
+def hosts_on(system):
+    return bool((read_json(system.path(HOSTS_SETTING)) or {}).get("on"))
+
+
+def hosts_block(system):
+    """The block: each member by its name and its name without dashes, at the address the master reaches it by"""
+    lines = []
+    for name, entry in sorted(members(system).items()):
+        address = reached_at(entry.get("host", ""))
+        if not IPV4.fullmatch(address):
+            continue
+        alias = name.replace("-", "")
+        lines.append(f"{address} {name}" + (f" {alias}" if alias != name else ""))
+    return "\n".join([HOSTS_BEGIN, *lines, HOSTS_END]) + "\n"
+
+
+def sync_hosts(system, quiet=False):
+    """The block written on every member, where it differs. quiet: from join, leave and the others, which plan their
+    own steps (a member not reached is said, not a failure of theirs)"""
+    block = hosts_block(system)
+    found = members(system)
+    if not quiet:
+        system.plan([f"Write the names on {name}" for name in sorted(found)])
+    said = []
+    for name, entry in sorted(found.items()):
+        if not quiet:
+            system.step(f"Write the names on {name}")
+        from harbor.server.servers import remote
+        result = remote(system, entry, "python3 -c " + shlex.quote(HOSTS_WRITE), input=block, check=False)
+        if not result.ok:
+            said.append(f"{name}: the names could not be written ({((result.stderr or result.stdout).strip().splitlines() or ['no answer'])[-1]})")
+    for line in said:
+        system.warn(line)
+    return said
+
+
+def hosts(system, state):
+    """harbor master hosts on|off|sync|show"""
+    if state == "show":
+        print(json.dumps({"on": hosts_on(system), "block": hosts_block(system), "members": sorted(members(system))}))
+        return
+    if state == "off":
+        write_json(system.path(HOSTS_SETTING), {"on": False})
+        system.say("The members' names are no longer kept in their /etc/hosts. What is written there stays.")
+        return
+    if not members(system):
+        raise Stop("This server has no members.")
+    if state == "on":
+        write_json(system.path(HOSTS_SETTING), {"on": True})
+    said = sync_hosts(system)
+    system.say("The members' names are in each member's /etc/hosts" + (", but not on all of them." if said else ".")
+               + (" They are kept up to date from now on." if state == "on" else ""))
+
+
+def keep_hosts(system):
+    """After a change to the members: the names written again, where that is turned on"""
+    if hosts_on(system) and members(system):
+        system.say("Write the members' names in their /etc/hosts")
+        sync_hosts(system, quiet=True)

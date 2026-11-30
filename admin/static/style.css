@@ -4612,7 +4612,7 @@ button[data-tone="red"] { --tone: var(--red); }
 /* Premium: each row its icon in its colour, a soft area under the hour's line, the box lit a little */
 .proxmox-rows { background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .01)); }
 .proxmox-row { padding: 10px 14px; transition: background .15s; }
-.proxmox-row:hover { background: rgba(255, 255, 255, .025); }
+.proxmox-row:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .025); }
 .proxmox-row-title { gap: 9px; color: var(--text); font-weight: 600; }
 .proxmox-row-icon { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, var(--row-tone) 15%, transparent); color: var(--row-tone); }
 .proxmox-row-icon .ico { width: 13px; height: 13px; margin: 0; }
@@ -4624,3 +4624,5 @@ button[data-tone="red"] { --tone: var(--red); }
 .proxmox-nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
 .proxmox-node { padding: 10px 12px; }
 .proxmox-node .sync-option-icon { width: 30px; height: 30px; }
+/* The members' names as they are written in /etc/hosts */
+.hosts-block { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .18); color: var(--text); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }

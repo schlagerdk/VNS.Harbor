@@ -8946,12 +8946,15 @@ async function askSqlTransfer(database, mode) {
 	const keepChoice = el("div", { className: "connect-kinds", role: "radiogroup", ariaLabel: "Login", hidden: true });
 	const keepWait = el("div", { className: "convert-opening small" }, loadingState("Reading its login…"));
 	const withSite = mode === "move" && siteUser;
+	// A move takes its earlier backups along where asked (Microsoft SQL Server's); shown for a move only
+	const takeBackups = engine === "mssql" ? checkOption("with_backups", "Take its backups along",
+		"Its earlier backups are copied to the new server's backup folder, where they can be restored. Without, they are deleted with it.", false, "archive", "blue") : null;
 	const box = shared ? el("div", { className: "convert-form" }, modes, used)
 		: el("div", { className: "convert-form" }, modes, ...(used ? [used] : []),
 			// The servers in a box of their own, with its room under it, as Convert's
 			el("div", { className: "convert-server-choice" }, el("div", { className: "ns-section", textContent: "To" }), cards, chosen), noFiles, nameField,
 			el("div", { className: "ns-section", textContent: "Login" }),
-			...(withSite ? [keepWait, keepChoice] : []), loginFields, note, error);
+			...(withSite ? [keepWait, keepChoice] : []), loginFields, ...(takeBackups ? [takeBackups] : []), note, error);
 	openFormDialog({ icon: mode === "copy" ? "copy" : "sync", title: `${mode === "copy" ? "Copy" : "Move"} ${database.name}`, text: `${engineName} · ${current?.name || ""}`,
 		ok: mode === "copy" ? "Copy" : "Move", fields: [box], submit: async (form) => {
 			if (shared) return false;
@@ -8961,6 +8964,7 @@ async function askSqlTransfer(database, mode) {
 			if (withSite) {
 				// With its site: Settings, Convert's Move (stopped, copied, its connection string changed, started, the old one deleted)
 				const t = await openTask({ kind: "convert_move", unit: siteUser.unit, ...(siteUser.where ? { where: siteUser.where } : {}), connection: value("target"),
+					with_backups: form.elements.with_backups?.checked === true,
 					database: value("name").trim(), keep_login: keeping, ...(keeping ? {} : { login: value("login").trim(), password: value("password") }) });
 				if (t) t.afterTask = () => { if (currentView === "sql") return refreshSql(); };
 				return;
@@ -8972,7 +8976,8 @@ async function askSqlTransfer(database, mode) {
 				await openTask({ kind: "sql_action", connection, action: "copy", database: database.name, target: name, login, login_password: value("password") });
 				return;
 			}
-			await openTask({ kind: "sql_transfer", connection, target, database: database.name, name, login, password: value("password"), move: mode === "move" });
+			await openTask({ kind: "sql_transfer", connection, target, database: database.name, name, login, password: value("password"), move: mode === "move",
+				with_backups: mode === "move" && form.elements.with_backups?.checked === true });
 		} });
 	if (shared) {
 		$("#form-dialog-ok").disabled = true;
@@ -9017,6 +9022,7 @@ async function askSqlTransfer(database, mode) {
 		note.textContent = mode === "move"
 			? `${database.name} is copied there by the server's own backup${engine === "mssql" ? " (copy-only)" : ""}, then deleted here with its backups and the logins only it had${withSite ? ", once the site runs on the new one" : ". No site Harbor manages runs on it; a site Harbor does not manage is not seen"}.`
 			: toHere ? "A copy of its own on this server: the original stays as it is." : `A copy of its own on ${target ? target.name : "the server chosen"}, made by the server's own backup: the original stays as it is.`;
+		if (takeBackups) takeBackups.hidden = mode !== "move" || toHere;
 		$("#form-dialog-ok").disabled = (mode === "move" && !target) || blocked || (withSite && !keepChoice.childElementCount);
 		error.textContent = "";
 	};
@@ -10114,7 +10120,9 @@ async function askMoveRead(item) {
 	};
 	const from = side(), to = side();
 	from.name.textContent = found.database;
-	sideLines(from.sub, engineName, `${found.host}${found.port ? ":" + found.port : ""}`);
+	// Where it is now as the other side says where it goes: the connection's name and address, where Harbor has one to it
+	const source = convertConns().find((connection) => connection.id === found.source);
+	sideLines(from.sub, engineName, source ? `${source.name} · ${address(source)}` : `${found.host}${found.port ? ":" + found.port : ""}`);
 	const flow = el("div", { className: "convert-flow" }, from.card, el("span", { className: "convert-arrow" }, svgIcon("arrow-right")), to.card);
 	const chosen = el("input", { type: "hidden", name: "connection", value: connections.length === 1 ? connections[0].id : "" });
 	const cards = el("div", { className: "server-cards convert-servers", role: "radiogroup", ariaLabel: "Server" });
@@ -10152,6 +10160,10 @@ async function askMoveRead(item) {
 			el("label", {}, "Password", el("input", { name: "password", type: "password", minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" })),
 			el("label", {}, "Repeat password", el("input", { name: "confirmation", type: "password", minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" }))));
 	const note = el("p", { className: "server-action-note", textContent: `${item.unit} is stopped while its database is copied${found.engine === "mssql" ? " (the server's own backup and restore)" : " (pg_dump and pg_restore)"}, and started on the new one. Once it runs there, ${found.database} is deleted from ${found.host}, with its backups there and the logins only it had: to go back, move it back.` });
+	// Its earlier backups to the new server's backup folder first, where they are listed and restored as any other; not
+	// chosen, they are deleted with it (Microsoft SQL Server's .bak files only)
+	const takeBackups = found.engine === "mssql" ? checkOption("with_backups", "Take its backups along",
+		`Its earlier backups on ${found.host} are copied to the new server's backup folder, where they can be restored. Without, they are deleted with it.`, false, "archive", "blue") : null;
 	const error = el("p", { className: "error", role: "alert" });
 	const lacking = missing ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
 		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("database")),
@@ -10161,7 +10173,7 @@ async function askMoveRead(item) {
 	const box = missing ? el("div", { className: "convert-form" }, convertModes("move", item), flow, lacking, error)
 		// The server first, then what is done, from and to, as it is chosen
 		: el("div", { className: "convert-form" }, convertModes("move", item), serverField, noFiles, flow, nameField,
-			el("div", { className: "ns-section", textContent: "Login" }), logins, newLogin, note, error);
+			el("div", { className: "ns-section", textContent: "Login" }), logins, newLogin, ...(takeBackups ? [takeBackups] : []), note, error);
 	openFormDialog({ icon: "sync", title: `Move ${found.database}`, text: `${item.label} of ${item.site}${item.where ? ", on " + item.where : ""}`,
 		fields: [box], ok: "Move", submit: async (form) => {
 			if (missing || !reaches(form.elements.connection?.value)) return false;
@@ -10170,6 +10182,7 @@ async function askMoveRead(item) {
 			if (!keeping && value("password") !== value("confirmation")) { error.textContent = "Passwords do not match."; return false; }
 			if (!keeping && value("password").length < 8) { error.textContent = "The password needs at least 8 characters."; return false; }
 			const t = await openTask({ kind: "convert_move", unit: item.unit, ...(item.where ? { where: item.where } : {}), connection: value("connection"),
+				with_backups: form.elements.with_backups?.checked === true,
 				database: value("database").trim(), keep_login: keeping, ...(keeping ? {} : { login: value("login").trim(), password: value("password") }) });
 			if (t) t.afterTask = () => { if (serverTabOpen("convert")) return openConvertSettings(); };
 		} });
@@ -18090,7 +18103,9 @@ async function openServers() {
 			el("span", { className: "servers-group-count", textContent: String(items.length) }),
 			el("span", { className: "servers-group-sub", textContent: sub }), ...updateAll(items),
 			// The members' order, everywhere they are shown: chosen here where there are two
-			...(icon === "server" && currentUser.master && !serverContext && joinedMembers().length > 1 ? [tonedButton("Order…", "rows", "purple", askServerOrder)] : [])),
+			...(icon === "server" && currentUser.master && !serverContext && joinedMembers().length > 1 ? [tonedButton("Order…", "rows", "purple", askServerOrder),
+				// The members' names in each member's /etc/hosts, so they reach one another at their internal addresses
+				tonedButton("Names…", "link", "teal", () => run(askMemberHosts))] : [])),
 			...items.map((item) => belowActions(serverCard(item, data.release)))];
 		// Each kind its own dashed card after its servers, which adds one of that kind
 		// On a master, one added becomes its member at once
@@ -18653,6 +18668,32 @@ function askSetupServer(item) {
 			formDialog.close();
 			await runServers({ action: "setup", name: item.name, binding: values.binding.value.trim(), https: values.https.value,
 				user: values.user.value.trim(), password: values.password.value });
+		} });
+}
+
+// The members' names in their /etc/hosts (harbor master hosts): what is written, and whether it is kept. Off until it is
+// turned on, since it changes a file on every member; kept up to date from then on (a member joins, leaves, moves)
+async function askMemberHosts() {
+	const found = await api("/api/master/hosts");
+	const option = (value, title, sub, icon, tone) => el("label", { className: `sync-option action-option tone-${tone}` },
+		el("input", { type: "radio", name: "hosts_state", value, checked: found.on === (value === "on") }),
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon(icon)),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: title }),
+			el("span", { className: "sync-option-sub", textContent: sub })));
+	openFormDialog({ icon: "link", title: "The members' names", ok: "Save",
+		text: "Each member's /etc/hosts gets every member by its name, at the address Harbor reaches it by, so they reach one another inside the network where DNS gives a public address.",
+		fields: [el("div", { className: "sync-options-row", role: "radiogroup", ariaLabel: "Kept" },
+			option("on", "Kept", "Written now, and again when a member joins, leaves, is renamed or moves", "check", "green"),
+			option("off", "Not kept", "Nothing is written; what is there stays", "x", "amber")),
+		el("div", { className: "ns-section", textContent: "What is written" }),
+		el("pre", { className: "hosts-block", textContent: found.block }),
+		el("p", { className: "hint", textContent: "Only this block is changed, in /etc/hosts and in cloud-init's template of it (a VM's file is written from it at every boot). The rest of the file is left as it is." })],
+		submit: async (form) => {
+			const state = form.querySelector("input[name=hosts_state]:checked")?.value;
+			if (!state) throw new Error("Choose whether the names are kept.");
+			formDialog.close();
+			// Turned on, or on already: written now
+			await runServers({ action: "member_hosts", name: "all", state: state === "on" ? (found.on ? "sync" : "on") : "off" });
 		} });
 }
 

@@ -1242,6 +1242,50 @@ def login_of(value):
 	        fields.get("password") or fields.get("pwd") or "")
 
 
+WITH_BACKUPS = "VNS_CONVERT_WITH_BACKUPS"
+
+
+def with_backups():
+	"""Whether a move takes the database's earlier backups along (Move's Take its backups along)"""
+	return os.environ.get(WITH_BACKUPS) == "1"
+
+
+def _delete_step(old, source, target):
+	"""The last step of a move: the old database deleted, its backups with it or taken along first"""
+	if with_backups():
+		return f"Take {old}'s backups to {target['host']} and delete {old} on {source['host']}"
+	return f"Delete {old} and its backups on {source['host']}"
+
+
+def carry_backups(system, engine, source, target, database):
+	"""A moved database's earlier backups, from the old server's backup folder to the new one's (by their names, one
+	there already left as it is), before they are deleted with it: there they are listed and restored as any other"""
+	if engine != "mssql":
+		system.warn(f"The backups of {database} are not taken along: that is Microsoft SQL Server's only for now")
+		return
+	sql = converter().sql_admin()
+	try:
+		found = sql.backup_files_for_deletion(source, database)
+	except (RuntimeError, ValueError, OSError) as error:
+		system.warn(f"The backups of {database} could not be read on {source.get('host')}: {error}")
+		return
+	separator = "\\" if "\\" in target["backup_directory"] else "/"
+	carried = 0
+	for path in sorted(found):
+		name = path.replace("\\", "/").rsplit("/", 1)[-1]
+		destination = target["backup_directory"].rstrip("/\\") + separator + name
+		try:
+			if sql.file_operation(target, "inspect", {destination: []}, skip_missing=True):
+				system.say(f"{name} is on {target.get('host')} already: left as it is")
+				continue
+			_copy_backup(sql, source, path, target, destination)
+			carried += 1
+			system.say(f"Carried {name} to {target.get('host')}")
+		except (RuntimeError, ValueError, OSError) as error:
+			system.warn(f"{name} could not be carried to {target.get('host')}: {error}")
+	system.say(f"{carried} backup{'s' if carried != 1 else ''} of {database} on {target.get('host')} now")
+
+
 def _copy_backup(sql, source, source_path, target, target_path):
 	"""A backup file from one SQL server's backup folder to another's, never held in memory"""
 	import shutil
@@ -1396,7 +1440,7 @@ def move_site(system, unit, database, login="", keep_login=False, key="", by="")
 	_move_names(database, login, password)
 	running = active(system, unit)
 	steps = _plan(system, [*([f"Stop {unit}"] if running else []), f"Copy {old} to {database} on {target['host']}", "Change the connection string",
-	                       f"Start {unit} on {database}", f"Delete {old} and its backups on {source['host']}"])
+	                       f"Start {unit} on {database}", _delete_step(old, source, target)])
 	if running:
 		system.step(steps[0])
 		system.run("systemctl", "stop", f"{service_name(unit)}.service")
@@ -1425,6 +1469,8 @@ def move_site(system, unit, database, login="", keep_login=False, key="", by="")
 	       {"engine": engine, "connection": target.get("id", ""), "host": target["host"], "port": target.get("port"), "database": database, "login": login})
 	system.step(steps[-1])
 	try:
+		if with_backups():
+			carry_backups(system, engine, source, target, old)
 		drop_old(system, engine, source, old, backups=True)
 	except Stop as error:
 		system.warn(f"{old} could not be deleted on {source['host']}: {error}. Delete it on the SQL Server page.")
@@ -1457,7 +1503,7 @@ def relay_move(system, environment, arguments, values):
 	login, password = (stopped.get("login", ""), stopped.get("password", "")) if keep_login else (opts.get("--login", ""), values[2])
 	old = stopped.get("database", "")
 	steps = _plan(system, [f"Stop {unit} on {environment.IP}", f"Copy {old} to {database} on {target['host']}",
-	                       f"Change the connection string and start {unit} on {database}", f"Delete {old} and its backups on {source['host']}"])
+	                       f"Change the connection string and start {unit} on {database}", _delete_step(old, source, target)])
 	system.step(steps[0])
 	switching = False
 	try:
@@ -1487,6 +1533,8 @@ def relay_move(system, environment, arguments, values):
 	# It runs on the new one: the old one goes from its server, with the logins only it had
 	system.step(steps[3])
 	try:
+		if with_backups():
+			carry_backups(system, engine, source, target, old)
 		drop_old(system, engine, source, old, backups=True)
 	except Stop as error:
 		system.warn(f"{old} could not be deleted on {source['host']}: {error}. Delete it on the SQL Server page.")
@@ -1700,12 +1748,14 @@ def transfer_database(system, old, new, login, move=False):
 		raise Stop("Copy it to a server of its own kind.")
 	need_tools(system, engine)
 	_move_names(new, login, password)
-	steps = _plan(system, [f"Copy {old} to {new} on {target['host']}", *([f"Delete {old} and its backups on {source['host']}"] if move else [])])
+	steps = _plan(system, [f"Copy {old} to {new} on {target['host']}", *([_delete_step(old, source, target)] if move else [])])
 	system.step(steps[0])
 	move_database(system, engine, source, target, old, new, login, password)
 	if move:
 		system.step(steps[1])
 		try:
+			if with_backups():
+				carry_backups(system, engine, source, target, old)
 			drop_old(system, engine, source, old, backups=True)
 		except Stop as error:
 			system.warn(f"{old} could not be deleted on {source['host']}: {error}. Delete it on the SQL Server page.")

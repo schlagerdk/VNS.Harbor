@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.138] - 2026-12-01
+
+### Features
+
+- Move (Convert DB, and Move on the SQL Server page) can take a database's earlier backups along: with Take its backups along chosen, its .bak files on the old server are copied to the new server's backup folder, by their names, before the old one is deleted, and are listed and restored there as any other (one there already is left as it is). Not chosen, they are deleted with it, as before. Microsoft SQL Server's only for now.
+- Harbor Master keeps the members' names in each member's /etc/hosts when it is turned on (Servers, Names…): every member by its name and its name without dashes, at the address the master reaches it by, so the members reach one another inside the network where DNS gives a public address. Only Harbor's block (BEGIN SERVERS … END SERVERS) is written, in /etc/hosts and in cloud-init's template of it; it is written again when a member joins, leaves, is renamed or moves (`harbor master hosts on|off|sync|show`). Off until it is turned on.
+
+### Fixes
+
+- The rows of a server's Proxmox dialog have no hover effect where they are off (the tests' rule for every hover).
+- Move's dialog says where a database is now as it says where it goes: the connection's name and address (SQL-01 · 172.23.3.21:1433), not only the name in the site's connection string.
+
 ## [1.0.137] - 2026-11-30
 
 ### Features

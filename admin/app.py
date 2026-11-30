@@ -5177,6 +5177,13 @@ def servers_command(data):
         if not isinstance(node, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", node):
             abort(400, "Choose the node it goes to")
         return f"Move {name} to {node}", harbor + ["proxmox-migrate", name, "--node", node], {}
+    if action == "member_hosts":
+        # The members' names in their /etc/hosts: on (written now and kept up to date), off, or written again now
+        state = data.get("state")
+        if state not in ("on", "off", "sync"):
+            abort(400, "Choose whether the names are kept")
+        titles = {"on": "Keep the members' names in their /etc/hosts", "off": "No longer keep the members' names", "sync": "Write the members' names again"}
+        return titles[state], ["/usr/bin/python3", HARBOR_COMMAND, "master", "hosts", state], {}
     if action == "trust_key":
         # Its SSH host key changed: the one it shows now trusted
         return f"Trust {name}'s new key", harbor + ["trust-key", name], {}
@@ -6657,6 +6664,17 @@ def api_master_push_users():
     require_admin()
     said = pushed_said(push_master_users())
     return jsonify(ok=not said, said=said)
+
+
+@app.route("/api/master/hosts")
+def api_master_hosts():
+    """The members' names as they are written in each member's /etc/hosts (harbor master hosts show), and whether that is on"""
+    require_admin()
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "master", "hosts", "show"], capture_output=True, text=True, timeout=30)
+        return jsonify(json.loads(result.stdout.strip().splitlines()[-1]))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return error("The members' names could not be read.", 502)
 
 
 @app.route("/api/master/server-order", methods=["PUT"])
@@ -9618,6 +9636,9 @@ def convert_move_command(data, unit, remote, run, where):
             abort(400, "The login's password must be 8-128 characters without line breaks")
         argv += ["--login", login]
         env["VNS_CONVERT_LOGIN_PASSWORD"] = password
+    # Its earlier backups taken along to the new server, where asked (else they are deleted with it)
+    if data.get("with_backups") is True:
+        env["VNS_CONVERT_WITH_BACKUPS"] = "1"
     return f"Move the database of {unit}{where} to {target.get('name') or target['host']}", run(*argv), env
 
 
@@ -9833,7 +9854,8 @@ def sql_transfer_command(data):
         if users:
             abort(400, f"{database} is used by {', '.join(item['label'] for item in users)}: move it with its site in Settings, Convert DB")
     argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "convert-transfer", database, "--name", name, "--login", login, *(["--move"] if move else [])]
-    env = {"VNS_CONVERT_SOURCE": json.dumps(source), "VNS_CONVERT_CONNECTION": json.dumps(target), "VNS_CONVERT_LOGIN_PASSWORD": password}
+    env = {"VNS_CONVERT_SOURCE": json.dumps(source), "VNS_CONVERT_CONNECTION": json.dumps(target), "VNS_CONVERT_LOGIN_PASSWORD": password,
+           **({"VNS_CONVERT_WITH_BACKUPS": "1"} if move and data.get("with_backups") is True else {})}
     return f"{'Move' if move else 'Copy'} {database} to {target.get('name') or target['host']}", argv, env
 
 

@@ -547,5 +547,43 @@ class RemoteTests(unittest.TestCase):
 			convert.remote(mock.Mock(), "example.com", "prod", "delete", [])
 
 
+
+class CarryBackupsTests(unittest.TestCase):
+	"""Move's Take its backups along: a moved database's earlier backups to the new server's backup folder, by their names"""
+
+	def test_its_backups_go_to_the_new_servers_folder_and_one_there_is_left(self):
+		source = {"host": "10.0.0.21", "backup_directory": "/var/opt/mssql/backup"}
+		target = {"host": "10.0.0.22", "backup_directory": "/var/opt/mssql/backup"}
+		sql = mock.Mock()
+		sql.backup_files_for_deletion.return_value = {"/var/opt/mssql/backup/shop_20261130.bak": [1, 2], "/var/opt/mssql/backup/shop_20261201.bak": [3, 4]}
+		# The newer one is on the new server already
+		sql.file_operation.side_effect = lambda settings, operation, files, skip_missing=False: {
+			path: [5, 6] for path in files if path.endswith("20261201.bak")}
+		system = mock.Mock()
+		with mock.patch.object(convert, "converter", return_value=mock.Mock(sql_admin=mock.Mock(return_value=sql))), \
+				mock.patch.object(convert, "_copy_backup") as copied:
+			convert.carry_backups(system, "mssql", source, target, "shop")
+		copied.assert_called_once_with(sql, source, "/var/opt/mssql/backup/shop_20261130.bak", target, "/var/opt/mssql/backup/shop_20261130.bak")
+		said = [call.args[0] for call in system.say.call_args_list]
+		self.assertIn("shop_20261201.bak is on 10.0.0.22 already: left as it is", said)
+		self.assertEqual(said[-1], "1 backup of shop on 10.0.0.22 now")
+
+	def test_only_when_asked_and_its_step_says_so(self):
+		source, target = {"host": "10.0.0.21"}, {"host": "10.0.0.22"}
+		with mock.patch.dict(os.environ, {}, clear=False):
+			os.environ.pop(convert.WITH_BACKUPS, None)
+			self.assertFalse(convert.with_backups())
+			self.assertEqual(convert._delete_step("shop", source, target), "Delete shop and its backups on 10.0.0.21")
+		with mock.patch.dict(os.environ, {convert.WITH_BACKUPS: "1"}):
+			self.assertTrue(convert.with_backups())
+			self.assertEqual(convert._delete_step("shop", source, target), "Take shop's backups to 10.0.0.22 and delete shop on 10.0.0.21")
+
+	def test_postgres_backups_are_not_taken(self):
+		system = mock.Mock()
+		with mock.patch.object(convert, "_copy_backup") as copied:
+			convert.carry_backups(system, "postgres", {"host": "a"}, {"host": "b"}, "shop")
+		copied.assert_not_called()
+		self.assertIn("Microsoft SQL Server's only", system.warn.call_args.args[0])
+
 if __name__ == "__main__":
 	unittest.main()

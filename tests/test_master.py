@@ -1,5 +1,6 @@
 """harbor master: a master Harbor over many servers (phase 13). A member's admin is asked with a token only root has,
 and the master asks it over SSH, keeping nothing of it"""
+import io
 import json
 from pathlib import Path
 import sys
@@ -43,6 +44,34 @@ class MasterTests(unittest.TestCase):
         path = self.root / "var/lib/harbor/servers.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(found))
+
+    def test_the_members_names_for_their_etc_hosts(self):
+        """Each member by its name and its name without dashes, at the address the master reaches it by; off until turned on"""
+        self.servers({"test-01": {"host": "10.0.0.19", "user": "root", "port": 22, "member": True},
+                      "sql-01": {"host": "sql-01", "user": "root", "port": 22, "member": True},
+                      "kikayo": {"host": "10.0.0.18", "user": "root", "port": 22, "member": True},
+                      "windows-01": {"kind": "windows", "share": "//w/s"}, "other": {"host": "10.0.0.30", "user": "root", "port": 22}})
+        with mock.patch.object(master, "reached_at", side_effect=lambda host: {"sql-01": "10.0.0.21"}.get(host, host)):
+            block = master.hosts_block(self.system())
+        self.assertEqual(block, "# --- BEGIN SERVERS ---\n10.0.0.18 kikayo\n10.0.0.21 sql-01 sql01\n10.0.0.19 test-01 test01\n# --- END SERVERS ---\n")
+        # Not written after a change to the members while it is off
+        system = self.system()
+        master.keep_hosts(system)
+        self.assertEqual(system.commands, [])
+
+    def test_the_block_replaces_the_one_there_and_leaves_the_rest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hosts = Path(folder) / "hosts"
+            hosts.write_text("127.0.0.1 localhost\n# --- BEGIN SERVERS ---\n10.0.0.1 old\n# --- END SERVERS ---\n::1 localhost\n")
+            fresh = Path(folder) / "fresh"
+            fresh.write_text("127.0.0.1 localhost\n")
+            block = "# --- BEGIN SERVERS ---\n10.0.0.19 test-01 test01\n# --- END SERVERS ---\n"
+            for path in (hosts, fresh):
+                code = master.HOSTS_WRITE.replace('("/etc/hosts", "/etc/cloud/templates/hosts.debian.tmpl")', repr((str(path),)))
+                with mock.patch("sys.stdin", io.StringIO(block)), mock.patch("builtins.print"):
+                    exec(compile(code, "hosts", "exec"), {})
+            self.assertEqual(hosts.read_text(), "127.0.0.1 localhost\n" + block + "::1 localhost\n")
+            self.assertEqual(fresh.read_text(), "127.0.0.1 localhost\n\n" + block)
 
     def test_a_member_asks_its_own_admin_with_a_token_only_root_reads(self):
         system = self.system()

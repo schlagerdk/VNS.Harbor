@@ -481,6 +481,8 @@ def _master(args, system):
         print(json.dumps(master.connections(system), indent=2))
     elif args.command == "introduce":
         master.introduce(system)
+    elif args.command == "hosts":
+        master.hosts(system, args.state)
     else:
         print(json.dumps(master.sites(system), indent=2))
 
@@ -1314,6 +1316,9 @@ def parser():
 
     master = groups.add_parser("master", help="a master Harbor over many servers: what it asks its members, and what they answer").add_subparsers(
         dest="command", required=True, metavar="<command>")
+    command = master.add_parser("hosts", help="the members' names in each member's /etc/hosts: on (and kept up to date), off, sync, show")
+    command.add_argument("state", choices=("on", "off", "sync", "show"))
+    command.set_defaults(handler=_master)
     command = master.add_parser("call", help="(on a member) ask the admin here as the master: METHOD PATH, the body as JSON on stdin with --body")
     command.add_argument("method")
     command.add_argument("path")

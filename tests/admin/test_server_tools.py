@@ -123,6 +123,12 @@ class ServerToolCommandTests(unittest.TestCase):
         with self.assertRaises(BadRequest):
             self.ns["servers_command"]({"action": "proxmox_migrate", "name": "test-01", "node": "pve01; id"})
 
+    def test_member_hosts(self):
+        for state in ("on", "off", "sync"):
+            self.assertEqual(self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": state})[1][2:], ["master", "hosts", state])
+        with self.assertRaises(BadRequest):
+            self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": "show; id"})
+
     def test_only_administrators_start_them(self):
         source = (APP / "app.py").read_text()
         self.assertRegex(source, r'ADMIN_TASKS = \{"servers", "server_tool"')

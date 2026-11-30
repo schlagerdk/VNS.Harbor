@@ -300,6 +300,9 @@ def rename(system, name, new):
         if isinstance(links, dict) and any(isinstance(entry, dict) and entry.get("server") == name for entry in links.values()):
             write_json(path, {key: {**entry, "server": new} if isinstance(entry, dict) and entry.get("server") == name else entry
                               for key, entry in links.items()})
+    if found.get(new, {}).get("member"):
+        from harbor.server.master import keep_hosts
+        keep_hosts(system)
     system.say(f"{name} is called {new} now.")
 
 
@@ -331,6 +334,10 @@ def set_host(system, name, host):
         status(system, name)
     except Stop:
         pass
+    if entry.get("member"):
+        # Its new address in the members' /etc/hosts, where that is kept
+        from harbor.server.master import keep_hosts
+        keep_hosts(system)
     system.say(f"{name} is at {host} now, with {len(moved)} environment(s).")
     return moved
 
