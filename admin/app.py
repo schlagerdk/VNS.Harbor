@@ -549,7 +549,9 @@ def api_mail_rspamd():
     settings = _mailcow.load()
     if not settings:
         return error("No mailcow server is set up.", 404)
-    return mail_errors(lambda: jsonify(**_mailcow.rspamd(settings), host=settings["host"]))
+    # One action: every message it did so, of all Rspamd keeps (a filter of What it did)
+    action = request.args.get("action") or None
+    return mail_errors(lambda: jsonify(**_mailcow.rspamd(settings, action=action), host=settings["host"]))
 
 
 def mail_zone(name):
@@ -724,6 +726,35 @@ def mail_dns_undo(cloudflare, zone, entries):
 
 # How many mailboxes a user given a domain may have, unless chosen: as the user window starts them
 MAIL_USER_DEFAULT = 5
+
+
+def grants_forgotten(key, name):
+    """A domain gone (deleted in mailcow: mail_domains; taken out of the Cloudflare account: dns_domains): taken out of
+    every user's and template's grants, so no card, menu or filter shows it any more; a part left with none is turned
+    off, as saving the user would. On a master the users go to its members again, behind the page. [whose]"""
+    name = _mailcow.ascii_host(name)
+    changed = []
+    with CONFIG_LOCK:
+        for item in [*cfg.get("users", []), *[template.get("access") or {} for template in cfg.get("user_templates", [])]]:
+            given = item.get(key)
+            gone = [domain for domain in (given or []) if _mailcow.ascii_host(domain) == name] if isinstance(given, (dict, list)) else []
+            if not gone:
+                continue
+            if isinstance(given, dict):
+                for domain in gone:
+                    given.pop(domain, None)
+            else:
+                item[key] = [domain for domain in given if domain not in gone]
+            if not item.get(key):
+                item[key.split("_")[0]] = False
+            changed.append(item.get("name") or item.get("id") or "a template")
+        if changed:
+            save_config()
+    if changed:
+        audit(f"{name} is gone: taken out of what {', '.join(changed)} may keep")
+        if has_members():
+            threading.Thread(target=push_master_users, daemon=True).start()
+    return changed
 
 
 def mail_grants_reopened(name):
@@ -929,6 +960,10 @@ def api_mail_domain(name):
                 steps.append(f"Put {back} DNS record{'s' if back != 1 else ''} Harbor changed back as {'they' if back != 1 else 'it'} were")
         mail_dns_made(name, forget=True)
         _mailcow.drop_pending_dkim(name)
+        # No user keeps it any more: their cards and menus no longer show it
+        given = grants_forgotten("mail_domains", name)
+        if given:
+            steps.append(f"Taken out of what {len(given)} user{'s' if len(given) != 1 else ''} may keep")
         audit(f"Mail: deleted the domain {name} ({count} mailboxes)")
         return jsonify(steps=steps)
     return mail_errors(remove)
@@ -1398,6 +1433,8 @@ def api_dns_zone_remove(zone):
     except (ValueError, _cloudflare.CloudflareError) as exc:
         return error(f"Cloudflare did not remove it: {exc}", 502)
     audit(f"Cloudflare: removed the domain {found['name']}")
+    # No user keeps it any more: their cards and menus no longer show it
+    grants_forgotten("dns_domains", found["name"])
     return jsonify(ok=True)
 
 
@@ -8298,12 +8335,28 @@ def note_made(kind, name, connection=None, user_id=None):
 
 
 def forget_made_by(kind, name, connection=None):
+    """A site or database gone (deleted, dropped): out of the register of who made it, and out of every user's and
+    template's grants, so no card shows it any more (a connection given every database, *, keeps that)"""
+    changed = False
     with CONFIG_LOCK:
         place = (cfg.get("made_by") or {}).get(kind) or {}
         if connection:
             place = place.get(connection) or {}
         if place.pop(name, None) is not None:
+            changed = True
+        for item in [*cfg.get("users", []), *[template.get("access") or {} for template in cfg.get("user_templates", [])]]:
+            if kind == "sites" and isinstance(item.get("sites"), dict) and name in item["sites"]:
+                del item["sites"][name]
+                changed = True
+            if kind == "databases" and connection:
+                grant = (item.get("connections") or {}).get(connection)
+                if isinstance(grant, dict) and isinstance(grant.get("databases"), list) and name in grant["databases"]:
+                    grant["databases"] = [database for database in grant["databases"] if database != name]
+                    changed = True
+        if changed:
             save_config()
+    if changed and has_members():
+        threading.Thread(target=push_master_users, daemon=True).start()
 
 
 def maker(kind, name, connection=None):

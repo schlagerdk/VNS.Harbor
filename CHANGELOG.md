@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.132] - 2026-11-30
+
+### Features
+
+- Rspamd: each action in What it did (Add header, Greylist, No action, Reject, …) is a filter: clicked, every message it did so of all Rspamd keeps (its last 1000, not only the latest 100 shown) is listed, with the words typed too; clicked again, the latest. With none among those, it says that the ones since Rspamd started are older, and the field to search the messages is left out while there are none.
+
+### Fixes
+
+- A domain deleted in mailcow or taken out of Cloudflare, a site deleted and a database dropped are taken out of every user's and template's access at once, so a user's card no longer shows it until the user is saved again.
+- The databases a user or template is given (Every database, Only their own, Chosen ones) stand across the card, no longer a short row at its left.
+- How a mail domain takes mail in order from the most kept here to the least: Mailboxes here and Relay Non-Local, then Relay and Relay All.
+- A Relay domain keeps no mail here: its quotas are no longer asked (new or in its settings), nor a new mailbox's, and its mailboxes show as the addresses passed on, with no usage or quota.
+
 ## [1.0.131] - 2026-11-30
 
 ### Fixes

@@ -1737,9 +1737,10 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .grant-body { display: grid; gap: 8px; padding: 2px 12px 12px 38px; }
 .grant-label { color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .grant-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.grant-scopes { max-width: 560px; }
+/* Across the card, as its other parts: two or three choices, never a short row on its own at the left */
+.grant-scopes { max-width: none; }
 /* Two choices (a template's: no databases to pick): two columns, none left empty */
-.grant-scopes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 380px; }
+.grant-scopes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* A user's limits: how many, and how big each, side by side */
 .user-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 4px 0 12px; }
 .user-limits[hidden] { display: none; }
@@ -4308,6 +4309,7 @@ dialog.newsite .email-chips input:not([type=radio]):not([type=checkbox]) { flex:
 .mail-address-field input { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .mail-at { display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; background: var(--panel2); color: var(--muted); font-size: 13px; white-space: nowrap; }
 .mail-limits { display: grid; gap: 0; }
+.mail-limits .mail-quotas[hidden] { display: none; }
 /* The choice under the limits (Make its DNS records) apart from their last fields, as the cards above them are */
 dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { margin-top: 18px; }
 .mail-limit-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
@@ -4376,9 +4378,14 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-part.warn { background: #d29922; }
 .rspamd-part.bad { background: var(--red); }
 .rspamd-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted); font-size: 12.5px; }
-.rspamd-key { display: inline-flex; align-items: center; gap: 7px; }
+/* Each a filter of the latest messages: a chip, the one chosen in its action's colour */
+.rspamd-key { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .02);
+	color: inherit; font: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
+.rspamd-key:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .05); }
+.rspamd-key.active { border-color: rgba(88, 166, 255, .6); background: rgba(88, 166, 255, .12); color: var(--text); }
 .rspamd-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
 .rspamd-filter { margin: 10px 16px 4px; }
+.rspamd-filter[hidden] { display: none; }
 .rspamd-row + .rspamd-row { border-top: 1px solid rgba(255, 255, 255, .05); }
 .rspamd-row[hidden] { display: none; }
 .rspamd-line { display: grid; grid-template-columns: 150px 120px 90px minmax(0, 1fr) 16px; align-items: center; gap: 12px; width: 100%; padding: 9px 16px;

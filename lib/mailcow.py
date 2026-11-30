@@ -688,8 +688,16 @@ def record_body(item, current=None):
 RSPAMD_ACTIONS = ("no action", "greylist", "add header", "rewrite subject", "soft reject", "reject")
 
 
-def rspamd(settings, count=100, opener=None):
-	"""{version, uptime, scanned, spam, ham, learned, actions: {action: n}, history: [message]}, newest first"""
+# How many messages Rspamd keeps in its history (mailcow's history_redis.conf: nrows = 1000)
+RSPAMD_KEPT = 1000
+
+
+def rspamd(settings, count=100, opener=None, action=None):
+	"""{version, uptime, scanned, spam, ham, learned, actions: {action: n}, history: [message], searched}, newest first.
+	With an action, the messages it did so of all Rspamd keeps (searched: how many were looked through)"""
+	if action is not None and action not in RSPAMD_ACTIONS:
+		raise ValueError("Not an action of Rspamd.")
+	count = RSPAMD_KEPT if action else count
 	stats = call(settings, "GET", "get/logs/rspamd-stats", opener=opener)
 	stats = stats if isinstance(stats, dict) else {}
 	actions = stats.get("actions") if isinstance(stats.get("actions"), dict) else {}
@@ -707,7 +715,10 @@ def rspamd(settings, count=100, opener=None):
 		                "from": str(item.get("sender_mime") or item.get("sender_smtp") or ""), "to": rcpt if isinstance(rcpt, list) else [str(rcpt)],
 		                "subject": str(item.get("subject") or ""), "ip": str(item.get("ip") or ""), "user": str(item.get("user") or ""),
 		                "size": int(item.get("size") or 0), "symbols": [symbol for symbol in weighed if symbol["score"]][:8]})
-	return {"version": stats.get("version", ""), "uptime": int(stats.get("uptime") or 0), "scanned": int(stats.get("scanned") or 0),
+	searched = len(history)
+	if action:
+		history = [item for item in history if item["action"] == action]
+	return {"searched": searched, "version": stats.get("version", ""), "uptime": int(stats.get("uptime") or 0), "scanned": int(stats.get("scanned") or 0),
 	        "spam": int(stats.get("spam_count") or 0), "ham": int(stats.get("ham_count") or 0), "learned": int(stats.get("learned") or 0),
 	        "actions": {action: int(actions.get(action) or 0) for action in RSPAMD_ACTIONS}, "history": history}
 

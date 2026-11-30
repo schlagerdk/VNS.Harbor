@@ -384,6 +384,21 @@ class RspamdTests(unittest.TestCase):
 		# What weighed most first, either way; one that weighed nothing left out
 		self.assertEqual([symbol["name"] for symbol in message["symbols"]], ["URIBL", "BAYES_SPAM", "DMARC_POLICY_ALLOW"])
 
+	def test_one_action_is_looked_for_in_all_rspamd_keeps(self):
+		"""Reject chosen found none in the latest 100 though 305 were rejected: an action is looked for in all Rspamd keeps
+		(1000), only those it did so given back (1.0.132)"""
+		asked = []
+		kept = [{"unix_time": 1, "action": "no action"}] * 150 + [{"unix_time": 2, "action": "reject", "subject": "Spam"}] * 3
+
+		def call(request, timeout=None):
+			asked.append(request.full_url)
+			return Answer(json.dumps({"actions": {"reject": 305}} if request.full_url.endswith("rspamd-stats") else kept).encode())
+		found = mailcow.rspamd(SETTINGS, opener=call, action="reject")
+		self.assertTrue(any(url.endswith("rspamd-history/1000") for url in asked))
+		self.assertEqual((len(found["history"]), found["searched"], {item["action"] for item in found["history"]}), (3, 153, {"reject"}))
+		with self.assertRaises(ValueError):
+			mailcow.rspamd(SETTINGS, opener=call, action="anything")
+
 
 class RelayTests(unittest.TestCase):
 	def test_a_relay_domain_as_mailcow_says_it(self):

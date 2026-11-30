@@ -13568,7 +13568,7 @@ function drawMailDomain() {
 				...(domain.relay ? [chip("send", mailRelayName(domain.relay), MAIL_RELAYS.find(([value]) => value === domain.relay)[2], "relay")] : []),
 				// Relay All keeps no mail here: no mailboxes, quota or aliases to count
 				...(relayAll ? [] : [chip("mail", `${mailboxes.length} of ${allowed} mailbox${allowed === 1 ? "" : "es"}`, limit != null ? "As many as you may have here" : "As many as the domain may have", full ? "full" : ""),
-					chip("archive", `${mailSize(domain.used_mb)} used of ${mailSize(domain.quota_mb)}`, `Each mailbox up to ${mailSize(domain.mailbox_quota_mb)}`),
+					...(domain.relay === "relay" ? [] : [chip("archive", `${mailSize(domain.used_mb)} used of ${mailSize(domain.quota_mb)}`, `Each mailbox up to ${mailSize(domain.mailbox_quota_mb)}`)]),
 					chip("link", `${aliases.length} of ${domain.max_aliases} alias${domain.max_aliases === 1 ? "" : "es"}`)]))),
 		// Settings… for an administrator and a user given them; Delete… an administrator's alone
 		...(mailAdmin || mailData.settings ? [el("div", { className: "mail-head-actions" }, tonedButton("Settings…", "sliders", "teal", () => editMailDomain(domain)),
@@ -13583,9 +13583,11 @@ function drawMailDomain() {
 			// Its state beside its address, each in its colour: On green, No login amber, Off red
 			el("span", { className: "mail-off-tag " + (box.active === 0 ? "" : box.active === 2 ? "nologin" : "on"), textContent: box.active === 0 ? "Off" : box.active === 2 ? "No login" : "On" })),
 			el("small", { textContent: box.name || "No name" })),
-		el("div", { className: "mail-usage", title: `${box.messages} messages` },
-			el("span", { className: "mail-bar" }, el("span", { style: `width: ${Math.min(100, box.percent ?? 0)}%` })),
-			el("small", { textContent: `${mailSize(box.used_mb)} of ${mailSize(box.quota_mb)}` })),
+		// Relay: an address passed on, nothing kept here to measure
+		domain.relay === "relay" ? el("div", { className: "mail-usage" }, el("small", { textContent: "Passed on: nothing kept here" }))
+			: el("div", { className: "mail-usage", title: `${box.messages} messages` },
+				el("span", { className: "mail-bar" }, el("span", { style: `width: ${Math.min(100, box.percent ?? 0)}%` })),
+				el("small", { textContent: `${mailSize(box.used_mb)} of ${mailSize(box.quota_mb)}` })),
 		el("div", { className: "dns-record-chips" }, ...(box.active === 0 ? [el("span", { className: "dns-chip mail-off", title: "Turned off: it cannot log in, and no mail is delivered to it" },
 			svgIcon("stop"), "No login, no mail")] : box.active === 2 ? [el("span", { className: "dns-chip mail-nologin", title: "Its login is turned off: its mail still comes in" },
 			svgIcon("lock"), "Takes mail, no login")] : [el("span", { className: "dns-chip mail-on", title: "On: it logs in, sends and receives mail" }, svgIcon("mail"), "Sends and receives")]),
@@ -13632,7 +13634,7 @@ function drawMailDomain() {
 			step("shield", mailData.host || "This server", "Takes it in, and signs what it sends with its DKIM key"), arrow(),
 			step("globe", "Its own mail server", "Where its MX points: the mail ends up there")));
 	$("#mail-panel").replaceChildren(head,
-		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", "Each its own login and mail", mailboxes.length, newMailbox, boxRows),
+		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", domain.relay === "relay" ? "The addresses passed on to its own mail server: any other is refused" : "Each its own login and mail", mailboxes.length, newMailbox, boxRows),
 			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", newMailAlias), aliasRows),
 			...(aliasDomainGroup ? [aliasDomainGroup] : [])]),
 		...(mailData.dns ? [dns] : []));
@@ -13768,10 +13770,12 @@ async function fixMailDns(box, body) {
 	await drawMailDns(box, null, true);
 }
 // How a domain takes mail, as mailcow's own badges say it: its mailboxes here, or relayed to its own mail server
+// From the most kept here to the least: all of it, its mailboxes here and the rest passed on, then only the addresses
+// made passed on, then everything passed on (two a row: the two that keep mail here above the two that do not)
 const MAIL_RELAYS = [["", "Mailboxes here", "Mail is delivered to its mailboxes on this server", "mail", "blue"],
+	["nonlocal", "Relay Non-Local", "Passed on to its own mail server, for addresses without a mailbox here", "corner", "amber"],
 	["relay", "Relay", "Passed on to its own mail server, for addresses with a mailbox", "send", "purple"],
-	["all", "Relay All", "Passed on to its own mail server, for every address", "globe", "teal"],
-	["nonlocal", "Relay Non-Local", "Passed on to its own mail server, for addresses without a mailbox here", "corner", "amber"]];
+	["all", "Relay All", "Passed on to its own mail server, for every address", "globe", "teal"]];
 const mailRelayName = (relay) => (MAIL_RELAYS.find(([value]) => value === relay) || MAIL_RELAYS[0])[1];
 function mailRelayCards(relay = "", onchange = () => {}) {
 	// Each a card with its icon in its own colour, its name and what it does, two by two
@@ -13809,10 +13813,17 @@ async function showRspamd() {
 			el("small", { textContent: "Since Rspamd started" })),
 		el("div", { className: "rspamd-bar-box" },
 			el("div", { className: "rspamd-bar" }, ...actions.map(([action, count]) => el("span", { className: "rspamd-part " + RSPAMD_TONES[action], style: `width: ${count / total * 100}%`, title: `${action}: ${count}` }))),
-			el("div", { className: "rspamd-legend" }, ...actions.map(([action, count]) => el("span", { className: "rspamd-key" }, el("i", { className: "rspamd-part " + RSPAMD_TONES[action] }),
-				`${action[0].toUpperCase() + action.slice(1)}: ${count} (${Math.round(count / total * 100)} %)`)))));
+			// Each a filter of the latest messages: clicked, only those it did so (again, all of them)
+			el("div", { className: "rspamd-legend", role: "group", ariaLabel: "Show the latest messages of one action" }, ...actions.map(([action, count]) => {
+				const latest = found.history.filter((item) => item.action === action).length;
+				return el("button", { type: "button", className: "rspamd-key", "data-action": action, ariaPressed: "false",
+					title: `${latest} of the latest ${found.history.length} messages: click to show only those`,
+					onclick: () => run(() => showRspamdAction(shownAction === action ? "" : action)) },
+					el("i", { className: "rspamd-part " + RSPAMD_TONES[action] }), `${action[0].toUpperCase() + action.slice(1)}: ${count} (${Math.round(count / total * 100)} %)`);
+			}))));
+	let shownAction = "";
 	const filter = el("input", { type: "search", className: "sql-filter", placeholder: "Find a sender, recipient or subject…", autocomplete: "off", spellcheck: false });
-	const rows = found.history.map((item) => {
+	const makeRow = (item) => {
 		const symbols = el("div", { className: "rspamd-symbols", hidden: true }, ...(item.symbols.length ? item.symbols.map((symbol) =>
 			el("span", { className: "dns-chip" + (symbol.score > 0 ? " full" : " relay"), textContent: `${symbol.name} ${symbol.score > 0 ? "+" : ""}${symbol.score}` }))
 			: [el("span", { className: "muted", textContent: "No symbol weighed." })]),
@@ -13829,16 +13840,61 @@ async function showRspamd() {
 					el("small", { textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}`, title: `${item.from} → ${item.to.join(", ")}` })),
 				svgIcon("chevron")), symbols);
 		return row;
-	});
-	filter.addEventListener("input", () => {
+	};
+	// The latest messages; one action chosen, every message it did so of all Rspamd keeps (asked for then)
+	let shownHistory = found.history;
+	let searched = found.searched || found.history.length;
+	let rows = shownHistory.map(makeRow);
+	const list = el("div", { className: "dns-group-rows" });
+	async function showRspamdAction(action) {
+		shownAction = action;
+		for (const key of bar.querySelectorAll(".rspamd-key")) {
+			key.classList.toggle("active", key.dataset.action === shownAction);
+			key.setAttribute("aria-pressed", String(key.dataset.action === shownAction));
+		}
+		if (action) {
+			list.replaceChildren(loadingState(`Looking through the messages Rspamd keeps for ${action}…`));
+			const more = await api(`/api/mail/rspamd?action=${encodeURIComponent(action)}`);
+			if (shownAction !== action) return;
+			shownHistory = more.history;
+			searched = more.searched || 0;
+		} else {
+			shownHistory = found.history;
+			searched = found.searched || found.history.length;
+		}
+		rows = shownHistory.map(makeRow);
+		list.replaceChildren(...(rows.length || action ? [...rows, none] : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })]));
+		applyRspamdFilter();
+	}
+	// The words to look for: only where there are messages to look through
+	const filterBox = el("div", { className: "rspamd-filter targets-search-box sql-filter-box" }, searchIcon(), filter);
+	// The words typed and the action chosen in What it did, both: how many of the latest are shown, and a line where none
+	const shownCount = el("span", { className: "dns-group-count", textContent: String(rows.length) });
+	const none = el("p", { className: "muted mail-none", hidden: true });
+	function applyRspamdFilter() {
 		const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-		for (const row of rows) row.hidden = !words.every((word) => row.dataset.search.includes(word));
-	});
+		let shown = 0;
+		rows.forEach((row) => {
+			row.hidden = !words.every((word) => row.dataset.search.includes(word));
+			if (!row.hidden) shown += 1;
+		});
+		filterBox.hidden = !rows.length;
+		// One action: how many it did so of all Rspamd keeps; else of the latest
+		shownCount.textContent = shownAction ? `${shown} of the ${searched} kept` : shown === rows.length ? String(rows.length) : `${shown} of ${rows.length}`;
+		none.hidden = shown > 0 || (!shownAction && !rows.length);
+		const since = found.actions[shownAction] || 0;
+		none.textContent = !shownAction ? "No message matches."
+			: rows.length ? `None of its ${rows.length} matches those words.`
+			: `None of the ${searched} messages Rspamd keeps was ${shownAction}: the ${since} since it started are older than those.`;
+	}
+	filter.addEventListener("input", applyRspamdFilter);
 	const historyBox = el("section", { className: "dns-group mail-group" },
 		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("mail")), el("strong", { textContent: "Latest messages" }),
-			el("small", { textContent: "Newest first: open one for what weighed most" }), el("span", { className: "dns-group-count", textContent: String(rows.length) })),
-		el("div", { className: "rspamd-filter targets-search-box sql-filter-box" }, searchIcon(), filter),
-		el("div", { className: "dns-group-rows" }, ...(rows.length ? rows : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })])));
+			el("small", { textContent: "Newest first: open one for what weighed most" }), shownCount),
+		filterBox,
+		list);
+	list.replaceChildren(...(rows.length ? [...rows, none] : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })]));
+	filterBox.hidden = !rows.length;
 	$("#mail-panel").replaceChildren(head, bar, historyBox);
 }
 // A domain's limits, side by side: mailboxes, aliases, the domain's quota and each mailbox's
@@ -13859,6 +13915,10 @@ function mailLimitFields(domain = null) {
 function showMailLimits(limits, relay) {
 	limits.hidden = relay === "all";
 	for (const input of limits.querySelectorAll("input:not([type=radio])")) input.required = relay !== "all";
+	// Relay keeps no mail here: its mailboxes are only the addresses passed on, so their quotas are not asked (what
+	// mailcow needs for them is sent as it is)
+	const quotas = limits.querySelector(".mail-quotas");
+	if (quotas) quotas.hidden = relay === "relay";
 }
 const mailLimitsOf = (form) => form.querySelector(".mail-limits")?.read() || {};
 // A domain's name filled in (Add to mail… on DNS), and what is done once it is made there in place of opening it in Mail
@@ -14013,7 +14073,8 @@ function editMailbox(box) {
 	openFormDialog({ icon: "mail", title: box ? `Edit ${box.address}` : `New mailbox in ${domain.name}`, ok: box ? "Save" : "Make mailbox", extra,
 		text: box ? `${mailSize(box.used_mb)} used, ${box.messages} messages.` : `Up to ${mailSize(domain.mailbox_quota_mb)} each.`,
 		fields: [...(box ? [] : [el("label", {}, "Email", el("span", { className: "mail-address-field" }, local, el("span", { className: "mail-at", textContent: "@" + domain.domain })))]),
-			el("div", { className: "ns-grid" }, el("label", {}, "Name", name), quota),
+			// Relay keeps no mail here: no quota asked (the domain's is sent, as mailcow needs one)
+			domain.relay === "relay" ? el("label", {}, "Name", name) : el("div", { className: "ns-grid" }, el("label", {}, "Name", name), quota),
 			// Its login mailed to its user (as a user's in Users), or a password typed: one or the other shown
 			...(sendTo ? [sendLogin, sendToField] : []),
 			passwords,
