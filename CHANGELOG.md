@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.139] - 2026-12-01
+
+### Fixes
+
+- Convert DB and Export Site give their filter the focus when they are opened from the menu, as Users does, where there are sites enough for one.
+- Move to a server another server lends (sql-02's own connection) no longer says to choose the server: the move finds it as Convert's list does, in Convert DB and on the SQL Server page. Move's note says the backups are copied first when they are taken along.
+- On Harbor Master, Move of a database on the SQL Server page whose site is on another member (its database on sql-01, the site test-01's) is done by that member's Harbor, as its Convert DB would: its login, the servers to choose and the move are that member's, where it said to choose a site.
+
 ## [1.0.138] - 2026-12-01
 
 ### Features

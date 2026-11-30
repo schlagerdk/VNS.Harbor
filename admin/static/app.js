@@ -7987,11 +7987,12 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 	activate(id);
 }
 
-async function openTask(payload) {
+async function openTask(payload, { server: given = "" } = {}) {
 	// A user's task on a site of a member's runs there, its window bridged from there
 	const before = serverContext;
-	// On a site of a member's (a user's list, every server's), or done in a member's section of the master's Settings
-	const server = userServerOf(payload?.site) || (!serverContext ? actionServer : "");
+	// On a site of a member's (a user's list, every server's), done in a member's section of the master's Settings, or
+	// on the member given (a database's site on another member: moved there)
+	const server = given || userServerOf(payload?.site) || (!serverContext ? actionServer : "");
 	let data;
 	try {
 		if (server) serverContext = server;
@@ -8876,16 +8877,29 @@ async function askSqlTransfer(database, mode) {
 	const users = sqlSnapshot.usage?.[database.name.toLowerCase()] || [];
 	// The site it is the database of, when one alone: a move takes it along (its connection string follows)
 	const siteUser = users.length === 1 ? users[0] : null;
+	// On Harbor Master the site can be another member's (test-01's, its database on sql-01): moved with it there, by that
+	// member's Harbor, as its Convert DB would, with that member's connections to choose among
+	const siteServer = siteUser?.server && siteUser.server !== (serverContext || "") ? siteUser.server : "";
+	const viaSite = (call) => {
+		if (!siteServer) return call();
+		const before = serverContext;
+		serverContext = siteServer;
+		try { return call(); } finally { serverContext = before; }
+	};
 	if (!formDialog.open || !sqlTransferInfo || sqlTransferInfo.key !== `${connection}|${database.name}`) {
 		convertConnectionsOf[actionServer || serverContext || ""] = (await api("/api/convert/connections")).connections || [];
+		if (siteServer && mode === "move") convertConnectionsOf[siteServer] = (await viaSite(() => api("/api/convert/connections"))).connections || [];
 		// What a move with its site needs (its login, and whether only it has it): read at once, while Copy is shown
-		sqlTransferInfo = { key: `${connection}|${database.name}`, info: siteUser ? api(`/api/convert/move?${new URLSearchParams({ unit: siteUser.unit, ...(siteUser.where ? { where: siteUser.where } : {}) })}`) : null };
+		sqlTransferInfo = { key: `${connection}|${database.name}`, info: siteUser ? viaSite(() => api(`/api/convert/move?${new URLSearchParams({ unit: siteUser.unit, ...(siteUser.where ? { where: siteUser.where } : {}) })}`)) : null };
 		sqlTransferInfo.info?.catch(() => {});
 		formDialog.addEventListener("close", () => { sqlTransferInfo = null; }, { once: true });
 	}
 	const shared = mode === "move" && users.length > 1;
-	// Copied or moved to another server of its kind: not one whose SQL Server keeps its databases
-	const others = convertConns().filter((item) => engineOf(item) === engine && item.id !== connection && !item.closed);
+	// Copied or moved to another server of its kind: not one whose SQL Server keeps its databases. Moved with a site on
+	// another member: that member's connections, the server it is on (lent by it) left out
+	const others = siteServer && mode === "move" && users.length === 1
+		? (convertConnectionsOf[siteServer] || []).filter((item) => engineOf(item) === engine && item.lent_by !== serverContext && !item.closed)
+		: convertConns().filter((item) => engineOf(item) === engine && item.id !== connection && !item.closed);
 	const here = { id: "", name: current?.name || "This server", host: current?.host, port: current?.port, files: true, here: true };
 	const choices = mode === "copy" ? [here, ...others] : others;
 	const engineName = DATABASE_ENGINES[engine];
@@ -8965,7 +8979,7 @@ async function askSqlTransfer(database, mode) {
 				// With its site: Settings, Convert's Move (stopped, copied, its connection string changed, started, the old one deleted)
 				const t = await openTask({ kind: "convert_move", unit: siteUser.unit, ...(siteUser.where ? { where: siteUser.where } : {}), connection: value("target"),
 					with_backups: form.elements.with_backups?.checked === true,
-					database: value("name").trim(), keep_login: keeping, ...(keeping ? {} : { login: value("login").trim(), password: value("password") }) });
+					database: value("name").trim(), keep_login: keeping, ...(keeping ? {} : { login: value("login").trim(), password: value("password") }) }, { server: siteServer });
 				if (t) t.afterTask = () => { if (currentView === "sql") return refreshSql(); };
 				return;
 			}
@@ -9020,7 +9034,7 @@ async function askSqlTransfer(database, mode) {
 		noFiles.hidden = !blocked;
 		if (blocked) noFiles.querySelector(".sync-option-title").textContent = `No access to the backup files on ${!sourceReaches ? current?.name : target.name}`;
 		note.textContent = mode === "move"
-			? `${database.name} is copied there by the server's own backup${engine === "mssql" ? " (copy-only)" : ""}, then deleted here with its backups and the logins only it had${withSite ? ", once the site runs on the new one" : ". No site Harbor manages runs on it; a site Harbor does not manage is not seen"}.`
+			? `${database.name} is copied there by the server's own backup${engine === "mssql" ? " (copy-only)" : ""}, then deleted here ${takeBackups?.querySelector("input").checked ? "with the logins only it had, its backups copied there first" : "with its backups and the logins only it had"}${withSite ? ", once the site runs on the new one" : ". No site Harbor manages runs on it; a site Harbor does not manage is not seen"}.`
 			: toHere ? "A copy of its own on this server: the original stays as it is." : `A copy of its own on ${target ? target.name : "the server chosen"}, made by the server's own backup: the original stays as it is.`;
 		if (takeBackups) takeBackups.hidden = mode !== "move" || toHere;
 		$("#form-dialog-ok").disabled = (mode === "move" && !target) || blocked || (withSite && !keepChoice.childElementCount);
@@ -10159,11 +10173,16 @@ async function askMoveRead(item) {
 		el("div", { className: "ns-grid" },
 			el("label", {}, "Password", el("input", { name: "password", type: "password", minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" })),
 			el("label", {}, "Repeat password", el("input", { name: "confirmation", type: "password", minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" }))));
-	const note = el("p", { className: "server-action-note", textContent: `${item.unit} is stopped while its database is copied${found.engine === "mssql" ? " (the server's own backup and restore)" : " (pg_dump and pg_restore)"}, and started on the new one. Once it runs there, ${found.database} is deleted from ${found.host}, with its backups there and the logins only it had: to go back, move it back.` });
+	const note = el("p", { className: "server-action-note" });
+	// What becomes of it said as it is chosen: its backups deleted with it, or taken along first
+	const sayNote = () => { note.textContent = `${item.unit} is stopped while its database is copied${found.engine === "mssql" ? " (the server's own backup and restore)" : " (pg_dump and pg_restore)"}, and started on the new one. Once it runs there, ${found.database} is deleted from ${found.host}`
+		+ (takeBackups?.querySelector("input").checked ? `, with the logins only it had; its backups are copied to the new server first.` : `, with its backups there and the logins only it had.`) + " To go back, move it back."; };
 	// Its earlier backups to the new server's backup folder first, where they are listed and restored as any other; not
 	// chosen, they are deleted with it (Microsoft SQL Server's .bak files only)
 	const takeBackups = found.engine === "mssql" ? checkOption("with_backups", "Take its backups along",
 		`Its earlier backups on ${found.host} are copied to the new server's backup folder, where they can be restored. Without, they are deleted with it.`, false, "archive", "blue") : null;
+	takeBackups?.querySelector("input").addEventListener("change", sayNote);
+	sayNote();
 	const error = el("p", { className: "error", role: "alert" });
 	const lacking = missing ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
 		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("database")),
@@ -16698,8 +16717,10 @@ async function showServerTab(tab) {
 		if (toolsDrawn && before === "tools") return;
 	}
 	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, servers: openServers, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
-	// Users: the filter has the focus, where there are users enough for one
-	if (tab === "users" && !$("#people-filter-box").hidden && !document.querySelector("dialog[open]")) $("#people-filter").focus({ preventScroll: true });
+	// Users, Convert and Export: the filter has the focus, where there is enough for one (opened from the menu only, never
+	// when a list is drawn again after a task)
+	const filterOf = { users: "people", convert: "convert", export: "export" }[tab];
+	if (filterOf && !$(`#${filterOf}-filter-box`).hidden && !document.querySelector("dialog[open]")) $(`#${filterOf}-filter`).focus({ preventScroll: true });
 	// Health and Usage just read on every member: their badges read anew with them
 	if (MEMBER_PARTS.includes(tab)) membersAttentionAt = 0;
 	refreshAttention();

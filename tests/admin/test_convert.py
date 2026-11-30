@@ -133,6 +133,15 @@ class MoveTests(unittest.TestCase):
 		self.assertNotIn("VNS_CONVERT_LOGIN_PASSWORD", env)
 		self.assertNotIn("secret", " ".join(argv))
 
+	def test_to_a_server_another_server_lends_with_its_backups_when_asked(self):
+		"""Move to sql-02's own connection, lent by sql-02: found as Convert finds it (it said to choose a server before)"""
+		title, argv, env = lifted()({"kind": "convert_move", "unit": "example.com", "connection": LENT["id"], "database": "site", "keep_login": True,
+		                             "with_backups": True})
+		self.assertEqual(json.loads(env["VNS_CONVERT_CONNECTION"])["id"], LENT["id"])
+		self.assertEqual(env["VNS_CONVERT_WITH_BACKUPS"], "1")
+		title, argv, env = lifted()({"kind": "convert_move", "unit": "example.com", "connection": LENT["id"], "database": "site", "keep_login": True})
+		self.assertNotIn("VNS_CONVERT_WITH_BACKUPS", env)
+
 	def test_never_to_the_server_it_is_on(self):
 		with flask.Flask(__name__).app_context(), self.assertRaises(BadRequest):
 			lifted()({"kind": "convert_move", "unit": "example.com", "connection": "c1", "database": "site", "keep_login": True})
@@ -201,14 +210,15 @@ class SqlUsageTests(unittest.TestCase):
 class SqlTransferTests(unittest.TestCase):
 	def lifted(self, usage=None):
 		tree = ast.parse(APP.read_text())
-		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "sql_transfer_command"
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("sql_transfer_command", "convert_settings", "borrowed_connection")
 		         or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "CONVERT_NAME"]
 		found = {"a": {"id": "a", "name": "Here", "host": "localhost", "username": "sa", "password": "one secret"},
 		         "b": {"id": "b", "name": "Other", "host": "10.0.0.2", "username": "sa", "password": "other secret", "ssh_enabled": True}}
 		sql = mock.Mock(connection=lambda store, identifier: found[identifier] if identifier in found else (_ for _ in ()).throw(ValueError("Unknown")),
 		                engine=lambda item: item.get("engine", "mssql"), identifier=lambda name: name, backup_file_access=lambda item: True)
 		ns = {"re": re, "json": json, "abort": flask.abort, "HARBOR_COMMAND": "/opt/harbor/current/bin/harbor", "SQL_LOCK": mock.MagicMock(),
-		      "SQL_CONNECTIONS": "/x", "_sql_module": sql, "sql_database_usage": lambda identifier: usage or {}, "refuse_closed": lambda connection, what: self.refused.append(connection)}
+		      "SQL_CONNECTIONS": "/x", "_sql_module": sql, "sql_database_usage": lambda identifier: usage or {}, "refuse_closed": lambda connection, what: self.refused.append(connection),
+		      "borrowed_connections": lambda: [LENT], "CONVERT_LOCAL_HOSTS": ("localhost", "127.0.0.1", ".")}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
 		return ns["sql_transfer_command"]
 
@@ -223,6 +233,12 @@ class SqlTransferTests(unittest.TestCase):
 		self.assertEqual(argv[2:], ["site", "convert-transfer", "shop", "--name", "shop", "--login", "shop", "--move"])
 		self.assertNotIn("secret", " ".join(argv))
 		self.assertEqual((json.loads(env["VNS_CONVERT_SOURCE"])["id"], json.loads(env["VNS_CONVERT_CONNECTION"])["id"]), ("a", "b"))
+
+	def test_to_a_server_another_server_lends(self):
+		title, argv, env = self.lifted()({"connection": "a", "target": LENT["id"], "database": "shop", "name": "shop", "login": "shop", "password": "long enough",
+		                                  "move": True, "with_backups": True})
+		self.assertEqual(title, "Move shop to SQL-03")
+		self.assertEqual(env["VNS_CONVERT_WITH_BACKUPS"], "1")
 
 	def test_one_a_site_runs_on_is_moved_with_its_site(self):
 		with flask.Flask(__name__).app_context(), self.assertRaises(BadRequest):

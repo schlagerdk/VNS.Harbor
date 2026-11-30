@@ -9602,12 +9602,8 @@ def convert_move_command(data, unit, remote, run, where):
     item, source, host, port = convert_source(data, remote)
     if not source:
         abort(400, f"Add a connection to {host}{':' + port if port else ''} on the SQL Server page to move its database from here")
-    identifier = data.get("connection")
-    try:
-        with SQL_LOCK:
-            target = _sql_module.connection(SQL_CONNECTIONS, identifier) if isinstance(identifier, str) else None
-    except (OSError, ValueError):
-        target = None
+    # One of this server's connections, or one another server in Servers lends (sql-02's own): as Convert finds them
+    target = convert_settings(data.get("connection"))
     if not target:
         abort(400, "Choose the server to move it to")
     refuse_closed(target, "move it")
@@ -9820,13 +9816,8 @@ def sql_database_usage(connection_id, server=None):
 def sql_transfer_command(data):
     """harbor site convert-transfer: a database no site runs on copied or moved (move) to another connection of its
     kind, with a login of its own. One a site runs on is moved with its site (Settings, Convert's Move)"""
-    def settings_of(identifier):
-        try:
-            with SQL_LOCK:
-                return _sql_module.connection(SQL_CONNECTIONS, identifier) if isinstance(identifier, str) else None
-        except (OSError, ValueError):
-            return None
-    source, target = settings_of(data.get("connection")), settings_of(data.get("target"))
+    # This server's own connections, or one another server in Servers lends
+    source, target = convert_settings(data.get("connection")), convert_settings(data.get("target"))
     if not source or not target:
         abort(400, "Choose the server to copy it to")
     if source["id"] == target["id"]:
