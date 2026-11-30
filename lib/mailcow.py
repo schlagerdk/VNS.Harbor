@@ -693,16 +693,16 @@ RSPAMD_KEPT = 1000
 
 
 def rspamd(settings, count=100, opener=None, action=None):
-	"""{version, uptime, scanned, spam, ham, learned, actions: {action: n}, history: [message], searched}, newest first.
-	With an action, the messages it did so of all Rspamd keeps (searched: how many were looked through)"""
+	"""{version, uptime, scanned, spam, ham, learned, actions: {action: n}, kept: {action: n}, history: [message],
+	searched}, newest first. All Rspamd keeps is read, so kept says how many of each there are to show; history is the
+	latest count of them, or with an action every one it did so (searched: how many were looked through)"""
 	if action is not None and action not in RSPAMD_ACTIONS:
 		raise ValueError("Not an action of Rspamd.")
-	count = RSPAMD_KEPT if action else count
 	stats = call(settings, "GET", "get/logs/rspamd-stats", opener=opener)
 	stats = stats if isinstance(stats, dict) else {}
 	actions = stats.get("actions") if isinstance(stats.get("actions"), dict) else {}
 	history = []
-	for item in listed(call(settings, "GET", f"get/logs/rspamd-history/{int(count)}", opener=opener)):
+	for item in listed(call(settings, "GET", f"get/logs/rspamd-history/{RSPAMD_KEPT}", opener=opener)):
 		if not isinstance(item, dict):
 			continue
 		symbols = item.get("symbols") if isinstance(item.get("symbols"), dict) else {}
@@ -716,9 +716,9 @@ def rspamd(settings, count=100, opener=None, action=None):
 		                "subject": str(item.get("subject") or ""), "ip": str(item.get("ip") or ""), "user": str(item.get("user") or ""),
 		                "size": int(item.get("size") or 0), "symbols": [symbol for symbol in weighed if symbol["score"]][:8]})
 	searched = len(history)
-	if action:
-		history = [item for item in history if item["action"] == action]
-	return {"searched": searched, "version": stats.get("version", ""), "uptime": int(stats.get("uptime") or 0), "scanned": int(stats.get("scanned") or 0),
+	kept = {name: sum(1 for item in history if item["action"] == name) for name in RSPAMD_ACTIONS}
+	history = [item for item in history if item["action"] == action] if action else history[:int(count)]
+	return {"searched": searched, "kept": kept, "version": stats.get("version", ""), "uptime": int(stats.get("uptime") or 0), "scanned": int(stats.get("scanned") or 0),
 	        "spam": int(stats.get("spam_count") or 0), "ham": int(stats.get("ham_count") or 0), "learned": int(stats.get("learned") or 0),
 	        "actions": {action: int(actions.get(action) or 0) for action in RSPAMD_ACTIONS}, "history": history}
 

@@ -13815,11 +13815,15 @@ async function showRspamd() {
 			el("div", { className: "rspamd-bar" }, ...actions.map(([action, count]) => el("span", { className: "rspamd-part " + RSPAMD_TONES[action], style: `width: ${count / total * 100}%`, title: `${action}: ${count}` }))),
 			// Each a filter of the latest messages: clicked, only those it did so (again, all of them)
 			el("div", { className: "rspamd-legend", role: "group", ariaLabel: "Show the latest messages of one action" }, ...actions.map(([action, count]) => {
-				const latest = found.history.filter((item) => item.action === action).length;
+				// A filter only where there are any to show of all Rspamd keeps; else said, and not a button
+				const kept = found.kept?.[action] ?? 0;
+				const label = `${action[0].toUpperCase() + action.slice(1)}: ${count} (${Math.round(count / total * 100)} %)`;
+				if (!kept) return el("span", { className: "rspamd-key none", title: `None of the ${found.searched} messages Rspamd keeps: these are older` },
+					el("i", { className: "rspamd-part " + RSPAMD_TONES[action] }), label);
 				return el("button", { type: "button", className: "rspamd-key", "data-action": action, ariaPressed: "false",
-					title: `${latest} of the latest ${found.history.length} messages: click to show only those`,
+					title: `${kept} of the ${found.searched} messages Rspamd keeps: click to show them`,
 					onclick: () => run(() => showRspamdAction(shownAction === action ? "" : action)) },
-					el("i", { className: "rspamd-part " + RSPAMD_TONES[action] }), `${action[0].toUpperCase() + action.slice(1)}: ${count} (${Math.round(count / total * 100)} %)`);
+					el("i", { className: "rspamd-part " + RSPAMD_TONES[action] }), label);
 			}))));
 	let shownAction = "";
 	const filter = el("input", { type: "search", className: "sql-filter", placeholder: "Find a sender, recipient or subject…", autocomplete: "off", spellcheck: false });

@@ -371,7 +371,7 @@ class RspamdTests(unittest.TestCase):
 	def test_its_counts_and_latest_messages(self):
 		answers = {"rspamd-stats": {"version": "3.12.1", "uptime": 90000, "scanned": 300, "spam_count": 44, "ham_count": 256,
 		                            "actions": {"reject": 38, "no action": 255, "greylist": 1}},
-		           "rspamd-history/100": [{"unix_time": 1794334338, "action": "reject", "score": 17.5, "required_score": 15, "sender_mime": "spam@example.net",
+		           "rspamd-history/1000": [{"unix_time": 1794334338, "action": "reject", "score": 17.5, "required_score": 15, "sender_mime": "spam@example.net",
 		                                   "rcpt_mime": ["anna@shop.dk"], "subject": "Win", "ip": "192.0.2.9", "user": "unknown", "size": 2048,
 		                                   "symbols": {"BAYES_SPAM": {"score": 5.1}, "DMARC_POLICY_ALLOW": {"score": -0.5}, "R_SPF_ALLOW": {"score": 0}, "URIBL": {"score": 7.5}}}]}
 
@@ -396,6 +396,9 @@ class RspamdTests(unittest.TestCase):
 		found = mailcow.rspamd(SETTINGS, opener=call, action="reject")
 		self.assertTrue(any(url.endswith("rspamd-history/1000") for url in asked))
 		self.assertEqual((len(found["history"]), found["searched"], {item["action"] for item in found["history"]}), (3, 153, {"reject"}))
+		# How many of each there are to show, so an action with none is no filter; the latest 100 without an action
+		self.assertEqual((found["kept"]["reject"], found["kept"]["no action"], found["kept"]["greylist"]), (3, 150, 0))
+		self.assertEqual(len(mailcow.rspamd(SETTINGS, opener=call)["history"]), 100)
 		with self.assertRaises(ValueError):
 			mailcow.rspamd(SETTINGS, opener=call, action="anything")
 

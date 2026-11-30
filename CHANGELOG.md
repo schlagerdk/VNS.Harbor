@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.133] - 2026-11-30
+
+### Fixes
+
+- Rspamd: an action with none of its messages among those Rspamd keeps (its last 1000) is no longer a filter that shows nothing when clicked: it is said, dashed, its tooltip telling they are older. The ones that are filters say in their tooltip how many there are to show.
+
 ## [1.0.132] - 2026-11-30
 
 ### Features

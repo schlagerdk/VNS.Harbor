@@ -4382,6 +4382,8 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-key { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, .02);
 	color: inherit; font: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
 .rspamd-key:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .05); }
+/* One with none to show of all Rspamd keeps: said, not a filter */
+.rspamd-key.none { cursor: default; border-style: dashed; color: var(--muted); }
 .rspamd-key.active { border-color: rgba(88, 166, 255, .6); background: rgba(88, 166, 255, .12); color: var(--text); }
 .rspamd-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
 .rspamd-filter { margin: 10px 16px 4px; }
