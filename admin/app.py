@@ -561,7 +561,9 @@ def mail_zone(name):
         zones = cloudflare_zones(settings)
     except _cloudflare.CloudflareError:
         return settings, None
-    found = [zone for zone in zones if name == zone["name"] or name.endswith("." + zone["name"])]
+    # Cloudflare names a zone with æ, ø and å as they read, mailcow in punycode: compared as DNS does
+    name = _mailcow.ascii_host(name)
+    found = [zone for zone in zones if name == _mailcow.ascii_host(zone["name"]) or name.endswith("." + _mailcow.ascii_host(zone["name"]))]
     return settings, max(found, key=lambda zone: len(zone["name"])) if found else None
 
 
@@ -601,7 +603,7 @@ def mail_dkim_convert(mailcow, name):
     item = {"kind": "dkim", "type": "TXT", "name": f"{selector}._domainkey.{name}", "content": _mailcow.dkim_txt(public)}
     records = _cloudflare.records(cloudflare, zone["id"])
     # One by that name already (made by hand): changed to the new key, and what it was kept
-    there = next((record for record in records if record["name"].lower() == item["name"].lower() and record["type"] == "TXT"), None)
+    there = next((record for record in records if _mailcow.ascii_host(record["name"]) == _mailcow.ascii_host(item["name"]) and record["type"] == "TXT"), None)
     if there:
         made = _cloudflare.update(cloudflare, zone["id"], there["id"], _mailcow.record_body(item))
         entry = {"id": made["id"], "kind": "dkim", "before": mail_record_body(there)}
@@ -618,11 +620,11 @@ def mail_dkim_convert(mailcow, name):
     _mailcow.drop_pending_dkim(name)
     steps = [f"Made TXT {item['name']} with a new key", f"mailcow signs {name}'s mail with it"]
     if old:
-        old_name = f"{old['selector']}._domainkey.{name}".lower()
+        old_name = _mailcow.ascii_host(f"{old['selector']}._domainkey.{name}")
         kept = {saved["id"]: saved for saved in mail_dns_made(name)}
         for record in records:
             # Only the record of the old key itself: another server's key by the same name is left
-            if record["name"].lower() != old_name or record["type"] != "TXT" or _mailcow.dkim_key(record["content"]) != _mailcow.dkim_key(old["txt"]):
+            if _mailcow.ascii_host(record["name"]) != old_name or record["type"] != "TXT" or _mailcow.dkim_key(record["content"]) != _mailcow.dkim_key(old["txt"]):
                 continue
             saved = kept.get(record["id"])
             try:

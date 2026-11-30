@@ -234,7 +234,7 @@ class DkimConvertTests(unittest.TestCase):
 		self.cloudflare = mock.Mock(records=lambda settings, zone: self.current, CloudflareError=type("CloudflareError", (Exception,), {}),
 		                            create=mock.Mock(side_effect=lambda s, z, body: self.order.append(("create", body["name"])) or {"id": "new1"}),
 		                            delete=mock.Mock(side_effect=lambda s, z, record: self.order.append(("delete", record))))
-		self.mailcow = mock.Mock(DKIM_SELECTOR=mailcow.DKIM_SELECTOR, MailcowError=mailcow.MailcowError, dkim_txt=mailcow.dkim_txt, dkim_key=mailcow.dkim_key,
+		self.mailcow = mock.Mock(DKIM_SELECTOR=mailcow.DKIM_SELECTOR, MailcowError=mailcow.MailcowError, dkim_txt=mailcow.dkim_txt, dkim_key=mailcow.dkim_key, ascii_host=mailcow.ascii_host,
 		                         record_body=mailcow.record_body, dkim=lambda settings, name: {"selector": "dkim", "txt": "v=DKIM1;k=rsa;t=s;s=email;p=OLD"},
 		                         new_dkim_key=lambda: ("-----BEGIN PRIVATE KEY-----\nX\n-----END PRIVATE KEY-----\n", "NEW"),
 		                         import_dkim=mock.Mock(side_effect=lambda settings, name, private: self.order.append(("import", name))))
@@ -299,6 +299,23 @@ class DkimPendingTests(unittest.TestCase):
 			self.assertEqual([item["kind"] for item in mailcow.wanted_records("mail.example.com", "shop.dk", now, "all", pending)], ["spf", "dmarc", "dkim"])
 			mailcow.drop_pending_dkim("shop.dk", folder)
 			self.assertIsNone(mailcow.pending_dkim("shop.dk", folder))
+
+
+class UnicodeNameTests(unittest.TestCase):
+	def test_cloudflare_names_with_letters_are_mailcows_punycode(self):
+		"""tømrerentreprisen.dk: Cloudflare gives its zone and records with æ, ø and å as they read, mailcow the punycode.
+		Compared as they were, its zone was not found (its DNS checked in public DNS, Add to mail… shown though it was in
+		mailcow) and its records were missing (1.0.125)"""
+		self.assertEqual(mailcow.ascii_host("TØMRERentreprisen.dk."), "xn--tmrerentreprisen-lxb.dk")
+		self.assertEqual(mailcow.ascii_host("_dmarc.tømrerentreprisen.dk"), "_dmarc.xn--tmrerentreprisen-lxb.dk")
+		name = mailcow.domain_name("tømrerentreprisen.dk")
+		wanted = mailcow.wanted_records("mail.example.com", name, {"selector": "vns", "txt": "v=DKIM1;k=rsa;p=ABC"}, relay="all")
+		current = [{"id": "1", "type": "TXT", "name": "tømrerentreprisen.dk", "content": '"v=spf1 a:mail.example.com ~all"'},
+				   {"id": "2", "type": "TXT", "name": "_dmarc.tømrerentreprisen.dk", "content": '"v=DMARC1; p=quarantine"'},
+				   {"id": "3", "type": "TXT", "name": "vns._domainkey.tømrerentreprisen.dk", "content": '"v=DKIM1;k=rsa;p=ABC"'}]
+		resolver = type("R", (), {"addresses": lambda self, host: set(), "txt": lambda self, name: []})()
+		states = {item["kind"]: item["state"] for item in mailcow.check_records(wanted, current, resolver)}
+		self.assertEqual(states, {"spf": "ok", "dmarc": "ok", "dkim": "ok"})
 
 
 class AliasDomainTests(unittest.TestCase):

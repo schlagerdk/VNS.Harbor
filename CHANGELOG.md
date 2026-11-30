@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.126] - 2026-11-30
+
+### Fixes
+
+- A domain with æ, ø or å (tømrerentreprisen.dk): Cloudflare names its zone and records as they read, mailcow in punycode, and Harbor compared them as they were. Its mail domain did not find its zone (its DNS was checked in public DNS, with Copy in place of Add), its records showed as missing, and DNS offered Add to mail… for a domain in mailcow already. Names are compared as DNS does, in punycode, there, in Use vns and as a new mail domain is typed.
+- Names with æ, ø or å are in order as they read (Danish: tømrerentreprisen.dk under t, not last as its punycode would be; æ, ø and å after z): Mail's domains, DNS's domains, the search's sites and a user's sites and domains. Mail's domain search finds them as they read too.
+- On Harbor Master, Health and Usage show every member, but their badges were the master's own: a security update waiting on a member had none. The members' Health and Usage now count on the master's badges (and on Settings in the top menu), each said with its server, read at most every five minutes and anew as Health or Usage is opened.
+
 ## [1.0.125] - 2026-11-30
 
 ### Fixes

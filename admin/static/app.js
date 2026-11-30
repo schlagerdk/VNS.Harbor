@@ -339,6 +339,9 @@ function punyDecode(input) {
 }
 // Every xn-- label of the names in a text as it reads; one that is not punycode is left as it is
 const unicodeNames = (text) => String(text).replace(/\bxn--([a-z0-9-]+)/gi, (whole, rest) => { try { return punyDecode(rest.toLowerCase()); } catch { return whole; } });
+// Names in order as they read, Danish: tømrerentreprisen.dk under t (not after v, as its punycode xn--… would), æ, ø and
+// å after z, and numbers by their value
+const byName = (a, b) => unicodeNames(String(a ?? "")).localeCompare(unicodeNames(String(b ?? "")), "da", { numeric: true, sensitivity: "base" });
 // Shown so wherever the page writes text (fields and what is typed are left as they are): its punycode in the tooltip,
 // where the element has none of its own
 function showUnicodeNames(root) {
@@ -1494,7 +1497,7 @@ function renderMemberSites() {
 	box.replaceChildren(...(groups.length ? [el("div", { className: "member-sql-head" }, el("strong", { textContent: "On the members" }),
 		el("small", { textContent: "Each site opens on its server, as if you were there" }))] : []),
 	...groups.map((member) => {
-		const sites = member.sites.filter(matchesQuery).sort((a, b) => siteLabel(a).localeCompare(siteLabel(b), undefined, { numeric: true, sensitivity: "base" }));
+		const sites = member.sites.filter(matchesQuery).sort((a, b) => byName(siteLabel(a), siteLabel(b)));
 		shown += sites.length;
 		const head = el("div", { className: "member-head" },
 			el("span", { className: "member-icon" + (member.reachable ? "" : " bad") }, svgIcon("globe")),
@@ -13464,9 +13467,9 @@ async function openMail(domain = "") {
 			el("h2", { textContent: "mailcow did not answer" }), el("p", { textContent: failure.message }),
 			el("div", { className: "cf-welcome-stats" }, tonedButton("Try again", "sync", "blue", () => run(() => openMail(domain))))));
 	}
-	mailDomains = found.domains;
+	mailDomains = [...found.domains].sort((a, b) => byName(a.domain, b.domain));
 	mailAdmin = found.admin;
-	if (mailAdmin) dnsMailNames = Promise.resolve(new Set([...mailDomains.map((item) => item.domain), ...(found.alias_domains || [])]));
+	if (mailAdmin) dnsMailNames = Promise.resolve(new Set([...mailDomains.map((item) => item.domain), ...(found.alias_domains || [])].map(dnsAscii)));
 	$("#mail-new-domain").hidden = !mailAdmin;
 	$("#mail-rspamd").hidden = !mailAdmin;
 	$("#mail-rspamd").classList.toggle("active", domain === "rspamd");
@@ -13482,7 +13485,8 @@ async function openMail(domain = "") {
 }
 function drawMailDomains() {
 	const words = $("#mbox-domain-find").value.toLowerCase().split(/\s+/).filter(Boolean);
-	const shown = mailDomains.filter((item) => words.every((word) => item.domain.includes(word)));
+	// Found by its name as it reads too: tømrer finds xn--tmrerentreprisen-lxb.dk
+	const shown = mailDomains.filter((item) => words.every((word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
 		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), el("span", { textContent: item.name }),
 		...(item.relay ? [el("span", { className: "mail-relay-badge", textContent: mailRelayName(item.relay), title: MAIL_RELAYS.find(([value]) => value === item.relay)[2] })] : []),
@@ -13837,7 +13841,8 @@ function newMailDomain(domain = "", made = null) {
 	let zones = [];
 	let relay = "";
 	const zoneOf = () => {
-		const typed = name.value.trim().toLowerCase().replace(/\.$/, "");
+		// As DNS compares it: tømrerentreprisen.dk typed or its punycode, the zone found either way
+		const typed = dnsAscii(name.value.trim().toLowerCase().replace(/\.$/, ""));
 		return zones.filter((zone) => typed === zone || typed.endsWith("." + zone)).sort((a, b) => b.length - a.length)[0] || "";
 	};
 	const dnsText = () => `${relay ? "SPF, DKIM and DMARC (its MX stays with its own mail server)" : "MX, autodiscover, SPF, DKIM and DMARC"} in ${zoneOf()}. Records there now are not changed`;
@@ -13864,7 +13869,7 @@ function newMailDomain(domain = "", made = null) {
 		showMailLimits(limits, value);
 	});
 	showDns();
-	if (cloudflare) api("/api/dns/zones").then((found) => { zones = (found.zones || []).map((zone) => zone.name.toLowerCase()); showDns(); }).catch(() => {});
+	if (cloudflare) api("/api/dns/zones").then((found) => { zones = (found.zones || []).map((zone) => dnsAscii(zone.name.toLowerCase())); showDns(); }).catch(() => {});
 	openFormDialog({ icon: "mail", title: "New mail domain", ok: "Make domain",
 		text: cloudflare ? "Made in mailcow with its DKIM key; its DNS made in Cloudflare where the domain is in the account." : "Made in mailcow with its DKIM key. The DNS records it needs are listed under it.",
 		fields: [el("label", {}, "Domain", name), el("div", { className: "ns-section", textContent: "How it takes mail" }), relays, limits, ...(dns ? [dns] : []), elsewhere],
@@ -14285,7 +14290,7 @@ function drawDnsZones() {
 	// Not read yet: its own loading stays
 	if (!dnsZones) return;
 	const words = $("#dns-zone-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	const shown = dnsZones.filter((item) => words.every((word) => item.name.includes(word)));
+	const shown = dnsZones.filter((item) => words.every((word) => item.name.includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.id === dnsZone?.id ? " active" : ""),
 		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"), el("span", { textContent: item.name }),
 		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : [])))
@@ -14358,7 +14363,7 @@ function cfKeepName(zone) {
 let dnsMailNames = null;
 function mailDomainNames(fresh = false) {
 	if (fresh || !dnsMailNames) {
-		dnsMailNames = api("/api/mail/domains").then((found) => new Set([...found.domains.map((item) => item.domain), ...(found.alias_domains || [])]));
+		dnsMailNames = api("/api/mail/domains").then((found) => new Set([...found.domains.map((item) => item.domain), ...(found.alias_domains || [])].map(dnsAscii)));
 		dnsMailNames.catch(() => { dnsMailNames = null; });
 	}
 	return dnsMailNames;
@@ -14373,7 +14378,8 @@ async function drawDnsMailAction(zone) {
 	} catch (error) {
 		return;
 	}
-	if (dnsZone !== zone || names.has(zone.name.toLowerCase())) return;
+	// Cloudflare names it with æ, ø and å as they read, mailcow in punycode: compared as DNS does
+	if (dnsZone !== zone || names.has(dnsAscii(zone.name.toLowerCase()))) return;
 	const button = Object.assign(tonedButton("Add to mail…", "mail", "purple", () => newMailDomain(zone.name, async () => {
 		// Its new records (MX, SPF, DKIM, …) shown, and the button gone
 		await mailDomainNames(true);
@@ -14485,7 +14491,7 @@ async function removeDnsZone(zone) {
 	let mail = null;
 	if (currentUser.mail_server) {
 		try {
-			mail = (await api("/api/mail/domains")).domains.find((item) => item.domain === zone.name.toLowerCase()) || null;
+			mail = (await api("/api/mail/domains")).domains.find((item) => dnsAscii(item.domain) === dnsAscii(zone.name.toLowerCase())) || null;
 		} catch (error) { /* mailcow not answering: only Cloudflare is asked about */ }
 	}
 	const boxes = mail ? `${mail.mailboxes} mailbox${mail.mailboxes === 1 ? "" : "es"}` : "";
@@ -16023,7 +16029,7 @@ function fillUserAccess(access, owner, asTemplate = false) {
 	// A user: the sites and connections, each ticked or not; a template: what each one given to a user gives
 	// Those given first, then the rest, each by name (as the window opens: ticking one does not move it while it is open)
 	const given = (name) => access?.sites?.[name] ? 0 : 1;
-	$("#user-sites").replaceChildren(...(asTemplate ? [] : Object.entries(data.sites).sort(([a], [b]) => given(a) - given(b) || a.localeCompare(b))
+	$("#user-sites").replaceChildren(...(asTemplate ? [] : Object.entries(data.sites).sort(([a], [b]) => given(a) - given(b) || byName(a, b))
 		.map(([name, envs]) => siteGrantRow(name, envs, access?.sites?.[name], owner))));
 	userSitesSearch.reset(!asTemplate, keepUserFilter);
 	$("#user-sites-hint").hidden = asTemplate;
@@ -16185,7 +16191,7 @@ function fillUserMail(given) {
 		userMailLimits.set(name, grant?.mailboxes ?? "");
 		if (grant?.settings) userMailSettings.add(name);
 	}
-	$("#user-mail-domains").replaceChildren(...(domains.length ? domains.map((name) => el("label", { className: "grant-chip", "data-search": name,
+	$("#user-mail-domains").replaceChildren(...(domains.length ? [...domains].sort(byName).map((name) => el("label", { className: "grant-chip", "data-search": name + " " + unicodeNames(name),
 		title: usersData?.mail_relays?.[name] === "all" ? "Relay All: no mailboxes" : "" },
 		el("input", { type: "checkbox", name: "mail_domain", value: name, checked: name in given, onchange: drawUserMailLimits }), el("span", { textContent: name }),
 		...(usersData?.mail_relays?.[name] === "all" ? [el("span", { className: "grant-chip-relay", textContent: "Relay" })] : [])))
@@ -16267,7 +16273,7 @@ function userMailDomains() {
 function fillUserDns(given) {
 	const zones = usersData?.dns_zones || [];
 	const chosen = new Set(given);
-	$("#user-dns-domains").replaceChildren(...(zones.length ? zones.map((name) => el("label", { className: "grant-chip", "data-search": name },
+	$("#user-dns-domains").replaceChildren(...(zones.length ? [...zones].sort(byName).map((name) => el("label", { className: "grant-chip", "data-search": name },
 		el("input", { type: "checkbox", name: "dns_domain", value: name, checked: chosen.has(name) }), el("span", { textContent: name })))
 		: [el("p", { className: "muted", textContent: "The Cloudflare account has no domains." })]));
 	userDnsSearch.reset(true);
@@ -16544,6 +16550,8 @@ async function showServerTab(tab) {
 	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, servers: openServers, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
 	// Users: the filter has the focus, where there are users enough for one
 	if (tab === "users" && !$("#people-filter-box").hidden && !document.querySelector("dialog[open]")) $("#people-filter").focus({ preventScroll: true });
+	// Health and Usage just read on every member: their badges read anew with them
+	if (MEMBER_PARTS.includes(tab)) membersAttentionAt = 0;
 	refreshAttention();
 }
 function showToolCards() {
@@ -16567,17 +16575,47 @@ function drawSettingsBadge(found) {
 	badge.title = title;
 	badge.setAttribute("aria-label", `${count} waiting in Settings: ${title}`);
 }
+// On Harbor Master, Health and Usage show every member too: what waits there counts on the master's badges, each said
+// with its server. Asked over SSH, so at most every five minutes, and anew as Health or Usage is opened
+const MEMBER_PARTS = ["health", "usage"];
+let membersAttentionAt = 0;
+let membersAttentionKept = null;
+async function membersAttention() {
+	const names = currentUser?.master ? joinedMembers() : [];
+	if (!names.length) return {};
+	if (membersAttentionKept && Date.now() - membersAttentionAt < 300000) return membersAttentionKept;
+	const answers = await Promise.all(names.map((name) => api(viaPath(name, "/api/attention")).catch(() => ({}))));
+	membersAttentionKept = Object.fromEntries(names.map((name, index) => [name, answers[index]]));
+	membersAttentionAt = Date.now();
+	return membersAttentionKept;
+}
+function withMembers(own, members) {
+	const merged = JSON.parse(JSON.stringify(own || {}));
+	for (const [name, found] of Object.entries(members || {})) {
+		for (const tab of MEMBER_PARTS) {
+			const item = found?.[tab];
+			if (!item) continue;
+			const into = merged[tab] ||= { count: 0, tone: "amber", title: "" };
+			into.count += item.count || 0;
+			if (item.tone === "red") into.tone = "red";
+			into.title = [into.title, `${name}: ${item.title}`].filter(Boolean).join("\n");
+		}
+	}
+	return merged;
+}
 async function refreshAttention() {
 	if (!currentUser?.admin) return;
 	const asked = ++attentionAsked;
 	const server = pickedServer;
 	let found = {};
 	try { found = await api(viaPath(server, "/api/attention")); } catch (error) { found = {}; }
+	// The master's own with its members' (Health and Usage), where the master's Settings are shown
+	if (!server && currentUser.master) found = withMembers(found, await membersAttention().catch(() => ({})));
 	if (asked !== attentionAsked) return;
 	// This server's, on Settings in the top menu: how many wait in all, red when any of it is wrong. A member's shown in
 	// Settings does not change it
 	if (!server) drawSettingsBadge(found);
-	else api("/api/attention").then(drawSettingsBadge).catch(() => {});
+	else api("/api/attention").then(async (own) => drawSettingsBadge(currentUser.master ? withMembers(own, await membersAttention().catch(() => ({}))) : own)).catch(() => {});
 	for (const tab of SERVER_TABS) {
 		const button = $("#server-tab-" + tab), item = found[tab];
 		let badge = button.querySelector(".server-nav-badge");

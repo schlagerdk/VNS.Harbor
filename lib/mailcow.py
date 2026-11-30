@@ -170,6 +170,17 @@ def domain_name(value):
 	return name
 
 
+def ascii_host(value):
+	"""A name as DNS compares it: lower case, no end dot, æ, ø and å as punycode. Cloudflare gives a zone's and its
+	records' names with æ, ø and å as they read (tømrerentreprisen.dk), mailcow in punycode (xn--tmrerentreprisen-lxb.dk):
+	each compared so, they are the same name"""
+	name = str(value or "").strip().lower().rstrip(".")
+	try:
+		return name.encode("idna").decode("ascii")
+	except (UnicodeError, ValueError):
+		return name
+
+
 def mib(value):
 	"""A size mailcow gives in bytes, in MB"""
 	try:
@@ -590,7 +601,7 @@ def check_records(wanted, current, resolver=None):
 	An SPF record that has other senders keeps them: ok when it lets the mailcow server send (spf_allows)"""
 	checked = []
 	for item in wanted:
-		same = [record for record in current if record["name"].lower() == item["name"].lower()]
+		same = [record for record in current if ascii_host(record["name"]) == ascii_host(item["name"])]
 		if item["kind"] == "mx":
 			there = [record for record in same if record["type"] == "MX"]
 			ok = any(record["content"].rstrip(".").lower() == item["content"] for record in there)
