@@ -153,6 +153,14 @@ class SiteReportTests(unittest.TestCase):
         self.assertRegex(message["Message-ID"], r"^<[^@<>]+@example\.com>$")
         self.assertIsNotNone(parsedate_to_datetime(message["Date"]))
 
+    def test_a_mail_hides_nothing(self):
+        """A hidden preheader (the lead for the inbox's preview) was scored MANY_INVISIBLE_PARTS by the mail server's spam
+        filter on every mail (1.0.149): nothing in a mail is hidden"""
+        markup = report.page("web-01", "blue", "Title", "The lead", [], "Footer")
+        self.assertNotIn("display:none", markup)
+        self.assertNotIn("&#8203;", markup)
+        self.assertIn("The lead", markup)
+
     def test_settings_are_checked(self):
         with self.assertRaises(ValueError):
             report.validate_report({"enabled": True, "emails": [], "when": "change", "checks": ["down"]})

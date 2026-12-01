@@ -443,6 +443,12 @@ def users_for(users, name, no_web=(), closed=()):
             item["create_envs"] = False
         if admin:
             item["password_hash"] = user.get("password_hash", "")
+            # Their two-step sign-in, so it is asked on the member too: the app, email and recovery codes. A passkey
+            # is bound to the master's address, and stays there
+            factors = user.get("two_factor") or {}
+            item["two_factor"] = {key: factors[key] for key in ("totp", "email", "recovery") if factors.get(key)}
+            if "totp" in item["two_factor"]:
+                item["two_factor"]["totp"] = {key: value for key, value in factors["totp"].items() if key != "last_step"}
         found.append(item)
     return found
 

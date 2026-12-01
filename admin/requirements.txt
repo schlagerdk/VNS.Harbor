@@ -2,3 +2,5 @@ flask
 flask-sock
 gunicorn
 ptyprocess
+webauthn
+segno

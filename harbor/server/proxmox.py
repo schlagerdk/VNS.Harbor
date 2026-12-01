@@ -129,7 +129,8 @@ class Connection:
 			headers = {"Authorization": f"PVEAPIToken={settings['token_id']}={settings['secret']}", "User-Agent": "Harbor"}
 			data = None
 			if body is not None:
-				data = urllib.parse.urlencode(body)
+				# A list (a guest agent's command) as the same name again for each part, as Proxmox takes an array
+				data = urllib.parse.urlencode(body, doseq=True)
 				headers["Content-Type"] = "application/x-www-form-urlencoded"
 			connection.request(method, "/api2/json" + path, body=data, headers=headers)
 			response = connection.getresponse()
@@ -502,6 +503,32 @@ def find_guest(settings, host, connection=None):
 			return {"kind": kind, "node": item["node"], "vmid": int(item["vmid"]), "name": item.get("name", ""), "address": address, "gateway": gateway,
 				"status": item.get("status", "")}
 	return None
+
+
+def put_key(settings, host, public, user="root", connection=None, sleep=time.sleep):
+	"""Harbor's key added to the user's authorized_keys on a running VM, through its QEMU guest agent: for a server that
+	takes no password over SSH (a VM from a cloud-init template). Added, never written over: the keys there stay. True
+	when it is there; False when the address is no running VM Proxmox has, or its agent does not do it"""
+	if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user or "") or not re.fullmatch(r"ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+(?: [^'\n]*)?", public or ""):
+		return False
+	guest = find_guest(settings, host, connection)
+	if not guest or guest["kind"] != "qemu" or guest.get("status") != "running":
+		return False
+	script = (f"h=$(getent passwd {user} | cut -d: -f6) && [ -n \"$h\" ] && g=$(id -gn {user}) && install -d -m 700 -o {user} -g \"$g\" \"$h/.ssh\" && "
+	          f"f=\"$h/.ssh/authorized_keys\" && touch \"$f\" && chown {user}:\"$g\" \"$f\" && chmod 600 \"$f\" && "
+	          f"(grep -qxF '{public}' \"$f\" || echo '{public}' >> \"$f\")")
+	base = f"/nodes/{guest['node']}/qemu/{guest['vmid']}/agent"
+	try:
+		started = call(settings, "POST", f"{base}/exec", {"command": ["sh", "-c", script]}, connection) or {}
+		pid = int(started.get("pid"))
+		for _ in range(30):
+			status = call(settings, "GET", f"{base}/exec-status?pid={pid}", connection=connection) or {}
+			if status.get("exited"):
+				return int(status.get("exitcode", 1)) == 0
+			sleep(1)
+	except (ProxmoxError, TypeError, ValueError):
+		return False
+	return False
 
 
 def shut_down(settings, guest, connection=None, sleep=time.sleep):

@@ -9,7 +9,7 @@
 		<Version>18.3.3.1</Version>
 		<Authors>VNS</Authors>
 		<Description>VNS Harbor in Umbraco: log in from the Harbor admin, and sync settings and data to the site's environments.</Description>
-		<PackageTags>umbraco;umbraco-marketplace;vns;harbor</PackageTags>
+		<PackageTags>umbraco;vns;harbor</PackageTags>
 		<Copyright>2026</Copyright>
 		<PackageLicenseFile>LICENSE.md</PackageLicenseFile>
 		<PackageReadmeFile>README.md</PackageReadmeFile>

@@ -42,9 +42,6 @@ class PackageUpdateTests(unittest.TestCase):
         # NuGet is not asked: the newest version a project can use is the one dotnet named
         nuget = patch.object(tracking, "compatible_latest", side_effect=lambda name, current, frameworks: {"example": "2.0"}.get(name.lower()))
         nuget.start()
-        # Nor is NuGet's cache cleared: its own test asks for it
-        self.cache = patch.object(tracking, "clear_http_cache")
-        self.cache.start()
         self.addCleanup(patch.stopall)
         self.addCleanup(nuget.stop)
 
@@ -78,11 +75,22 @@ class PackageUpdateTests(unittest.TestCase):
         self.assertEqual(tracking.status(self.root, "test", tracking.fingerprint(self.root)), "pending")
 
     def test_a_check_asks_nuget_org_as_it_is_now(self):
-        """A version just published was not seen: NuGet's http cache kept nuget.org's answer up to 30 minutes (VNS.Harbor 18.3.3, 1.0.92)"""
-        self.cache.stop()
-        with patch.object(tracking.subprocess, "run", return_value=Mock(stdout=update_output())) as run:
+        """A version just published was not seen: NuGet's http cache kept nuget.org's answer up to 30 minutes (VNS.Harbor 18.3.3,
+        1.0.92). The shared cache was cleared at each check, and four checks at once (Multi action) cleared it under each
+        other: "Could not find file …http-cache…dat-new" (1.0.149). Each check has a fresh cache of its own, removed after"""
+        caches = []
+
+        def listed(argv, **kwargs):
+            folder = kwargs["env"].get("NUGET_HTTP_CACHE_PATH")
+            caches.append((folder, Path(folder).is_dir() and not any(Path(folder).iterdir())))
+            return Mock(stdout=update_output())
+        with patch.object(tracking.subprocess, "run", side_effect=listed) as run:
             tracking.check_updates(self.root)
-        self.assertEqual(run.call_args_list[0].args[0][-4:], ["nuget", "locals", "http-cache", "--clear"])
+        self.assertFalse(any("locals" in call.args[0] for call in run.call_args_list), "the shared cache is never cleared")
+        self.assertEqual(len(caches), 1)
+        folder, fresh = caches[0]
+        self.assertTrue(fresh, "a cache of its own, empty")
+        self.assertFalse(Path(folder).exists(), "removed after the check")
 
     def test_a_development_version_is_offered_the_release_and_a_stable_one_no_prerelease(self):
         """A site on VNS.Harbor 18.3.3.1-dev.… (dev/nuget-dev.sh) was not offered 18.3.3.1: --outdated skips a prerelease (1.0.92)"""

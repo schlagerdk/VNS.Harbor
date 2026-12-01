@@ -283,5 +283,47 @@ class ProxmoxTests(unittest.TestCase):
 				self.assertEqual(main(["servers", "proxmox-migrate", "test-01", "--node", "pve03"], system), 1)
 				self.assertIn("runs on pve03 already", system.said[-1])
 
+
+class PutKeyTests(unittest.TestCase):
+	"""Harbor's key put on a VM that takes no password over SSH, through its QEMU guest agent (1.0.149)"""
+
+	class Agent(FakeProxmox):
+		def __init__(self, status="running", exitcode=0):
+			super().__init__()
+			self.status, self.exitcode = status, exitcode
+
+		def request(self, method, path, body=None):
+			self.calls.append((method, path, body))
+			answers = {"/cluster/resources?type=vm": [{"type": "qemu", "vmid": 9000, "node": "pve01", "template": 1},
+			                                          {"type": "qemu", "vmid": 215, "name": "mail", "node": "pve02", "template": 0, "status": self.status}],
+			           "/nodes/pve02/qemu/215/config": {"ipconfig0": "ip=10.0.0.2/24,gw=10.0.0.1"},
+			           "/nodes/pve02/qemu/215/agent/exec": {"pid": 7},
+			           "/nodes/pve02/qemu/215/agent/exec-status?pid=7": {"exited": 1, "exitcode": self.exitcode}}
+			return 200, "OK", json.dumps({"data": answers.get(path)})
+
+	SETTINGS = {"host": "pve.example.com", "token_id": "harbor@pve!harbor", "secret": "s", "fingerprint": "x"}
+	KEY = "ssh-ed25519 AAAAharbor harbor@one"
+
+	def test_added_through_the_agent_never_written_over(self):
+		agent = self.Agent()
+		self.assertTrue(proxmox.put_key(self.SETTINGS, "10.0.0.2", self.KEY, connection=agent, sleep=lambda seconds: None))
+		method, path, body = next(call for call in agent.calls if call[1].endswith("/agent/exec"))
+		self.assertEqual((method, body["command"][:2]), ("POST", ["sh", "-c"]))
+		script = body["command"][2]
+		self.assertIn(f"grep -qxF '{self.KEY}'", script)
+		self.assertIn(">> \"$f\"", script, "added to the file, never written over")
+		self.assertIn("getent passwd root", script)
+		# The command as Proxmox takes an array: the same name again for each part
+		self.assertEqual(urllib.parse.urlencode(body, doseq=True).count("command="), 3)
+
+	def test_not_where_it_cannot_be(self):
+		self.assertFalse(proxmox.put_key(self.SETTINGS, "10.0.0.9", self.KEY, connection=self.Agent()), "no VM has the address")
+		self.assertFalse(proxmox.put_key(self.SETTINGS, "10.0.0.2", self.KEY, connection=self.Agent(status="stopped")), "not running")
+		self.assertFalse(proxmox.put_key(self.SETTINGS, "10.0.0.2", self.KEY, connection=self.Agent(exitcode=1), sleep=lambda seconds: None), "it failed there")
+		agent = self.Agent()
+		self.assertFalse(proxmox.put_key(self.SETTINGS, "10.0.0.2", "ssh-ed25519 AAAA x' ; rm -rf /", connection=agent), "not a key")
+		self.assertEqual(agent.calls, [])
+
+
 if __name__ == "__main__":
 	unittest.main()

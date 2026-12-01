@@ -4,14 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{% if mode == 'forgot' %}Forgot password{% elif mode == 'reset' %}New password{% else %}Sign in{% endif %} · Harbor</title>
+<title>{% if mode == 'forgot' %}Forgot password{% elif mode == 'reset' %}New password{% elif mode in ('second', 'setup') %}Two-step sign-in{% elif mode == 'recovery' %}Recovery codes{% else %}Sign in{% endif %} · Harbor</title>
+<meta name="csrf" content="{{ csrf }}">
 <link rel="icon" href="/static/harbor-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
+<script src="/static/passkey.js?v={{ asset_version }}" defer></script>
+<script src="/static/login.js?v={{ asset_version }}" defer></script>
 </head>
 <body class="login">
 <main class="login-shell">
   {% set mode = mode or "login" %}
-  <form method="post" action="{{ '/login' if mode == 'login' else '/' ~ mode }}" class="card login-card">
+  <form method="post" action="{{ '/login' if mode == 'login' else '/login/' ~ mode if mode in ('second', 'setup') else '/' ~ mode }}" class="card login-card">
   <header class="login-heading">
     <div class="login-brand">
       <img class="login-logo" src="/static/harbor-mark.svg" width="56" height="56" alt="">
@@ -48,18 +51,127 @@
     {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
     <button type="submit" class="primary wide">Set the password</button>
     {% endif %}
+    {% elif mode == "second" %}
+    <h2>Two-step sign-in</h2>
+    <p class="login-intro">For <strong>{{ username }}</strong>. Show that it is you.</p>
+    {% set ways = offered + (['recovery'] if recovery else []) %}
+    {% if ways|length > 1 %}
+    <nav class="login-ways" aria-label="Ways to show it is you">
+      {% for item in ways %}
+      <a class="login-way{% if item == way %} active{% endif %}" href="/login/second?method={{ item }}"{% if item == way %} aria-current="page"{% endif %}>
+        {% if item == "passkey" %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11v3a8 8 0 0 1-1.2 4.2"/><path d="M8 10.5a4 4 0 0 1 8 0V13a12 12 0 0 1-.6 3.8"/><path d="M5.2 15.5A11 11 0 0 0 5 13v-2.5a7 7 0 0 1 12.6-4.2"/><path d="M19 10.5V13a15 15 0 0 1-.5 3.9"/><path d="M8 13a14 14 0 0 1-.6 4.7"/></svg><span>Passkey</span>{% elif item == "totp" %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg><span>App</span>{% elif item == "email" %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span>Email</span>{% else %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M16 7l3 3M14 9l2 2"/></svg><span>Recovery</span>{% endif %}
+      </a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    {% if said %}<p class="login-note ok" role="status"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>{{ said }}</span></p>{% endif %}
+    <input type="hidden" name="method" value="{{ way }}">
+    {% if way == "passkey" %}
+    <p class="login-way-text">Use the fingerprint, face or security key you made the passkey with.</p>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <p class="error login-error" role="alert" data-passkey-error hidden></p>
+    <button type="button" class="primary wide login-passkey" data-passkey="second"{% if not passkeys %} disabled{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11v3a8 8 0 0 1-1.2 4.2"/><path d="M8 10.5a4 4 0 0 1 8 0V13a12 12 0 0 1-.6 3.8"/><path d="M5.2 15.5A11 11 0 0 0 5 13v-2.5a7 7 0 0 1 12.6-4.2"/><path d="M19 10.5V13a15 15 0 0 1-.5 3.9"/><path d="M8 13a14 14 0 0 1-.6 4.7"/></svg><span>Use your passkey</span></button>
+    {% if not passkeys %}<p class="hint">Passkeys are not available on this server yet: choose another way.</p>{% endif %}
+    {% elif way == "email" %}
+    {% if not said %}<p class="login-way-text">A code is mailed to <strong>{{ email }}</strong>. It works for 10 minutes.</p>{% endif %}
+    <label>Code from the mail <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" autofocus required spellcheck="false"></label>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit" class="primary wide">Sign in</button>
+    <button type="submit" name="send" value="email" formnovalidate class="login-secondary wide"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span>Mail a new code</span></button>
+    {% elif way == "recovery" %}
+    <p class="login-way-text">Each recovery code works once. Set up a new way under Profile when you are in.</p>
+    <label>Recovery code <input name="code" autocomplete="off" autofocus required maxlength="16" spellcheck="false" placeholder="xxxxx-xxxxx"></label>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit" class="primary wide">Sign in</button>
+    {% else %}
+    <p class="login-way-text">Type the six digits your authenticator app shows for Harbor now.</p>
+    <label>Code from the app <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" autofocus required spellcheck="false"></label>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit" class="primary wide">Sign in</button>
+    {% endif %}
+    <a class="login-switch" href="/login"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Start again</a>
+    {% elif mode == "setup" %}
+    <h2>Set up two-step sign-in</h2>
+    <p class="login-intro">An administrator requires it of everyone. Choose a way for <strong>{{ username }}</strong>; more can be added under Profile.</p>
+    {% if said %}<p class="login-note ok" role="status"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>{{ said }}</span></p>{% endif %}
+    {% if way == "totp" %}
+    <input type="hidden" name="method" value="totp">
+    <div class="login-qr">
+      {% if qr %}<div class="login-qr-code">{{ qr|safe }}</div>{% endif %}
+      <p>Scan it with your authenticator app (1Password, Google Authenticator, Microsoft Authenticator …), or type the key.</p>
+      <code class="login-secret" data-copy="{{ secret }}">{{ secret }}</code>
+    </div>
+    <label>Code from the app <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" autofocus required spellcheck="false"></label>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit" class="primary wide">Turn on and sign in</button>
+    <a class="login-switch" href="/login/setup"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Choose another way</a>
+    {% elif way == "email" %}
+    <p class="login-way-text">A code was mailed to <strong>{{ email }}</strong>. Type it to turn on email codes.</p>
+    <label>Code from the mail <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" autofocus required spellcheck="false"></label>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit" name="method" value="email" class="primary wide">Turn on and sign in</button>
+    <button type="submit" name="send" value="email" formnovalidate class="login-secondary wide"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span>Mail a new code</span></button>
+    <a class="login-switch" href="/login/setup"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Choose another way</a>
+    {% else %}
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <p class="error login-error" role="alert" data-passkey-error hidden></p>
+    <div class="login-setup-ways">
+      <button type="button" class="login-setup-way tone-purple" data-passkey="setup"{% if not passkeys %} disabled{% endif %}>
+        <span class="login-setup-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11v3a8 8 0 0 1-1.2 4.2"/><path d="M8 10.5a4 4 0 0 1 8 0V13a12 12 0 0 1-.6 3.8"/><path d="M5.2 15.5A11 11 0 0 0 5 13v-2.5a7 7 0 0 1 12.6-4.2"/><path d="M19 10.5V13a15 15 0 0 1-.5 3.9"/><path d="M8 13a14 14 0 0 1-.6 4.7"/></svg></span><span class="login-setup-text"><strong>Passkey</strong><small>{{ 'Touch ID, Face ID, Windows Hello or a security key. Signs you in alone.' if passkeys else 'Not available on this server yet.' }}</small></span>
+      </button>
+      <button type="submit" name="method" value="totp" formnovalidate class="login-setup-way tone-blue">
+        <span class="login-setup-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg></span><span class="login-setup-text"><strong>Authenticator app</strong><small>A new six-digit code every 30 seconds.</small></span>
+      </button>
+      <button type="submit" name="send" value="email" formnovalidate class="login-setup-way tone-teal"{% if not can_email %} disabled{% endif %}>
+        <span class="login-setup-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span><span class="login-setup-text"><strong>Email codes</strong><small>{{ ('A code mailed to ' ~ email ~ ' at each sign-in.') if can_email else 'Needs an email on your account and a mail server.' }}</small></span>
+      </button>
+    </div>
+    <a class="login-switch" href="/login"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Start again</a>
+    {% endif %}
+    {% elif mode == "recovery" %}
+    <h2>Your recovery codes</h2>
+    <p class="login-intro">Two-step sign-in is on. Keep these codes somewhere safe: each signs you in once if you lose your passkey, phone or email.</p>
+    <p class="login-note bad" role="note"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span>They are shown only now. New ones can be made under Profile.</span></p>
+    <ol class="recovery-codes" data-codes="{{ codes|join(' ') }}">{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ol>
+    <div class="recovery-actions">
+      <button type="button" class="login-secondary" data-codes-copy>Copy</button>
+      <button type="button" class="login-secondary" data-codes-download>Download</button>
+    </div>
+    <a class="primary wide login-button" href="/">Continue to Harbor</a>
     {% else %}
     <h2>Welcome back</h2>
-    <p class="login-intro">Sign in to manage your server.</p>
+    <p class="login-intro">{{ 'Sign in with your passkey.' if step == 'passkey' else 'Type your password.' if step == 'password' else 'Sign in to manage your server.' }}</p>
     {% if moved %}
     <!-- Come from an address Harbor took over: its old passwords do not work here -->
     <p class="login-note moved" role="status"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 4.5v9L12 21l-9-4.5v-9z"/><path d="M12 12l9-4.5M12 12v9M12 12L3 7.5"/></svg><span><strong>{{ moved }} is now Harbor.</strong> Your password from there does not work here: {% if forgot %}use Forgot password below to have a link mailed to you, and set a new one.{% else %}ask an administrator to set a new one for you.{% endif %}</span></p>
     {% endif %}
     {% if said %}<p class="login-note ok" role="status"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>{{ said }}</span></p>{% endif %}
-    <label>Username <input name="username" autocomplete="username" autofocus required></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    {% if step %}
+    <!-- The name given: who signs in, and a way back to give another -->
+    <div class="login-who">
+      <span class="login-who-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
+      <strong>{{ username }}</strong>
+      <a href="/login?change=1{{ '&' ~ again[1:] if again else '' }}">Not you?</a>
+    </div>
+    <input type="text" name="username" value="{{ username }}" autocomplete="username" hidden>
+    {% if step == "passkey" %}
+    <p class="login-way-text">Use the fingerprint, face or security key you made your passkey with.</p>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <p class="error login-error" role="alert" data-passkey-error hidden></p>
+    <button type="button" class="primary wide login-passkey" data-passkey="named" autofocus><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11v3a8 8 0 0 1-1.2 4.2"/><path d="M8 10.5a4 4 0 0 1 8 0V13a12 12 0 0 1-.6 3.8"/><path d="M5.2 15.5A11 11 0 0 0 5 13v-2.5a7 7 0 0 1 12.6-4.2"/><path d="M19 10.5V13a15 15 0 0 1-.5 3.9"/><path d="M8 13a14 14 0 0 1-.6 4.7"/></svg><span>Use your passkey</span></button>
+    <a class="login-switch" href="/login?step=password{{ '&' ~ again[1:] if again else '' }}" data-passkey-fallback>Use your password instead</a>
+    {% else %}
+    <label>Password <input name="password" type="password" autocomplete="current-password" autofocus required></label>
     {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
     <button type="submit" class="primary wide">Log in</button>
+    {% endif %}
+    {% else %}
+    <label>Username <input name="username" autocomplete="username webauthn" autofocus required></label>
+    {% if error %}<p class="error login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit" class="primary wide">Continue</button>
+    <!-- Passkeys of this address offered in the username's autofill (where the browser can), signing in alone -->
+    <p class="error login-error" role="alert" data-passkey-error hidden></p>
+    {% endif %}
     {% if forgot %}<a class="login-switch" href="/forgot"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Forgot password?</a>{% endif %}
     {% endif %}
   </div>

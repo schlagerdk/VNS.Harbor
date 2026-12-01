@@ -89,6 +89,30 @@ class ServerTests(unittest.TestCase):
         self.assertIn("takes SSH keys only", system.said[-1])
         self.assertIn("ssh-ed25519 AAAAharbor harbor@one", system.said[-1])
 
+    def test_a_vm_that_takes_keys_only_gets_harbors_key_through_proxmox(self):
+        """Password logins off there (a VM from a cloud-init template), Harbor's key not there: put there through the
+        VM's QEMU guest agent in Proxmox, and the server added with no more said (1.0.149: it failed, with the key to
+        put there by hand)"""
+        put = []
+
+        def ssh(argv):
+            if not put and argv[-1] == "true":
+                return Result(255, "", "Permission denied (publickey).")
+            return json.dumps(STATUS) if argv[-1] == "python3 -" else ""
+        system = self.system(ssh=ssh, sshpass=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."))
+        settings = self.root / "etc/harbor/secrets/proxmox.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({"host": "pve.example.com", "token_id": "harbor@pve!harbor", "secret": "s", "fingerprint": "x"}))
+
+        def put_key(found, host, public, user="root", connection=None):
+            self.assertEqual((host, public, user), ("10.0.0.2", "ssh-ed25519 AAAAharbor harbor@one", "root"))
+            put.append(True)
+            return True
+        with mock.patch("harbor.server.proxmox.put_key", put_key):
+            self.assertEqual(self.add(system), 0, system.said)
+        self.assertEqual(put, [True])
+        self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["host"], "10.0.0.2")
+
     def test_a_password_that_is_refused(self):
         system = self.system(ssh=self.keyless()["ssh"], sshpass=Result(5, "", "Permission denied"))
         self.assertEqual(self.add(system), 1)

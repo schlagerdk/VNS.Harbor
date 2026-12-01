@@ -1,0 +1,362 @@
+"""A mail server in Servers: mailcow (mailcow-dockerized) set up on an empty server, or found on one added, and the two
+files that say who may send mail through it without logging in. Harbor reaches it as any server in Servers, with its
+own SSH key: from inside to a mail server in a DMZ, never the other way.
+
+  harbor servers mail-setup NAME --hostname mail.example.com [--tz Europe/Copenhagen] [--network CIDR[=label] ...]
+  harbor servers mail-relay NAME                      what the files say, as JSON
+  harbor servers mail-relay NAME --set                new networks or files as JSON on stdin; postfix and rspamd restarted
+
+The relay networks are in both files, the same: Postfix's mynetworks (extra.cf) lets them send without a login, and
+Rspamd's local_addrs (options.inc) does not score them as strangers. mailcow's own networks (loopback, link-local and
+its Docker network) are always in both and never shown to be taken out.
+"""
+import ipaddress
+import json
+import re
+import secrets
+import shlex
+import time
+
+from harbor.core.system import Stop
+
+MAILCOW = "/opt/mailcow-dockerized"
+EXTRA = f"{MAILCOW}/data/conf/postfix/extra.cf"
+OPTIONS = f"{MAILCOW}/data/conf/rspamd/override.d/options.inc"
+REPOSITORY = "https://github.com/mailcow/mailcow-dockerized"
+# The server's own name with a subdomain (mail.example.com): mailcow's set-up asks before it takes one without
+HOSTNAME = re.compile(r"(?=.{5,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){2,}")
+TIMEZONE = re.compile(r"[A-Za-z_]+(?:/[A-Za-z0-9_+-]+){0,2}")
+LABEL = re.compile(r"[^\n\r\t\"]{0,60}")
+
+
+# ---- the networks
+
+def clean_network(text):
+    """A network as Harbor keeps it (203.0.113.0/24, 2001:db8::/32, an address alone as /32 or /128); ValueError for
+    what is not one, or one that is everyone (an open relay)"""
+    text = str(text or "").strip().strip("[]").replace("]/", "/")
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        raise ValueError(f"{text or 'Nothing'} is not a network: give an address, or one with its prefix (203.0.113.0/24).") from None
+    if network.prefixlen == 0:
+        raise ValueError("Everyone may not send through it without a login: that is an open relay.")
+    return network.with_prefixlen
+
+
+def base_networks(conf=""):
+    """mailcow's own networks: loopback, link-local and its Docker network, as mailcow.conf has it"""
+    ipv4 = re.search(r"(?m)^IPV4_NETWORK=([0-9.]+)\s*$", conf or "")
+    ipv6 = re.search(r"(?m)^IPV6_NETWORK=(\S+)\s*$", conf or "")
+    return ["127.0.0.0/8", "::ffff:127.0.0.0/104", "::1/128", "fe80::/10", f"{ipv4[1] if ipv4 else '172.22.1'}.0/24",
+            clean_network(ipv6[1]) if ipv6 else "fd4d:6169:6c63:6f77::/64"]
+
+
+def postfix_form(network):
+    """IPv6 in brackets, as Postfix writes it ([2001:db8::]/32)"""
+    address, _, length = network.partition("/")
+    return f"[{address}]/{length}" if ":" in address else network
+
+
+def networks_in_extra(text):
+    """The networks of the mynetworks line in extra.cf, as Harbor writes them; [] without one"""
+    match = re.search(r"(?m)^\s*mynetworks\s*=\s*(.*)$", text or "")
+    found = []
+    for part in re.split(r"[\s,]+", match[1].strip()) if match else []:
+        try:
+            found.append(clean_network(part))
+        except ValueError:
+            continue
+    return found
+
+
+def networks_in_options(text):
+    match = re.search(r"(?m)^\s*local_addrs\s*=\s*\[(.*)\]\s*;?\s*$", text or "")
+    found = []
+    for part in re.split(r"[\s,]+", match[1]) if match else []:
+        part = part.strip().strip("\"'")
+        try:
+            found.append(clean_network(part))
+        except ValueError:
+            continue
+    return found
+
+
+def with_networks(extra, options, networks, base):
+    """The two files with these networks after mailcow's own (the same in both), all else in them kept as it is"""
+    every = list(dict.fromkeys([*base, *networks]))
+    line = "mynetworks=" + " ".join(postfix_form(item) for item in every)
+    if re.search(r"(?m)^\s*mynetworks\s*=", extra or ""):
+        extra = re.sub(r"(?m)^\s*mynetworks\s*=.*$", lambda _match: line, extra)
+    else:
+        extra = (extra or "").rstrip("\n") + ("\n" if (extra or "").strip() else "") + line + "\n"
+    addresses = "local_addrs = [" + ", ".join(every) + "];"
+    if re.search(r"(?m)^\s*local_addrs\s*=", options or ""):
+        options = re.sub(r"(?m)^\s*local_addrs\s*=.*$", lambda _match: addresses, options)
+    else:
+        options = (options or "").rstrip("\n") + ("\n" if (options or "").strip() else "") + addresses + "\n"
+    return extra, options
+
+
+# ---- on the server
+
+def _entry(system, name):
+    from harbor.server.servers import server
+    return server(system, name)
+
+
+def _run(system, entry, command, input=None, check=True):
+    from harbor.server.servers import remote
+    return remote(system, entry, command, input=input, check=check)
+
+
+def _read(system, entry, path):
+    result = _run(system, entry, f"cat {shlex.quote(path)} 2>/dev/null || true")
+    return result.stdout
+
+
+def _write(system, entry, path, text):
+    folder = path.rsplit("/", 1)[0]
+    _run(system, entry, f"mkdir -p {shlex.quote(folder)} && cat > {shlex.quote(path)}.harbor-new && mv {shlex.quote(path)}.harbor-new {shlex.quote(path)}",
+         input=text)
+
+
+def found(system, entry):
+    """Whether mailcow is on the server, and its version: {"mailcow": bool, "version": "2026-11a"}"""
+    result = _run(system, entry, f"test -f {MAILCOW}/mailcow.conf && (cd {MAILCOW} && git describe --tags --abbrev=0 2>/dev/null || echo yes)", check=False)
+    version = result.stdout.strip().splitlines()[-1] if result.ok and result.stdout.strip() else ""
+    return {"mailcow": bool(version), "version": "" if version == "yes" else version}
+
+
+def relay(system, name):
+    """What the two files say: mailcow's own networks, the others (in mynetworks), whether the two lists differ, and
+    the files themselves"""
+    entry = _entry(system, name)
+    conf = _read(system, entry, f"{MAILCOW}/mailcow.conf")
+    if not conf:
+        raise Stop(f"{name} has no mailcow ({MAILCOW}/mailcow.conf).")
+    extra, options = _read(system, entry, EXTRA), _read(system, entry, OPTIONS)
+    base = base_networks(conf)
+    postfix, rspamd = networks_in_extra(extra), networks_in_options(options)
+    others = [item for item in postfix if item not in base]
+    return {"base": base, "networks": others, "differ": sorted(set(postfix) ^ set(rspamd)), "extra": extra, "options": options}
+
+
+def set_relay(system, name, networks=None, extra=None, options=None):
+    """New networks (written in both files), or the files as given: the old kept as .harbor-bak, postfix and rspamd
+    restarted, and put back when postfix does not start with them"""
+    entry = _entry(system, name)
+    now = relay(system, name)
+    if networks is not None:
+        cleaned = list(dict.fromkeys(clean_network(item) for item in networks))
+        extra, options = with_networks(extra if extra is not None else now["extra"], options if options is not None else now["options"], cleaned, now["base"])
+    extra = now["extra"] if extra is None else extra
+    options = now["options"] if options is None else options
+    for text, what in ((extra, "extra.cf"), (options, "options.inc")):
+        if len(text) > 200_000 or "\x00" in text:
+            raise Stop(f"{what} is not a file Harbor writes.")
+    # Never an open relay, whatever was typed in the files themselves
+    for network in networks_in_extra(extra):
+        if network.endswith("/0"):
+            raise Stop("mynetworks may not hold everyone (/0): that is an open relay.")
+    system.plan([f"Keep the files as they are on {name}", f"Write the new files on {name}", "Restart postfix and rspamd", "Check that postfix runs"])
+    system.step(f"Keep the files as they are on {name}")
+    for path in (EXTRA, OPTIONS):
+        _run(system, entry, f"test -f {path} && cp -p {path} {path}.harbor-bak || true")
+    system.step(f"Write the new files on {name}")
+    _write(system, entry, EXTRA, extra)
+    _write(system, entry, OPTIONS, options)
+    system.step("Restart postfix and rspamd")
+    _run(system, entry, f"cd {MAILCOW} && docker compose restart postfix-mailcow rspamd-mailcow >/dev/null")
+    system.step("Check that postfix runs")
+    time.sleep(5)
+    fatal = _run(system, entry, f"cd {MAILCOW} && docker compose logs --since 1m postfix-mailcow 2>&1 | grep -i fatal | tail -3", check=False).stdout.strip()
+    if fatal:
+        for path in (EXTRA, OPTIONS):
+            _run(system, entry, f"test -f {path}.harbor-bak && cp -p {path}.harbor-bak {path} || true")
+        _run(system, entry, f"cd {MAILCOW} && docker compose restart postfix-mailcow rspamd-mailcow >/dev/null", check=False)
+        raise Stop(f"Postfix did not take the new files, so the old ones are back: {fatal.splitlines()[-1]}")
+    system.say(f"The relay of {name} is saved: postfix and rspamd run with it.")
+
+
+# ---- set up on an empty server
+
+DOCKER = r"""
+set -e
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
+  apt-get update -q
+  apt-get install -yq ca-certificates curl git
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  . /etc/os-release
+  printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
+    "$VERSION_CODENAME" "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/docker.sources
+  apt-get update -q
+  apt-get install -yq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  systemctl enable --now docker containerd
+fi
+command -v git >/dev/null || apt-get install -yq git
+"""
+
+
+def harbor_addresses(system, entry):
+    """Where Harbor's calls come from as the mail server sees them: the address its SSH login comes from (inside to a
+    DMZ: this server's own), and this server's public one (the API is asked by the mail server's public name)"""
+    seen = _run(system, entry, "echo ${SSH_CLIENT%% *}", check=False).stdout.strip()
+    addresses = [seen] if re.fullmatch(r"[0-9a-fA-F.:]+", seen or "") else []
+    try:
+        import urllib.request
+        with urllib.request.urlopen("https://api.ipify.org", timeout=5) as response:
+            public = response.read(64).decode().strip()
+        if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}", public):
+            addresses.append(public)
+    except OSError:
+        pass
+    return list(dict.fromkeys(addresses))
+
+
+def new_key():
+    """An API key as mailcow makes them: five groups of six letters and digits"""
+    alphabet = "ABCDEF0123456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(6)) for _ in range(5))
+
+
+def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), labels=None, admin_password=""):
+    """mailcow on an empty server in Servers: Docker, mailcow at its hostname, the relay networks given, an API key of
+    Harbor's own (read and write, from Harbor's addresses only, described as Harbor), and Mail set to use it"""
+    from harbor.server.servers import servers, write_json, SERVERS
+    if not HOSTNAME.fullmatch(hostname or ""):
+        raise Stop("Give the mail server's own name, such as mail.example.com: not the mail domain.")
+    if not TIMEZONE.fullmatch(timezone or ""):
+        raise Stop("Give the time zone, such as Europe/Copenhagen.")
+    if not 10 <= len(admin_password or "") <= 128 or "\n" in admin_password:
+        raise Stop("Give mailcow's admin a password of 10 to 128 characters: never its default.")
+    cleaned = list(dict.fromkeys(clean_network(item) for item in networks))
+    entry = _entry(system, name)
+    if found(system, entry)["mailcow"]:
+        raise Stop(f"{name} has mailcow already: add it to Mail instead.")
+    system.plan([f"Install Docker on {name}", "Get mailcow", f"Configure mailcow as {hostname}", "Write who may send without a login",
+                 "Start mailcow (this takes a while)", "Wait for mailcow to answer", "Set the admin's password", "Give Harbor an API key", "Use it under Mail"])
+    system.step(f"Install Docker on {name}")
+    _run(system, entry, "bash -s", input=DOCKER)
+    system.step("Get mailcow")
+    _run(system, entry, f"test -d {MAILCOW}/.git || git clone -q {REPOSITORY} {MAILCOW}")
+    system.step(f"Configure mailcow as {hostname}")
+    # generate_config.sh asks nothing when each answer is given: the name, the time zone, ClamAV, the stable branch
+    _run(system, entry, f"cd {MAILCOW} && MAILCOW_HOSTNAME={shlex.quote(hostname)} MAILCOW_TZ={shlex.quote(timezone)} MAILCOW_BRANCH=master "
+                        f"SKIP_CLAMD=$(awk '/MemTotal/ {{print ($2 <= 2621440) ? \"y\" : \"n\"}}' /proc/meminfo) ./generate_config.sh </dev/null >/dev/null")
+    system.step("Write who may send without a login")
+    conf = _read(system, entry, f"{MAILCOW}/mailcow.conf")
+    extra, options = with_networks(f"myhostname = {hostname}\n", "", cleaned, base_networks(conf))
+    _write(system, entry, EXTRA, extra)
+    _write(system, entry, OPTIONS, options)
+    system.step("Start mailcow (this takes a while)")
+    _run(system, entry, f"cd {MAILCOW} && docker compose pull -q && docker compose up -d --quiet-pull >/dev/null 2>&1")
+    system.step("Wait for mailcow to answer")
+    sql = f"cd {MAILCOW} && docker compose exec -T mysql-mailcow sh -c 'mysql -N -u root -p\"$MYSQL_ROOT_PASSWORD\" mailcow' 2>/dev/null"
+    for _ in range(90):
+        if _run(system, entry, sql, input="SELECT COUNT(*) FROM api;", check=False).ok:
+            break
+        time.sleep(10)
+    else:
+        raise Stop("mailcow did not come up within 15 minutes: see docker compose logs on the server.")
+    system.step("Set the admin's password")
+    # Hashed by mailcow's own Dovecot, the password read from stdin, never on a command line
+    hashed = _run(system, entry, f"cd {MAILCOW} && docker compose exec -T dovecot-mailcow sh -c 'read -r p; doveadm pw -s BLF-CRYPT -p \"$p\"'",
+                  input=admin_password + "\n").stdout.strip()
+    if not re.fullmatch(r"\{BLF-CRYPT\}\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}", hashed):
+        raise Stop("mailcow's admin password could not be set: its login is still the default, admin / moohoo. Change it at once.")
+    _run(system, entry, sql, input=f"UPDATE admin SET password = '{hashed}' WHERE username = 'admin';")
+    system.step("Give Harbor an API key")
+    key = new_key()
+    allow = ",".join(harbor_addresses(system, entry))
+    if not allow:
+        raise Stop("Harbor's own address could not be told, so its API key would let no one in.")
+    _run(system, entry, sql, input=(f"INSERT INTO api (api_key, allow_from, skip_ip_check, access, active, description) "
+                                    f"VALUES ('{key}', '{allow}', 0, 'rw', 1, 'Harbor');"))
+    system.step("Use it under Mail")
+    known = servers(system)
+    known[name] = {**known[name], "mail": True}
+    write_json(system.path(SERVERS), known)
+    mail(system, name, hostname, key, labels or {})
+    system.say(f"mailcow runs on {name} as {hostname}, and Mail uses it. Its own admin: https://{hostname}/admin, user admin with the password given.")
+
+
+def mail(system, name, hostname, key, labels):
+    """Mail set to use the mailcow on this server (the admin's /etc/harbor/secrets/mailcow.json), its relay labels kept"""
+    settings = {"host": hostname, "key": key, "server": name, **({"labels": labels} if labels else {})}
+    _mailcow_settings().save(settings)
+
+
+def _mailcow_settings():
+    import importlib.util
+    from harbor.core.paths import LIB
+    spec = importlib.util.spec_from_file_location("vns_mailcow_link", LIB / "mailcow.py")
+    mailcow = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mailcow)
+    return mailcow
+
+
+def link(system, name):
+    """A server in Servers that runs mailcow made the one Mail uses (its relay edited here): marked in Servers, and
+    named in Mail's settings, whose server and API key were set already (Mail, Settings)"""
+    from harbor.server.servers import servers, write_json, SERVERS
+    entry = _entry(system, name)
+    if not found(system, entry)["mailcow"]:
+        raise Stop(f"{name} has no mailcow ({MAILCOW}).")
+    mailcow = _mailcow_settings()
+    settings = mailcow.load()
+    if not settings:
+        raise Stop("Mail has no mailcow server yet: set its address and API key under Mail first, then use this server for it.")
+    known = servers(system)
+    for other, item in known.items():
+        if isinstance(item, dict) and other != name and item.get("mail"):
+            known[other] = {key: value for key, value in item.items() if key != "mail"}
+    known[name] = {**known[name], "mail": True}
+    write_json(system.path(SERVERS), known)
+    mailcow.save({**settings, "server": name})
+    system.say(f"Mail's mailcow ({settings['host']}) runs on {name}: its relay is edited under Mail.")
+
+
+# ---- mailcow's own update (update.sh), run on its server
+
+def update_check(system, name):
+    """Whether mailcow has an update: update.sh --check (0: there is one, 3: none). {available, version}"""
+    entry = _entry(system, name)
+    if not found(system, entry)["mailcow"]:
+        raise Stop(f"{name} has no mailcow ({MAILCOW}).")
+    result = _run(system, entry, f"cd {MAILCOW} && ./update.sh --check >/dev/null 2>&1; echo $?", check=False)
+    code = (result.stdout.strip().splitlines() or ["99"])[-1]
+    if code not in ("0", "3"):
+        raise Stop(f"mailcow on {name} could not tell whether it has an update (update.sh --check said {code}).")
+    return {"available": code == "0", "version": found(system, entry)["version"]}
+
+
+def update(system, name):
+    """mailcow updated as its own update.sh does it, asking nothing (-f): its code, images and containers. update.sh
+    updates itself first at times, and asks to be run again: then it is, once"""
+    from harbor.server.servers import remote
+    entry = _entry(system, name)
+    before = found(system, entry)["version"]
+    system.plan(["Look for an update", "Update mailcow (this takes a while)", "Check that mailcow runs"])
+    system.step("Look for an update")
+    if not update_check(system, name)["available"]:
+        system.say(f"mailcow on {name} is up to date ({before}).")
+        return
+    system.step("Update mailcow (this takes a while)")
+    for _ in range(2):
+        remote(system, entry, f"cd {MAILCOW} && ./update.sh -f --skip-ping-check", capture=False)
+        if not update_check(system, name)["available"]:
+            break
+    system.step("Check that mailcow runs")
+    stopped = _run(system, entry, f"cd {MAILCOW} && docker compose ps -a --format '{{{{.Service}}}} {{{{.State}}}}' | grep -v ' running$' || true").stdout.strip()
+    if stopped:
+        raise Stop(f"mailcow was updated, but these do not run: {', '.join(line.split()[0] for line in stopped.splitlines())}.")
+    after = found(system, entry)["version"]
+    system.say(f"mailcow on {name} is updated: {before or 'before'} → {after or 'now'}.")
+
+
+def main_json(value):
+    print(json.dumps(value))

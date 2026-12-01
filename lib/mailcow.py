@@ -58,8 +58,9 @@ def load(path=SETTINGS):
 
 
 def shown(settings):
-	"""What a page may know of the server: whether there is one, and its host; never the key"""
-	return {"configured": True, "host": settings["host"]} if settings else {"configured": False}
+	"""What a page may know of the server: whether there is one, its host, and the server in Servers it runs on; never
+	the key"""
+	return {"configured": True, "host": settings["host"], "server": settings.get("server", "")} if settings else {"configured": False}
 
 
 def validate(data, current=None):
@@ -74,9 +75,10 @@ def validate(data, current=None):
 	if not KEY.fullmatch(key or ""):
 		raise ValueError("Paste the API key from mailcow (Configuration, Access, API: read and write).")
 	settings = {"host": host, "key": key}
-	# Rspamd's own password (for Clear), kept by Clear itself: it stays with the same server
-	if current.get("host") == host and current.get("rspamd_password"):
-		settings["rspamd_password"] = current["rspamd_password"]
+	# Rspamd's own password (for Clear), and the server in Servers it runs on with the names of its relay networks: they
+	# stay with the same server
+	if current.get("host") == host:
+		settings.update({name: current[name] for name in ("rspamd_password", "server", "labels") if current.get(name)})
 	return settings
 
 
@@ -732,19 +734,21 @@ def rspamd(settings, count=100, opener=None, action=None):
 
 
 def rspamd_clear(settings, password, opener=None):
-	"""Rspamd's latest messages emptied (its controller's historyreset, through mailcow's /rspamd/): with the password
-	of Rspamd's own UI, as mailcow's API has no way to do it. What it did and its counts stay"""
-	request = urllib.request.Request(f"https://{settings['host']}/rspamd/historyreset", method="POST", data=b"",
-	                                 headers={"Password": password, "Accept": "application/json", "User-Agent": "Harbor"})
-	try:
-		with (opener or urllib.request.urlopen)(request, timeout=30) as response:
-			response.read()
-	except urllib.error.HTTPError as error:
-		if error.code in (401, 403):
-			raise RspamdPasswordError("Rspamd did not take the password: use the one of Rspamd's own UI (mailcow, Configuration, Rspamd UI).") from None
-		raise MailcowError(f"Rspamd answered {error.code}.") from None
-	except OSError as error:
-		raise MailcowError(f"Rspamd was not reached: {error}") from None
+	"""Rspamd started afresh as Harbor shows it: its latest messages emptied (historyreset), and what it did and its
+	counts set to nought (statreset), through mailcow's /rspamd/ with the password of Rspamd's own UI, as mailcow's
+	API has no way to do it. What it has learned (Bayes, fuzzy) stays"""
+	for endpoint in ("historyreset", "statreset"):
+		request = urllib.request.Request(f"https://{settings['host']}/rspamd/{endpoint}", method="POST", data=b"",
+		                                 headers={"Password": password, "Accept": "application/json", "User-Agent": "Harbor"})
+		try:
+			with (opener or urllib.request.urlopen)(request, timeout=30) as response:
+				response.read()
+		except urllib.error.HTTPError as error:
+			if error.code in (401, 403):
+				raise RspamdPasswordError("Rspamd did not take the password: use the one of Rspamd's own UI (mailcow, Configuration, Rspamd UI).") from None
+			raise MailcowError(f"Rspamd answered {error.code}.") from None
+		except OSError as error:
+			raise MailcowError(f"Rspamd was not reached: {error}") from None
 
 
 def public_records(wanted, run=None):
@@ -783,3 +787,192 @@ def public_records(wanted, run=None):
 					record["data"] = {"priority": int(parts[0]), "weight": int(parts[1]), "port": int(parts[2]), "target": parts[3].rstrip(".")}
 				found.append(record)
 	return found
+
+
+# ---- the mail server's day to day (Mail, Mail server): its queue, quarantine, logs, bans, rate limits and spam filter
+
+QUEUE_ACTIONS = ("deliver", "hold", "unhold", "delete")
+QUARANTINE_ACTIONS = ("release", "learnham", "learnspam", "delete")
+LOGS = ("postfix", "dovecot", "rspamd-history", "sogo", "netfilter", "acme", "watchdog", "api", "ratelimited", "autodiscover")
+FRAMES = ("s", "m", "h", "d")
+QUEUE_ID = re.compile(r"[0-9A-Za-z]{6,20}")
+
+
+def _ids(given, pattern):
+	ids = [str(item) for item in (given if isinstance(given, list) else [given]) if pattern.fullmatch(str(item))]
+	if not ids:
+		raise ValueError("Choose what to do it to.")
+	return ids[:500]
+
+
+def queue(settings, opener=None):
+	"""Postfix's queue: what waits to go out, and why. [{id, queue, arrived, size, sender, recipients: [{address, reason}]}]"""
+	found = []
+	for item in listed(call(settings, "GET", "get/mailq/all", opener=opener)):
+		if not isinstance(item, dict):
+			continue
+		found.append({"id": str(item.get("queue_id") or ""), "queue": str(item.get("queue_name") or ""), "arrived": int(item.get("arrival_time") or 0),
+		              "size": int(item.get("message_size") or 0), "sender": str(item.get("sender") or ""),
+		              "recipients": [{"address": str(rcpt.get("address") or ""), "reason": str(rcpt.get("delay_reason") or "")}
+		                             for rcpt in item.get("recipients") or [] if isinstance(rcpt, dict)]})
+	return sorted(found, key=lambda item: item["arrived"], reverse=True)
+
+
+def queue_action(settings, action, ids=None, opener=None):
+	"""Messages in the queue sent now, held, let go again or deleted; or, without ids, the whole queue sent now (flush)"""
+	if action == "flush":
+		return call(settings, "POST", "edit/mailq", {"items": [], "attr": {"action": "flush"}}, opener=opener)
+	if action not in QUEUE_ACTIONS:
+		raise ValueError("Not something done to a queued message.")
+	ids = _ids(ids, QUEUE_ID)
+	if action == "delete":
+		return call(settings, "POST", "delete/mailq", ids, opener=opener)
+	return call(settings, "POST", "edit/mailq", {"items": ids, "attr": {"action": action}}, opener=opener)
+
+
+def quarantine(settings, opener=None):
+	"""What Rspamd held back: [{id, sender, recipient, subject, score, action, virus, created}]"""
+	found = []
+	for item in listed(call(settings, "GET", "get/quarantine/all", opener=opener)):
+		if not isinstance(item, dict):
+			continue
+		found.append({"id": str(item.get("id") or ""), "sender": str(item.get("sender") or ""), "recipient": str(item.get("rcpt") or ""),
+		              "subject": str(item.get("subject") or ""), "score": item.get("score"), "action": str(item.get("action") or ""),
+		              "virus": bool(int(item.get("virus_flag") or 0)), "created": int(item.get("created") or 0)})
+	return sorted(found, key=lambda item: item["created"], reverse=True)
+
+
+def quarantine_action(settings, action, ids, opener=None):
+	"""Held messages released to their recipient, taught to Rspamd as ham or spam, or deleted"""
+	if action not in QUARANTINE_ACTIONS:
+		raise ValueError("Not something done to a held message.")
+	ids = _ids(ids, re.compile(r"[0-9]{1,12}"))
+	if action == "delete":
+		return call(settings, "POST", "delete/qitem", ids, opener=opener)
+	return call(settings, "POST", "edit/qitem", {"items": ids, "attr": {"action": action}}, opener=opener)
+
+
+def logs(settings, kind, count=300, opener=None):
+	"""One of mailcow's logs, newest first: [{time, program, priority, message}]"""
+	if kind not in LOGS or kind == "rspamd-history":
+		raise ValueError("Not one of mailcow's logs.")
+	found = []
+	for item in listed(call(settings, "GET", f"get/logs/{kind}/{max(1, min(int(count), 2000))}", opener=opener)):
+		if not isinstance(item, dict):
+			continue
+		program, priority, message = str(item.get("program") or kind), str(item.get("priority") or ""), str(item.get("message") or "")
+		# The watchdog's (a service's health) and the API's (a call) have no message of their own: one made of theirs
+		if kind == "watchdog" and item.get("service"):
+			level = int(float(item.get("lvl") or 0))
+			program = str(item["service"])
+			message = f"{program}: {level} % healthy ({item.get('hpnow', '?')} of {item.get('hptotal', '?')})"
+			priority = "info" if level >= 100 else "warn" if level >= 50 else "err"
+		elif kind == "api" and item.get("uri"):
+			message = f"{item.get('method', '')} {item['uri']} from {item.get('remote', '?')}".strip()
+		found.append({"time": int(float(item.get("time") or 0)), "program": program, "priority": priority, "message": message})
+	return sorted(found, key=lambda item: item["time"], reverse=True)
+
+
+def bans(settings, opener=None):
+	"""Fail2ban (mailcow's netfilter): its settings, who is banned now, and the networks never banned or always banned"""
+	found = call(settings, "GET", "get/fail2ban", opener=opener)
+	found = found if isinstance(found, dict) else {}
+	lines = lambda value: [line.strip() for line in re.split(r"[\s,]+", str(value or "")) if line.strip()]
+	active = []
+	for item in found.get("active_bans") or []:
+		if isinstance(item, dict):
+			active.append({"network": str(item.get("network") or item.get("ip") or ""), "until": str(item.get("banned_until") or ""),
+			               "queued": bool(item.get("queued_for_unban"))})
+	return {"ban_time": int(found.get("ban_time") or 0), "max_ban_time": int(found.get("max_ban_time") or 0), "max_attempts": int(found.get("max_attempts") or 0),
+	        "retry_window": int(found.get("retry_window") or 0), "increment": bool(found.get("ban_time_increment")),
+	        "active": active, "whitelist": lines(found.get("whitelist")), "blacklist": lines(found.get("blacklist")),
+	        "permanent": [str(item) for item in found.get("perm_bans") or [] if isinstance(item, (str, dict)) and str(item)]}
+
+
+def ban_action(settings, action, network="", values=None, opener=None):
+	"""A ban lifted (unban), or the lists (whitelist, blacklist) or settings saved as given"""
+	if action == "unban":
+		return call(settings, "POST", "edit/fail2ban", {"items": [str(network)], "attr": {"action": "unban"}}, opener=opener)
+	if action == "unban_all":
+		return call(settings, "POST", "edit/fail2ban", {"items": [], "attr": {"action": "unban-all"}}, opener=opener)
+	if action == "settings":
+		values = values or {}
+		attr = {}
+		for key, low, high in (("ban_time", 60, 31_536_000), ("max_ban_time", 60, 31_536_000), ("max_attempts", 1, 100), ("retry_window", 60, 86_400)):
+			if key in values:
+				number = int(values[key])
+				if not low <= number <= high:
+					raise ValueError(f"{key.replace('_', ' ').capitalize()} must be {low} to {high}.")
+				attr[key] = number
+		attr["ban_time_increment"] = 1 if values.get("increment", True) else 0
+		for key in ("whitelist", "blacklist"):
+			if key in values:
+				networks = [str(item).strip() for item in values[key] if str(item).strip()]
+				for item in networks:
+					if not re.fullmatch(r"[0-9a-fA-F.:]+(?:/\d{1,3})?", item) or item.endswith("/0"):
+						raise ValueError(f"{item} is not an address or a network.")
+				attr[key] = "\n".join(networks)
+		return call(settings, "POST", "edit/fail2ban", {"items": [], "attr": attr}, opener=opener)
+	raise ValueError("Not something done to a ban.")
+
+
+def rate_limits(settings, opener=None):
+	"""How many mails each domain and mailbox may send: {domains: {name: {value, frame}}, mailboxes: {...}}"""
+	def read(found):
+		limits = {}
+		for name, item in (found.items() if isinstance(found, dict) else []):
+			if isinstance(item, dict) and str(item.get("value") or "").isdigit() and int(item["value"]):
+				limits[name] = {"value": int(item["value"]), "frame": str(item.get("frame") or "h")}
+		return limits
+	return {"domains": read(call(settings, "GET", "get/rl-domain/all", opener=opener)),
+	        "mailboxes": read(call(settings, "GET", "get/rl-mbox/all", opener=opener))}
+
+
+def set_rate_limit(settings, kind, name, value, frame, opener=None):
+	"""A domain's or mailbox's limit set (value 0: no limit)"""
+	if kind not in ("domain", "mailbox") or frame not in FRAMES:
+		raise ValueError("Give a domain or mailbox, and a second, minute, hour or day.")
+	value = int(value or 0)
+	if not 0 <= value <= 1_000_000:
+		raise ValueError("Give how many mails, from 0 (no limit).")
+	name = str(name or "").strip().lower()
+	if not (DOMAIN.fullmatch(name) if kind == "domain" else re.fullmatch(r"[^@\s]+@[^@\s]+", name)):
+		raise ValueError("That is not a domain or a mailbox.")
+	return call(settings, "POST", "edit/rl-domain" if kind == "domain" else "edit/rl-mbox",
+	            {"items": [name], "attr": {"rl_value": value or "", "rl_frame": frame}}, opener=opener)
+
+
+def spam_filter(settings, domain, opener=None):
+	"""A domain's own allow and deny lists: {allow: [{id, sender}], deny: [...]}"""
+	domain = domain_name(domain)
+
+	def entries(kind):
+		found = call(settings, "GET", f"get/policy_{kind}_domain/{domain}", opener=opener)
+		items = found.values() if isinstance(found, dict) else found if isinstance(found, list) else []
+		return [{"id": str(item.get("prefid") or ""), "sender": str(item.get("value") or "")} for item in items if isinstance(item, dict) and item.get("prefid")]
+	return {"domain": domain, "allow": entries("wl"), "deny": entries("bl")}
+
+
+def add_spam_rule(settings, domain, kind, sender, opener=None):
+	"""A sender (or a pattern with *) a domain always takes (allow) or never takes (deny)"""
+	if kind not in ("allow", "deny"):
+		raise ValueError("Allow or deny.")
+	sender = str(sender or "").strip().lower()
+	if not re.fullmatch(r"[a-z0-9@_.*+-]{1,254}", sender) or sender.strip("*@.") == "":
+		raise ValueError("Give a sender, or a pattern such as *@example.com.")
+	return call(settings, "POST", "add/domain-policy", {"domain": domain_name(domain), "object_list": "wl" if kind == "allow" else "bl", "object_from": sender},
+	            opener=opener)
+
+
+def delete_spam_rule(settings, ids, opener=None):
+	return call(settings, "POST", "delete/domain-policy", _ids(ids, re.compile(r"[0-9]{1,12}")), opener=opener)
+
+
+def spam_score(settings, opener=None):
+	"""The scores mail is marked as spam at, and rejected at: (low, high), mailcow's for all mailboxes"""
+	found = call(settings, "GET", "get/spam-score/all", opener=opener)
+	parts = str((found or {}).get("score") or "").split(",") if isinstance(found, dict) else []
+	try:
+		return {"low": float(parts[0]), "high": float(parts[1])}
+	except (IndexError, ValueError):
+		return {"low": None, "high": None}

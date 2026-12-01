@@ -82,6 +82,12 @@ for name in sorted(os.listdir("/etc/systemd/system")) if os.path.isdir("/etc/sys
     if isinstance(login, dict) and login.get("secret_key"):
         admin = match.group(1)
 found["admin"] = admin
+# mailcow (mailcow-dockerized), and the version it runs: a mail server, set up by Harbor or found on one added
+try:
+    info = open("/opt/mailcow-dockerized/data/web/inc/app_info.inc.php").read() if os.path.isfile("/opt/mailcow-dockerized/mailcow.conf") else None
+    found["mailcow"] = (re.search(r'MAILCOW_GIT_VERSION\s*=\s*"([^"]*)"', info or "") or [None, ""])[1] or "yes" if info is not None else ""
+except OSError:
+    found["mailcow"] = "yes"
 # Whether it has a SQL Server of its own (Microsoft SQL Server, PostgreSQL): its card in Servers says what it keeps only then
 import glob
 found["sql_server"] = os.path.exists("/opt/mssql/bin/sqlservr") or bool(glob.glob("/usr/lib/postgresql/*/bin/postgres"))
@@ -255,14 +261,20 @@ def add(system, name, host, user="root", port="22", password=""):
         result = system.run(*ssh(entry, password=True), f"{user}@{host}", command, env={"SSHPASS": password}, check=False, capture=True)
         if not result.ok:
             said = (result.stderr or result.stdout).strip()
-            # Password logins off there (a VM from a cloud-init template): no password can help, only the key put there
-            if re.search(r"Permission denied \(publickey\)", said):
-                raise Stop(f"{host} takes SSH keys only: password logins are off there. Put Harbor's key there (Proxmox: the VM's "
-                           f"Cloud-Init, SSH public key, then Regenerate Image and restart it; or ~/.ssh/authorized_keys), and add it "
-                           f"without a password. Harbor's key: {public}")
-            raise Stop(f"Could not log in to {user}@{host}: {said.splitlines()[-1] if said else 'the password was not accepted'}")
+            # Password logins off there (a VM from a cloud-init template): no password can help. A VM in the Proxmox
+            # cluster Harbor knows gets the key through its guest agent instead; anything else, the key put there by hand
+            if re.search(r"Permission denied \(publickey\)", said) and key_through_proxmox(system, host, user, public):
+                system.say(f"{host} takes SSH keys only: Harbor's key was put there through Proxmox (its QEMU guest agent).")
+            elif re.search(r"Permission denied \(publickey\)", said):
+                hint = proxmox_hint(system)
+                raise Stop(f"{host} takes SSH keys only: password logins are off there. {hint}{'put' if hint else 'Put'} Harbor's key there "
+                           f"(Proxmox: the VM's Cloud-Init, SSH public key, then Regenerate Image and restart it; or ~/.ssh/authorized_keys), "
+                           f"and add it without a password. Harbor's key: {public}")
+            else:
+                raise Stop(f"Could not log in to {user}@{host}: {said.splitlines()[-1] if said else 'the password was not accepted'}")
     system.step(f"Log in to {host} with Harbor's key")
-    if not remote(system, entry, "true", check=False).ok:
+    # Added without a password to a VM that has not Harbor's key: put there through Proxmox, as above
+    if not remote(system, entry, "true", check=False).ok and not (key_through_proxmox(system, host, user, public) and remote(system, entry, "true", check=False).ok):
         raise Stop(f"Harbor's key does not let it in as root on {user}@{host} (a login other than root needs passwordless "
                    f"sudo). Add the server with its password, or put Harbor's key in ~/.ssh/authorized_keys there "
                    f"(Proxmox: the VM's Cloud-Init, SSH public key): {public}")
@@ -275,6 +287,29 @@ def add(system, name, host, user="root", port="22", password=""):
     except Stop:
         pass
     system.say(f"{name} ({user}@{host}) is added. Harbor reaches it with its own key; no password is kept.")
+
+
+def proxmox_hint(system):
+    """Why Harbor could not put its key there through Proxmox, with a cluster connected: its token may not use a VM's
+    guest agent (Proxmox 9: VM.GuestAgent.Unrestricted; 8: VM.Monitor), or the VM's agent does not run"""
+    from harbor.server import proxmox
+    if not proxmox.load(system.path(str(proxmox.SETTINGS))):
+        return ""
+    return ("Harbor could not put its key there through Proxmox either: give its API token the privilege VM.GuestAgent.Unrestricted "
+            "(Proxmox 8: VM.Monitor) on the VMs, and see that the VM's QEMU guest agent runs. Or ")
+
+
+def key_through_proxmox(system, host, user, public):
+    """Harbor's key put on a VM through Proxmox (harbor/server/proxmox.py put_key), where a cluster is connected: True
+    when it is there"""
+    from harbor.server import proxmox
+    settings = proxmox.load(system.path(str(proxmox.SETTINGS)))
+    if not settings:
+        return False
+    try:
+        return proxmox.put_key(settings, host, public, user)
+    except proxmox.ProxmoxError:
+        return False
 
 
 def rename(system, name, new):
@@ -633,12 +668,15 @@ def status(system, name):
         found = json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         found = {}
-    remember_public(system, name, found.get("public", ""), found.get("fqdn"), found.get("admin_names"))
+    remember_public(system, name, found.get("public", ""), found.get("fqdn"), found.get("admin_names"), bool(found.get("mailcow")))
     # Why Harbor must stay there, for Remove: sites of its own, or SQL connections here that reach it
     found = {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": True, **judged(found),
              "keep_harbor": uninstall_blockers(system, name, entry, found), **move}
-    # Nothing on it yet: its card offers Set up (a new Harbor, or another server moved there)
-    found["empty"] = empty(found) and name not in known
+    # A mail server: mailcow there, and whether it is the one Mail uses
+    found["mail"] = bool(entry.get("mail"))
+    # Nothing on it yet: its card offers Set up (a new Harbor, another server moved there, or a mail server). One with
+    # mailcow is a mail server, not empty
+    found["empty"] = empty(found) and name not in known and not found.get("mailcow")
     return found
 
 
@@ -661,7 +699,7 @@ def trust_key(system, name):
     system.say(f"{name}'s new host key is trusted.")
 
 
-def remember_public(system, name, public, fqdn=None, admin_names=None):
+def remember_public(system, name, public, fqdn=None, admin_names=None, mailcow=None):
     """The server's public address, kept with it: DNS for a site there is checked against it (its own may be internal).
     And its full name, when it has one with a domain ("" when not, so it is not asked again)"""
     found = servers(system)
@@ -672,6 +710,12 @@ def remember_public(system, name, public, fqdn=None, admin_names=None):
         entry["public"] = public
     if fqdn is not None:
         entry["fqdn"] = fqdn if re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", fqdn or "") else ""
+    if mailcow is not None:
+        # mailcow there: a mail server, never offered for a site or an environment
+        if mailcow:
+            entry["mailcow"] = True
+        else:
+            entry.pop("mailcow", None)
     if admin_names is not None:
         # admin.<name>: the names under which its sites can be reached for a test
         entry["names"] = [item[len("admin."):] for item in admin_names if re.fullmatch(r"admin(?:\.[a-z0-9-]+){2,}", item)]

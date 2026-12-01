@@ -530,8 +530,12 @@ def grant_database(user, connection, database):
 # ---- managing users
 
 def public(user):
-    """A user as the admin shows it: never its password hash"""
-    return {key: value for key, value in user.items() if key not in ("password_hash", "known")}
+    """A user as the admin shows it: never its password hash, nor a secret of its two-step sign-in (only whether it
+    has it)"""
+    shown = {key: value for key, value in user.items() if key not in ("password_hash", "known", "two_factor")}
+    factors = user.get("two_factor") or {}
+    shown["two_factor"] = bool(factors.get("passkeys") or (factors.get("totp") or {}).get("secret") or (factors.get("email") or {}).get("on"))
+    return shown
 
 
 def clean(data, existing=None, sites=None, connections=None):
@@ -551,6 +555,8 @@ def clean(data, existing=None, sites=None, connections=None):
     user["role"] = role
     user["disabled"] = bool(data.get("disabled", existing.get("disabled", False)))
     user["password_hash"] = existing.get("password_hash", "")
+    # Their two-step sign-in is theirs (Profile): never set by what the admin sends, and kept as it is
+    user["two_factor"] = existing.get("two_factor") or {}
     user["web"] = bool(data.get("web", existing.get("web", False)))
     user["create_sites"] = bool(data.get("create_sites", existing.get("create_sites", False)))
     # SFTP to the sites they have Files on, as their own Linux user (harbor/server/sftp.py)

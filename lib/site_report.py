@@ -233,12 +233,11 @@ def page(host, tone, title, lead, sections, footer, kind="Keep-alive"):
              ".rw{background:#1c2128 !important;border-top-color:#30363d !important;border-right-color:#30363d !important;border-bottom-color:#30363d !important}"
              ".tx,.tx a{color:#e6edf3 !important}.tx2{color:#c9d1d9 !important}.mu,.mu a{color:#8b949e !important}"
              ".rl{border-left-color:#30363d !important}.cnt,.sv{background:#21262d !important;color:#8b949e !important}.ln{border-color:#30363d !important}" + dark_css + "}</style>")
-    preheader = (f'<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">{esc(lead)}'
-                 + "&#8203;&nbsp;" * 40 + "</div>")
+    # No hidden preheader for the inbox's preview: spam filters score a hidden part (MANY_INVISIBLE_PARTS)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>{esc(title)}</title>{style}</head>'
-        f'<body style="margin:0;padding:0;font-family:{FONT};color:#111827;-webkit-text-size-adjust:100%">{preheader}'
+        f'<body style="margin:0;padding:0;font-family:{FONT};color:#111827;-webkit-text-size-adjust:100%">'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
         '<tr><td align="center" style="padding:24px 10px">'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="cd" '
@@ -580,6 +579,19 @@ def reset_mail_html(host, username, link, minutes, now=None):
                 f"Someone asked to set a new password for {username}. The link works once, within {minutes} minutes.",
                 [section("Your account", button,
                          note="If it was not you, do nothing: your password stays as it is, and the link runs out by itself.")],
+                f"Sent from <strong>{esc(host)}</strong> {stamp(now)}.", "Sign-in")
+
+
+def code_mail_html(host, username, code, minutes, purpose, now=None):
+    """A code for two-step sign-in (to sign in, or to turn email codes on): the code large, to be typed or copied"""
+    now = now or time.time()
+    shown = (f'<div class="rw tx" style="display:inline-block;padding:14px 24px;border-radius:12px;background:#f3f4f6;border:1px solid #e5e7eb;'
+             f'font-family:ui-monospace,Menlo,Consolas,monospace;font-size:30px;line-height:36px;font-weight:700;letter-spacing:.3em;'
+             f'color:#111827">{esc(code)}</div>')
+    return page(host, "blue", f"Your code: {code}",
+                f"The code {purpose} for {username}. It works for {minutes} minutes.",
+                [section("Your code", shown,
+                         note="If it was not you, someone has your password: change it under Profile in Harbor.")],
                 f"Sent from <strong>{esc(host)}</strong> {stamp(now)}.", "Sign-in")
 
 

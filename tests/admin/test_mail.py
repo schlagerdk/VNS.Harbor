@@ -46,7 +46,9 @@ class ServerTests(unittest.TestCase):
 			mailcow.validate({"host": "other.example.com", "key": ""}, SETTINGS)
 		with self.assertRaises(ValueError):
 			mailcow.validate({"host": "not a host", "key": SETTINGS["key"]})
-		self.assertEqual(mailcow.shown(SETTINGS), {"configured": True, "host": "mail.example.com"})
+		self.assertEqual(mailcow.shown(SETTINGS), {"configured": True, "host": "mail.example.com", "server": ""})
+		# The server in Servers it runs on is shown, never its key (1.0.149)
+		self.assertEqual(mailcow.shown({**SETTINGS, "server": "mail-01"})["server"], "mail-01")
 
 	def test_the_key_is_sent_and_a_failed_write_is_told(self):
 		asked = []
@@ -414,7 +416,8 @@ class RspamdTests(unittest.TestCase):
 				raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(b'{"error":"Unauthorized"}'))
 			return Answer(b'{"success":true}')
 		mailcow.rspamd_clear(SETTINGS, "right", opener=call)
-		self.assertEqual(asked, [("POST", "https://mail.example.com/rspamd/historyreset", "right")])
+		# The latest messages, and what it did with its counts (1.0.149: the counts were left)
+		self.assertEqual(asked, [("POST", "https://mail.example.com/rspamd/historyreset", "right"), ("POST", "https://mail.example.com/rspamd/statreset", "right")])
 		with self.assertRaises(mailcow.RspamdPasswordError):
 			mailcow.rspamd_clear(SETTINGS, "wrong", opener=call)
 
@@ -424,6 +427,77 @@ class RspamdTests(unittest.TestCase):
 		self.assertEqual(mailcow.validate({"host": "mail.example.com", "key": ""}, current)["rspamd_password"], "secret")
 		self.assertNotIn("rspamd_password", mailcow.validate({"host": "other.example.com", "key": SETTINGS["key"]}, current))
 		self.assertNotIn("rspamd_password", mailcow.shown(current))
+
+
+class MailServerTests(unittest.TestCase):
+	"""The mail server's day to day from Harbor (1.0.149): its queue, quarantine, logs, bans, rate limits and spam filter"""
+
+	def test_the_queue_and_what_is_done_to_it(self):
+		answer = [{"queue_name": "deferred", "queue_id": "B98C6260CA1", "arrival_time": 1796120000, "message_size": 2048, "sender": "shop@example.com",
+		           "recipients": [{"address": "anna@example.org", "delay_reason": "connect to mx.example.org[192.0.2.9]:25: Connection timed out"}]},
+		          {"queue_name": "active", "queue_id": "4C1E8260D02", "arrival_time": 1796120100, "message_size": 1024, "sender": "", "recipients": []}]
+		found = mailcow.queue(SETTINGS, opener=opener(answer))
+		self.assertEqual([item["id"] for item in found], ["4C1E8260D02", "B98C6260CA1"], "newest first")
+		self.assertIn("timed out", found[1]["recipients"][0]["reason"])
+		asked = []
+		mailcow.queue_action(SETTINGS, "hold", ["B98C6260CA1", "x; rm"], opener=opener({"type": "success"}, asked))
+		mailcow.queue_action(SETTINGS, "delete", ["B98C6260CA1"], opener=opener({"type": "success"}, asked))
+		mailcow.queue_action(SETTINGS, "flush", opener=opener({"type": "success"}, asked))
+		self.assertEqual([(url.rsplit("/v1/", 1)[1], body) for _method, url, _key, body in asked],
+		                 [("edit/mailq", {"items": ["B98C6260CA1"], "attr": {"action": "hold"}}), ("delete/mailq", ["B98C6260CA1"]),
+		                  ("edit/mailq", {"items": [], "attr": {"action": "flush"}})])
+		with self.assertRaises(ValueError):
+			mailcow.queue_action(SETTINGS, "deliver", ["not ok!"], opener=opener({}))
+		with self.assertRaises(ValueError):
+			mailcow.queue_action(SETTINGS, "super_delete", ["B98C6260CA1"], opener=opener({}))
+
+	def test_the_quarantine(self):
+		answer = [{"id": 33, "sender": "x@spam.example", "rcpt": "anna@example.org", "subject": "Win", "score": 14.2, "action": "reject", "virus_flag": 0, "created": 5}]
+		found = mailcow.quarantine(SETTINGS, opener=opener(answer))
+		self.assertEqual((found[0]["id"], found[0]["recipient"], found[0]["virus"]), ("33", "anna@example.org", False))
+		asked = []
+		mailcow.quarantine_action(SETTINGS, "release", ["33"], opener=opener({"type": "success"}, asked))
+		mailcow.quarantine_action(SETTINGS, "delete", ["33"], opener=opener({"type": "success"}, asked))
+		self.assertEqual([body for *_rest, body in asked], [{"items": ["33"], "attr": {"action": "release"}}, ["33"]])
+
+	def test_a_log_newest_first(self):
+		answer = [{"time": "10", "program": "postfix/smtpd", "priority": "info", "message": "a"}, {"time": 20, "priority": "warn", "message": "b"}]
+		found = mailcow.logs(SETTINGS, "netfilter", 5, opener=opener(answer))
+		self.assertEqual([(item["time"], item["program"]) for item in found], [(20, "netfilter"), (10, "postfix/smtpd")])
+		with self.assertRaises(ValueError):
+			mailcow.logs(SETTINGS, "../etc", opener=opener([]))
+		# The watchdog and API logs have no message of their own: one is made of what they have (they showed empty)
+		watchdog = mailcow.logs(SETTINGS, "watchdog", opener=opener([{"time": "5", "service": "Postfix", "lvl": "75", "hpnow": "15", "hptotal": "20", "hpdiff": "-1"}]))
+		self.assertEqual((watchdog[0]["message"], watchdog[0]["priority"], watchdog[0]["program"]), ("Postfix: 75 % healthy (15 of 20)", "warn", "Postfix"))
+		calls = mailcow.logs(SETTINGS, "api", opener=opener([{"time": 6, "uri": "/api/v1/get/status/version", "method": "GET", "remote": "192.0.2.4", "data": ""}]))
+		self.assertEqual(calls[0]["message"], "GET /api/v1/get/status/version from 192.0.2.4")
+
+	def test_bans(self):
+		answer = {"ban_time": 1800, "max_attempts": 10, "retry_window": 600, "ban_time_increment": True, "whitelist": "192.0.2.0/24\n198.51.100.7",
+		          "blacklist": "", "active_bans": [{"network": "203.0.113.9/32", "banned_until": "29m 3s", "queued_for_unban": 0}]}
+		found = mailcow.bans(SETTINGS, opener=opener(answer))
+		self.assertEqual((found["whitelist"], found["active"][0]["network"]), (["192.0.2.0/24", "198.51.100.7"], "203.0.113.9/32"))
+		asked = []
+		mailcow.ban_action(SETTINGS, "settings", values={"ban_time": 3600, "whitelist": ["192.0.2.0/24"]}, opener=opener({"type": "success"}, asked))
+		self.assertEqual(asked[0][3]["attr"], {"ban_time": 3600, "ban_time_increment": 1, "whitelist": "192.0.2.0/24"})
+		for wrong in ({"ban_time": 5}, {"whitelist": ["0.0.0.0/0"]}, {"blacklist": ["not a net"]}):
+			with self.assertRaises(ValueError):
+				mailcow.ban_action(SETTINGS, "settings", values=wrong, opener=opener({}))
+
+	def test_rate_limits_and_the_spam_filter(self):
+		asked = []
+		mailcow.set_rate_limit(SETTINGS, "domain", "Example.com", 100, "h", opener=opener({"type": "success"}, asked))
+		self.assertEqual(asked[0][3], {"items": ["example.com"], "attr": {"rl_value": 100, "rl_frame": "h"}})
+		for args in (("domain", "not a domain", 1, "h"), ("mailbox", "anna@example.com", 5, "w"), ("domain", "example.com", -1, "h")):
+			with self.assertRaises(ValueError):
+				mailcow.set_rate_limit(SETTINGS, *args, opener=opener({}))
+		asked = []
+		mailcow.add_spam_rule(SETTINGS, "example.com", "allow", "*@Partner.example.net", opener=opener({"type": "success"}, asked))
+		self.assertEqual(asked[0][3], {"domain": "example.com", "object_list": "wl", "object_from": "*@partner.example.net"})
+		for sender in ("*", "@", "bad sender!"):
+			with self.assertRaises(ValueError):
+				mailcow.add_spam_rule(SETTINGS, "example.com", "deny", sender, opener=opener({}))
+		self.assertEqual(mailcow.spam_score(SETTINGS, opener=opener({"score": "8,15"})), {"low": 8.0, "high": 15.0})
 
 
 class RelayTests(unittest.TestCase):

@@ -521,6 +521,51 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 .login-switch:hover:not(:where(:disabled, .disabled, .off)) { color: var(--text); }
 .login-card a.login-button { display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 9px; background: linear-gradient(135deg, #5865d8, #7548ba); border: 1px solid #8580e6; color: #fff; font-weight: 600; text-decoration: none; }
 .login-footer { display: flex; justify-content: center; margin: 28px 0 0; }
+/* Two-step sign-in on the sign-in page: the ways as segments, a passkey's button, the app's QR code, the ways to set
+   up as cards, and the recovery codes */
+.login-card button.login-secondary, .login-card a.login-secondary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin-top: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); color: var(--text); font-weight: 600; cursor: pointer; }
+.login-card .login-secondary:hover:not(:where(:disabled, .disabled, .off)) { border-color: #8580e6; background: rgba(108, 123, 255, .08); }
+.login-card button .ico { width: 18px; height: 18px; margin: 0; }
+.login-card button.primary.login-passkey { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.login-who { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.login-who strong { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.login-who a { flex: none; color: var(--blue); font-size: 12.5px; text-decoration: none; }
+.login-who a:hover:not(:where(:disabled, .disabled, .off)) { text-decoration: underline; }
+.login-who-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: rgba(108, 123, 255, .18); color: #b4bcff; }
+.login-who-icon .ico { width: 16px; height: 16px; margin: 0; }
+.login-ways { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 4px; margin: 0 0 20px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, .2); }
+.login-way { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 6px; border-radius: 9px; color: var(--muted); font-size: 12px; font-weight: 600; text-decoration: none; transition: background .15s, color .15s; }
+.login-way .ico { width: 18px; height: 18px; margin: 0; }
+.login-way:hover:not(:where(:disabled, .disabled, .off, .active)) { background: rgba(255, 255, 255, .04); color: var(--text); }
+.login-way.active { background: rgba(108, 123, 255, .18); color: #dfe3ff; box-shadow: inset 0 0 0 1px rgba(133, 128, 230, .65); }
+.login-way-text { margin: 0 0 16px; color: #c9d1d9; font-size: 13px; line-height: 1.5; }
+.login-card .hint { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+.login-qr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 16px; margin: 0 0 18px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); }
+.login-qr-code { grid-row: span 2; width: 132px; height: 132px; padding: 0; border-radius: 8px; overflow: hidden; background: #fff; }
+.login-qr-code svg { display: block; width: 100%; height: 100%; }
+.login-qr p { margin: 0; color: #c9d1d9; font-size: 12.5px; line-height: 1.5; }
+.login-secret, .two-factor-secret { display: block; padding: 6px 8px; border-radius: 7px; background: rgba(0, 0, 0, .25); color: var(--text); font-size: 12px; letter-spacing: .06em; word-break: break-all; cursor: copy; }
+.login-secret.copied { color: var(--green); }
+@media (max-width: 420px) { .login-qr { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; } .login-qr-code { grid-row: auto; } }
+.login-setup-ways { display: grid; gap: 10px; margin: 0 0 4px; }
+.login-card button.login-setup-way { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 0; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.login-setup-way.tone-purple { --tone: var(--purple); }
+.login-setup-way.tone-blue { --tone: var(--blue); }
+.login-setup-way.tone-teal { --tone: #39c5cf; }
+.login-card button.login-setup-way:hover:not(:where(:disabled, .disabled, .off)) { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 8%, var(--panel2)); }
+.login-card button.login-setup-way:disabled { opacity: .5; cursor: default; }
+.login-setup-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 11px; background: color-mix(in srgb, var(--tone) 18%, transparent); color: var(--tone); }
+.login-setup-icon .ico { width: 20px; height: 20px; }
+.login-setup-text { display: grid; gap: 2px; min-width: 0; }
+.login-setup-text strong { font-size: 14.5px; }
+.login-setup-text small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); list-style: none; counter-reset: code; }
+.recovery-codes li { display: flex; align-items: center; gap: 8px; counter-increment: code; }
+.recovery-codes li::before { content: counter(code); min-width: 16px; color: var(--muted); font-size: 11px; text-align: right; }
+.recovery-codes code { font-size: 14px; letter-spacing: .06em; color: var(--text); }
+.recovery-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; }
+.recovery-actions .login-secondary { margin-top: 0 !important; }
+@media (max-width: 380px) { .recovery-codes { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .login-heading { padding: 26px 24px 22px; } .login-card .card-body { padding: 24px; } }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(360px, 92vw); box-shadow: var(--shadow); overflow: hidden; }
 .card-head { background: var(--gradient); padding: 22px 24px; }
@@ -2041,6 +2086,50 @@ dialog.newsite > .ns-head { margin: 0 0 4px; }
 .ns-section-note { margin-left: 6px; color: var(--muted); font-weight: 500; letter-spacing: 0; text-transform: none; }
 .profile-confirm { margin-top: 14px; padding: 12px 14px; border: 1px solid rgba(210, 153, 34, .35); border-radius: 10px; background: rgba(210, 153, 34, .06); }
 .profile-confirm label { margin: 0; }
+/* Profile's two parts as segments, and Sign-in's ways as cards: each with its icon and colour, On or Off, and what it
+   does; the badge in the card at the top says whether two-step sign-in is on */
+.profile-tabs { margin: 12px 0 14px; }
+.profile-tabs .login-way { flex-direction: row; justify-content: center; gap: 8px; min-height: 38px; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.profile-tabs .login-way.active { background: rgba(108, 123, 255, .18); }
+.profile-two-factor { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 10px; border: 1px solid color-mix(in srgb, #d29922 40%, var(--line)); border-radius: 999px; background: rgba(210, 153, 34, .08); color: #e3b341; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.profile-two-factor.on { border-color: color-mix(in srgb, var(--green) 40%, var(--line)); background: rgba(63, 185, 80, .08); color: var(--green); }
+.profile-two-factor .ico { width: 14px; height: 14px; margin: 0; }
+.two-factor-methods { display: grid; gap: 10px; }
+.two-factor-method { --tone: var(--blue); display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); }
+.two-factor-method.tone-purple { --tone: var(--purple); }
+.two-factor-method.tone-teal { --tone: #39c5cf; }
+.two-factor-method.tone-amber { --tone: #d29922; }
+.two-factor-method.on { border-color: color-mix(in srgb, var(--tone) 35%, var(--line)); }
+.two-factor-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.two-factor-icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px; background: color-mix(in srgb, var(--tone) 16%, transparent); color: var(--tone); }
+.two-factor-icon .ico { width: 19px; height: 19px; margin: 0; }
+.two-factor-title { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.two-factor-title strong { font-size: 14px; }
+.two-factor-title small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.two-factor-state { flex: none; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.two-factor-state.on { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); background: rgba(63, 185, 80, .1); color: var(--green); }
+.two-factor-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.two-factor-list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: rgba(0, 0, 0, .15); }
+.two-factor-item { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.two-factor-item > .ico { flex: none; width: 16px; height: 16px; margin: 0; color: var(--tone); }
+.two-factor-item > span { display: grid; min-width: 0; }
+.two-factor-item strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.two-factor-item small { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.two-factor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.two-factor-actions .hint { margin: 0; }
+.two-factor-setup { display: grid; gap: 10px; }
+.two-factor-setup .login-qr { margin: 0; }
+.two-factor-code { display: flex; align-items: flex-end; gap: 10px; }
+.two-factor-code label { flex: 1; margin: 0; }
+.two-factor-code input { letter-spacing: .2em; font-variant-numeric: tabular-nums; }
+.two-factor-codes { display: grid; gap: 10px; }
+.two-factor-codes .recovery-codes { margin: 0; }
+.two-factor-warning { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid rgba(210, 153, 34, .4); border-radius: 10px; background: rgba(210, 153, 34, .08); color: #e6d3a3; font-size: 12.5px; line-height: 1.45; }
+.two-factor-warning .ico { flex: none; width: 16px; height: 16px; margin: 1px 0 0; color: #e3b341; }
+@media (max-width: 560px) {
+	.two-factor-code { flex-direction: column; align-items: stretch; }
+	.profile-two-factor span { display: none; }
+}
 .grant-database-list { max-height: 180px; overflow-y: auto; padding: 2px; }
 .grant-database-list[hidden] { display: none; }
 /* The filter above a long list of sites or databases in a user's access */
@@ -4394,6 +4483,7 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 	border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .rspamd-line:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .03); }
 .rspamd-line > .ico { width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
+.rspamd-line.off { cursor: default; }
 .rspamd-line[aria-expanded="true"] > .ico { transform: rotate(180deg); }
 .rspamd-time { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rspamd-action { justify-self: start; text-transform: capitalize; }
@@ -4405,7 +4495,20 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-who strong, .rspamd-who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rspamd-who strong { font-size: 13.5px; font-weight: 600; }
 .rspamd-who small { color: var(--muted); font-size: 11.5px; }
-.rspamd-symbols { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 16px 12px 16px; }
+.rspamd-who small.rspamd-meta { display: grid; grid-template-columns: 130px 52px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0; margin-top: 4px; }
+.rspamd-from { display: flex; min-width: 0; }
+.rspamd-addresses { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rspamd-sender { display: inline-flex; max-width: 100%; min-width: 0; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--server-tone, #39c5cf) 40%, var(--line)); border-radius: 999px; background: color-mix(in srgb, var(--server-tone, #39c5cf) 10%, transparent); color: color-mix(in srgb, var(--server-tone, #39c5cf) 75%, #fff); font-size: 11px; font-weight: 600; line-height: 20px; }
+.rspamd-sender .ico { flex: none; width: 11px; height: 11px; margin: 0; }
+.rspamd-sender > span:not(.os-logo) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rspamd-sender > .os-logo { display: inline-flex; flex: none; }
+.rspamd-sender > .os-logo svg { width: 12px; height: 12px; }
+.rspamd-fact { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.rspamd-sender.unknown { border-color: var(--line); background: none; color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.rspamd-symbols { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 16px; }
+/* An opened message is one block: its line and what weighed most on one ground, apart from the next */
+.rspamd-row:has(> .rspamd-line[aria-expanded="true"]) { background: rgba(255, 255, 255, .03); }
+.rspamd-line[aria-expanded="true"] { border-bottom: 1px dashed rgba(255, 255, 255, .06); }
 .rspamd-symbols small { flex-basis: 100%; }
 @media (max-width: 720px) {
 	.rspamd-line { grid-template-columns: minmax(0, 1fr) auto 16px; }
@@ -4548,7 +4651,8 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 
 /* Set up an empty server: New or Migrate side by side, then what the one chosen needs, with room between its parts */
 /* Room under the choice only once a part shows under it: with nothing chosen yet, the cards end the dialog */
-.server-setup-choice { margin: 0; }
+.server-setup-choice { margin: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 640px) { .server-setup-choice { grid-template-columns: minmax(0, 1fr); } }
 .server-setup-fields:not([hidden]) { margin-top: 18px; }
 .server-setup-fields .ns-section { margin-top: 2px; }
 .server-setup-fields .sync-options-row { margin: 0 0 16px; }
@@ -4628,3 +4732,103 @@ button[data-tone="red"] { --tone: var(--red); }
 .proxmox-node .sync-option-icon { width: 30px; height: 30px; }
 /* The members' names as they are written in /etc/hosts */
 .hosts-block { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .18); color: var(--text); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
+.users-two-factor { margin: 0 0 14px; }
+/* A field shown, never changed (one's own username beside the password asked): the dashed box is the field, its lock
+   and text side by side in it, muted, so it does not look like one more field to fill in */
+.locked-field { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); cursor: default; }
+.locked-field > .ico { flex: none; width: 15px; height: 15px; margin: 0; }
+dialog.newsite .locked-field > input.locked-field-input { flex: 1; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--muted); cursor: default; }
+dialog.newsite .locked-field > input.locked-field-input:focus { outline: none; }
+/* A server in its own colour wherever it is named (serverTone in app.js): its icon, a chip, a badge */
+.site-server-icon.server-toned, .server-card-icon.server-toned { color: var(--server-tone); background: color-mix(in srgb, var(--server-tone) 16%, transparent); }
+.tool-card.server-toned { --tone: var(--server-tone); }
+.ico.server-toned { color: var(--server-tone); }
+.convert-where.server-toned { border-color: color-mix(in srgb, var(--server-tone) 40%, var(--line)); background: color-mix(in srgb, var(--server-tone) 8%, transparent); color: color-mix(in srgb, var(--server-tone) 75%, #fff); }
+.convert-where.server-toned .ico { color: var(--server-tone); }
+.user-chip.server-toned { color: color-mix(in srgb, var(--server-tone) 75%, #fff); background: color-mix(in srgb, var(--server-tone) 14%, transparent); }
+/* Mail, Relay: each network a row (the network, its name, Remove), one more added below; mailcow's own as chips; the two
+   files under Advanced */
+.relay-list { display: grid; }
+.relay-row { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 16px; }
+.relay-row + .relay-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.relay-add { border-top: 1px dashed var(--line); background: rgba(255, 255, 255, .015); }
+.relay-network { min-width: 0; }
+.relay-row input { min-width: 0; height: 34px; }
+.relay-none { margin: 0; padding: 12px 16px; }
+.relay-base { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px; }
+.relay-warning { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid rgba(210, 153, 34, .4); border-radius: 10px; background: rgba(210, 153, 34, .08); color: #e6d3a3; font-size: 13px; }
+.relay-warning .ico { flex: none; width: 16px; height: 16px; margin: 1px 0 0; color: #e3b341; }
+.relay-advanced > summary { cursor: pointer; list-style: none; }
+.relay-advanced > summary::-webkit-details-marker { display: none; }
+.relay-advanced:not([open]) > summary { border-bottom: 0; }
+.relay-files { display: grid; gap: 12px; padding: 14px 16px; }
+.relay-files label { display: grid; gap: 6px; margin: 0; color: var(--muted); font-size: 12.5px; }
+textarea.relay-file { width: 100%; height: 170px; resize: none; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5; color: var(--text); }
+.relay-files-actions { display: flex; justify-content: flex-end; }
+@media (max-width: 640px) {
+	.relay-row { grid-template-columns: minmax(0, 1fr) auto; }
+	.relay-row .relay-label, .relay-add > input:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+}
+.relay-label-text { overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.setup-relay .relay-row { padding: 6px 12px; }
+/* The mail server's page: its parts as tabs on top (Rspamd, Relay), in Mail's purple rather than Cloudflare's orange */
+.mail-server-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 16px; }
+.mail-server-tabs .cf-segment { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 13px; }
+.mail-server-tabs .cf-segment .ico { width: 14px; height: 14px; margin: 0; }
+.mail-server-tabs .cf-segment.active { background: rgba(163, 113, 247, .18); color: #d2a8ff; box-shadow: inset 0 0 0 1px rgba(163, 113, 247, .55); }
+/* The mail server's tabs: a message a row (what, from whom to whom, when, why it waits; its buttons at the right), a
+   log line a row, and the forms of Bans and Rate limits side by side */
+.mail-server-tabs { max-width: 100%; }
+.mail-server-empty { padding-top: 24px; }
+.mail-row { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; }
+.mail-row + .mail-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.mail-row-main { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.mail-row-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mail-row-line strong { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.mail-row-meta { color: var(--muted); font-size: 12px; }
+.mail-row-reason { margin: 2px 0 0; padding: 6px 10px; border-left: 2px solid #d29922; border-radius: 0 6px 6px 0; background: rgba(210, 153, 34, .07); color: #e6d3a3; font-size: 12.5px; line-height: 1.45; word-break: break-word; }
+.mail-row-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.mail-log-kinds { margin: 0 0 10px; }
+.mail-log-filter { margin: 0 0 4px; }
+.mail-log-list { display: grid; max-height: 62vh; overflow-y: auto; }
+.mail-log-row { display: grid; grid-template-columns: 150px 64px minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 6px 16px; }
+.mail-log-row + .mail-log-row { border-top: 1px solid rgba(255, 255, 255, .04); }
+.mail-log-row[hidden] { display: none; }
+.mail-log-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mail-log-row .mail-state { justify-self: start; }
+.mail-log-message { color: var(--text); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.mail-domain-pick { display: grid; gap: 6px; max-width: 360px; margin: 12px 0 0; color: var(--muted); font-size: 12.5px; }
+.relay-row.mail-add-two { grid-template-columns: minmax(0, 1fr) auto; }
+.mail-ban-settings { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 12px 16px; }
+.mail-ban-field { display: grid; gap: 6px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.mail-ban-input { display: flex; align-items: center; gap: 8px; }
+.mail-ban-input input { width: 90px; height: 34px; }
+.mail-ban-input small { color: var(--muted); font-size: 12px; }
+.mail-limit-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
+.mail-limit-add input { height: 34px; }
+.mail-limit-add input[list] { flex: 1; min-width: 200px; }
+.mail-limit-add input[type=number] { width: 90px; }
+.mail-update { display: grid; }
+.mail-update .loading-state { padding: 12px 16px; }
+.mail-update-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.mail-containers { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px; }
+.mail-container { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
+.mail-container .dot { width: 8px; height: 8px; }
+.mail-container .dot.active { box-shadow: 0 0 6px rgba(63, 185, 80, .7); }
+.mail-container.off { border-color: rgba(248, 81, 73, .45); color: #ff8a82; }
+@media (max-width: 720px) {
+	.mail-row { flex-direction: column; }
+	.mail-row-actions { justify-content: flex-start; }
+	.mail-log-row { grid-template-columns: minmax(0, 1fr) auto; }
+	.mail-log-message { grid-column: 1 / -1; }
+}
+.mail-domain-pick .pselect { width: 100%; }
+/* A chip that leads to what it counts (Spam filter's scores to Rspamd's messages): a button, its arrow saying so */
+button.mail-chip-link { font: inherit; cursor: pointer; }
+button.mail-chip-link .ico:last-child { width: 12px; height: 12px; margin-left: 2px; opacity: .6; transition: transform .15s, opacity .15s; }
+button.mail-chip-link:hover:not(:where(:disabled, .disabled, .off)) { border-color: currentColor; }
+button.mail-chip-link:hover:not(:where(:disabled, .disabled, .off)) .ico:last-child { opacity: 1; transform: translateX(2px); }
+.mail-domain-select.unchosen .pselect-value { color: var(--muted); }
+.mail-domain-hint { margin: 10px 0 0; font-size: 13px; }
+.locked-field > .locked-field-text { overflow: hidden; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.relay-row > .locked-field { height: 34px; }

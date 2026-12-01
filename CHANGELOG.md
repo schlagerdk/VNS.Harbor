@@ -2,6 +2,26 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.149] - 2026-12-01
+
+### Features
+
+- Sign in a step at a time: the username first, then what the account signs in with (its passkey on this address, or the password), then its second step. A name not known is asked for a password as any other, so the page does not tell which names exist. Where the browser can, the address's passkeys are offered in the username's autofill, and one chosen signs in alone.
+- Two-step sign-in. Under Profile, Sign-in, each user adds passkeys (Touch ID, Face ID, Windows Hello or a security key), an authenticator app (with a QR code) or email codes, and gets ten recovery codes. A passkey signs in alone, from Sign in with a passkey on the sign-in page; with the password, one of the others is asked next. Under Users an administrator can require it of everyone (one without sets it up at their next sign-in) and reset it for one who lost their phone and codes. A master's administrators have their app, email and recovery codes asked on its members too; a passkey stays with the address it was made on. Needs the webauthn and segno packages, installed by the update.
+- Rspamd's latest messages say which server sent each, by Harbor's name for it (from Servers: its addresses, a Windows server's share, or <name>.<the admin's domain>; else its reverse DNS name), else its address, and its size (in KB under a megabyte) in the list; an opened message shows only what weighed most.
+- A mail server in Servers. Set up on an empty server, Mail server installs mailcow (Docker, its name and time zone, its admin's password), writes who may send through it without a login (Harbor's servers, by their addresses, to start with), gives Harbor an API key of its own (read and write, from Harbor's addresses only, described as Harbor) and makes Mail use it. A server with mailcow added to Servers is shown as a mail server, with Use for Mail.
+- Mail server under Mail: one button, its parts as tabs (Rspamd first, always): Queue (what waits to go out and why; sent now, held, let go or deleted, or all sent now), Quarantine (released, taught as not spam, or deleted), Logs (Postfix, Dovecot, SOGo, Netfilter, rate limited, ACME, Watchdog and API, found by typing), Spam filter (the scores, and each domain's senders always or never taken), Bans (who is banned, let in again; networks never and always banned; how it bans), Rate limits (per domain and mailbox), Relay, and Status (version, containers, disk, and mailcow's own update run from Harbor). mailcow's own UI is needed only now and then.
+- Mail servers are never offered for a site, an environment or a move.
+- Relay under Mail: who may send through the mail server without a login, as named networks Harbor writes the same in Postfix's extra.cf and Rspamd's options.inc, and the two files themselves under Advanced. Each save keeps the old files, restarts postfix and rspamd, and puts them back if postfix will not run with the new. Never everyone (an open relay).
+- Each server has a colour of its own, the same wherever it is named: its sites and SQL connections, Health, Usage, Servers, a user's access, Convert and Export, and Rspamd's senders.
+
+### Fixes
+
+- Add server on a VM that takes no password over SSH (a cloud-init template's) puts Harbor's key there through Proxmox, through the VM's QEMU guest agent, where a cluster is connected: it failed, with the key to put there by hand. Where Proxmox's token may not do it, the error says which privilege it needs.
+- Clear on Rspamd sets What it did and its counts to nought too: they were left as they were. What Rspamd has learned stays.
+- Check of NuGet packages on several sites at once (Multi action) failed with "Could not find file …http-cache…dat-new": each check cleared NuGet's shared cache under the others. Each check now has a fresh cache of its own, so it still asks nuget.org as it is now.
+- Harbor's mail hides nothing: its hidden preview text was scored MANY_INVISIBLE_PARTS by the spam filter.
+
 ## [1.0.148] - 2026-12-01
 
 ### Features

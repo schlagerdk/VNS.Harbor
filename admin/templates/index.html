@@ -212,6 +212,7 @@
         <div class="server-pane-head"><div><h3>Users <span id="users-count" class="server-pane-count"></span></h3><p id="users-text">Who can log in here, and what each of them may do</p></div>
           <div class="users-tools"><div id="people-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="people-filter" class="sql-filter" type="search" placeholder="Filter by name, domain, site…" autocomplete="off" spellcheck="false" aria-label="Filter the list" data-1p-ignore data-lpignore="true"><button type="button" id="people-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
           <div id="users-layout-toggle" class="layout-toggle" role="group" aria-label="User layout" hidden><button id="users-layout-grid" type="button" title="Grid" aria-label="Grid" aria-pressed="true"></button><button id="users-layout-list" type="button" title="List" aria-label="List" aria-pressed="false"></button></div></div></div>
+          <div id="users-two-factor" class="users-two-factor" hidden></div>
           <div id="users-list" class="server-tools users-list"></div>
         </div>
         <div id="server-pane-templates" class="server-pane" role="tabpanel" aria-labelledby="server-tab-templates" hidden>
@@ -264,7 +265,8 @@
         <div class="dns-zones-head"><span class="tool-icon dns-icon mail-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6"/></svg></span><strong>Domains</strong><span id="mail-domains-count" class="server-pane-count"></span></div>
         <div class="targets-search-box sql-filter-box dns-zone-filter-box"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="mbox-domain-find" class="sql-filter" type="search" placeholder="Find a domain…" autocomplete="off" spellcheck="false" aria-label="Find a domain"></div>
         <nav id="mail-domains" class="dns-zones" aria-label="Domains"></nav>
-        <button id="mail-rspamd" type="button" class="mail-new-domain" hidden>Rspamd</button>
+        <!-- The mail server's own parts (Rspamd, Relay, and those to come) behind one button, as tabs on its page -->
+        <button id="mail-server" type="button" class="mail-new-domain" hidden>Mail server</button>
         <button id="mail-new-domain" type="button" class="mail-new-domain" hidden>New domain…</button>
       </aside>
       <div id="mail-panel" class="panel sql-table dns-panel mail-panel"></div>
@@ -1335,31 +1337,42 @@
   </form>
 </dialog>
 
-<dialog id="dlg-profile" class="newsite">
+<dialog id="dlg-profile" class="newsite profile-dialog">
   <form method="dialog" id="form-profile" data-browser-passwords>
     <header class="ns-head">
       <span class="ns-icon" data-header-icon="user" aria-hidden="true"></span>
-      <div><h2>Profile</h2><p>Your name and password for this admin site.</p></div>
+      <div><h2>Profile</h2><p>Your account, and how you sign in to this admin site.</p></div>
     </header>
     <div class="profile-card">
       <span class="user-avatar profile-avatar" id="profile-avatar"></span>
       <span class="user-text"><strong id="profile-name"></strong><small id="profile-role"></small></span>
+      <span class="profile-two-factor" id="profile-two-factor-badge" hidden></span>
     </div>
-    <div class="ns-section">Account</div>
-    <div class="ns-grid">
-      <label>Username <input name="username" autocomplete="username" required spellcheck="false"></label>
-      <label>Name <input name="name" maxlength="80" autocomplete="name" placeholder="Shown in the sync history"></label>
+    <nav class="login-ways profile-tabs" role="tablist" aria-label="Profile">
+      <button type="button" class="login-way" role="tab" data-profile-tab="account" data-icon="user"><span>Account</span></button>
+      <button type="button" class="login-way" role="tab" data-profile-tab="signin" data-icon="shield"><span>Sign-in</span></button>
+    </nav>
+    <div id="profile-account" role="tabpanel">
+      <div class="ns-section">Account</div>
+      <div class="ns-grid">
+        <label>Username <input name="username" autocomplete="username" required spellcheck="false"></label>
+        <label>Name <input name="name" maxlength="80" autocomplete="name" placeholder="Shown in the sync history"></label>
+      </div>
+      <div class="ns-section">New password <span class="ns-section-note">optional</span></div>
+      <div class="ns-grid">
+        <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="12" placeholder="Leave empty to keep it"></label>
+        <label>Repeat <input name="repeat" type="password" autocomplete="new-password" placeholder="The same again"></label>
+      </div>
+      <p class="hint">At least 12 characters. A new password signs you out everywhere else.</p>
     </div>
-    <div class="ns-section">New password <span class="ns-section-note">optional</span></div>
-    <div class="ns-grid">
-      <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="12" placeholder="Leave empty to keep it"></label>
-      <label>Repeat <input name="repeat" type="password" autocomplete="new-password" placeholder="The same again"></label>
+    <div id="profile-signin" role="tabpanel" hidden>
+      <div class="ns-section">Two-step sign-in <span class="ns-section-note" id="profile-two-factor-note"></span></div>
+      <div id="profile-two-factor" class="two-factor-methods"></div>
     </div>
-    <p class="hint">At least 12 characters. A new password signs you out everywhere else.</p>
     <div class="profile-confirm">
       <label>Current password <input name="current_password" type="password" autocomplete="current-password" required placeholder="Needed to save any change"></label>
     </div>
-    <menu><li class="cancel-action"><button type="button" id="profile-cancel" class="cancel-link">Cancel</button></li><li><button type="submit" value="ok" class="primary">Save</button></li></menu>
+    <menu><li class="cancel-action"><button type="button" id="profile-cancel" class="cancel-link">Cancel</button></li><li><button type="submit" value="ok" class="primary" id="profile-save">Save</button></li></menu>
   </form>
 </dialog>
 
@@ -1439,6 +1452,7 @@
 
 <script src="/static/vendor/xterm.js"></script>
 <script src="/static/vendor/xterm-addon-fit.js"></script>
+<script src="/static/passkey.js?v={{ asset_version }}"></script>
 <script src="/static/app.js?v={{ asset_version }}"></script>
 </body>
 </html>

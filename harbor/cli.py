@@ -374,6 +374,41 @@ def _servers(args, system):
     elif args.command == "proxmox-migrate":
         from harbor.server import proxmox
         proxmox.migrate(system, args.name, args.node)
+    elif args.command == "mail-setup":
+        from harbor.server import mail_server
+        networks, labels = [], {}
+        for given in args.network or []:
+            network, _, label = given.partition("=")
+            try:
+                cleaned = mail_server.clean_network(network)
+            except ValueError as error:
+                raise Stop(str(error)) from None
+            networks.append(cleaned)
+            if label.strip():
+                labels[cleaned] = label.strip()[:60]
+        mail_server.setup(system, args.name, args.hostname, args.tz, networks, labels, os.environ.get("HARBOR_MAILCOW_PASSWORD", ""))
+    elif args.command == "mail-relay":
+        from harbor.server import mail_server
+        import json
+        if args.set:
+            # From the admin in the task's environment (HARBOR_MAIL_RELAY), else on stdin
+            given = json.loads(os.environ.get("HARBOR_MAIL_RELAY") or sys.stdin.read() or "{}")
+            try:
+                mail_server.set_relay(system, args.name, given.get("networks"), given.get("extra"), given.get("options"))
+            except ValueError as error:
+                raise Stop(str(error)) from None
+        else:
+            print(json.dumps(mail_server.relay(system, args.name)))
+    elif args.command == "mail-update":
+        from harbor.server import mail_server
+        if args.check:
+            import json
+            print(json.dumps(mail_server.update_check(system, args.name)))
+        else:
+            mail_server.update(system, args.name)
+    elif args.command == "mail-link":
+        from harbor.server import mail_server
+        mail_server.link(system, args.name)
     elif args.command == "trust-key":
         servers.trust_key(system, args.name)
     elif args.command == "new-vm":
@@ -1276,6 +1311,23 @@ def parser():
     command = other.add_parser("proxmox-migrate", help="a server's VM moved to another Proxmox node while it runs (a container with a short restart)")
     command.add_argument("name", help="the server, as in Servers; this: this server")
     command.add_argument("--node", required=True)
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-setup", help="mailcow set up on an empty server, its relay networks written, and Mail set to use it (the admin's password in HARBOR_MAILCOW_PASSWORD)")
+    command.add_argument("name")
+    command.add_argument("--hostname", required=True, help="the mail server's own name, such as mail.example.com")
+    command.add_argument("--tz", default="Europe/Copenhagen")
+    command.add_argument("--network", action="append", help="a network that may send without a login: CIDR, or CIDR=label")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-relay", help="who may send through the server's mailcow without a login (JSON), or new networks or files from stdin with --set")
+    command.add_argument("name")
+    command.add_argument("--set", action="store_true")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-update", help="mailcow on the server updated by its own update.sh, or (--check) whether it has an update, as JSON")
+    command.add_argument("name")
+    command.add_argument("--check", action="store_true")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-link", help="a server that runs mailcow marked as the mail server")
+    command.add_argument("name")
     command.set_defaults(handler=_servers)
     command = other.add_parser("trust-key", help="a server whose SSH host key changed is trusted with the one it shows now (and forgotten where a move copies to it)")
     command.add_argument("name")

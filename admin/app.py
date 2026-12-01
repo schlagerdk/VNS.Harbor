@@ -91,6 +91,9 @@ _mailcow_spec.loader.exec_module(_mailcow)
 _reset_spec = importlib.util.spec_from_file_location("vns_password_reset", os.path.join(LIB_DIR, "password_reset.py"))
 _password_reset = importlib.util.module_from_spec(_reset_spec)
 _reset_spec.loader.exec_module(_password_reset)
+_two_factor_spec = importlib.util.spec_from_file_location("vns_two_factor", os.path.join(LIB_DIR, "two_factor.py"))
+_two_factor = importlib.util.module_from_spec(_two_factor_spec)
+_two_factor_spec.loader.exec_module(_two_factor)
 _usage_spec = importlib.util.spec_from_file_location("vns_usage", os.path.join(LIB_DIR, "usage.py"))
 _usage = importlib.util.module_from_spec(_usage_spec)
 _usage_spec.loader.exec_module(_usage)
@@ -552,13 +555,335 @@ def api_mail_rspamd():
         return error("No mailcow server is set up.", 404)
     # One action: every message it did so, of all Rspamd keeps (a filter of What it did)
     action = request.args.get("action") or None
-    return mail_errors(lambda: jsonify(**_mailcow.rspamd(settings, action=action), host=settings["host"],
-                                       rspamd_password=bool(settings.get("rspamd_password"))))
+
+    def answer():
+        found = _mailcow.rspamd(settings, action=action)
+        # Which of Harbor's servers sent each, by its address; one Servers does not have by its reverse DNS name
+        names = {**cloudflare_names(), **sender_names()}
+        others = reverse_names({item.get("ip") or "" for item in found["history"]} - set(names))
+        systems = server_systems()
+        for item in found["history"]:
+            item["server"] = names.get(item.get("ip") or "", "") or others.get(item.get("ip") or "", "")
+            # Windows or Linux: a server in Servers by its kind, this one, else as its web server says
+            item["os"] = systems.get(item["server"], "")
+        told = systems_by_answer({item["ip"] for item in found["history"] if item.get("server") and not item["os"] and item.get("ip")})
+        for item in found["history"]:
+            item["os"] = item["os"] or told.get(item.get("ip") or "", "")
+        return jsonify(**found, host=settings["host"], rspamd_password=bool(settings.get("rspamd_password")))
+    return mail_errors(answer)
+
+
+HARBOR_SERVERS = "/var/lib/harbor/servers.json"
+SENDER_NAMES = {"until": 0, "names": {}}
+
+
+def server_systems():
+    """{server name: "windows" or "linux"}: each in Servers by its kind, and this one (Linux, as Harbor runs on it)"""
+    try:
+        with open(HARBOR_SERVERS, encoding="utf-8") as stream:
+            known = json.load(stream)
+    except (OSError, ValueError):
+        known = {}
+    systems = {name: "windows" if entry.get("kind") == "windows" else "linux"
+               for name, entry in (known.items() if isinstance(known, dict) else []) if isinstance(entry, dict)}
+    systems[socket.gethostname().split(".")[0]] = "linux"
+    return systems
+CLOUDFLARE_NAMES = {"until": 0, "names": {}}
+
+
+def cloudflare_names():
+    """{address: server name} by the admin's own domain in Cloudflare: an address with one A record of one name right
+    under the domain (prod-01.example.com) is that server. Sites point to their server by CNAME and are not taken; an
+    address several such names point to is not guessed. Kept ten minutes; {} without Cloudflare or the domain there"""
+    if CLOUDFLARE_NAMES["until"] > time.time():
+        return CLOUDFLARE_NAMES["names"]
+    names = {}
+    settings = _cloudflare.load()
+    domain = ".".join(ADMIN_SITE.split(".")[-2:]) if ADMIN_SITE.count(".") >= 1 else ""
+    if settings and domain:
+        try:
+            zone = next((item for item in cloudflare_zones(settings) if item["name"] == domain), None)
+            found = {}
+            for record in _cloudflare.records(settings, zone["id"]) if zone else []:
+                name = str(record.get("name") or "")
+                label = name[:-len(domain) - 1] if name.endswith("." + domain) else ""
+                if record.get("type") == "A" and label and "." not in label:
+                    found.setdefault(str(record.get("content") or ""), set()).add(label)
+            names = {address: next(iter(labels)) for address, labels in found.items() if len(labels) == 1}
+        except (_cloudflare.CloudflareError, KeyError, TypeError):
+            app.logger.exception("Could not read the servers' names from Cloudflare")
+    CLOUDFLARE_NAMES.update(until=time.time() + 600, names=names)
+    return names
+
+
+def system_by_web_server(address, ask=None):
+    """Windows or Linux as the web server at the address says in its Server header (IIS and Windows' HTTP.sys:
+    Windows; Apache, nginx and the like: Linux); "" when it says neither, or does not answer"""
+    def head(host):
+        import http.client
+        connection = http.client.HTTPConnection(host, 80, timeout=2)
+        connection.request("HEAD", "/", headers={"User-Agent": "Harbor"})
+        return connection.getresponse()
+    try:
+        server = (ask or head)(address).getheader("Server", "") or ""
+    except OSError:
+        return ""
+    if re.search(r"Microsoft-(IIS|HTTPAPI)", server, re.I):
+        return "windows"
+    if re.search(r"\b(Apache|nginx|openresty|LiteSpeed|Caddy|Ubuntu|Debian)\b", server, re.I):
+        return "linux"
+    return ""
+
+
+# What the web server at an address said of its system, as found: {address: (until, "windows" | "linux" | "")}
+WEB_SYSTEMS = {}
+
+
+def systems_by_answer(addresses):
+    """{address: "windows" or "linux"} by their web servers, for senders Servers does not have: at most a second for
+    them all, each kept an hour"""
+    from concurrent.futures import ThreadPoolExecutor, wait
+    now = time.time()
+    wanted = [address for address in addresses if address and not (WEB_SYSTEMS.get(address, (0, ""))[0] > now)][:20]
+    if wanted:
+        pool = ThreadPoolExecutor(max_workers=min(10, len(wanted)))
+        futures = {pool.submit(system_by_web_server, address): address for address in wanted}
+        done, _ = wait(futures, timeout=1)
+        for future in done:
+            WEB_SYSTEMS[futures[future]] = (now + 3600, future.result())
+        pool.shutdown(wait=False)
+    return {address: WEB_SYSTEMS[address][1] for address in addresses if WEB_SYSTEMS.get(address, (0, ""))[1]}
+
+
+# Addresses by their reverse DNS (PTR) name, as found: {address: (until, name)}
+REVERSE_NAMES = {}
+
+
+def reverse_names(addresses):
+    """{address: name} by reverse DNS, for addresses Servers does not have: at most a second for them all, each kept an
+    hour, found or not (most have no PTR)"""
+    from concurrent.futures import ThreadPoolExecutor, wait
+    now = time.time()
+    wanted = [address for address in addresses if address and not (REVERSE_NAMES.get(address, (0, ""))[0] > now)][:50]
+
+    def look(address):
+        try:
+            return socket.gethostbyaddr(address)[0].rstrip(".")
+        except OSError:
+            return ""
+    if wanted:
+        pool = ThreadPoolExecutor(max_workers=min(10, len(wanted)))
+        futures = {pool.submit(look, address): address for address in wanted}
+        done, _ = wait(futures, timeout=1)
+        for future in done:
+            REVERSE_NAMES[futures[future]] = (now + 3600, future.result())
+        pool.shutdown(wait=False)
+    return {address: REVERSE_NAMES[address][1] for address in addresses if REVERSE_NAMES.get(address, (0, ""))[1]}
+
+
+def sender_names():
+    """{address: server name}: Harbor's servers by their addresses, for the mail they send (Rspamd's latest messages).
+    Each by the host and public address Servers has, a Windows server by its share, and any by what <its name>.<the
+    admin's domain> points to (old-prod-01.example.com); this server by its own. Kept ten minutes"""
+    if SENDER_NAMES["until"] > time.time():
+        return SENDER_NAMES["names"]
+    try:
+        with open(HARBOR_SERVERS, encoding="utf-8") as stream:
+            known = json.load(stream)
+    except (OSError, ValueError):
+        known = {}
+    domain = ".".join(ADMIN_SITE.split(".")[-2:]) if ADMIN_SITE.count(".") >= 1 else ""
+    names = {}
+
+    def add(address, name):
+        if address and re.fullmatch(r"[0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:]*", address):
+            names.setdefault(address, name)
+
+    def resolve(host):
+        try:
+            return socket.gethostbyname(host) if host else ""
+        except OSError:
+            return ""
+    # What every name under the domain gets (a wildcard, *.example.com): such an answer is no server's own
+    wildcard = resolve(f"harbor-no-such-name-{secrets.token_hex(4)}.{domain}") if domain else ""
+
+    def own(host):
+        address = resolve(host)
+        return "" if address and address == wildcard else address
+    for name, entry in (known.items() if isinstance(known, dict) else []):
+        if not isinstance(entry, dict):
+            continue
+        for address in (entry.get("host"), entry.get("public")):
+            add(address or "", name)
+            add(resolve(address or ""), name)
+        share = re.match(r"//([^/]+)/", entry.get("share") or "")
+        if share:
+            add(share[1], name)
+            add(resolve(share[1]), name)
+        if domain:
+            add(own(f"{name}.{domain}"), name)
+    # This server: by its admin's address and its own name
+    me = socket.gethostname().split(".")[0]
+    add(own(ADMIN_SITE), me)
+    add(resolve(me), me)
+    if domain:
+        add(own(f"{me}.{domain}"), me)
+    SENDER_NAMES.update(until=time.time() + 600, names=names)
+    return names
+
+
+# ---- the mail server's day to day (Mail, Mail server's tabs): mailcow's API, an administrator's
+
+def mail_settings_or_404():
+    settings = _mailcow.load()
+    if not settings:
+        abort(404, "No mailcow server is set up.")
+    return settings
+
+
+@app.route("/api/mail/queue", methods=["GET", "POST"])
+def api_mail_queue():
+    """Postfix's queue, and a message in it sent now, held, let go or deleted (or the whole queue sent now)"""
+    require_admin()
+    settings = mail_settings_or_404()
+    if request.method == "GET":
+        return mail_errors(lambda: jsonify(items=_mailcow.queue(settings)))
+    data = request.get_json(silent=True) or {}
+    action, ids = str(data.get("action") or ""), data.get("ids") or []
+
+    def done():
+        _mailcow.queue_action(settings, action, ids)
+        audit(f"Mail queue: {action}" + (f" {len(ids)} message{'' if len(ids) == 1 else 's'}" if action != "flush" else ""))
+        return jsonify(items=_mailcow.queue(settings))
+    return mail_errors(done)
+
+
+@app.route("/api/mail/quarantine", methods=["GET", "POST"])
+def api_mail_quarantine():
+    """What Rspamd held back, and a held message released, taught or deleted"""
+    require_admin()
+    settings = mail_settings_or_404()
+    if request.method == "GET":
+        return mail_errors(lambda: jsonify(items=_mailcow.quarantine(settings)))
+    data = request.get_json(silent=True) or {}
+    action, ids = str(data.get("action") or ""), data.get("ids") or []
+
+    def done():
+        _mailcow.quarantine_action(settings, action, ids)
+        audit(f"Mail quarantine: {action} {len(ids)} message{'' if len(ids) == 1 else 's'}")
+        return jsonify(items=_mailcow.quarantine(settings))
+    return mail_errors(done)
+
+
+@app.route("/api/mail/logs")
+def api_mail_logs():
+    """One of mailcow's logs, newest first"""
+    require_admin()
+    settings = mail_settings_or_404()
+    kind = request.args.get("kind") or "postfix"
+    count = request.args.get("count", "300")
+    return mail_errors(lambda: jsonify(kind=kind, items=_mailcow.logs(settings, kind, int(count) if count.isdigit() else 300)))
+
+
+@app.route("/api/mail/bans", methods=["GET", "POST"])
+def api_mail_bans():
+    """Fail2ban: who is banned, the networks never and always banned, and its settings"""
+    require_admin()
+    settings = mail_settings_or_404()
+    if request.method == "GET":
+        return mail_errors(lambda: jsonify(_mailcow.bans(settings)))
+    data = request.get_json(silent=True) or {}
+
+    def done():
+        _mailcow.ban_action(settings, str(data.get("action") or ""), str(data.get("network") or ""), data.get("values") if isinstance(data.get("values"), dict) else None)
+        audit(f"Mail bans: {data.get('action')}" + (f" {data.get('network')}" if data.get("network") else ""))
+        return jsonify(_mailcow.bans(settings))
+    return mail_errors(done)
+
+
+@app.route("/api/mail/rate-limits", methods=["GET", "POST"])
+def api_mail_rate_limits():
+    """How many mails each domain and mailbox may send, and one set (0: no limit)"""
+    require_admin()
+    settings = mail_settings_or_404()
+    if request.method == "GET":
+        return mail_errors(lambda: jsonify(**_mailcow.rate_limits(settings), domains_known=sorted(item["domain"] for item in _mailcow.domains(settings))))
+    data = request.get_json(silent=True) or {}
+
+    def done():
+        _mailcow.set_rate_limit(settings, data.get("kind"), data.get("name"), data.get("value"), data.get("frame"))
+        audit(f"Mail rate limit of {data.get('name')}: " + (f"{data.get('value')} a {dict(s='second', m='minute', h='hour', d='day').get(data.get('frame'), '?')}" if data.get("value") else "none"))
+        return jsonify(**_mailcow.rate_limits(settings))
+    return mail_errors(done)
+
+
+@app.route("/api/mail/spam", methods=["GET", "POST"])
+def api_mail_spam():
+    """The spam filter: the scores for all, and a domain's own allow and deny lists, one added or taken away"""
+    require_admin()
+    settings = mail_settings_or_404()
+    domain = request.args.get("domain") or (request.get_json(silent=True) or {}).get("domain") or ""
+    if request.method == "GET":
+        return mail_errors(lambda: jsonify(score=_mailcow.spam_score(settings), domains=sorted(item["domain"] for item in _mailcow.domains(settings)),
+                                           **(_mailcow.spam_filter(settings, domain) if domain else {})))
+    data = request.get_json(silent=True) or {}
+
+    def done():
+        if data.get("action") == "add":
+            _mailcow.add_spam_rule(settings, domain, data.get("kind"), data.get("sender"))
+            audit(f"Mail spam filter of {domain}: {data.get('kind')} {data.get('sender')}")
+        elif data.get("action") == "delete":
+            _mailcow.delete_spam_rule(settings, data.get("ids"))
+            audit(f"Mail spam filter of {domain}: took away {len(data.get('ids') or [])}")
+        else:
+            raise ValueError("Add or delete.")
+        return jsonify(score=_mailcow.spam_score(settings), **_mailcow.spam_filter(settings, domain))
+    return mail_errors(done)
+
+
+@app.route("/api/mail/update")
+def api_mail_update():
+    """Whether mailcow has an update (update.sh --check on its server in Servers)"""
+    require_admin()
+    settings = mail_settings_or_404()
+    if not settings.get("server"):
+        return jsonify(server="", available=None)
+    said = ""
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "mail-update", settings["server"], "--check"], capture_output=True, text=True, timeout=120)
+        said = result.stdout + result.stderr
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        lines = [line for line in said.splitlines() if line.strip()]
+        return error(lines[-1] if lines else "mailcow could not be asked for an update.", 502)
+    return jsonify(server=settings["server"], **found)
+
+
+@app.route("/api/mail/relay")
+def api_mail_relay():
+    """Who may send through Mail's mailcow without a login, read on its server in Servers (harbor servers mail-relay):
+    mailcow's own networks, the others with their names, whether the two files differ, and the files themselves"""
+    require_admin()
+    settings = _mailcow.load()
+    if not settings or not settings.get("server"):
+        return jsonify(server="", host=(settings or {}).get("host", ""))
+    said = ""
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "mail-relay", settings["server"]], capture_output=True, text=True, timeout=60)
+        said = result.stdout + result.stderr
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        # Why not, as the command said it (its server does not answer, or has no mailcow)
+        lines = [line for line in said.splitlines() if line.strip()]
+        return error(lines[-1] if lines else f"{settings['server']} could not be read.", 502)
+    labels = settings.get("labels") or {}
+    return jsonify(server=settings["server"], host=settings["host"], base=found["base"], differ=found["differ"], extra=found["extra"],
+                   options=found["options"], networks=[{"network": item, "label": labels.get(item, "")} for item in found["networks"]])
 
 
 @app.route("/api/mail/rspamd/clear", methods=["POST"])
 def api_mail_rspamd_clear():
-    """Rspamd's latest messages emptied, with the password of its own UI: the one given, kept for the next time, or
+    """Rspamd's latest messages emptied and its counts set to nought, with the password of its own UI: the one given, kept for the next time, or
     the one kept. A kept one Rspamd no longer takes is forgotten, so it is asked for again"""
     require_admin()
     settings = _mailcow.load()
@@ -579,7 +904,7 @@ def api_mail_rspamd_clear():
     if given and given != settings.get("rspamd_password"):
         settings["rspamd_password"] = given
         _mailcow.save(settings)
-    audit("Cleared Rspamd's latest messages")
+    audit("Cleared Rspamd's latest messages and counts")
     return jsonify(ok=True)
 
 
@@ -2039,6 +2364,9 @@ def api_membership_users():
             user["from_master"] = True
             user["version"] = int(data.get("version") or 1)
             user["password_hash"] = str(data.get("password_hash") or "") if user["role"] == "admin" else ""
+            # An administrator's two-step sign-in, as the master has it (its app, email and recovery codes): asked here
+            # too when they sign in on this server
+            user["two_factor"] = _two_factor.from_master(data.get("two_factor"), (kept.get(data["id"]) or {}).get("two_factor")) if user["role"] == "admin" else {}
             sent.append(user)
         cfg["users"] = [user for user in users if not user.get("from_master")] + sent
         save_config()
@@ -2176,6 +2504,14 @@ def protect():
                 if request.headers.get("Sec-Fetch-Site") != "same-origin":
                     session.clear()
                     return render_template("login.html", csrf=csrf_token(), error="The sign-in page had expired. Sign in again.", **sign_in_page()), 400
+            elif request.path.startswith("/login/"):
+                # The second step's page (or a passkey's call from a sign-in page) left open past its session: the
+                # sign-in starts again; never a step given without the password before it in the same session
+                session.clear()
+                if request.is_json:
+                    return jsonify(error="The sign-in page had expired. Reload it and sign in again."), 401
+                session["login_said"] = "The sign-in page had expired. Sign in again."
+                return redirect("/login")
             elif request.path == "/logout" and not session.get("uid"):
                 return redirect("/login")
             elif not expected:
@@ -2187,7 +2523,8 @@ def protect():
     if request.path.startswith("/ws/") and urlparse(request.headers.get("Origin", "")).netloc != request.headers.get("Host", ""):
         return jsonify(error="Bad origin"), 403
     # An export's zip, by its link's secret (Settings, Export): what a customer is sent, without a login
-    public = request.path in ("/login", "/forgot", "/reset") or request.path.startswith("/static/") or request.path.startswith("/download/") and request.method in ("GET", "HEAD")
+    # The second step after the password, and a passkey's sign-in, check the session themselves (pending_user)
+    public = request.path in ("/login", "/forgot", "/reset") or request.path.startswith("/login/") or request.path.startswith("/static/") or request.path.startswith("/download/") and request.method in ("GET", "HEAD")
     g.user = session_user()
     if not public and g.user is None:
         session.clear()
@@ -2445,33 +2782,461 @@ def reset_password():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    """Sign in a step at a time: the username first, then what the account signs in with (its passkey, or the
+    password), then a second step when it has one. A name not known gets the password's step, as an account without
+    a passkey does, so the page does not tell which names exist"""
     error = ""
-    if request.method == "POST":
+    came = request.args.get("from", "")
+    again = f"?from={urllib.parse.quote(came)}" if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", came) else ""
+    if request.args.get("change"):
+        session.pop("sign_in_name", None)
+        return redirect("/login" + again)
+    if request.method == "POST" and "password" not in request.form:
+        # The first step: the name, kept for the next (in the session's cookie: it is no secret)
+        name = request.form.get("username", "").strip()
+        if not name or len(name) > 254:
+            error = "Type your username."
+        else:
+            session["sign_in_name"] = name
+            return redirect("/login" + again)
+    elif request.method == "POST":
         ip = client_ip()
         if login_locked(ip):
             error = "Too many failed attempts. Try again later."
         else:
-            found = access.by_username(cfg, request.form.get("username", ""))
+            found = access.by_username(cfg, request.form.get("username", "") or session.get("sign_in_name", ""))
             # The same work whether the name exists or not, so a wrong name cannot be told from a wrong password
             password_hash = found[1] if found else cfg["password_hash"]
             password_ok = check_password_hash(password_hash, request.form.get("password", "")) and found is not None
             if password_ok:
                 user = access.find(cfg, found[0])
-                session.clear()
-                session.permanent = True
-                session["uid"] = found[0]
-                session["user"] = user["username"]
-                session["version"] = user.get("version", 1)
-                csrf_token()
-                with FAIL_LOCK:
-                    FAILS.pop(ip, None)
-                note_login(found[0])
+                offered = _two_factor.methods(factors_of(found[0]))
+                # A second step to go, or one to set up first (Settings, Users: required of everyone)
+                if offered or cfg.get("require_two_factor"):
+                    session.clear()
+                    session["pending"] = {"uid": found[0], "version": user.get("version", 1), "at": time.time(), "key": secrets.token_hex(16)}
+                    csrf_token()
+                    return redirect("/login/second" if offered else "/login/setup")
+                start_session(found[0])
                 return redirect("/")
             record_failure(ip)
             time.sleep(1)
-            error = "Wrong username or password."
+            error = "Wrong password." if session.get("sign_in_name") else "Wrong username or password."
+    name = session.get("sign_in_name", "")
+    step = ""
+    if name:
+        step = "passkey" if passkeys_ready() and named_passkeys(name) and request.args.get("step") != "password" and not error else "password"
     return render_template("login.html", csrf=csrf_token(), error=error, said=session.pop("login_said", ""), moved=came_from_moved(),
-                           **sign_in_page()), (429 if "Too many" in error else 200)
+                           passkeys=passkeys_ready(), step=step, username=name, again=again, **sign_in_page()), (429 if "Too many" in error else 200)
+
+
+def named_passkeys(name):
+    """The passkeys for this address of the account with this username: none for a name not known"""
+    found = access.by_username(cfg, name)
+    if not found or access.find(cfg, found[0]) is None:
+        return []
+    rp_id = passkey_site()[0]
+    return [item for item in factors_of(found[0]).get("passkeys") or [] if item.get("rp_id") == rp_id]
+
+
+# ---- two-step sign-in (lib/two_factor.py): a passkey alone, or the password and a code (app, email or recovery)
+
+# Kept in the admin's data too (root only): a code mailed just before an update's restart still works after it
+TWO_FACTOR_PENDING = _two_factor.Pending(os.path.join(DATA, "two-factor-pending.json"))
+# How long after the password the second step may be given
+PENDING_MINUTES = 10
+# A code mailed at most this often, and this many times, for one sign-in
+MAIL_EVERY = 30
+MAIL_TIMES = 5
+
+
+def factors_of(user_id):
+    """A user's two-step methods as kept, to read or change under CONFIG_LOCK (root's in the config itself); {} for a
+    user that is not there"""
+    if user_id == access.ROOT:
+        return cfg.setdefault("two_factor", {})
+    for user in cfg.get("users", []):
+        if user.get("id") == user_id:
+            return user.setdefault("two_factor", {})
+    return {}
+
+
+def passkeys_ready():
+    """Whether passkeys can be used here: the webauthn package installed (the admin's requirements.txt)"""
+    try:
+        import webauthn  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def passkey_site():
+    """(rp_id, origin): a passkey is bound to the address the admin is opened on (Apache keeps the Host)"""
+    host = (request.host or "").lower()
+    return host.split(":")[0], f"https://{host}"
+
+
+def start_session(user_id):
+    """Signed in: a new session for the user, its failures forgotten"""
+    user = access.find(cfg, user_id)
+    ip = client_ip()
+    session.clear()
+    session.permanent = True
+    session["uid"] = user_id
+    session["user"] = user["username"]
+    session["version"] = user.get("version", 1)
+    csrf_token()
+    with FAIL_LOCK:
+        FAILS.pop(ip, None)
+    note_login(user_id)
+
+
+def pending_user():
+    """The user who gave their password and has the second step to go (or a method to set up): None when there is
+    none, it ran out, or the user was changed since"""
+    pending = session.get("pending") or {}
+    if not pending or time.time() - float(pending.get("at") or 0) > PENDING_MINUTES * 60:
+        return None
+    user = access.find(cfg, pending.get("uid"))
+    if user is None or (user["id"] != access.ROOT and user.get("version", 1) != pending.get("version")):
+        return None
+    return user
+
+
+def masked_mail(address):
+    """An address as the sign-in page shows it before the second step: m***@example.com"""
+    local, _, domain = str(address or "").partition("@")
+    return f"{local[:1]}***@{domain}" if domain else ""
+
+
+def mail_code(user, code, purpose):
+    """A code mailed to the user (to sign in, or to turn email codes on); raises when it cannot be sent"""
+    to = access.mail_of(user)
+    if not to or not can_mail():
+        raise RuntimeError("Harbor cannot mail a code to this account.")
+    host = ADMIN_SITE or request.host
+    report = _keep_alive_module.report
+    body = (f"Your code {purpose} for {user['username']} on Harbor ({host}):\n\n    {code}\n\n"
+            f"It works for {_two_factor.EMAIL_MINUTES} minutes. If it was not you, someone has your password: change it under Profile in Harbor.\n")
+    report.send(report.load_mail(), [to], f"{code} is your Harbor code", body,
+                html=report.code_mail_html(host, user["username"], code, _two_factor.EMAIL_MINUTES, purpose))
+
+
+def mail_pending_code(user, purpose):
+    """A code mailed for the sign-in going on: "" when it went, else why not (too often, no mail)"""
+    pending = session.get("pending") or {}
+    mailed = [when for when in pending.get("mailed", []) if time.time() - when < PENDING_MINUTES * 60]
+    if mailed and time.time() - mailed[-1] < MAIL_EVERY:
+        return f"A code was mailed a moment ago. Wait {MAIL_EVERY} seconds before asking for another."
+    if len(mailed) >= MAIL_TIMES:
+        return "Enough codes were mailed for this sign-in. Sign in again."
+    try:
+        mail_code(user, TWO_FACTOR_PENDING.new_code("email:" + pending["key"]), purpose)
+    except Exception:  # noqa: BLE001  (smtplib, ssl and socket each have their own: logged, said in a line)
+        app.logger.exception("Could not mail a sign-in code")
+        return "The code could not be mailed. Use another way, or ask an administrator."
+    pending["mailed"] = mailed + [time.time()]
+    session["pending"] = pending
+    return ""
+
+
+def find_passkey(credential, rp_id):
+    """(user id, the passkey as kept) of a passkey of this address, of a user that may sign in; None when unknown"""
+    owners = [(access.ROOT, cfg.get("two_factor") or {})] + [(user.get("id"), user.get("two_factor") or {}) for user in cfg.get("users", [])]
+    for user_id, factors in owners:
+        for passkey in factors.get("passkeys") or []:
+            if passkey.get("id") == credential and passkey.get("rp_id") == rp_id and access.find(cfg, user_id) is not None:
+                return user_id, passkey
+    return None
+
+
+def json_answer(text):
+    """JSON as the webauthn package wrote it, answered as it is"""
+    return app.response_class(text, mimetype="application/json")
+
+
+def factors_changed(user_id):
+    """After a user's methods changed: saved, and an administrator's sent to the master's members (their app, email
+    and recovery codes), in the background so the page does not wait on them"""
+    save_config()
+    user = access.find(cfg, user_id)
+    if user_id != access.ROOT and access.is_admin(user) and has_members():
+        threading.Thread(target=push_master_users, daemon=True).start()
+
+
+def add_method(user_id, kind, value):
+    """A method turned on (totp, email, or a passkey added): the user's first gets recovery codes too, returned to
+    be shown once (else None)"""
+    with CONFIG_LOCK:
+        factors = factors_of(user_id)
+        if kind == "passkey":
+            factors.setdefault("passkeys", []).append(value)
+        else:
+            factors[kind] = value
+        codes = None
+        if not (factors.get("recovery") or {}).get("hashes"):
+            codes, hashes = _two_factor.new_recovery_codes()
+            factors["recovery"] = {"hashes": hashes, "added": int(time.time())}
+        factors_changed(user_id)
+    return codes
+
+
+def show_recovery(codes):
+    """Recovery codes to be shown once on the sign-in page (/login/recovery): kept here, not in the session cookie"""
+    if codes:
+        key = secrets.token_hex(16)
+        TWO_FACTOR_PENDING.new_challenge("recovery:" + key, codes)
+        session["recovery_key"] = key
+
+
+def finish_second(user, way):
+    """The second step given: signed in, and said in the history when it was a recovery code"""
+    if way == "recovery":
+        left = len((factors_of(user["id"]).get("recovery") or {}).get("hashes") or [])
+        audit(f"{user['username']} signed in with a recovery code ({left} left)")
+    start_session(user["id"])
+
+
+@app.route("/login/second", methods=["GET", "POST"])
+def login_second():
+    """The second step after the password: a passkey, the app's code, a mailed code, or a recovery code"""
+    user = pending_user()
+    if user is None:
+        # Opened with no second step to go (another tab, the back button): one signed in stays so, else the sign-in
+        if session_user() is not None:
+            return redirect("/")
+        session.pop("pending", None)
+        session["login_said"] = "The second step ran out. Sign in again."
+        return redirect("/login")
+    factors = factors_of(user["id"])
+    offered = _two_factor.methods(factors)
+    if not offered:
+        return redirect("/login/setup")
+    pending = session["pending"]
+    way = request.form.get("method") or request.args.get("method") or next((item for item in offered if item != "passkey" or passkeys_ready()), offered[0])
+    error = said = ""
+    status = 200
+    if request.method == "POST":
+        ip = client_ip()
+        if login_locked(ip):
+            error, status = "Too many failed attempts. Try again later.", 429
+        elif request.form.get("send") == "email" and "email" in offered:
+            way = "email"
+            error = mail_pending_code(user, "to sign in")
+            said = "" if error else f"A new code is on its way to {masked_mail(access.mail_of(user))}. It works for {_two_factor.EMAIL_MINUTES} minutes."
+        else:
+            code = request.form.get("code", "")
+            right = False
+            with CONFIG_LOCK:
+                factors = factors_of(user["id"])
+                # This sign-in's second step given already, by the same form sent twice at once (a password manager
+                # sends it, and Enter too): in, as the first was, not refused because its code was just used
+                if TWO_FACTOR_PENDING.peek("done:" + pending["key"]) == user["id"]:
+                    right, way = True, "again"
+                elif way == "totp" and "totp" in offered:
+                    step = _two_factor.check_totp(factors.get("totp"), code)
+                    if step:
+                        factors["totp"]["last_step"] = step
+                        right = True
+                elif way == "email" and "email" in offered:
+                    right = TWO_FACTOR_PENDING.check_code("email:" + pending["key"], code)
+                elif way == "recovery":
+                    right = _two_factor.use_recovery(factors.get("recovery"), code)
+                if right and way in ("totp", "recovery"):
+                    save_config()
+                if right:
+                    TWO_FACTOR_PENDING.mark("done:" + pending["key"], user["id"])
+            if right:
+                finish_second(user, way)
+                return redirect("/")
+            record_failure(ip)
+            time.sleep(1)
+            error = "That code is not right, or it was used already." if way != "email" else "That code is not right, or it ran out. Ask for a new one."
+    # Email chosen (or the way offered first): the code is mailed as the step is shown, once for this sign-in; a new
+    # one only by Mail a new code
+    if way == "email" and "email" in offered and not error and not said and not (session.get("pending") or {}).get("mailed"):
+        error = mail_pending_code(user, "to sign in")
+        said = "" if error else f"A code is on its way to {masked_mail(access.mail_of(user))}. It works for {_two_factor.EMAIL_MINUTES} minutes."
+    return render_template("login.html", csrf=csrf_token(), mode="second", way=way, offered=offered, username=user["username"],
+                           email=masked_mail(access.mail_of(user)), passkeys=passkeys_ready(), error=error, said=said,
+                           recovery=bool((factors.get("recovery") or {}).get("hashes")), **sign_in_page()), status
+
+
+@app.route("/login/setup", methods=["GET", "POST"])
+def login_setup():
+    """Two-step sign-in required (Settings, Users) of one who has none yet: one way set up here, after the password,
+    before they are in. Then their recovery codes, once"""
+    user = pending_user()
+    if user is None:
+        if session_user() is not None:
+            return redirect("/")
+        session.pop("pending", None)
+        session["login_said"] = "Setting up the second step ran out. Sign in again."
+        return redirect("/login")
+    if _two_factor.methods(factors_of(user["id"])):
+        return redirect("/login/second")
+    pending = session["pending"]
+    way = request.form.get("method") or request.args.get("method") or ""
+    error = said = ""
+    secret = ""
+    can_email = bool(access.mail_of(user)) and can_mail()
+    if request.method == "POST":
+        ip = client_ip()
+        if login_locked(ip):
+            error = "Too many failed attempts. Try again later."
+        elif way == "totp":
+            # The secret is kept here while the code is typed, never in the session's cookie
+            _, secret = TWO_FACTOR_PENDING.take_challenge("totp:" + pending["key"])
+            code = request.form.get("code", "")
+            if secret and code:
+                step = _two_factor.check_totp({"secret": secret}, code)
+                if step:
+                    codes = add_method(user["id"], "totp", {"secret": secret, "added": int(time.time()), "last_step": step})
+                    audit(f"{user['username']} set up an authenticator app at sign-in")
+                    start_session(user["id"])
+                    show_recovery(codes)
+                    return redirect("/login/recovery")
+                record_failure(ip)
+                error = "That code is not right. Type the one the app shows now."
+            secret = secret or _two_factor.new_secret()
+            TWO_FACTOR_PENDING.new_challenge("totp:" + pending["key"], secret)
+        elif request.form.get("send") == "email" and can_email:
+            way = "email"
+            error = mail_pending_code(user, "to turn on email codes")
+            said = "" if error else f"A code is on its way to {masked_mail(access.mail_of(user))}."
+        elif way == "email" and can_email:
+            if TWO_FACTOR_PENDING.check_code("email:" + pending["key"], request.form.get("code", "")):
+                codes = add_method(user["id"], "email", {"on": True, "added": int(time.time())})
+                audit(f"{user['username']} turned on email codes at sign-in")
+                start_session(user["id"])
+                show_recovery(codes)
+                return redirect("/login/recovery")
+            record_failure(ip)
+            error = "That code is not right, or it ran out. Ask for a new one."
+    qr = uri = ""
+    if way == "totp" and not secret:
+        way = ""
+    if way == "totp":
+        uri = _two_factor.otpauth_uri(secret, user["username"], f"Harbor {ADMIN_SITE or request.host}")
+        try:
+            qr = _two_factor.qr_svg(uri)
+        except ImportError:
+            qr = ""
+    return render_template("login.html", csrf=csrf_token(), mode="setup", way=way, username=user["username"], secret=secret, qr=qr, uri=uri,
+                           email=masked_mail(access.mail_of(user)), can_email=can_email, passkeys=passkeys_ready(), error=error, said=said,
+                           **sign_in_page())
+
+
+@app.route("/login/recovery", methods=["GET"])
+def login_recovery():
+    """The recovery codes of one who just set up their first way, shown once; then on to Harbor"""
+    if session_user() is None:
+        return redirect("/login")
+    _, codes = TWO_FACTOR_PENDING.take_challenge("recovery:" + session.pop("recovery_key", ""))
+    if not codes:
+        return redirect("/")
+    return render_template("login.html", csrf=csrf_token(), mode="recovery", codes=codes, **sign_in_page())
+
+
+@app.route("/login/passkey/options", methods=["POST"])
+def login_passkey_options():
+    """What the browser needs to sign in with a passkey: any of this address's (the first page), or the user's own
+    (the second step, after the password)"""
+    if not passkeys_ready():
+        return error("Passkeys are not available on this server yet.", 501)
+    rp_id, _ = passkey_site()
+    asked = (request.get_json(silent=True) or {}).get("for")
+    # The first page's autofill: any passkey of this address, whatever sign-in was begun before
+    user = pending_user() if asked == "second" else None
+    allowed = None
+    if asked == "named" and session.get("sign_in_name"):
+        # The name given first: that account's passkeys only
+        found = access.by_username(cfg, session["sign_in_name"])
+        user = access.find(cfg, found[0]) if found else None
+        if user is None:
+            return error("This account has no passkey for this address.")
+    if user is not None:
+        allowed = [item for item in factors_of(user["id"]).get("passkeys") or [] if item.get("rp_id") == rp_id]
+        if not allowed:
+            return error("This account has no passkey for this address.")
+    key = secrets.token_hex(16)
+    session["passkey_key"] = key
+    challenge = TWO_FACTOR_PENDING.new_challenge("signin:" + key, user["id"] if user else None)
+    return json_answer(_two_factor.authentication_options(rp_id, challenge, allowed))
+
+
+@app.route("/login/passkey", methods=["POST"])
+def login_passkey():
+    """Signed in with a passkey: the browser's answer checked against the passkey it names"""
+    ip = client_ip()
+    if login_locked(ip):
+        return error("Too many failed attempts. Try again later.", 429)
+    challenge, for_user = TWO_FACTOR_PENDING.take_challenge("signin:" + session.pop("passkey_key", ""))
+    if challenge is None:
+        return error("The passkey request ran out. Try again.")
+    rp_id, origin = passkey_site()
+    credential = request.get_json(silent=True)
+    try:
+        with CONFIG_LOCK:
+            found = find_passkey(_two_factor.credential_id(credential), rp_id)
+            if found is None or (for_user and found[0] != for_user):
+                raise ValueError("This passkey is not one Harbor knows for this address.")
+            _two_factor.verify_authentication(credential, challenge, rp_id, origin, found[1])
+            save_config()
+    except ValueError as exc:
+        record_failure(ip)
+        time.sleep(1)
+        return error(str(exc), 403)
+    start_session(found[0])
+    return jsonify(ok=True, next="/")
+
+
+@app.route("/login/setup/passkey/options", methods=["POST"])
+def login_setup_passkey_options():
+    """A passkey made as the way required, at sign-in"""
+    user = pending_user()
+    if user is None:
+        return error("Sign in again: setting up ran out.", 401)
+    return passkey_registration_options(user)
+
+
+@app.route("/login/setup/passkey", methods=["POST"])
+def login_setup_passkey():
+    user = pending_user()
+    if user is None:
+        return error("Sign in again: setting up ran out.", 401)
+    try:
+        codes = save_new_passkey(user)
+    except ValueError as exc:
+        return error(str(exc))
+    audit(f"{user['username']} added a passkey at sign-in")
+    start_session(user["id"])
+    show_recovery(codes)
+    return jsonify(ok=True, next="/login/recovery")
+
+
+def passkey_registration_options(user):
+    """What the browser needs to make a passkey for the user, for this address"""
+    if not passkeys_ready():
+        return error("Passkeys are not available on this server yet.", 501)
+    rp_id, _ = passkey_site()
+    key = secrets.token_hex(16)
+    session["passkey_new"] = key
+    challenge = TWO_FACTOR_PENDING.new_challenge("register:" + key, user["id"])
+    return json_answer(_two_factor.registration_options(rp_id, user["id"], user["username"], user.get("name", ""),
+                                                        factors_of(user["id"]).get("passkeys") or [], challenge))
+
+
+def save_new_passkey(user):
+    """The passkey the browser made, checked and kept: the recovery codes made with it (the user's first way), or
+    None; ValueError when it is not right"""
+    data = request.get_json(silent=True) or {}
+    challenge, for_user = TWO_FACTOR_PENDING.take_challenge("register:" + session.pop("passkey_new", ""))
+    if challenge is None or for_user != user["id"]:
+        raise ValueError("Making the passkey ran out. Try again.")
+    rp_id, origin = passkey_site()
+    passkey = _two_factor.verify_registration(data.get("credential"), challenge, rp_id, origin, data.get("name") or "")
+    return add_method(user["id"], "passkey", passkey)
 
 
 @app.route("/logout", methods=["POST"])
@@ -5189,6 +5954,24 @@ def api_master_sites():
     return jsonify(members=in_server_order(found))
 
 
+def mail_networks(given):
+    """The relay networks as sent: [{network, label}], each checked (never everyone), at most 200"""
+    from harbor.server.mail_server import clean_network
+    if not isinstance(given, list) or len(given) > 200:
+        abort(400, "Give the networks as a list")
+    found = []
+    for item in given:
+        item = item if isinstance(item, dict) else {"network": item}
+        try:
+            network = clean_network(item.get("network"))
+        except ValueError as exc:
+            abort(400, str(exc))
+        label = " ".join(str(item.get("label") or "").split())[:60]
+        if network not in [other["network"] for other in found]:
+            found.append({"network": network, "label": label})
+    return found
+
+
 def servers_command(data):
     """A Servers action as a harbor command, and its variables (the password never on the command line)"""
     action, name = data.get("action"), data.get("name", "")
@@ -5240,6 +6023,43 @@ def servers_command(data):
             abort(400, "Choose whether the names are kept")
         titles = {"on": "Keep the members' names in their /etc/hosts", "off": "No longer keep the members' names", "sync": "Write the members' names again"}
         return titles[state], ["/usr/bin/python3", HARBOR_COMMAND, "master", "hosts", state], {}
+    if action == "mail_setup":
+        # mailcow on an empty server: its name, time zone, admin's password (in the task's environment) and the networks
+        # that may send without a login, each with its name
+        hostname, tz, password = str(data.get("hostname") or "").strip().lower(), str(data.get("tz") or "Europe/Copenhagen"), data.get("password", "")
+        if not re.fullmatch(r"[a-z0-9.-]{5,253}", hostname) or hostname.count(".") < 2:
+            abort(400, "Give the mail server's own name, such as mail.example.com")
+        if not re.fullmatch(r"[A-Za-z_]+(?:/[A-Za-z0-9_+-]+){0,2}", tz):
+            abort(400, "Give the time zone, such as Europe/Copenhagen")
+        if not isinstance(password, str) or not 10 <= len(password) <= 128:
+            abort(400, "Give mailcow's admin a password of 10 to 128 characters")
+        networks = mail_networks(data.get("networks"))
+        return f"Set up {name} as a mail server", harbor + ["mail-setup", name, "--hostname", hostname, "--tz", tz,
+                                                           *[part for item in networks for part in ("--network", f"{item['network']}={item['label']}")]], \
+            {"HARBOR_MAILCOW_PASSWORD": password}
+    if action == "mail_link":
+        return f"Use {name} for Mail", harbor + ["mail-link", name], {}
+    if action == "mail_update":
+        return f"Update mailcow on {name}", harbor + ["mail-update", name], {}
+    if action == "mail_relay":
+        # Who may send without a login: the networks (their names kept here, with Mail's settings), or the two files
+        # as typed (Advanced)
+        settings = _mailcow.load()
+        if not settings or settings.get("server") != name:
+            abort(400, "Mail does not use this server")
+        given = {}
+        if "networks" in data:
+            networks = mail_networks(data.get("networks"))
+            given["networks"] = [item["network"] for item in networks]
+            _mailcow.save({**settings, "labels": {item["network"]: item["label"] for item in networks if item["label"]}})
+        for part in ("extra", "options"):
+            if isinstance(data.get(part), str):
+                if len(data[part]) > 200_000:
+                    abort(400, "That file is too long")
+                given[part] = data[part]
+        if not given:
+            abort(400, "Nothing to save")
+        return f"Save the relay of {name}", harbor + ["mail-relay", name, "--set"], {"HARBOR_MAIL_RELAY": json.dumps(given)}
     if action == "trust_key":
         # Its SSH host key changed: the one it shows now trusted
         return f"Trust {name}'s new key", harbor + ["trust-key", name], {}
@@ -6579,6 +7399,232 @@ def api_profile():
     return jsonify(ok=True, user=name, name=display_name)
 
 
+# ---- the user's own two-step sign-in (Profile, Sign-in): each change asks for the current password first
+
+PROFILE_MAILED = {}
+
+
+def password_refused(user, data):
+    """None when the current password given is the user's own; else the answer that says why not"""
+    ip = client_ip()
+    if login_locked(ip):
+        return error("Too many failed attempts. Try again later.", 429)
+    root = user.get("id") == access.ROOT
+    if not check_password_hash(cfg["password_hash"] if root else user.get("password_hash", ""), str(data.get("current_password") or "")):
+        record_failure(ip)
+        time.sleep(1)
+        return error("The current password is wrong.", 403)
+    return None
+
+
+def two_factor_state(user, codes=None):
+    """The user's methods as Profile shows them, and the recovery codes just made (shown once)"""
+    rp_id = passkey_site()[0]
+    to = access.mail_of(user)
+    factors = factors_of(user["id"])
+    found = _two_factor.summary(factors)
+    for item, kept in zip(found["passkeys"], factors.get("passkeys") or []):
+        item["address"] = kept.get("rp_id", "")
+        item["here"] = kept.get("rp_id") == rp_id
+    return {**found, "passkeys_ready": passkeys_ready(), "can_email": bool(to) and can_mail(), "email_address": to,
+            "required": bool(cfg.get("require_two_factor")), "address": rp_id, **({"codes": codes} if codes else {})}
+
+
+def remove_method(user, kind, passkey_id=None):
+    """A method taken away; the last one only when two-step sign-in is not required. With none left the recovery
+    codes go too: two-step sign-in is off"""
+    with CONFIG_LOCK:
+        factors = factors_of(user["id"])
+        before = {key: value for key, value in factors.items()}
+        if kind == "passkey":
+            factors["passkeys"] = [item for item in factors.get("passkeys") or [] if item.get("id") != passkey_id]
+        else:
+            factors.pop(kind, None)
+        if not _two_factor.methods(factors):
+            if cfg.get("require_two_factor"):
+                factors.clear()
+                factors.update(before)
+                raise ValueError("Two-step sign-in is required here: keep at least one way.")
+            factors.pop("recovery", None)
+            factors.pop("passkeys", None)
+        factors_changed(user["id"])
+
+
+@app.route("/api/profile/two-factor")
+def api_two_factor():
+    return jsonify(two_factor_state(me()))
+
+
+@app.route("/api/profile/two-factor/totp/start", methods=["POST"])
+def api_two_factor_totp_start():
+    """A new secret for an authenticator app, as a QR code: kept here until the app's first code is typed"""
+    user = me()
+    refused = password_refused(user, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    secret = _two_factor.new_secret()
+    TWO_FACTOR_PENDING.new_challenge("profile-totp:" + user["id"], secret)
+    uri = _two_factor.otpauth_uri(secret, user["username"], f"Harbor {ADMIN_SITE or request.host}")
+    try:
+        qr = _two_factor.qr_svg(uri)
+    except ImportError:
+        qr = ""
+    return jsonify(secret=secret, uri=uri, qr=qr)
+
+
+@app.route("/api/profile/two-factor/totp", methods=["POST", "DELETE"])
+def api_two_factor_totp():
+    """The app turned on with its first code, or off with the password"""
+    user = me()
+    data = request.get_json(silent=True) or {}
+    if request.method == "DELETE":
+        refused = password_refused(user, data)
+        if refused:
+            return refused
+        try:
+            remove_method(user, "totp")
+        except ValueError as exc:
+            return error(str(exc))
+        audit(f"{user['username']} turned off their authenticator app")
+        return jsonify(two_factor_state(user))
+    _, secret = TWO_FACTOR_PENDING.take_challenge("profile-totp:" + user["id"])
+    if not secret:
+        return error("Setting up the app ran out. Start again.")
+    step = _two_factor.check_totp({"secret": secret}, data.get("code"))
+    if not step:
+        TWO_FACTOR_PENDING.new_challenge("profile-totp:" + user["id"], secret)
+        record_failure(client_ip())
+        return error("That code is not right. Type the one the app shows now.")
+    # Its step not kept as used: signed out and in within the same 30 seconds, the app shows that code still
+    codes = add_method(user["id"], "totp", {"secret": secret, "added": int(time.time())})
+    audit(f"{user['username']} set up an authenticator app")
+    return jsonify(two_factor_state(user, codes))
+
+
+@app.route("/api/profile/two-factor/email/start", methods=["POST"])
+def api_two_factor_email_start():
+    """A code mailed to the user's email, to show that it reaches them before email codes are turned on"""
+    user = me()
+    refused = password_refused(user, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    if time.time() - PROFILE_MAILED.get(user["id"], 0) < MAIL_EVERY:
+        return error(f"A code was mailed a moment ago. Wait {MAIL_EVERY} seconds before asking for another.")
+    try:
+        mail_code(user, TWO_FACTOR_PENDING.new_code("profile-email:" + user["id"]), "to turn on email codes")
+    except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
+        return error(f"The code could not be mailed: {exc}", 502)
+    PROFILE_MAILED[user["id"]] = time.time()
+    return jsonify(ok=True, email=access.mail_of(user))
+
+
+@app.route("/api/profile/two-factor/email", methods=["POST", "DELETE"])
+def api_two_factor_email():
+    """Email codes turned on with the code mailed, or off with the password"""
+    user = me()
+    data = request.get_json(silent=True) or {}
+    if request.method == "DELETE":
+        refused = password_refused(user, data)
+        if refused:
+            return refused
+        try:
+            remove_method(user, "email")
+        except ValueError as exc:
+            return error(str(exc))
+        audit(f"{user['username']} turned off email codes")
+        return jsonify(two_factor_state(user))
+    if not TWO_FACTOR_PENDING.check_code("profile-email:" + user["id"], data.get("code")):
+        record_failure(client_ip())
+        return error("That code is not right, or it ran out. Ask for a new one.")
+    codes = add_method(user["id"], "email", {"on": True, "added": int(time.time())})
+    audit(f"{user['username']} turned on email codes")
+    return jsonify(two_factor_state(user, codes))
+
+
+@app.route("/api/profile/two-factor/passkey/options", methods=["POST"])
+def api_two_factor_passkey_options():
+    """What the browser needs to make a new passkey, after the password"""
+    user = me()
+    refused = password_refused(user, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    return passkey_registration_options(user)
+
+
+@app.route("/api/profile/two-factor/passkey", methods=["POST"])
+def api_two_factor_passkey():
+    user = me()
+    try:
+        codes = save_new_passkey(user)
+    except ValueError as exc:
+        return error(str(exc))
+    audit(f"{user['username']} added a passkey")
+    return jsonify(two_factor_state(user, codes))
+
+
+@app.route("/api/profile/two-factor/passkey/<passkey_id>", methods=["DELETE"])
+def api_two_factor_passkey_remove(passkey_id):
+    user = me()
+    refused = password_refused(user, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    if not any(item.get("id") == passkey_id for item in factors_of(user["id"]).get("passkeys") or []):
+        return error("There is no such passkey.", 404)
+    try:
+        remove_method(user, "passkey", passkey_id)
+    except ValueError as exc:
+        return error(str(exc))
+    audit(f"{user['username']} removed a passkey")
+    return jsonify(two_factor_state(user))
+
+
+@app.route("/api/profile/two-factor/recovery", methods=["POST"])
+def api_two_factor_recovery():
+    """New recovery codes, shown once: the old ones stop working"""
+    user = me()
+    refused = password_refused(user, request.get_json(silent=True) or {})
+    if refused:
+        return refused
+    codes, hashes = _two_factor.new_recovery_codes()
+    with CONFIG_LOCK:
+        factors = factors_of(user["id"])
+        if not _two_factor.methods(factors):
+            return error("Turn on a way of two-step sign-in first.")
+        factors["recovery"] = {"hashes": hashes, "added": int(time.time())}
+        factors_changed(user["id"])
+    audit(f"{user['username']} made new recovery codes")
+    return jsonify(two_factor_state(user, codes))
+
+
+@app.route("/api/two-factor/required", methods=["PUT"])
+def api_two_factor_required():
+    """(An administrator) two-step sign-in required of everyone who signs in here: one without sets it up at their
+    next sign-in"""
+    require_admin()
+    required = bool((request.get_json(silent=True) or {}).get("required"))
+    with CONFIG_LOCK:
+        cfg["require_two_factor"] = required
+        save_config()
+    audit("Required two-step sign-in of everyone" if required else "Made two-step sign-in a choice of each user")
+    return jsonify(required=required)
+
+
+@app.route("/api/users/<user_id>/two-factor", methods=["DELETE"])
+def api_user_two_factor_reset(user_id):
+    """(An administrator) a user's two-step sign-in taken away, for one who lost their phone and codes: they sign in
+    with their password, and set it up again (at once, when it is required)"""
+    require_admin()
+    users_from_master()
+    with CONFIG_LOCK:
+        user = next((item for item in cfg.get("users", []) if item.get("id") == user_id), None)
+        if user is None:
+            return error("There is no such user.", 404)
+        user["two_factor"] = {}
+        factors_changed(user_id)
+    audit(f"Took away the two-step sign-in of {user['username']}")
+    return jsonify(ok=True)
+
+
 # ------------------------------------------------------------------- users
 
 def site_environments():
@@ -6705,6 +7751,18 @@ def member_names():
     # In the order the administrator chose (Servers, Order), those not in it after them by name
     chosen = [name for name in cfg.get("server_order") or [] if name in names]
     return chosen + [name for name in names if name not in chosen]
+
+
+def server_tone_names():
+    """Every server's name the page may show, this one's first, then those in Servers by name: the order their colours
+    are given in, the same on every page"""
+    try:
+        with open(HARBOR_SERVERS, encoding="utf-8") as stream:
+            found = json.load(stream)
+    except (OSError, ValueError):
+        found = {}
+    me = socket.gethostname().split(".")[0]
+    return [me] + sorted(name for name, entry in (found.items() if isinstance(found, dict) else []) if isinstance(entry, dict) and name != me)
 
 
 def in_server_order(items):
@@ -6834,6 +7892,12 @@ def api_me():
     user = me()
     admin = access.is_admin(user)
     return jsonify(id=user["id"], username=user["username"], name=user.get("name", ""), admin=admin, root=user["id"] == access.ROOT,
+                   # Two-step sign-in: whether they have it, and whether it is required of everyone here (Users)
+                   two_factor=bool(_two_factor.methods(user.get("two_factor") if user["id"] != access.ROOT else cfg.get("two_factor"))),
+                   two_factor_required=bool(cfg.get("require_two_factor")),
+                   # The servers' names in the order their colours are given (the same everywhere): an administrator all
+                   # of them, a user this server and the members they have
+                   server_tones=server_tone_names() if admin else [socket.gethostname().split(".")[0]] + sorted(name for name in member_names() if (user.get("servers") or {}).get(name)),
                    # A master (phase 13): its members' sites on Web Server, for an administrator
                    master=admin and has_members(),
                    # The servers the page can work on: an administrator every member, a user those they were given
@@ -7653,9 +8717,10 @@ def api_servers_kept():
     user = me()
     from harbor.core.system import System
     from harbor.server import servers
-    # One that hosts no sites (a SQL Server's), or keeps its own and takes no new one, is no place for a site or an
-    # environment
-    kept = {name: entry for name, entry in learnt_servers().items() if not entry.get("no_web") and not entry.get("closed")}
+    # One that hosts no sites (a SQL Server's), keeps its own and takes no new one, or is a mail server (mailcow there),
+    # is no place for a site or an environment
+    kept = {name: entry for name, entry in learnt_servers().items()
+            if not entry.get("no_web") and not entry.get("closed") and not entry.get("mail") and not entry.get("mailcow")}
     if not access.is_admin(user):
         allowed = set(user.get("envs_on") or [])
         kept = {name: entry for name, entry in kept.items() if name in allowed and entry.get("kind") != "windows"}

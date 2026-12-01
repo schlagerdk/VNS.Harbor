@@ -543,12 +543,18 @@ function el(tag, props, ...children) {
 	return node;
 }
 
-function formatDate(value) {
+// Every date as 01.12.2026 13:12 (seconds: 13:12:34, where several in a minute are told apart; a day: 01.12.2026)
+function formatDate(value, seconds = false) {
 	if (value === null || value === undefined || value === "") return "Unavailable";
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) throw new Error("Invalid date: " + value);
 	const pad = (number) => String(number).padStart(2, "0");
-	return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${String(date.getFullYear()).padStart(4, "0")} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+	return `${formatDay(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}${seconds ? ":" + pad(date.getSeconds()) : ""}`;
+}
+function formatDay(value) {
+	const date = new Date(value);
+	const pad = (number) => String(number).padStart(2, "0");
+	return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${String(date.getFullYear()).padStart(4, "0")}`;
 }
 
 function formatSqlSize(megabytes) {
@@ -718,6 +724,8 @@ document.addEventListener("close", (event) => { if (event.target.matches?.("dial
 document.addEventListener("focusin", (event) => {
 	const input = event.target;
 	if (!input.matches?.("dialog input[type=password], dialog input.masked-password")) return;
+	// One's own login (Profile, and the password asked before a change to how one signs in): the browser's own
+	if (input.closest("[data-browser-passwords]")) return;
 	// "off": new-password is what Safari offers to save, also on a text field
 	input.autocomplete = input.classList.contains("masked-password") ? "off" : "new-password";
 	for (const name of ["data-1p-ignore", "data-lpignore", "data-bwignore", "data-form-type"]) input.setAttribute(name, name === "data-form-type" ? "other" : "true");
@@ -910,7 +918,7 @@ async function openOnMembers(list, count, open) {
 	const same = shown.length === members.length && shown.every((section, index) => section.dataset.harborServer === members[index]);
 	const parts = same ? shown.map((section) => section.querySelector(".member-pane-list")) : members.map(() => el("div", { className: list.className + " member-pane-list" }));
 	const sections = same ? shown : members.map((name, index) => el("section", { className: "member-pane", "data-harbor-server": name },
-		el("div", { className: "site-server-head" }, el("span", { className: "site-server-icon" }, svgIcon("server")), el("strong", { textContent: name })), parts[index]));
+		el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), name), el("strong", { textContent: name })), parts[index]));
 	// Read the first time: one ring for all of them, and each member's part shown once every one has answered (not a
 	// head and a ring a member, each then left out or filled as it answers)
 	if (!same) {
@@ -1667,6 +1675,8 @@ function matches(site) {
 const iconPaths = {
 	bell: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0",
 	plus: "M12 5v14M5 12h14",
+	fingerprint: "M12 11v3a8 8 0 0 1-1.2 4.2M8 10.5a4 4 0 0 1 8 0V13a12 12 0 0 1-.6 3.8M5.2 15.5A11 11 0 0 1 5 13v-2.5a7 7 0 0 1 12.6-4.2M19 10.5V13a15 15 0 0 1-.5 3.9M8 13a14 14 0 0 1-.6 4.7",
+	smartphone: "M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM11 18h2",
 	search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5",
 	x: "M18 6 6 18M6 6l12 12",
 	alert: "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01",
@@ -1748,6 +1758,27 @@ const buttonStyles = {
 	"Remove environment": ["server", "amber"], "Edit service": ["pencil", "amber"], "Edit config": ["pencil", "amber"], "Edit web.config": ["pencil", "amber"], "Edit appsettings.json": ["pencil", "amber"], "Delete*": ["trash", "red"],
 };
 
+// A server's own colour, the same wherever it is named (its sites, Health, Usage, Servers, a user's access, Convert,
+// Rspamd): its place in the list of every server's name the admin sends (this one first, then Servers' by name). A name
+// not in it (one only Cloudflare knows) comes after them, in the order first seen. "" is this server
+const SERVER_TONES = ["#58a6ff", "#a371f7", "#39c5cf", "#3fb950", "#f0883e", "#db61a2", "#d29922", "#79c0ff"];
+const otherServers = [];
+function serverTone(name) {
+	const known = currentUser?.server_tones || [];
+	const key = name || known[0] || "";
+	let index = known.indexOf(key);
+	if (index < 0) {
+		if (!otherServers.includes(key)) otherServers.push(key);
+		index = known.length + otherServers.indexOf(key);
+	}
+	return SERVER_TONES[index % SERVER_TONES.length];
+}
+// An element in a server's colour: its icon, chip or badge (the CSS of .server-toned says how each takes it)
+function toneServer(node, name) {
+	node.classList.add("server-toned");
+	node.style.setProperty("--server-tone", serverTone(name));
+	return node;
+}
 function svgIcon(name) {
 	const ns = "http://www.w3.org/2000/svg";
 	const svg = document.createElementNS(ns, "svg");
@@ -1910,7 +1941,7 @@ function renderSites() {
 				if (!here.length) continue;
 				siteLayout = serverLayout(server);
 				box.append(el("section", { className: "site-server-group" },
-					el("div", { className: "site-server-head" }, el("span", { className: "site-server-icon" }, svgIcon("server")),
+					el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
 						el("strong", { textContent: server || "This server" }), el("span", { className: "site-server-count", textContent: String(here.length) }),
 						// On a phone every list is a list: no choice there
 						...(phoneWidth.matches ? [] : [serverLayoutToggle(server)])),
@@ -4618,10 +4649,203 @@ $("#menu-profile").onclick = () => {
 	$("#profile-avatar").textContent = (currentUser.name || name).slice(0, 1).toUpperCase();
 	$("#profile-name").textContent = currentUser.name || name;
 	$("#profile-role").textContent = currentUser.admin ? "Administrator" : "User";
+	twoFactor = null;
+	drawTwoFactorBadge(currentUser.two_factor);
+	profileStart = { username: name, name: currentUser.name || "" };
+	showProfileTab("account");
 	profileDialog.showModal();
-	profileForm.current_password.focus();
 };
+// Account as it was opened: the current password is asked, and Save can be used, only once something is changed
+let profileStart = {};
+function syncProfileChanged() {
+	const form = profileForm;
+	const changed = form.username.value.trim() !== profileStart.username || form.elements.name.value.trim() !== profileStart.name
+		|| Boolean(form.new_password.value) || Boolean(form.repeat.value);
+	const account = !$("#profile-account").hidden;
+	profileDialog.querySelector(".profile-confirm").hidden = !(account && changed);
+	form.current_password.required = account && changed;
+	$("#profile-save").disabled = !changed;
+}
+for (const name of ["username", "name", "new_password", "repeat"]) profileForm.elements.namedItem(name).addEventListener("input", syncProfileChanged);
 $("#profile-cancel").onclick = () => profileDialog.close();
+
+// Profile's two parts, as segments: Account (name and password) and Sign-in (two-step sign-in). The current password
+// under both is asked before any change; Sign-in's buttons each make theirs at once, so it has no Save
+let twoFactor = null;
+function showProfileTab(tab) {
+	for (const button of profileDialog.querySelectorAll("[data-profile-tab]")) {
+		const on = button.dataset.profileTab === tab;
+		button.classList.toggle("active", on);
+		button.setAttribute("aria-selected", String(on));
+	}
+	$("#profile-account").hidden = tab !== "account";
+	$("#profile-signin").hidden = tab !== "signin";
+	$("#profile-save").hidden = tab !== "account";
+	syncProfileChanged();
+	$("#profile-cancel").textContent = tab === "account" ? "Cancel" : "Close";
+	if (tab === "signin" && !twoFactor) run(loadTwoFactor);
+}
+for (const button of profileDialog.querySelectorAll("[data-profile-tab]")) {
+	button.prepend(svgIcon(button.dataset.icon));
+	button.onclick = () => showProfileTab(button.dataset.profileTab);
+}
+function drawTwoFactorBadge(on) {
+	const badge = $("#profile-two-factor-badge");
+	badge.hidden = on === undefined;
+	badge.className = "profile-two-factor" + (on ? " on" : "");
+	badge.replaceChildren(svgIcon(on ? "shield" : "unlock"), el("span", { textContent: on ? "Two-step on" : "Two-step off" }));
+}
+async function loadTwoFactor() {
+	$("#profile-two-factor").replaceChildren(loadingState("Reading how you sign in…"));
+	drawTwoFactor(await api("/api/profile/two-factor"));
+}
+// A change to how one signs in: made at once, in a dialog of its own over Profile that asks for the current password
+// beside what is done (red when it takes a way away); what goes wrong is said there, to be put right
+function withPassword({ icon, title, text, ok, danger = false }, action) {
+	const field = el("input", { name: "password", id: "sign-in-again-password", type: "password", required: true, autocomplete: "current-password", "data-focus": "" });
+	// One's own login: the browser fills in the password it keeps for this account. Its name stands beside it, read
+	// only, as on a sign-in page: with the password alone Safari took it for a new one, and offered to make one
+	const who = el("input", { type: "text", name: "username", autocomplete: "username", value: currentUser.username || "", readOnly: true, tabIndex: -1, "data-autofill": "kept",
+		className: "locked-field-input", ariaReadOnly: "true", title: "Your username: it cannot be changed here" });
+	// Said as a sign-in again, the words Safari goes by too: by its title alone (Set up, Remove) it offered a new password
+	openFormDialog({ icon, title, text, ok, danger, fields: [el("div", { className: "ns-grid", "data-browser-passwords": "" },
+		el("label", {}, "Username", el("span", { className: "locked-field" }, svgIcon("lock"), who)), el("label", {}, "Password", field)),
+		el("p", { className: "hint", textContent: "Sign in again with your password to go on." })], submit: () => action(field.value) });
+}
+const twoFactorDate = (seconds) => seconds ? formatDay(seconds * 1000) : "";
+function twoFactorCard(icon, tone, title, on, text, ...parts) {
+	return el("section", { className: `two-factor-method tone-${tone}` + (on ? " on" : "") },
+		el("div", { className: "two-factor-head" },
+			el("span", { className: "two-factor-icon" }, svgIcon(icon)),
+			el("div", { className: "two-factor-title" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+			el("span", { className: "two-factor-state" + (on ? " on" : ""), textContent: on ? "On" : "Off" })),
+		...parts);
+}
+// The recovery codes just made, shown once in the Sign-in part: copied as lines, or downloaded as a file
+function recoveryCodesBlock(codes) {
+	const content = `Harbor recovery codes for ${location.hostname}\nEach works once.\n\n${codes.join("\n")}\n`;
+	const copy = tonedButton("Copy", "copy", "blue", async () => {
+		await navigator.clipboard.writeText(content);
+		toast("Recovery codes copied", "ok");
+	});
+	const download = tonedButton("Download", "download", "blue", () => {
+		const link = el("a", { href: URL.createObjectURL(new Blob([content], { type: "text/plain" })), download: `harbor-recovery-codes-${location.hostname}.txt` });
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+	});
+	return el("div", { className: "two-factor-codes" },
+		el("p", { className: "two-factor-warning" }, svgIcon("alert"), el("span", { textContent: "Your recovery codes, shown only now. Keep them somewhere safe: each signs you in once if you lose your passkey, phone or email." })),
+		el("ol", { className: "recovery-codes" }, ...codes.map((code) => el("li", {}, el("code", { textContent: code })))),
+		el("div", { className: "two-factor-actions" }, copy, download));
+}
+function drawTwoFactor(state) {
+	twoFactor = state;
+	currentUser.two_factor = state.on;
+	drawTwoFactorBadge(state.on);
+	$("#profile-two-factor-note").textContent = state.required ? "required here" : state.on ? "" : "optional";
+	const canPasskey = state.passkeys_ready && window.harborPasskey?.supported();
+	const removeOne = (what, ok, done) => () => withPassword({ icon: "trash", title: `${ok} ${what}?`, ok, danger: true,
+		text: state.required && state.passkeys.length + state.totp + state.email === 1
+			? "Two-step sign-in is required here: this is your only way, so it cannot go." : `You no longer sign in with ${what}.` }, async (password) => {
+		drawTwoFactor(await done(password));
+		toast(`${ok === "Remove" ? "Removed" : "Turned off"} ${what}`, "ok");
+	});
+	const passkeys = twoFactorCard("fingerprint", "purple", "Passkeys", state.passkeys.length > 0,
+		"Touch ID, Face ID, Windows Hello or a security key. A passkey signs you in alone, without the password.",
+		...(state.passkeys.length ? [el("ul", { className: "two-factor-list" }, ...state.passkeys.map((item) => el("li", {},
+			el("span", { className: "two-factor-item" }, svgIcon("key"),
+				el("span", {}, el("strong", { textContent: item.name || "Passkey" }),
+					el("small", { textContent: [`Added ${twoFactorDate(item.added)}`, item.used ? `last used ${twoFactorDate(item.used)}` : "not used yet",
+						item.here ? "" : `made on ${item.address}`].filter(Boolean).join(" · ") }))),
+			tonedButton("Remove", "trash", "red", removeOne(`the passkey ${item.name || ""}`.trim(), "Remove", (password) =>
+				api(`/api/profile/two-factor/passkey/${encodeURIComponent(item.id)}`, { method: "DELETE", json: { current_password: password } }))))))] : []),
+		el("div", { className: "two-factor-actions" }, canPasskey ? tonedButton("Add a passkey", "plus", "purple", addPasskey)
+			: el("p", { className: "hint", textContent: state.passkeys_ready ? "This browser cannot make passkeys, or the page is not on https." : "Passkeys are not available on this server yet: update it." })));
+	const app = twoFactorCard("smartphone", "blue", "Authenticator app", state.totp,
+		"A new six-digit code every 30 seconds, from 1Password, Google Authenticator, Microsoft Authenticator or the like.",
+		el("div", { className: "two-factor-setup", id: "two-factor-app-setup", hidden: true }),
+		el("div", { className: "two-factor-actions" }, state.totp
+			? tonedButton("Turn off", "x", "red", removeOne("the authenticator app", "Turn off", (password) => api("/api/profile/two-factor/totp", { method: "DELETE", json: { current_password: password } })))
+			: tonedButton("Set up", "smartphone", "blue", startApp)));
+	const email = twoFactorCard("mail", "teal", "Email codes", state.email,
+		state.can_email ? `A code mailed to ${state.email_address} at each sign-in.` : "A code mailed at each sign-in: needs an email on your account and a mail server in Harbor.",
+		el("div", { className: "two-factor-setup", id: "two-factor-email-setup", hidden: true }),
+		...(state.email ? [el("div", { className: "two-factor-actions" }, tonedButton("Turn off", "x", "red", removeOne("email codes", "Turn off", (password) => api("/api/profile/two-factor/email", { method: "DELETE", json: { current_password: password } }))))]
+			: state.can_email ? [el("div", { className: "two-factor-actions" }, tonedButton("Turn on", "mail", "teal", startEmail))] : []));
+	const cards = [passkeys, app, email];
+	if (state.on) {
+		cards.push(twoFactorCard("key", "amber", "Recovery codes", state.recovery_left > 0,
+			state.recovery_left ? `${state.recovery_left} of 10 left${state.recovery_added ? `, made ${twoFactorDate(state.recovery_added)}` : ""}. Each signs you in once.` : "None left: make new ones.",
+			...(state.codes ? [recoveryCodesBlock(state.codes)] : []),
+			el("div", { className: "two-factor-actions" }, tonedButton("Make new codes", "sync", "amber", () => withPassword({ icon: "key", title: "Make new recovery codes?",
+				text: state.recovery_left ? "The ones you have now stop working. The new ones are shown once." : "Ten new codes, shown once.", ok: "Make new codes" },
+				async (password) => drawTwoFactor(await api("/api/profile/two-factor/recovery", { json: { current_password: password } })))))));
+	}
+	$("#profile-two-factor").replaceChildren(...cards);
+	if (state.codes) $("#profile-two-factor .two-factor-codes")?.scrollIntoView({ block: "nearest" });
+}
+function addPasskey() {
+	withPassword({ icon: "fingerprint", title: "Add a passkey", ok: "Go on",
+		text: "Then this device asks for your fingerprint, face or security key, and keeps the passkey for this address." }, makePasskey);
+}
+async function makePasskey(password) {
+	const options = await api("/api/profile/two-factor/passkey/options", { json: { current_password: password } });
+	let credential;
+	try {
+		credential = await window.harborPasskey.create(options);
+	} catch (error) {
+		throw new Error(window.harborPasskey.said(error));
+	}
+	drawTwoFactor(await api("/api/profile/two-factor/passkey", { json: { credential, name: window.harborPasskey.deviceName() } }));
+	toast("Passkey added", "ok");
+}
+// The app: its QR code and key, then the first code it shows to turn it on
+function startApp() {
+	// "Add", as for a passkey: titled Set up, Safari took the password for a new one and offered to make one
+	withPassword({ icon: "smartphone", title: "Add an authenticator app", ok: "Go on",
+		text: "Then a QR code to scan with the app, and its first code to type." }, showApp);
+}
+async function showApp(password) {
+	const found = await api("/api/profile/two-factor/totp/start", { json: { current_password: password } });
+	const code = el("input", { name: "two_factor_code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8, placeholder: "123456", "data-1p-ignore": "", "data-lpignore": "true" });
+	const qr = el("div", { className: "login-qr-code" });
+	if (found.qr) qr.append(new DOMParser().parseFromString(found.qr, "image/svg+xml").documentElement);
+	const secret = el("code", { className: "two-factor-secret", textContent: found.secret, title: "Copy the key", onclick: () => navigator.clipboard?.writeText(found.secret).then(() => toast("Key copied", "ok")) });
+	const turnOn = async () => {
+		drawTwoFactor(await api("/api/profile/two-factor/totp", { json: { code: code.value } }));
+		toast("Authenticator app turned on", "ok");
+	};
+	code.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); run(turnOn); } });
+	const setup = $("#two-factor-app-setup");
+	setup.replaceChildren(el("div", { className: "login-qr" }, qr,
+		el("p", { textContent: "Scan it with your authenticator app, or type the key." }), secret),
+		el("div", { className: "two-factor-code" }, el("label", {}, "Code from the app", code), tonedButton("Turn on", "check", "green", turnOn)));
+	setup.hidden = false;
+	setup.nextElementSibling.hidden = true;
+	// Once the password's dialog has closed, which gives the focus back to Profile
+	setTimeout(() => code.focus());
+}
+// Email codes: a code mailed first, to show it reaches them, typed to turn them on
+function startEmail() {
+	withPassword({ icon: "mail", title: "Turn on email codes", ok: "Mail the code",
+		text: `A code is mailed to ${twoFactor.email_address}, to show that mail reaches you. Type it to turn email codes on.` }, mailFirstCode);
+}
+async function mailFirstCode(password) {
+	const found = await api("/api/profile/two-factor/email/start", { json: { current_password: password } });
+	const code = el("input", { name: "two_factor_mail_code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8, placeholder: "123456", "data-1p-ignore": "", "data-lpignore": "true" });
+	const turnOn = async () => {
+		drawTwoFactor(await api("/api/profile/two-factor/email", { json: { code: code.value } }));
+		toast("Email codes turned on", "ok");
+	};
+	code.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); run(turnOn); } });
+	const setup = $("#two-factor-email-setup");
+	setup.replaceChildren(el("p", { className: "hint", textContent: `A code was mailed to ${found.email}. It works for 10 minutes.` }),
+		el("div", { className: "two-factor-code" }, el("label", {}, "Code from the mail", code), tonedButton("Turn on", "check", "green", turnOn)));
+	setup.hidden = false;
+	setup.nextElementSibling.hidden = true;
+	// Once the password's dialog has closed, which gives the focus back to Profile
+	setTimeout(() => code.focus());
+}
 profileForm.onsubmit = (event) => {
 	event.preventDefault();
 	const data = formValues(profileForm);
@@ -4814,7 +5038,7 @@ function showSiteServerChoice() {
 	box.replaceChildren(el("div", { className: "ns-section", textContent: "Where does it run?" }),
 		el("div", { className: "type-cards site-server-cards" }, ...members.map((name) => el("label", { className: "type-card" },
 			el("input", { type: "radio", name: "site_server", value: name, onchange: () => chooseSiteServer(name) }),
-			el("span", { className: "tc-title" }, svgIcon("server"), name), el("span", { className: "tc-sub", textContent: "A member: the site is made there" })))));
+			el("span", { className: "tc-title" }, toneServer(svgIcon("server"), name), name), el("span", { className: "tc-sub", textContent: "A member: the site is made there" })))));
 	chooseSiteServer(members[0]);
 }
 dialog.addEventListener("close", () => { if (siteServerChosen) userContext(); });
@@ -5159,7 +5383,7 @@ async function renderPublishToken(made = null) {
 	const info = made || await api("/api/publish-token").catch(() => ({ exists: false }));
 	if (shownPublishToken && info.exists) info.token = shownPublishToken;
 	const windows = dialog.querySelector("form").elements.lp_system.value === "windows";
-	const when = (value) => value ? new Date(value).toLocaleString() : "never";
+	const when = (value) => value ? formatDate(value) : "never";
 	const button = (label, action, className = "") => el("button", { type: "button", className, textContent: label, onclick: () => run(action) });
 	const make = async () => {
 		if (info.exists && !(await ask({ title: "Make a new publish token?", message: "The token you have stops working: save the new one where you used it.", input: false, ok: "Make new token" }))) return;
@@ -7575,6 +7799,8 @@ const SERVICE_STATES = { running: ["ok", "Running"], activating: ["busy", "Start
 	failed: ["bad", "Failed"], inactive: ["off", "Stopped"], missing: ["off", "No service"] };
 function bytesText(value) {
 	if (value == null) return "–";
+	// Under a megabyte in KB (a mail of a few KB said 0 MB), at least 1 KB for anything at all
+	if (value < 1048576) return value ? `${Math.max(1, Math.round(value / 1024))} KB` : "0 KB";
 	return value >= 1073741824 ? `${(value / 1073741824).toFixed(1)} GB` : `${Math.round(value / 1048576)} MB`;
 }
 function durationText(seconds) {
@@ -7594,7 +7820,7 @@ function renderService(data) {
 	$("#service-description").textContent = data.description && data.description !== `${data.unit}.service` ? data.description : data.unit;
 	const since = data.since ? new Date(data.since * 1000) : null;
 	const facts = [
-		serviceFact(data.active === "active" ? "Running for" : "Since", since ? durationText(Date.now() / 1000 - data.since) : "–", since ? since.toLocaleString() : ""),
+		serviceFact(data.active === "active" ? "Running for" : "Since", since ? durationText(Date.now() / 1000 - data.since) : "–", since ? formatDate(since) : ""),
 		serviceFact("Memory", bytesText(data.memory)),
 		serviceFact("CPU time", data.cpu_seconds == null ? "–" : data.cpu_seconds < 60 ? `${data.cpu_seconds.toLocaleString(undefined, { maximumFractionDigits: 1 })} s` : durationText(data.cpu_seconds)),
 		serviceFact("Port", data.port ? String(data.port) : "–"),
@@ -9536,7 +9762,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		// One whose site is gone says which site it was, and where: so it is known whether it is safe to delete
 		const keptLine = (item, orphan = false) => {
 			const name = item.file || item.database;
-			const when = item.at ? new Date(item.at * 1000).toLocaleString() : "";
+			const when = item.at ? formatDate(item.at * 1000) : "";
 			// The first one kept is where the site started: marked, and said so
 			// In the same columns as its environment's row: the database's badge under the row's
 			return el("li", { className: "convert-kept-line" + (item.original ? " original" : "") },
@@ -9592,7 +9818,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 						// for one managed from there)
 						el("span", { className: "convert-unit-text" },
 							el("span", { className: "convert-unit-name", textContent: item.unit }),
-							...(item.where ? [el("span", { className: "convert-where", title: `Runs on ${item.where}: converted there by its Harbor` }, svgIcon("server"), `On ${item.where}`)]
+							...(item.where ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${item.where}: converted there by its Harbor` }, svgIcon("server"), `On ${item.where}`), item.where)]
 								: item.managed ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${item.managed}` }, svgIcon("link"), `From ${item.managed}`)] : []))),
 					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + item.label.toLowerCase(), textContent: item.label })),
 					el("span", { className: "convert-engine" }, item.unreached ? el("span", { className: "badge engine-badge engine-none", textContent: "Unknown" }) : engineBadge(item.engine)),
@@ -9878,7 +10104,7 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 		const environmentRow = (site, env) => el("li", { className: "convert-entry" }, el("div", { className: "convert-row" },
 			el("span", { className: "convert-unit", title: env.unit }, ...(env.target === "main" ? [] : [svgIcon("corner")]),
 				el("span", { className: "convert-unit-text" }, el("span", { className: "convert-unit-name", textContent: env.unit }),
-					...(env.mode === "remote" ? [el("span", { className: "convert-where", title: `Runs on ${env.where}: copied from there` }, svgIcon("server"), `On ${env.where}`)]
+					...(env.mode === "remote" ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${env.where}: copied from there` }, svgIcon("server"), `On ${env.where}`), env.where)]
 						: env.mode === "windows" ? [el("span", { className: "convert-where", title: "On Windows: export it from its IIS server" }, svgIcon("windows"), "Windows: left out")]
 						: site.managed && env.target === "main" ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${site.managed}` }, svgIcon("link"), `From ${site.managed}`)] : []))),
 			el("span", { className: "convert-env" }, el("span", { className: "badge env-" + String(envLabel(site, env)).toLowerCase(), textContent: envLabel(site, env) })),
@@ -9956,7 +10182,7 @@ $("#export-filter").addEventListener("keydown", (event) => {
 });
 $("#export-filter-clear").onclick = () => { $("#export-filter").value = ""; applyExportFilter(); $("#export-filter").focus(); };
 function exportLine(item) {
-	const when = (seconds) => new Date(seconds * 1000).toLocaleString();
+	const when = (seconds) => formatDate(seconds * 1000);
 	const lives = !item.keep ? "" : item.keep % 86400 === 0 && item.keep >= 86400 * 2 ? `${item.keep / 86400} days` : `${item.keep / 3600} hours`;
 	const state = item.state !== "ready" ? "Being made, or stopped"
 		: !item.keep ? (item.downloaded ? `Downloaded by its link ${when(item.downloaded)} · never deleted by itself` : "Its link not used yet · never deleted by itself")
@@ -9971,7 +10197,7 @@ function exportLine(item) {
 		// One kept on another server is named as it is there (an environment's own name, under its site here)
 		el("span", { className: "export-text" }, el("strong", { className: "export-title" }, os ? `${item.label || item.site} · ${os}` : item.label || item.site,
 				// Made and kept on the server the site is managed from: its link is that server's
-				...(item.server ? [el("span", { className: "convert-where managed", title: `Built and kept on ${item.server}, where the site is managed from` }, svgIcon("server"), `On ${item.server}`)] : [])),
+				...(item.server ? [toneServer(el("span", { className: "convert-where managed", title: `Built and kept on ${item.server}, where the site is managed from` }, svgIcon("server"), `On ${item.server}`), item.server)] : [])),
 			el("small", { textContent: [`${(item.environments || []).length} environment${(item.environments || []).length === 1 ? "" : "s"}`, item.size ? bytesText(item.size) : "", when(item.at), item.by].filter(Boolean).join(" · ") }),
 			el("small", { className: item.downloaded ? "export-countdown" : "", textContent: state }),
 			...(item.deleted ? [el("small", { className: "export-deleted", textContent: `${item.site} was deleted from Harbor with it: Restore puts it back as it was` })] : [])),
@@ -10390,7 +10616,7 @@ function askConvert(item, connections) {
 async function rollbackConverted(item, name) {
 	// Straight back: nothing is converted. What it deletes is what harbor works out it ran on since
 	const current = item.current, back = item.from_name;
-	const when = item.at ? new Date(item.at * 1000).toLocaleString() : "the conversion";
+	const when = item.at ? formatDate(item.at * 1000) : "the conversion";
 	const message = [
 		`${item.unit} goes back to ${item.original ? "the original, " : ""}${back} (${DATABASE_ENGINES[item.engine]}), as before the conversion of ${when}, with the connection string it had then.`,
 		"",
@@ -10730,7 +10956,7 @@ function drawHealth() {
 		const body = data.error ? el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }))
 			: healthCards(data, server)[0];
 		return el("section", { className: "member-pane", "data-harbor-server": server },
-			el("div", { className: "site-server-head" }, el("span", { className: "site-server-icon" }, svgIcon("server")), el("strong", { textContent: label(server) })), body);
+			el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server), el("strong", { textContent: label(server) })), body);
 	});
 	const chosen = healthOf[healthServer];
 	const charts = chosen && !chosen.error ? healthCards(chosen, healthServer)[1] : null;
@@ -13565,6 +13791,8 @@ async function removeMailServer() {
 // The Mail page: the domains on the left, the chosen one's mailboxes, aliases and DNS on the right
 let mailDomains = [];
 let mailAdmin = false;
+// mailcow's own address (mail.example.com): Open mailcow on the mail server's tabs
+let mailHost = "";
 let mailDomain = null;
 let mailData = null;
 const mailSize = (mb) => mb >= 1024 ? `${Math.round(mb / 102.4) / 10} GB` : `${mb} MB`;
@@ -13584,10 +13812,11 @@ async function openMail(domain = "") {
 	}
 	mailDomains = [...found.domains].sort((a, b) => byName(a.domain, b.domain));
 	mailAdmin = found.admin;
+	mailHost = found.host || "";
 	if (mailAdmin) dnsMailNames = Promise.resolve(new Set([...mailDomains.map((item) => item.domain), ...(found.alias_domains || [])].map(dnsAscii)));
 	$("#mail-new-domain").hidden = !mailAdmin;
-	$("#mail-rspamd").hidden = !mailAdmin;
-	$("#mail-rspamd").classList.toggle("active", domain === "rspamd");
+	$("#mail-server").hidden = !mailAdmin;
+	$("#mail-server").classList.toggle("active", MAIL_SERVER_PARTS.some(([part]) => part === domain));
 	$("#mail-domains-count").textContent = mailDomains.length ? String(mailDomains.length) : "";
 	$("#mbox-domain-find").value = "";
 	const chosen = mailDomains.find((item) => item.domain === domain);
@@ -13595,7 +13824,9 @@ async function openMail(domain = "") {
 	drawMailDomains();
 	$("#mbox-domain-find").focus({ preventScroll: true });
 	if (chosen) return showMailDomain(chosen.domain);
-	if (domain === "rspamd" && mailAdmin) return showRspamd();
+	// One of the mail server's tabs, by its address (#mail/queue)
+	const part = MAIL_SERVER_PARTS.find(([name]) => name === domain);
+	if (part && mailAdmin) return part[3]();
 	drawMailWelcome();
 }
 function drawMailDomains() {
@@ -13618,14 +13849,30 @@ $("#mbox-domain-find").addEventListener("keydown", (event) => {
 	$("#mail-domains .dns-zone")?.click();
 });
 $("#mail-new-domain").onclick = () => newMailDomain();
-$("#mail-rspamd").onclick = () => run(showRspamd);
-$("#mail-rspamd").prepend(svgIcon("shield"));
-$("#mail-rspamd").dataset.tone = "purple";
+// The mail server: its parts as tabs on its page; Mail server opens Status, always: how it is, first
+const MAIL_SERVER_PARTS = [["status", "Status", "activity", () => showMailStatus()], ["rspamd", "Rspamd", "shield", () => showRspamd()], ["queue", "Queue", "rows", () => showMailQueue()],
+	["quarantine", "Quarantine", "lock", () => showMailQuarantine()], ["logs", "Logs", "file", () => showMailLogs()],
+	["spam", "Spam filter", "sliders", () => showMailSpam()], ["bans", "Bans", "flag", () => showMailBans()],
+	["limits", "Rate limits", "clock", () => showMailRateLimits()], ["relay", "Relay", "send", () => showMailRelay()]];
+$("#mail-server").onclick = () => run(MAIL_SERVER_PARTS[0][3]);
+$("#mail-server").prepend(svgIcon("server"));
+$("#mail-server").dataset.tone = "purple";
+// The tabs over each part's page, the one shown marked; and Mail server marked on the left
+function mailServerBar(part) {
+	$("#mail-server").classList.add("active");
+	return el("div", { className: "mail-server-bar" },
+		el("div", { className: "cf-segments mail-server-tabs", role: "tablist", ariaLabel: "The mail server" },
+			...MAIL_SERVER_PARTS.map(([name, label, icon, open]) => el("button", { type: "button", role: "tab", ariaSelected: String(name === part),
+				className: "cf-segment" + (name === part ? " active" : ""), onclick: () => name !== part && run(open) }, svgIcon(icon), label))),
+		// mailcow's own UI, a click away, for the rest
+		...(mailHost ? [el("a", { className: "button-link tool-open-admin", href: `https://${mailHost}/`, target: "_blank", rel: "noopener noreferrer",
+			title: `mailcow's own UI at ${mailHost}, in a new tab` }, svgIcon("external"), "Open mailcow")] : []));
+}
 $("#mail-new-domain").prepend(svgIcon("plus"));
 $("#mail-new-domain").dataset.tone = "green";
 // Nothing chosen: the domains at a glance, as Cloudflare's welcome: their counts, and the domains opened last as cards
 function drawMailWelcome() {
-	$("#mail-rspamd").classList.remove("active");
+	$("#mail-server").classList.remove("active");
 	const boxes = mailDomains.reduce((all, item) => all + item.mailboxes, 0);
 	const relays = mailDomains.filter((item) => item.relay).length;
 	let recent = [];
@@ -13652,7 +13899,7 @@ async function showMailDomain(name) {
 		const recent = JSON.parse(localStorage.getItem("vns-mail-recent") || "[]").filter((other) => other !== name);
 		localStorage.setItem("vns-mail-recent", JSON.stringify([name, ...recent].slice(0, 12)));
 	} catch (error) { /* none */ }
-	$("#mail-rspamd").classList.remove("active");
+	$("#mail-server").classList.remove("active");
 	history.replaceState(null, "", "#mail/" + encodeURIComponent(name));
 	drawMailDomains();
 	$("#mail-panel").replaceChildren(loadingState(`Reading ${name}…`));
@@ -13892,26 +14139,411 @@ const mailRelayOf = (form) => form.querySelector("input[name=mail_relay]:checked
 // Rspamd, the spam filter (an administrator's): its counts, what it did, and the latest messages it scanned, found by
 // typing; each opens to the symbols that weighed most. Its own UI a click away
 const RSPAMD_TONES = { "no action": "ok", greylist: "grey", "add header": "warn", "rewrite subject": "warn", "soft reject": "warn", reject: "bad" };
-// Clear: Rspamd's latest messages emptied, so what comes in after a change is seen alone. It takes the password of
-// Rspamd's own UI, asked for the first time and kept; What it did and the counts stay as they are
+// Clear: Rspamd's latest messages emptied and its counts set to nought, so what comes in after a change is seen alone.
+// It takes the password of Rspamd's own UI, asked for the first time and kept; what Rspamd has learned stays
 function askRspamdClear(kept) {
 	const fields = kept ? [] : [el("label", {}, "Rspamd's password",
 		el("input", { name: "password", type: "password", required: true, maxLength: 256, autocomplete: "off", "data-1p-ignore": "", "data-lpignore": "true", "data-focus": "" })),
 		el("p", { className: "hint", textContent: "The password of Rspamd's own UI (Open Rspamd). Kept for the next time." })];
-	openFormDialog({ icon: "trash", title: "Clear the latest messages?", ok: "Clear", danger: true, fields,
-		text: "Rspamd's list of the messages it scanned is emptied. What it did and its counts stay.",
+	openFormDialog({ icon: "trash", title: "Clear Rspamd?", ok: "Clear", danger: true, fields,
+		text: "Its latest messages are emptied, and What it did and its counts start again from nought. What it has learned stays.",
 		submit: async (form) => {
 			await api("/api/mail/rspamd/clear", { json: { password: form.elements.namedItem("password")?.value || "" } });
-			toast("Rspamd's latest messages cleared", "ok");
+			toast("Rspamd cleared", "ok");
 			run(showRspamd);
 		} });
 }
-async function showRspamd() {
+// Relay: who may send through the mail server without a login, as names and networks Harbor writes the same in
+// Postfix's extra.cf and Rspamd's options.inc on the server mailcow runs on (a server in Servers); the two files
+// themselves under Advanced. Each save keeps the old files, restarts postfix and rspamd, and puts them back if postfix
+// will not run with the new
+// A value shown, never changed in its row (a network, a sender, a domain): the read-only field of the password dialogs
+// (dashed, a lock), as high as the fields beside it and under it
+function lockedValue(text) {
+	return el("span", { className: "locked-field relay-network", title: text }, svgIcon("lock"), el("span", { className: "locked-field-text", textContent: text }));
+}
+// After a Servers task: what runServers does after it, then this
+function afterServers(t, then) {
+	if (!t) return;
+	const before = t.afterTask;
+	t.afterTask = async () => {
+		if (before) await before();
+		then();
+	};
+}
+async function showMailRelay() {
+	mailDomain = null;
+	history.replaceState(null, "", "#mail/relay");
+	drawMailDomains();
+	$("#mail-server").classList.add("active");
+	$("#mail-panel").replaceChildren(mailServerBar("relay"), loadingState("Reading the relay on the mail server…"));
+	const found = await api("/api/mail/relay");
+	if (!found.server) {
+		return $("#mail-panel").replaceChildren(mailServerBar("relay"), el("div", { className: "cf-welcome" },
+			el("div", { className: "sites-empty-icon cf-welcome-icon", ariaHidden: "true" }, svgIcon("send")),
+			el("h2", { textContent: "Relay" }),
+			el("p", { textContent: `Who may send through ${found.host || "the mail server"} without a login is set on the server mailcow runs on. Add that server under Servers, as any other, and choose Use for Mail on its card.` }),
+			el("div", { className: "cf-welcome-stats" }, tonedButton("Open Servers", "server", "blue", () => { location.hash = "#server/servers"; }))));
+	}
+	const kept = found.networks.map((item) => ({ ...item }));
+	let networks = found.networks.map((item) => ({ ...item }));
+	const list = el("div", { className: "relay-list" });
+	const save = tonedButton("Save", "check", "green", async () => {
+		afterServers(await runServers({ action: "mail_relay", name: found.server, networks }), () => run(showMailRelay));
+	});
+	const changed = () => JSON.stringify(networks) !== JSON.stringify(kept);
+	const draw = () => {
+		list.replaceChildren(...networks.map((item, index) => el("div", { className: "relay-row" },
+			lockedValue(item.network),
+			el("input", { className: "relay-label", value: item.label, placeholder: "What it is, such as Office", maxLength: 60, "aria-label": `Name of ${item.network}`,
+				oninput: (event) => { item.label = event.target.value; save.disabled = !changed(); } }),
+			tonedButton("Remove", "trash", "red", () => { networks.splice(index, 1); draw(); }))),
+			...(networks.length ? [] : [el("p", { className: "muted relay-none", textContent: "No one: every sender logs in." })]));
+		save.disabled = !changed();
+	};
+	const network = el("input", { placeholder: "203.0.113.0/24 or an address", maxLength: 64, spellcheck: false, "aria-label": "Network" });
+	const label = el("input", { placeholder: "What it is", maxLength: 60, "aria-label": "Its name" });
+	const add = tonedButton("Add", "plus", "blue", () => {
+		const value = network.value.trim();
+		if (!/^[0-9a-fA-F.:\[\]]+(\/\d{1,3})?$/.test(value)) throw new Error("Give an address, or a network with its prefix, such as 203.0.113.0/24.");
+		if (/\/0$/.test(value)) throw new Error("Everyone may not send without a login: that is an open relay.");
+		networks.push({ network: value.includes("/") ? value : `${value}/${value.includes(":") ? 128 : 32}`, label: label.value.trim() });
+		network.value = label.value = "";
+		draw();
+		network.focus();
+	});
+	for (const field of [network, label]) field.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add.click(); } });
+	draw();
+	// Advanced: the two files as they are, to be changed by hand
+	const extra = el("textarea", { className: "relay-file", value: found.extra, spellcheck: false, rows: 8, "aria-label": "extra.cf" });
+	const options = el("textarea", { className: "relay-file", value: found.options, spellcheck: false, rows: 8, "aria-label": "options.inc" });
+	const saveFiles = tonedButton("Save the files", "check", "amber", async () => {
+		afterServers(await runServers({ action: "mail_relay", name: found.server, extra: extra.value, options: options.value }), () => run(showMailRelay));
+	});
+	const head = el("div", { className: "mail-head" },
+		el("div", { className: "mail-title" }, el("h2", { textContent: "Relay" }),
+			el("div", { className: "dns-title-chips" }, toneServer(el("span", { className: "dns-chip" }, svgIcon("server"), found.server), found.server),
+				el("span", { className: "dns-chip" }, svgIcon("mail"), found.host))),
+		el("div", { className: "mail-head-actions" }, tonedButton("Read again", "sync", "teal", showMailRelay), save));
+	$("#mail-panel").replaceChildren(mailServerBar("relay"), head,
+		...(found.differ.length ? [el("p", { className: "relay-warning" }, svgIcon("alert"),
+			el("span", { textContent: `The two files do not say the same: ${found.differ.join(", ")}. Save writes the list below in both.` }))] : []),
+		el("section", { className: "dns-group mail-group" },
+			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("send")), el("strong", { textContent: "May send without a login" }),
+				el("small", { textContent: "Postfix lets them relay, and Rspamd does not score them as strangers" })),
+			list, el("div", { className: "relay-row relay-add" }, network, label, add)),
+		el("section", { className: "dns-group mail-group" },
+			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("lock")), el("strong", { textContent: "Always" }),
+				el("small", { textContent: "mailcow's own: the server itself and its containers" })),
+			el("div", { className: "relay-base" }, ...found.base.map((item) => el("code", { className: "dns-chip", textContent: item })))),
+		el("details", { className: "dns-group mail-group relay-advanced" },
+			el("summary", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("sliders")), el("strong", { textContent: "Advanced: the files" }),
+				el("small", { textContent: "As they are on the server; saved as typed" })),
+			el("div", { className: "relay-files" },
+				el("label", {}, "Postfix: data/conf/postfix/extra.cf", extra),
+				el("label", {}, "Rspamd: data/conf/rspamd/override.d/options.inc", options),
+				el("div", { className: "relay-files-actions" }, saveFiles))));
+}
+// ---- The mail server's tabs: what mailcow's own UI is logged in for, here. Each part's page: the tabs, its head (what
+// it is, its counts, its buttons), and its list; an empty one says so as Mail's welcome does
+const mailWhen = (seconds) => seconds ? formatDate(seconds * 1000, true) : "";
+const mailChip = (icon, text, extra = "", title = "") => el("span", { className: "dns-chip " + extra, title }, svgIcon(icon), text);
+function mailPartHead(title, chips, ...actions) {
+	return el("div", { className: "mail-head" },
+		el("div", { className: "mail-title" }, el("h2", { textContent: title }), el("div", { className: "dns-title-chips" }, ...chips)),
+		el("div", { className: "mail-head-actions" }, ...actions));
+}
+function mailEmpty(icon, title, text) {
+	return el("div", { className: "cf-welcome mail-server-empty" }, el("div", { className: "sites-empty-icon cf-welcome-icon", ariaHidden: "true" }, svgIcon(icon)),
+		el("h2", { textContent: title }), el("p", { textContent: text }));
+}
+function mailGroup(icon, title, note, ...content) {
+	return el("section", { className: "dns-group mail-group" },
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon(icon)), el("strong", { textContent: title }),
+			...(note ? [el("small", { textContent: note })] : [])), ...content);
+}
+async function mailPart(part, loading, draw) {
+	mailDomain = null;
+	history.replaceState(null, "", "#mail/" + part);
+	drawMailDomains();
+	$("#mail-panel").replaceChildren(mailServerBar(part), loadingState(loading));
+	await draw();
+}
+const mailPanel = (part, ...children) => $("#mail-panel").replaceChildren(mailServerBar(part), ...children);
+
+// Queue: what waits to go out, and why; each sent now, held, let go or deleted, or all sent now
+async function showMailQueue(found = null) {
+	await mailPart("queue", "Reading the queue…", async () => {
+		found = found || await api("/api/mail/queue");
+		const act = (action, ids, said) => async () => {
+			drawQueue(await api("/api/mail/queue", { json: { action, ids } }));
+			toast(said, "ok");
+		};
+		const drawQueue = (data) => {
+			const items = data.items;
+			const deferred = items.filter((item) => item.queue === "deferred").length;
+			const held = items.filter((item) => item.queue === "hold").length;
+			const head = mailPartHead("Queue", [mailChip("rows", `${items.length} waiting`), ...(deferred ? [mailChip("clock", `${deferred} deferred`, "warn")] : []),
+				...(held ? [mailChip("lock", `${held} held`)] : [])],
+				tonedButton("Read again", "sync", "teal", () => showMailQueue()),
+				...(items.length ? [tonedButton("Send all now", "send", "green", act("flush", [], "The queue is sent now"))] : []));
+			if (!items.length) return mailPanel("queue", head, mailEmpty("rows", "The queue is empty", "Every mail has gone out. One that cannot be delivered waits here with why, to be sent again or deleted."));
+			mailPanel("queue", head, mailGroup("rows", "Waiting to go out", "Newest first; why each waits under it",
+				...items.map((item) => el("div", { className: "mail-row" },
+					el("div", { className: "mail-row-main" },
+						el("div", { className: "mail-row-line" }, el("span", { className: "dns-chip mail-state " + (item.queue === "deferred" ? "warn" : item.queue === "hold" ? "grey" : "ok"), textContent: item.queue }),
+							el("strong", { textContent: `${item.sender || "(no sender)"} → ${item.recipients.map((rcpt) => rcpt.address).join(", ")}` })),
+						el("small", { className: "mail-row-meta", textContent: [mailWhen(item.arrived), bytesText(item.size), item.id].join(" · ") }),
+						...[...new Set(item.recipients.map((rcpt) => rcpt.reason).filter(Boolean))].map((reason) => el("p", { className: "mail-row-reason", textContent: reason }))),
+					el("div", { className: "mail-row-actions" },
+						tonedButton("Send now", "send", "green", act("deliver", [item.id], "Sent now")),
+						item.queue === "hold" ? tonedButton("Let go", "play", "blue", act("unhold", [item.id], "Let go")) : tonedButton("Hold", "stop", "amber", act("hold", [item.id], "Held")),
+						tonedButton("Delete", "trash", "red", async () => {
+							if (!await ask({ title: "Delete this mail?", message: `From ${item.sender || "no sender"} to ${item.recipients.map((rcpt) => rcpt.address).join(", ")}. It is not sent.`, input: false, ok: "Delete", danger: true })) return;
+							await act("delete", [item.id], "Deleted")();
+						}))))));
+		};
+		drawQueue(found);
+	});
+}
+
+// Quarantine: what Rspamd held back; each released to its recipient, taught to Rspamd as not spam, or deleted
+async function showMailQuarantine() {
+	await mailPart("quarantine", "Reading the quarantine…", async () => {
+		const act = (action, ids, said) => async () => {
+			draw(await api("/api/mail/quarantine", { json: { action, ids } }));
+			toast(said, "ok");
+		};
+		const draw = (data) => {
+			const items = data.items;
+			const head = mailPartHead("Quarantine", [mailChip("lock", `${items.length} held back`)], tonedButton("Read again", "sync", "teal", showMailQuarantine));
+			if (!items.length) return mailPanel("quarantine", head, mailEmpty("lock", "Nothing held back", "Mail Rspamd holds back as likely spam or with a virus waits here, to be released or deleted."));
+			mailPanel("quarantine", head, mailGroup("lock", "Held back", "Newest first",
+				...items.map((item) => el("div", { className: "mail-row" },
+					el("div", { className: "mail-row-main" },
+						el("div", { className: "mail-row-line" }, el("span", { className: "dns-chip mail-state " + (item.virus ? "bad" : "warn"), textContent: item.virus ? "virus" : `${item.score ?? "?"}` }),
+							el("strong", { textContent: item.subject || "(no subject)" })),
+						el("small", { className: "mail-row-meta", textContent: [`${item.sender} → ${item.recipient}`, mailWhen(item.created)].join(" · ") })),
+					el("div", { className: "mail-row-actions" },
+						...(item.virus ? [] : [tonedButton("Release", "send", "green", act("release", [item.id], "Released to its recipient")),
+							tonedButton("Not spam", "check", "blue", act("learnham", [item.id], "Rspamd learns it is not spam"))]),
+						tonedButton("Delete", "trash", "red", async () => {
+							if (!await ask({ title: "Delete this held mail?", message: `${item.subject || "No subject"}, from ${item.sender}. It is gone for good.`, input: false, ok: "Delete", danger: true })) return;
+							await act("delete", [item.id], "Deleted")();
+						}))))));
+		};
+		draw(await api("/api/mail/quarantine"));
+	});
+}
+
+// Logs: one of mailcow's logs at a time, newest first, found by typing
+const MAIL_LOGS = [["postfix", "Postfix"], ["dovecot", "Dovecot"], ["sogo", "SOGo"], ["netfilter", "Netfilter"], ["ratelimited", "Rate limited"], ["acme", "ACME"], ["watchdog", "Watchdog"], ["api", "API"]];
+async function showMailLogs(kind = "postfix") {
+	await mailPart("logs", "Reading the log…", async () => {
+		const found = await api(`/api/mail/logs?kind=${encodeURIComponent(kind)}&count=500`);
+		const filter = el("input", { type: "search", className: "sql-filter", placeholder: "Find an address, a sender, a word…", spellcheck: false, "aria-label": "Find in the log" });
+		const searchIcon = svgIcon("search");
+		searchIcon.classList.add("search-icon");
+		const rows = found.items.map((item) => el("div", { className: "mail-log-row", "data-search": `${item.program} ${item.message}`.toLowerCase() },
+			el("span", { className: "mail-log-time", textContent: mailWhen(item.time) }),
+			el("span", { className: "dns-chip mail-state " + (/err|crit|alert|emerg/.test(item.priority) ? "bad" : /warn/.test(item.priority) ? "warn" : "grey"), textContent: item.priority || "info" }),
+			el("code", { className: "mail-log-message", textContent: item.program && item.program !== kind ? `${item.program}: ${item.message}` : item.message })));
+		const list = el("div", { className: "mail-log-list" }, ...rows);
+		const none = el("p", { className: "muted relay-none", textContent: "Nothing matches.", hidden: true });
+		filter.addEventListener("input", () => {
+			const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+			let shown = 0;
+			for (const row of rows) { row.hidden = !words.every((word) => row.dataset.search.includes(word)); shown += !row.hidden; }
+			none.hidden = shown > 0;
+		});
+		const kinds = el("div", { className: "cf-segments mail-log-kinds", role: "radiogroup", ariaLabel: "Log" },
+			...MAIL_LOGS.map(([name, label]) => el("button", { type: "button", role: "radio", ariaChecked: String(name === kind), className: "cf-segment" + (name === kind ? " active" : ""),
+				textContent: label, onclick: () => name !== kind && run(() => showMailLogs(name)) })));
+		mailPanel("logs", mailPartHead("Logs", [mailChip("file", `${found.items.length} lines`)], tonedButton("Read again", "sync", "teal", () => showMailLogs(kind))),
+			kinds, el("div", { className: "targets-search-box sql-filter-box mail-log-filter" }, searchIcon, filter),
+			found.items.length ? mailGroup("file", MAIL_LOGS.find(([name]) => name === kind)?.[1] || kind, "Newest first", list, none) : mailEmpty("file", "Nothing in this log", "mailcow has written nothing here yet."));
+		filter.focus({ preventScroll: true });
+	});
+}
+
+// Spam filter: the scores for every mailbox, and a domain's own senders always taken or never taken
+async function showMailSpam(domain = "") {
+	await mailPart("spam", "Reading the spam filter…", async () => {
+		// With how many of the messages Rspamd keeps it marked as spam or rejected: the scores lead to those
+		let [found, rspamd] = await Promise.all([api("/api/mail/spam"), api("/api/mail/rspamd").catch(() => null)]);
+		// No domain chosen until one is: its lists are shown once it is
+		if (domain) found = await api(`/api/mail/spam?domain=${encodeURIComponent(domain)}`);
+		const kept = rspamd?.kept || {};
+		const score = found.score;
+		const pick = premiumSelect({ options: [{ value: "", label: "Choose a domain…" }, ...found.domains], value: domain, label: "Domain", search: true,
+			className: "mail-domain-select" + (domain ? "" : " unchosen") });
+		pick.addEventListener("change", () => pick.value && run(() => showMailSpam(pick.value)));
+		const list = (kind, title, note, icon, tone) => {
+			const sender = el("input", { placeholder: kind === "allow" ? "*@partner.example.com" : "*@spammer.example", maxLength: 254, spellcheck: false, "aria-label": `${title}: a sender` });
+			const add = tonedButton("Add", "plus", tone, async () => {
+				found = await api("/api/mail/spam", { json: { action: "add", domain, kind, sender: sender.value.trim() } });
+				toast(`${sender.value.trim()} added`, "ok");
+				run(() => showMailSpam(domain));
+			});
+			sender.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add.click(); } });
+			return mailGroup(icon, title, note,
+				...(found[kind] || []).map((entry) => el("div", { className: "relay-row" }, lockedValue(entry.sender), el("span"),
+					tonedButton("Remove", "trash", "red", async () => {
+						await api("/api/mail/spam", { json: { action: "delete", domain, ids: [entry.id] } });
+						toast(`${entry.sender} taken away`, "ok");
+						run(() => showMailSpam(domain));
+					}))),
+				...((found[kind] || []).length ? [] : [el("p", { className: "muted relay-none", textContent: kind === "allow" ? "None: Rspamd judges every sender." : "None." })]),
+				el("div", { className: "relay-row relay-add mail-add-two" }, sender, add));
+		};
+		// Each a way to the messages it was so for (Rspamd's latest, those it marked as spam or rejected), and how many:
+		// a button only where there are any to show
+		const scoreLink = (icon, text, tone, title, action) => {
+			const count = kept[action] || 0;
+			if (!count) return el("span", { className: `dns-chip ${tone}`, title: `${title}. None of the messages Rspamd keeps now.` }, svgIcon(icon), `${text} · 0`);
+			return el("button", { type: "button", className: `dns-chip mail-chip-link ${tone}`, title: `${title}: show the ${count}`,
+				onclick: () => run(() => showRspamd(action)) }, svgIcon(icon), `${text} · ${count}`, svgIcon("arrow-right"));
+		};
+		mailPanel("spam", mailPartHead("Spam filter", [...(score.low != null ? [scoreLink("alert", `Spam from ${score.low}`, "warn", "Marked as spam (moved to Junk) from this score", "add header"),
+			scoreLink("x", `Rejected from ${score.high}`, "bad", "Not taken at all from this score", "reject")] : [])], tonedButton("Read again", "sync", "teal", () => showMailSpam(domain))),
+			...(found.domains.length ? [el("label", { className: "mail-domain-pick" }, "Domain", pick),
+				...(domain ? [list("allow", "Always taken", "Senders (or patterns with *) never judged as spam for this domain", "check", "green"),
+					list("deny", "Never taken", "Senders (or patterns with *) always refused for this domain", "x", "red")]
+					: [el("p", { className: "muted mail-domain-hint", textContent: "Choose a domain for the senders it always takes, and those it never takes." })])]
+				: [mailEmpty("sliders", "No domains yet", "A domain's own senders always or never taken are set here once it is in Mail.")]));
+	});
+}
+
+// Bans: who Fail2ban keeps out now (each let in again), the networks never and always banned, and how it bans
+async function showMailBans() {
+	await mailPart("bans", "Reading the bans…", async () => {
+		const found = await api("/api/mail/bans");
+		const act = (body, said) => async () => {
+			await api("/api/mail/bans", { json: body });
+			toast(said, "ok");
+			run(showMailBans);
+		};
+		const networks = (key, title, note, icon, tone) => {
+			const items = [...found[key]];
+			const box = el("div");
+			const input = el("input", { placeholder: "203.0.113.0/24 or an address", maxLength: 64, spellcheck: false, "aria-label": `${title}: a network` });
+			const draw = () => box.replaceChildren(...items.map((item, index) => el("div", { className: "relay-row" }, lockedValue(item), el("span"),
+				tonedButton("Remove", "trash", "red", act({ action: "settings", values: { [key]: items.filter((_, other) => other !== index) } }, `${item} taken away`)))),
+				...(items.length ? [] : [el("p", { className: "muted relay-none", textContent: "None." })]));
+			const add = tonedButton("Add", "plus", tone, () => {
+				const value = input.value.trim();
+				if (!/^[0-9a-fA-F.:]+(\/\d{1,3})?$/.test(value) || /\/0$/.test(value)) throw new Error("Give an address, or a network with its prefix: never everyone.");
+				return act({ action: "settings", values: { [key]: [...items, value] } }, `${value} added`)();
+			});
+			input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add.click(); } });
+			draw();
+			return mailGroup(icon, title, note, box, el("div", { className: "relay-row relay-add mail-add-two" }, input, add));
+		};
+		const minutes = (seconds) => Math.round(seconds / 60);
+		const field = (label, name, value, suffix) => el("label", { className: "mail-ban-field" }, label,
+			el("span", { className: "mail-ban-input" }, el("input", { name, type: "number", min: 1, value, "aria-label": label }), el("small", { textContent: suffix })));
+		const settings = el("form", { className: "mail-ban-settings" },
+			field("Banned for", "ban_time", minutes(found.ban_time), "minutes"), field("After", "max_attempts", found.max_attempts, "failed logins"),
+			field("Within", "retry_window", minutes(found.retry_window), "minutes"),
+			tonedButton("Save", "check", "green", () => {
+				const values = { ban_time: Number(settings.ban_time.value) * 60, max_attempts: Number(settings.max_attempts.value), retry_window: Number(settings.retry_window.value) * 60, increment: found.increment };
+				return act({ action: "settings", values }, "How it bans is saved")();
+			}));
+		mailPanel("bans", mailPartHead("Bans", [mailChip("flag", `${found.active.length} banned now`, found.active.length ? "warn" : "")],
+			tonedButton("Read again", "sync", "teal", showMailBans),
+			...(found.active.length > 1 ? [tonedButton("Let all in", "unlock", "amber", async () => {
+				if (!await ask({ title: "Lift every ban?", message: `${found.active.length} addresses may try to log in again at once.`, input: false, ok: "Let all in" })) return;
+				await act({ action: "unban_all" }, "Every ban lifted")();
+			})] : [])),
+			mailGroup("flag", "Banned now", "Kept out after failed logins; each let in again here",
+				...found.active.map((item) => el("div", { className: "relay-row" }, lockedValue(item.network),
+					el("span", { className: "relay-label-text", textContent: item.until ? `for ${item.until}` : "" }),
+					tonedButton("Let in", "unlock", "amber", act({ action: "unban", network: item.network }, `${item.network} let in`)))),
+				...(found.active.length ? [] : [el("p", { className: "muted relay-none", textContent: "No one is banned now." })])),
+			networks("whitelist", "Never banned", "Your own networks: failed logins from them never ban them", "check", "green"),
+			networks("blacklist", "Always banned", "Kept out for good", "x", "red"),
+			mailGroup("sliders", "How it bans", found.increment ? "Each ban of the same address lasts longer" : "", settings));
+	});
+}
+
+// Rate limits: how many mails a domain or a mailbox may send, against spam from a hacked mailbox or site
+const MAIL_FRAMES = [["s", "second"], ["m", "minute"], ["h", "hour"], ["d", "day"]];
+async function showMailRateLimits() {
+	await mailPart("limits", "Reading the rate limits…", async () => {
+		const found = await api("/api/mail/rate-limits");
+		const save = (kind, name, value, frame, said) => async () => {
+			await api("/api/mail/rate-limits", { json: { kind, name, value, frame } });
+			toast(said, "ok");
+			run(showMailRateLimits);
+		};
+		const rows = (kind, limits) => Object.entries(limits).map(([name, limit]) => el("div", { className: "relay-row" }, lockedValue(name),
+			el("span", { className: "relay-label-text", textContent: `${limit.value} a ${MAIL_FRAMES.find(([key]) => key === limit.frame)?.[1] || limit.frame}` }),
+			tonedButton("Remove", "trash", "red", save(kind, name, 0, limit.frame, `${name} has no limit now`))));
+		let kind = "domain", frame = "h";
+		const name = el("input", { placeholder: "example.com", maxLength: 254, spellcheck: false, "aria-label": "Domain or mailbox" });
+		// Its suggestions (the domains) as an attribute: an input's list is read only as a property
+		name.setAttribute("list", "mail-limit-domains");
+		const value = el("input", { type: "number", min: 1, value: 100, "aria-label": "Mails" });
+		const segments = (choices, current, onpick) => {
+			const box = el("div", { className: "cf-segments" });
+			const draw = (chosen) => box.replaceChildren(...choices.map(([key, label]) => el("button", { type: "button", className: "cf-segment" + (key === chosen ? " active" : ""), textContent: label,
+				onclick: () => { onpick(key); draw(key); } })));
+			draw(current);
+			return box;
+		};
+		const kinds = segments([["domain", "Domain"], ["mailbox", "Mailbox"]], kind, (key) => { kind = key; name.placeholder = key === "domain" ? "example.com" : "anna@example.com"; });
+		const frames = segments(MAIL_FRAMES.map(([key, label]) => [key, `a ${label}`]), frame, (key) => { frame = key; });
+		const add = tonedButton("Set", "check", "green", () => save(kind, name.value.trim(), Number(value.value), frame, `${name.value.trim()}: ${value.value} a ${MAIL_FRAMES.find(([key]) => key === frame)[1]}`)());
+		const both = [...rows("domain", found.domains), ...rows("mailbox", found.mailboxes)];
+		mailPanel("limits", mailPartHead("Rate limits", [mailChip("clock", `${both.length} set`)], tonedButton("Read again", "sync", "teal", showMailRateLimits)),
+			mailGroup("clock", "Domains", "Every mailbox of the domain together", ...rows("domain", found.domains),
+				...(Object.keys(found.domains).length ? [] : [el("p", { className: "muted relay-none", textContent: "None: no domain is limited." })])),
+			mailGroup("user", "Mailboxes", "One mailbox, over its domain's limit", ...rows("mailbox", found.mailboxes),
+				...(Object.keys(found.mailboxes).length ? [] : [el("p", { className: "muted relay-none", textContent: "None." })])),
+			mailGroup("plus", "Set a limit", "", el("div", { className: "mail-limit-add" }, kinds, name, value, frames, add),
+				el("datalist", { id: "mail-limit-domains" }, ...(found.domains_known || []).map((domain) => el("option", { value: domain })))));
+	});
+}
+
+// Status: mailcow's version and whether it has an update (run here, as its own update.sh does it), its containers and
+// the mail storage's disk
+async function showMailStatus() {
+	await mailPart("status", "Reading mailcow's state…", async () => {
+		const found = await api("/api/mail/status");
+		const update = el("div", { className: "mail-update" }, loadingState("Looking for an update…"));
+		const stopped = found.containers.filter((item) => item.state !== "running");
+		mailPanel("status", mailPartHead("Status", [mailChip("package", `mailcow ${found.version || "?"}`), mailChip("activity", `${found.running} of ${found.total} running`, stopped.length ? "bad" : "on"),
+			...(found.disk?.used ? [mailChip("archive", `${found.disk.used} of ${found.disk.total} (${found.disk.percent} %)`, Number(found.disk.percent) >= 85 ? "warn" : "")] : [])],
+			tonedButton("Read again", "sync", "teal", showMailStatus)),
+			mailGroup("package", "Updates", "mailcow's own update: its code, images and containers", update),
+			mailGroup("activity", "Containers", stopped.length ? `${stopped.length} not running` : "Every one runs",
+				el("div", { className: "mail-containers" }, ...found.containers.map((item) => el("span", { className: "mail-container" + (item.state === "running" ? "" : " off"), title: item.image },
+					// The page's own dots: green running, red not (as a site's service)
+					el("span", { className: "dot " + (item.state === "running" ? "active" : "failed") }), item.name)))));
+		try {
+			const check = await api("/api/mail/update");
+			if (!check.server) return update.replaceChildren(el("p", { className: "muted relay-none", textContent: "Updated from Harbor once the server it runs on is in Servers (Use for Mail on its card)." }));
+			update.replaceChildren(el("div", { className: "relay-row mail-update-row" },
+				el("span", { className: "dns-chip mail-state " + (check.available ? "warn" : "ok"), textContent: check.available ? "Update available" : "Up to date" }),
+				el("span", { className: "relay-label-text", textContent: check.available ? `mailcow ${check.version || found.version} has a newer release.` : `mailcow ${check.version || found.version} is the newest.` }),
+				...(check.available ? [tonedButton("Update mailcow", "download", "green", async () => {
+					if (!await ask({ title: "Update mailcow?", message: `${check.server} runs mailcow's own update.sh: its code, images and containers. Mail stops for a few minutes while it restarts.`, input: false, ok: "Update" })) return;
+					afterServers(await runServers({ action: "mail_update", name: check.server }), () => run(showMailStatus));
+				})] : [])));
+		} catch (failure) {
+			update.replaceChildren(el("p", { className: "muted relay-none", textContent: failure.message }));
+		}
+	});
+}
+
+// action: opened on the messages it did so ("reject"), as a click on What it did does
+async function showRspamd(action = "") {
 	mailDomain = null;
 	history.replaceState(null, "", "#mail/rspamd");
+
 	drawMailDomains();
-	$("#mail-rspamd").classList.add("active");
-	$("#mail-panel").replaceChildren(loadingState("Asking Rspamd…"));
+	$("#mail-server").classList.add("active");
+	$("#mail-panel").replaceChildren(mailServerBar("rspamd"), loadingState("Asking Rspamd…"));
 	const found = await api("/api/mail/rspamd");
 	const total = Object.values(found.actions).reduce((all, count) => all + count, 0) || 1;
 	const chip = (icon, text, title = "") => el("span", { className: "dns-chip", title }, svgIcon(icon), text);
@@ -13923,7 +14555,8 @@ async function showRspamd() {
 		el("div", { className: "mail-head-actions" }, el("a", { className: "button-link tool-open-admin", href: `https://${found.host}/rspamd/`, target: "_blank", rel: "noopener noreferrer",
 			title: "Rspamd's own UI, with its password" }, svgIcon("external"), "Open Rspamd"),
 			tonedButton("Clear", "trash", "red", () => askRspamdClear(found.rspamd_password)),
-			tonedButton("Read again", "sync", "blue", showRspamd)));
+			// Teal: beside Open Rspamd's blue, not a second blue one
+			tonedButton("Read again", "sync", "teal", showRspamd)));
 	// What it did, as one bar in parts, each action's share in its colour
 	const actions = Object.entries(found.actions).filter(([, count]) => count);
 	const bar = el("section", { className: "dns-group mail-group rspamd-actions" },
@@ -13948,19 +14581,32 @@ async function showRspamd() {
 	const makeRow = (item) => {
 		const symbols = el("div", { className: "rspamd-symbols", hidden: true }, ...(item.symbols.length ? item.symbols.map((symbol) =>
 			el("span", { className: "dns-chip" + (symbol.score > 0 ? " full" : " relay"), textContent: `${symbol.name} ${symbol.score > 0 ? "+" : ""}${symbol.score}` }))
-			: [el("span", { className: "muted", textContent: "No symbol weighed." })]),
-			el("small", { className: "muted", textContent: [item.ip && `From ${item.ip}`, item.user && item.user !== "unknown" && `sent by ${item.user}`, item.size && bytesText(item.size)].filter(Boolean).join(" · ") }));
+			: [el("span", { className: "muted", textContent: "No symbol weighed." })]));
+		// Opened only where a rule weighed against it: one that only counted for it (MIME_GOOD -0.1 alone) has nothing to show
+		const worth = item.symbols.some((symbol) => symbol.score > 0);
 		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip].join(" ").toLowerCase() },
-			el("button", { type: "button", className: "rspamd-line", ariaExpanded: "false", onclick: (event) => {
+			el(worth ? "button" : "div", worth ? { type: "button", className: "rspamd-line", ariaExpanded: "false", onclick: (event) => {
 				symbols.hidden = !symbols.hidden;
 				event.currentTarget.setAttribute("aria-expanded", String(!symbols.hidden));
-			} },
-				el("span", { className: "rspamd-time", textContent: new Date(item.time * 1000).toLocaleString(), title: new Date(item.time * 1000).toLocaleString() }),
+			} } : { className: "rspamd-line off", title: item.symbols.map((symbol) => `${symbol.name} ${symbol.score}`).join(", ") || "No rule weighed" },
+				el("span", { className: "rspamd-time", textContent: formatDate(item.time * 1000, true) }),
 				el("span", { className: "dns-chip mail-state rspamd-action " + RSPAMD_TONES[item.action], textContent: item.action }),
 				el("span", { className: "rspamd-score", textContent: `${item.score} / ${item.required}`, title: "Score, and the score that rejects" }),
 				el("span", { className: "rspamd-who" }, el("strong", { textContent: item.subject || "(no subject)", title: item.subject }),
-					el("small", { textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}`, title: `${item.from} → ${item.to.join(", ")}` })),
-				svgIcon("chevron")), symbols);
+					el("small", { className: "rspamd-meta", title: `${item.from} → ${item.to.join(", ")}${item.ip ? `, sent from ${item.server || item.ip}` : ""}` },
+						// The server it came from: Harbor's name for it, else its address
+						// In columns, the same down the list: the server, its size, then the addresses (and who logged in to send it)
+						el("span", { className: "rspamd-from" }, ...(item.ip ? [(() => {
+							// Its system's logo where Harbor knows it (Windows or Linux), else a server
+							const system = osLogos[item.os] ? el("span", { className: "os-logo os-" + item.os, innerHTML: osLogos[item.os] }) : svgIcon("server");
+							const chip = el("span", { className: "rspamd-sender" + (item.server ? "" : " unknown"),
+								title: item.server ? `${item.server}${item.os ? ` (${item.os === "windows" ? "Windows" : "Linux"})` : ""}, ${item.ip}` : item.ip },
+								system, el("span", { textContent: item.server || item.ip }));
+							return item.server ? toneServer(chip, item.server) : chip;
+						})()] : [])),
+						el("span", { className: "rspamd-fact", textContent: item.size ? bytesText(item.size) : "" }),
+						el("span", { className: "rspamd-addresses", textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}` + (item.user && item.user !== "unknown" ? ` · by ${item.user}` : "") }))),
+				worth ? svgIcon("chevron") : el("span")), ...(worth ? [symbols] : []));
 		return row;
 	};
 	// The latest messages; one action chosen, every message it did so of all Rspamd keeps (asked for then)
@@ -14017,7 +14663,10 @@ async function showRspamd() {
 		list);
 	list.replaceChildren(...(rows.length ? [...rows, none] : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })]));
 	filterBox.hidden = !rows.length;
-	$("#mail-panel").replaceChildren(head, bar, historyBox);
+	$("#mail-panel").replaceChildren(mailServerBar("rspamd"), head, bar, historyBox);
+	if (action) await showRspamdAction(action);
+	// Ready to find a sender, recipient or subject at once (where there is anything to find)
+	if (!filterBox.hidden) filter.focus({ preventScroll: true });
 }
 // A domain's limits, side by side: mailboxes, aliases, the domain's quota and each mailbox's
 function mailLimitFields(domain = null) {
@@ -15639,6 +16288,10 @@ function userCard(user) {
 	const login = toolRow("Last login", user.last_login ? syncAgo(user.last_login * 1000) : "Never", { on: Boolean(user.last_login) });
 	if (user.last_login) login.querySelector(".tool-row-detail").title = formatDate(user.last_login * 1000);
 	rows.push(login);
+	// Two-step sign-in: on or off; on, an administrator may take it away for one who lost their phone and codes
+	// (not on a member: the master's users are changed there)
+	rows.push(toolRow("Two-step", user.two_factor ? "On" : currentUser.two_factor_required ? "Off · set up at the next sign-in" : "Off", {
+		on: Boolean(user.two_factor), action: user.two_factor && !currentUser.member_of ? tonedButton("Reset", "unlock", "red", () => resetTwoFactor(user)) : null }));
 	// A dot as the rows above have, so their names stand in a line
 	if (user.linux) rows.push(toolRow("Linux user", user.linux, { code: true, on: true }));
 	const card = toolCard({ icon: "user", tone: admin ? "purple" : "blue", title: user.name || user.username, detail: user.name ? user.username : admin ? "Administrator" : "User",
@@ -15697,7 +16350,7 @@ function userChips(user) {
 			`Cloudflare (${cfParts.join(", ")}): ${(user.dns_domains || []).join(", ")}`)] : []),
 		...(user.mail ? [chip("mail", "sky", "Mail", plural(mailDomains.length, "domain"),
 			`Mail: ${mailDomains.map(([name, grant]) => `${name} (${grant?.mailboxes === undefined ? "any number of" : grant.mailboxes} mailbox${grant?.mailboxes === 1 ? "" : "es"}${grant?.settings ? ", its settings" : ""})`).join(", ")}`)] : []),
-		...Object.entries(user.servers || {}).map(([name, access]) => chip("server", "teal", name, partsOn(access), `On ${name}: ${partsOn(access)}`)),
+		...Object.entries(user.servers || {}).map(([name, access]) => toneServer(chip("server", "teal", name, partsOn(access), `On ${name}: ${partsOn(access)}`), name)),
 	];
 	return chips.length ? chips : [el("span", { className: "user-chip none" }, "No access yet")];
 }
@@ -15741,6 +16394,7 @@ function renderUsers() {
 		return;
 	}
 	const users = usersData.users;
+	drawTwoFactorRequired();
 	$("#users-count").textContent = users.length ? String(users.length) : "";
 	$("#users-layout-toggle").hidden = users.length < 2;
 	$("#people-filter-box").hidden = users.length <= 4;
@@ -15762,6 +16416,38 @@ function renderUsers() {
 	$("#templates-count").textContent = templates.length ? String(templates.length) : "";
 	$("#templates-list").replaceChildren(...templates.map(templateCard),
 		addFirstCard(templates.length ? "Add a template" : "Add your first template", "What a new user may do on each site and SQL connection you give them", () => openTemplateEditor()));
+}
+// Two-step sign-in required of everyone who signs in here, as a card above the users: on, one without it sets it up
+// at their next sign-in, before they are in
+function drawTwoFactorRequired() {
+	const holder = $("#users-two-factor");
+	holder.hidden = !currentUser.admin;
+	const option = checkOption("require_two_factor", "Require two-step sign-in",
+		"Everyone signs in with a passkey, or a code from an app or by mail after the password. One without sets it up at their next sign-in.",
+		Boolean(currentUser.two_factor_required), "shield", "green");
+	const box = option.querySelector("input");
+	box.onchange = () => run(async () => {
+		try {
+			const result = await api("/api/two-factor/required", { method: "PUT", json: { required: box.checked } });
+			currentUser.two_factor_required = result.required;
+			toast(result.required ? "Two-step sign-in is required" : "Two-step sign-in is each user's choice", "ok");
+			renderUsers();
+		} catch (failure) {
+			box.checked = !box.checked;
+			throw failure;
+		}
+	});
+	holder.replaceChildren(option);
+}
+// A user's two-step sign-in taken away (they lost their phone and codes): they sign in with their password alone, or
+// set it up again at once when it is required
+async function resetTwoFactor(user) {
+	const name = user.name || user.username;
+	if (!await ask({ title: `Reset two-step sign-in of ${name}?`, message: `Their passkeys, app, email codes and recovery codes are taken away. Type ${user.username} to confirm.`,
+		match: user.username, danger: true, ok: "Reset" })) return;
+	await api(`/api/users/${encodeURIComponent(user.id)}/two-factor`, { method: "DELETE" });
+	toast(`Two-step sign-in of ${name} reset`, "ok");
+	await openUsers();
 }
 // A template as a card, as a user is: what each site and connection gives, and Edit
 function templateCard(template) {
@@ -16280,7 +16966,7 @@ function drawUserServers(asTemplate) {
 		el("div", { className: "cf-segments user-server-segments", role: "radiogroup", ariaLabel: "Server" },
 			...["", ...members].map((name) => el("button", { type: "button", role: "radio", ariaChecked: String(name === userServer),
 				className: "cf-segment" + (name === userServer ? " active" : ""), onclick: () => run(() => switchUserServer(name)) },
-				svgIcon("server"), name || "This server",
+				toneServer(svgIcon("server"), name), name || "This server",
 				// A dot where they have access: this server's Web Server, SQL Server or Cloudflare, a member's Web or SQL Server
 				...(hasAccessOn(name, name === userServer ? { ...userDrafts[name], ...(asTemplate ? templateServerParts() : userAccess()) } : userDrafts[name], asTemplate)
 					? [el("span", { className: "user-server-has", title: "Has access there" })] : [])))));
@@ -18175,7 +18861,7 @@ async function openServers() {
 			...(icon === "server" && currentUser.master && !serverContext && joinedMembers().length > 1 ? [tonedButton("Order…", "rows", "purple", askServerOrder),
 				// The members' names in each member's /etc/hosts, so they reach one another at their internal addresses
 				tonedButton("Names…", "link", "teal", () => run(askMemberHosts))] : [])),
-			...items.map((item) => belowActions(serverCard(item, data.release)))];
+			...items.map((item) => belowActions(toneServer(serverCard(item, data.release), item.name)))];
 		// Each kind its own dashed card after its servers, which adds one of that kind
 		// On a master, one added becomes its member at once
 		const addLinux = addFirstCard(currentUser.master && !serverContext ? "Add a member" : "Add a Linux server",
@@ -18286,9 +18972,15 @@ function serverCard(item, release) {
 	if (fellow) return toolCard({ icon: "server", tone: "blue", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions: [] });
 	const actions = hostKeyChanged(item) ? [trustKeyButton(item)] : [];
-	// Nothing on it yet: a new Harbor of its own, or another server moved there
+	// A mail server (mailcow there): the version it runs, and whether Mail uses it; its relay is edited under Mail
+	if (item.mailcow) {
+		rows.push(toolRow("Mail", [`mailcow${item.mailcow === "yes" ? "" : " " + item.mailcow}`, item.mail ? "used by Mail" : "not used by Mail yet"].join(" · "), { on: Boolean(item.mail) }));
+		actions.push(item.mail ? tonedButton("Relay", "send", "teal", () => { location.hash = "#mail/relay"; })
+			: tonedButton("Use for Mail", "mail", "teal", () => runServers({ action: "mail_link", name: item.name })));
+	}
+	// Nothing on it yet: a new Harbor of its own, another server moved there, or a mail server
 	if (item.empty) actions.push(tonedButton("Set up…", "play", "green", () => askSetupServer(item)));
-	else if (item.reachable && item.compatible && release && !current) {
+	else if (!item.mailcow && item.reachable && item.compatible && release && !current) {
 		actions.push(toolButton(harbor ? `Update to ${release.split("-")[0]}` : "Install Harbor", () => runServers({ action: "install", name: item.name }), "primary"));
 	}
 	// The release installed there before the one in use, while it is still there
@@ -18325,7 +19017,7 @@ function serverCard(item, release) {
 	actions.push(tonedButton("Edit…", "pencil", "amber", () => askEditServer(item)));
 	actions.push(Object.assign(tonedButton("Remove…", "trash", "red", () => askRemoveServer(item)), { className: "tool-danger" }));
 	// Its main actions as buttons (Open admin, Update, Set up, Trust new key), the rest in More
-	for (const action of actions) if (/^(Set up|Trust new key)/.test(action.textContent.trim())) action.dataset.keep = "";
+	for (const action of actions) if (/^(Set up|Trust new key|Use for Mail|Relay)/.test(action.textContent.trim())) action.dataset.keep = "";
 	return toolCard({ icon: "server", tone: item.reachable ? "blue" : "amber", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions: compactActions(actions) });
 }
@@ -18650,7 +19342,7 @@ function trustKeyButton(item) {
 function movingServerCard(item) {
 	const move = item.move;
 	const from = move.from === "this" ? (serversListed.find((other) => other.this)?.name || "this server") : move.from;
-	const when = (value) => value ? new Date(value).toLocaleString() : "—";
+	const when = (value) => value ? formatDate(value) : "—";
 	const detail = `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`;
 	if (move.state === "finished") {
 		// Through Proxmox, Harbor switches over itself; without it, by hand in Proxmox, then Remove
@@ -18735,7 +19427,7 @@ function askSetupServer(item) {
 		const value = other.this ? "this" : other.name;
 		return el("button", { type: "button", className: "server-card" + (from.value === value ? " chosen" : ""), role: "radio", ariaChecked: String(from.value === value),
 			onclick: () => { from.value = value; drawSources(); } },
-		el("span", { className: "server-card-icon" }, svgIcon("server")),
+		toneServer(el("span", { className: "server-card-icon" }, svgIcon("server")), other.name),
 		el("span", { className: "server-card-text" }, el("strong", { textContent: other.name }),
 			el("small", { textContent: what(other) })),
 		el("span", { className: "server-card-check" }, svgIcon("check")));
@@ -18744,12 +19436,47 @@ function askSetupServer(item) {
 	const migrate = el("div", { className: "server-kind-fields server-setup-fields" }, el("div", { className: "ns-section", textContent: "The server moved there" }), cards, from,
 		el("p", { className: "hint", textContent: sources.length ? `Its sites, databases, users, jobs and Harbor are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`
 			: "No server with Harbor answers to be moved here." }));
+	// A mail server: mailcow there, who may send through it without a login (Harbor's servers, by their addresses), and
+	// Mail set to use it
+	const isAddress = (value) => /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(value || "");
+	const relay = [];
+	for (const other of serversListed.filter((one) => one.kind !== "windows" && one.name !== item.name)) {
+		for (const address of [other.host, other.public]) {
+			if (isAddress(address) && !relay.some((entry) => entry.network === `${address}/32`)) relay.push({ network: `${address}/32`, label: other.name });
+		}
+	}
+	const relayList = el("div", { className: "relay-list setup-relay" });
+	const drawRelay = () => relayList.replaceChildren(...relay.map((entry, index) => el("div", { className: "relay-row" },
+		lockedValue(entry.network), el("span", { className: "relay-label-text", textContent: entry.label || "—" }),
+		tonedButton("Remove", "trash", "red", () => { relay.splice(index, 1); drawRelay(); }))),
+		...(relay.length ? [] : [el("p", { className: "muted relay-none", textContent: "No one: every sender logs in." })]));
+	drawRelay();
+	const relayNetwork = el("input", { placeholder: "203.0.113.0/24", maxLength: 64, spellcheck: false, "aria-label": "Network", "data-autofill": "kept", autocomplete: "off" });
+	const relayLabel = el("input", { placeholder: "What it is", maxLength: 60, "aria-label": "Its name", "data-autofill": "kept", autocomplete: "off" });
+	const relayAdd = tonedButton("Add", "plus", "blue", () => {
+		const value = relayNetwork.value.trim();
+		if (!/^[0-9a-fA-F.:]+(\/\d{1,3})?$/.test(value) || /\/0$/.test(value)) throw new Error("Give an address, or a network with its prefix, such as 203.0.113.0/24: never everyone.");
+		relay.push({ network: value.includes("/") ? value : `${value}/${value.includes(":") ? 128 : 32}`, label: relayLabel.value.trim() });
+		relayNetwork.value = relayLabel.value = "";
+		drawRelay();
+	});
+	const mail = el("div", { className: "server-kind-fields server-setup-fields" },
+		el("div", { className: "ns-grid" },
+			field("Mail server's name", { name: "mail_hostname", placeholder: `mail.example.com`, maxLength: 253, pattern: "[a-z0-9.\\-]+" }),
+			field("Time zone", { name: "mail_tz", value: "Europe/Copenhagen", maxLength: 64 })),
+		field("mailcow admin's password", { name: "mail_password", type: "password", autocomplete: "new-password", minLength: 10, maxLength: 128 }),
+		el("div", { className: "ns-section", textContent: "May send without a login" }),
+		el("div", { className: "dns-group mail-group" }, relayList, el("div", { className: "relay-row relay-add" }, relayNetwork, relayLabel, relayAdd)),
+		el("p", { className: "hint", textContent: `Its name needs a subdomain (mail.example.com), pointing to ${item.name} from outside, and the firewall open for mail (25, 465, 587, 993) and the web (80, 443).`
+			+ (currentUser.mail_server ? " Mail then uses it in place of the mail server it has now." : " Mail then uses it.") }));
 	const choice = el("div", { className: "sync-options-row server-setup-choice", role: "radiogroup", ariaLabel: "How it is set up" },
 		option("setup_kind", "new", "New", "A Harbor of its own, with its own admin", "plus", "green", false, () => show()),
-		option("setup_kind", "migrate", "Migrate", "Another server moved here, which it then takes over from", "arrow-right", "purple", false, () => show()));
+		option("setup_kind", "migrate", "Migrate", "Another server moved here, which it then takes over from", "arrow-right", "purple", false, () => show()),
+		option("setup_kind", "mail", "Mail server", "mailcow, for Mail: Harbor gets its API key and keeps its relay", "mail", "teal", false, () => show()));
 	const show = () => {
 		const chosen = choice.querySelector("input:checked")?.value;
-		for (const [part, on] of [[fresh, chosen === "new"], [migrate, chosen === "migrate"]]) {
+		for (const name of ["mail_hostname", "mail_password"]) mail.querySelector(`[name="${name}"]`).required = chosen === "mail";
+		for (const [part, on] of [[fresh, chosen === "new"], [migrate, chosen === "migrate"], [mail, chosen === "mail"]]) {
 			part.hidden = !on;
 			for (const input of part.querySelectorAll("input")) input.disabled = !on;
 		}
@@ -18757,9 +19484,16 @@ function askSetupServer(item) {
 	};
 	show();
 	openFormDialog({ icon: "server", title: `Set up ${item.name}`, text: `${item.name} has no Harbor, admin or sites yet.`,
-		fields: [choice, fresh, migrate], ok: "Set up", submit: async (form) => {
+		fields: [choice, fresh, migrate, mail], ok: "Set up", submit: async (form) => {
 			const chosen = choice.querySelector("input:checked")?.value;
-			if (!chosen) throw new Error("Choose New or Migrate.");
+			if (!chosen) throw new Error("Choose New, Migrate or Mail server.");
+			if (chosen === "mail") {
+				const values = form.elements;
+				formDialog.close();
+				await runServers({ action: "mail_setup", name: item.name, hostname: values.mail_hostname.value.trim().toLowerCase(), tz: values.mail_tz.value.trim(),
+					password: values.mail_password.value, networks: relay });
+				return;
+			}
 			if (chosen === "migrate") {
 				if (!from.value) throw new Error("Choose the server moved there.");
 				formDialog.close();
@@ -18811,7 +19545,7 @@ function askServerOrder() {
 		};
 		const row = el("li", { className: "server-order-row", draggable: true },
 			el("span", { className: "server-order-grip", ariaHidden: "true" }, svgIcon("grid")),
-			el("span", { className: "site-server-icon" }, svgIcon("server")),
+			toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), name),
 			el("strong", { textContent: name }),
 			el("span", { className: "server-order-moves" },
 				el("button", { type: "button", className: "server-order-up", title: "Up", ariaLabel: `Move ${name} up`, disabled: index === 0, onclick: move(-1) }, svgIcon("chevron")),
@@ -18856,6 +19590,7 @@ async function runServers(payload) {
 		}
 		if (serverTabOpen("servers")) return openServers();
 	};
+	return t;
 }
 // After a server is added, removed, made a member or leaves: the master's members as they are now, in the server
 // picker, the menu and the lists of sites and SQL Server (they were the page's as it was loaded)

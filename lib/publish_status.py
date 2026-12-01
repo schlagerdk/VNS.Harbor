@@ -1,4 +1,5 @@
 """Track .NET project configuration for publishes and package update checks."""
+from contextlib import contextmanager
 import gzip
 import hashlib
 import importlib.util
@@ -6,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -250,11 +252,26 @@ def progress(data):
         sys.stdout.flush()
 
 
-def clear_http_cache(root):
+@contextmanager
+def fresh_http_cache():
     """NuGet keeps nuget.org's answers up to 30 minutes (its http cache): a version just published was not seen (VNS.Harbor
-    18.3.3). A check asks nuget.org as it is now. As the build user, whose cache it is."""
-    argv, env = _build_as().command_for(["dotnet", "nuget", "locals", "http-cache", "--clear"], root)
-    subprocess.run(argv, cwd=root, env=(env or os.environ) | {"DOTNET_CLI_UI_LANGUAGE": "en-US"}, capture_output=True, text=True, timeout=60, check=False)
+    18.3.3). A check has an empty http cache of its own (NUGET_HTTP_CACHE_PATH), so it asks nuget.org as it is now,
+    removed after. The build user's shared cache was cleared at each check instead, and four checks at once (Multi
+    action) cleared it under each other: "Could not find file …http-cache…dat-new" (1.0.149)"""
+    if os.geteuid() == 0:
+        import pwd
+        account = pwd.getpwnam(_build_as().USER)
+        base = _build_as().HOME / "nuget-check-caches"
+        base.mkdir(exist_ok=True)
+        os.chown(base, account.pw_uid, account.pw_gid)
+        folder = Path(tempfile.mkdtemp(dir=base))
+        os.chown(folder, account.pw_uid, account.pw_gid)
+    else:
+        folder = Path(tempfile.mkdtemp(prefix="nuget-http-cache-"))
+    try:
+        yield str(folder)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def check_updates(root, show_output=False, planned=False):
@@ -269,31 +286,31 @@ def check_updates(root, show_output=False, planned=False):
     available = False
     packages = {}
     try:
-        clear_http_cache(root)
-        for project in sorted(Path(root).glob("*.csproj")):
-            # Listing restores the project, which can run its build steps: as the build user, never as root
-            # A package on a development version (dev/nuget-dev.sh: 18.3.3.1-dev.…) is skipped by --outdated unless
-            # prereleases are asked for: then they are, and a stable package is still only offered a stable version
-            prerelease = bool(re.search(r'Version="[^"]*-[^"]*"', project.read_text(errors="replace")))
-            argv, env = _build_as().command_for(
-                ["dotnet", "list", str(project), "package", "--outdated", "--format", "json", "--output-version", "1",
-                 *(["--include-prerelease"] if prerelease else [])], root)
-            result = subprocess.run(argv, cwd=root, env=(env or os.environ) | {"DOTNET_CLI_UI_LANGUAGE": "en-US", "VSLANG": "1033"},
-                                    capture_output=True, text=True, timeout=180, check=True)
-            found = [item for item in parse_updates(result.stdout) if "-" in item["current"] or "-" not in item["latest"]]
-            found = fit_to_frameworks(found, project_frameworks(result.stdout), show_output)
-            for item in found:
-                key = item["name"].lower()
-                if key in packages and packages[key] != item:
-                    raise ValueError("Conflicting package versions across projects: " + item["name"])
-                packages[key] = item
-            available |= bool(found)
-            if show_output:
-                print(f"{project.name}: " + ("Updates available" if found else "No updates available"), flush=True)
+        with fresh_http_cache() as cache:
+            for project in sorted(Path(root).glob("*.csproj")):
+                # Listing restores the project, which can run its build steps: as the build user, never as root
+                # A package on a development version (dev/nuget-dev.sh: 18.3.3.1-dev.…) is skipped by --outdated unless
+                # prereleases are asked for: then they are, and a stable package is still only offered a stable version
+                prerelease = bool(re.search(r'Version="[^"]*-[^"]*"', project.read_text(errors="replace")))
+                argv, env = _build_as().command_for(
+                    ["dotnet", "list", str(project), "package", "--outdated", "--format", "json", "--output-version", "1",
+                     *(["--include-prerelease"] if prerelease else [])], root)
+                result = subprocess.run(argv, cwd=root, env=(env or os.environ) | {"DOTNET_CLI_UI_LANGUAGE": "en-US", "VSLANG": "1033", "NUGET_HTTP_CACHE_PATH": cache},
+                                        capture_output=True, text=True, timeout=180, check=True)
+                found = [item for item in parse_updates(result.stdout) if "-" in item["current"] or "-" not in item["latest"]]
+                found = fit_to_frameworks(found, project_frameworks(result.stdout), show_output)
                 for item in found:
-                    print(f'{item["name"]}: {item["current"]} -> {item["latest"]}', flush=True)
-                if result.stderr:
-                    print(result.stderr, end="", file=sys.stderr, flush=True)
+                    key = item["name"].lower()
+                    if key in packages and packages[key] != item:
+                        raise ValueError("Conflicting package versions across projects: " + item["name"])
+                    packages[key] = item
+                available |= bool(found)
+                if show_output:
+                    print(f"{project.name}: " + ("Updates available" if found else "No updates available"), flush=True)
+                    for item in found:
+                        print(f'{item["name"]}: {item["current"]} -> {item["latest"]}', flush=True)
+                    if result.stderr:
+                        print(result.stderr, end="", file=sys.stderr, flush=True)
         state = "available" if available else "current"
         if show_output:
             count = len(packages)
