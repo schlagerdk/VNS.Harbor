@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.147] - 2026-12-01
+
+### Fixes
+
+- Harbor's mail (keep-alive, Health, usage and job alerts, logins) has a Date and a Message-ID: without them the mail server's spam filter scored every mail 3.5 up (MISSING_DATE, MISSING_MID).
+
 ## [1.0.146] - 2026-12-01
 
 ### Fixes

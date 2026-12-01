@@ -1,5 +1,6 @@
 """Keep-alive's log of what is wrong with the sites, and its report by mail (lib/site_report.py, 1.0.70)"""
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -126,6 +127,31 @@ class SiteReportTests(unittest.TestCase):
         self.assertIn("it lasted 9 h 34 min", solved)
         self.assertIn("(it lasted 9 h 34 min)", self.sent[1][2])
         self.assertIn("Nothing is wrong now", solved)
+
+    def test_a_mail_has_a_date_and_a_message_id_on_the_senders_domain(self):
+        """Without them the mail server's spam filter scored every mail 3.5 up (MISSING_DATE, MISSING_MID) (1.0.147)"""
+        sent = []
+
+        class Server:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def send_message(self, message):
+                sent.append(message)
+
+        real = report.smtplib.SMTP
+        report.smtplib.SMTP = Server
+        self.addCleanup(setattr, report.smtplib, "SMTP", real)
+        report.send({**MAIL, "security": "none", "sender": "Harbor <harbor@example.com>"}, ["ops@example.org"], "Hej", "Body", html="<p>Body</p>")
+        message = sent[0]
+        self.assertRegex(message["Message-ID"], r"^<[^@<>]+@example\.com>$")
+        self.assertIsNotNone(parsedate_to_datetime(message["Date"]))
 
     def test_settings_are_checked(self):
         with self.assertRaises(ValueError):

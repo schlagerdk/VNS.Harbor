@@ -14,6 +14,7 @@ broke in the last day (daily), or both, for the checks chosen. The mail server i
 """
 from datetime import datetime, timedelta
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 import html
 import json
 import os
@@ -118,6 +119,9 @@ def send(settings, to, subject, body, html=None):
     message["From"] = settings["sender"]
     message["To"] = ", ".join(to)
     message["Subject"] = subject
+    # Python adds neither, and spam filters score a mail without them up (MISSING_DATE, MISSING_MID)
+    message["Date"] = formatdate(localtime=True)
+    message["Message-ID"] = make_msgid(domain=parseaddr(settings["sender"])[1].rpartition("@")[2] or socket.getfqdn())
     message.set_content(body)
     if html:
         message.add_alternative(html, subtype="html")
