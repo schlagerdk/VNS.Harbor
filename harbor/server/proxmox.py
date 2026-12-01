@@ -351,6 +351,10 @@ def new_server(system, values, connection=None):
 	# Its host keys kept from now on, also when its Cloud-Init settings are changed later
 	from harbor.server.server_move import KEEP_HOST_KEYS
 	servers.remote(system, entry, KEEP_HOST_KEYS, check=False)
+	# This server's time zone (a cloud image is in UTC): its jobs run at the hours the others' do
+	zone = time_zone(system)
+	if zone:
+		servers.remote(system, entry, f"timedatectl set-timezone {zone}", check=False)
 	# The guest agent, which Ubuntu's cloud image has not: Proxmox then sees its address and disks, and shuts it down cleanly
 	system.step(f"Install the QEMU guest agent on {values['name']}")
 	agent = servers.remote(system, entry, "env DEBIAN_FRONTEND=noninteractive apt-get install -y -q qemu-guest-agent >/dev/null && "
@@ -360,6 +364,16 @@ def new_server(system, values, connection=None):
 	servers.add(system, values["name"], host)
 	system.say(f"{values['name']} runs at {host} (VM {values['vmid']} on {values['node']}). It is empty: set it up from its card, "
 		"as a new Harbor or with another server moved there.")
+
+
+def time_zone(system):
+	"""This server's time zone (Europe/Copenhagen) from where /etc/localtime points, or "" """
+	try:
+		target = os.readlink(system.path("/etc/localtime"))
+	except OSError:
+		return ""
+	zone = target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else ""
+	return zone if re.fullmatch(r"[A-Za-z0-9_+\-]+(?:/[A-Za-z0-9_+\-]+)*", zone) else ""
 
 
 def guest_address(kind, config):

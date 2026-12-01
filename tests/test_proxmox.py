@@ -1,5 +1,6 @@
 """Proxmox in Harbor: the API token kept, a VM cloned from a cloud-init template, started and added as an empty server"""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -158,6 +159,7 @@ class ProxmoxTests(unittest.TestCase):
 			(root / "etc/harbor/ssh").mkdir(parents=True)
 			(root / "etc/harbor/ssh/id_ed25519").write_text("private")
 			(root / "etc/harbor/ssh/id_ed25519.pub").write_text("ssh-ed25519 AAAAharbor harbor@one\n")
+			os.symlink("/usr/share/zoneinfo/Europe/Copenhagen", root / "etc/localtime")
 			booted = []
 
 			def ssh(argv):
@@ -179,6 +181,8 @@ class ProxmoxTests(unittest.TestCase):
 			self.assertFalse(any(command.startswith("sshpass") for command in system.commands))
 			# The guest agent, which the cloud image has not
 			self.assertTrue(any("apt-get install -y -q qemu-guest-agent" in command for command in system.commands))
+			# This server's time zone, where the cloud image is in UTC
+			self.assertTrue(any(command.endswith("timedatectl set-timezone Europe/Copenhagen") for command in system.commands))
 
 
 	def test_a_server_s_health_and_its_move_to_another_node(self):

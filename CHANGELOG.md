@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.142] - 2026-12-01
+
+### Fixes
+
+- Migrate takes the server's time zone along: a VM from Ubuntu's cloud image is in UTC, so cron ran the jobs an hour off on the new server, and Job alerts said they did not run.
+- New VM gives the server this server's time zone (Europe/Copenhagen here), where Ubuntu's cloud image is in UTC.
+
 ## [1.0.141] - 2026-12-01
 
 ### Features

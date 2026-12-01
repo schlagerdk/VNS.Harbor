@@ -336,5 +336,12 @@ class MovesAtOnceTests(unittest.TestCase):
 		self.assertEqual(14, found["new-b"]["step"])
 
 
+class TimeZoneTests(unittest.TestCase):
+	def test_the_time_zone_goes_along(self):
+		"""kikayo ran on Danish time, its VM came up in UTC: its jobs ran an hour off, and were said to be missed"""
+		self.assertIn("/etc/localtime", server_move.FILES)
+		self.assertIn("/etc/timezone", server_move.FILES)
+
+
 if __name__ == "__main__":
 	unittest.main()

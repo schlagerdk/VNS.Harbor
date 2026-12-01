@@ -49,7 +49,9 @@ FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/
 	"/etc/profile.d/dotnet.sh", "/etc/profile.d/mssql-tools.sh", "/etc/logrotate.d/vns-harbor-jobs",
 	"/var/spool/cron/crontabs/root", "/etc/apt/apt.conf.d/20auto-upgrades", "/etc/apt/apt.conf.d/50unattended-upgrades",
 	"/etc/ssh/sshd_config.d/01-harbor-root-login.conf", "/etc/ssh/sshd_config.d/harbor-sftp.conf",
-	"/etc/postgresql-common/createcluster.conf")
+	"/etc/postgresql-common/createcluster.conf",
+	# Its time zone: cron runs the jobs at the hours it did, and the sites keep their time (a cloud image is in UTC)
+	"/etc/localtime", "/etc/timezone")
 # Folders added to on the target, never mirrored
 KEPT = ("/home",)
 # The data of the database engines and of Samba: copied only while they are stopped, by finish
