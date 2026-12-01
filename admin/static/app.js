@@ -11009,6 +11009,25 @@ function drawHealth() {
 	$("#server-health-list").replaceChildren(el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows), ...(charts ? [el("section", { className: "member-pane" }, charts)] : []));
 }
 
+// What each measure is now, a tile each (the disks one each), the bar filled as far as it is used and the limit marked;
+// past: the keys past their limit. Health's Now, and Mail's Status for the mail server
+function healthTiles(now, limits = {}, past = new Set()) {
+	const tile = (key, title, value, detail, limit, tone) => el("div", { className: "health-tile" + (past.has(key) ? " past" : "") },
+		el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${tone}` }), title),
+		el("strong", { className: "health-tile-value", textContent: value }),
+		el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, parseFloat(value) || 0))}%;background:${tone}` }),
+			...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : [])),
+		el("small", { textContent: detail }));
+	return [
+		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory, HEALTH_TONES.memory),
+		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap, HEALTH_TONES.swap)]),
+		...Object.entries(now.disks || {}).map(([mount, disk]) => tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk, HEALTH_TONES.disk)),
+		el("div", { className: "health-tile" },
+			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${HEALTH_TONES.load}` }), "Load"),
+			el("strong", { className: "health-tile-value", textContent: now.load.toFixed(2) }),
+			el("small", { textContent: `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
+	];
+}
 // One server's health: its Now and its charts (server: the member's, on the master's own Health)
 function healthCards(data, server = "") {
 	const now = data.now, limits = data.alerts || data.settings || {};
@@ -11016,23 +11035,8 @@ function healthCards(data, server = "") {
 	const open = Object.entries(data.open || {});
 	const past = new Set(open.map(([key]) => key));
 	const samples = (data.samples || []).filter((item) => item.at >= since);
-	// The disks and what each measure is now: a tile each, the bar filled as far as it is used
-	const tile = (key, title, value, detail, limit, tone) => el("div", { className: "health-tile" + (past.has(key) ? " past" : "") },
-		el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${tone}` }), title),
-		el("strong", { className: "health-tile-value", textContent: value }),
-		el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, parseFloat(value) || 0))}%;background:${tone}` }),
-			...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : [])),
-		el("small", { textContent: detail }));
 	const disks = Object.entries(now.disks || {});
-	const tiles = [
-		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory, HEALTH_TONES.memory),
-		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap, HEALTH_TONES.swap)]),
-		...disks.map(([mount, disk]) => tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk, HEALTH_TONES.disk)),
-		el("div", { className: "health-tile" },
-			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${HEALTH_TONES.load}` }), "Load"),
-			el("strong", { className: "health-tile-value", textContent: now.load.toFixed(2) }),
-			el("small", { textContent: `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
-	];
+	const tiles = healthTiles(now, limits, past);
 	const overview = el("section", { className: "tool-card tool-card-wide tone-blue health-now" },
 		el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("activity")),
 			el("div", { className: "tool-title" }, el("strong", { textContent: "Now" }),
@@ -14569,6 +14573,8 @@ async function showMailStatus() {
 	await mailPart("status", "Reading mailcow's state…", async () => {
 		const found = await api("/api/mail/status");
 		const update = el("div", { className: "mail-update" }, loadingState("Looking for an update…"));
+		const server = el("div", { className: "mail-update" }, loadingState("Measuring the server…"));
+		const serverNote = el("small", { textContent: "As Health measures Harbor's own servers" });
 		const stopped = found.containers.filter((item) => item.state !== "running");
 		mailPanel("status", mailPartHead("Status", [mailChip("package", `mailcow ${found.version || "?"}`), mailChip("activity", `${found.running} of ${found.total} running`, stopped.length ? "bad" : "on"),
 			...(found.disk?.used ? [mailChip("archive", `${found.disk.used} of ${found.disk.total} (${found.disk.percent} %)`, Number(found.disk.percent) >= 85 ? "warn" : "")] : [])],
@@ -14577,7 +14583,12 @@ async function showMailStatus() {
 			mailGroup("activity", "Containers", stopped.length ? `${stopped.length} not running` : "Every one runs",
 				el("div", { className: "mail-containers" }, ...found.containers.map((item) => el("span", { className: "mail-container" + (item.state === "running" ? "" : " off"), title: item.image },
 					// The page's own dots: green running, red not (as a site's service)
-					el("span", { className: "dot " + (item.state === "running" ? "active" : "failed") }), item.name)))));
+					el("span", { className: "dot " + (item.state === "running" ? "active" : "failed") }), item.name)))),
+			el("section", { className: "dns-group mail-group" },
+				el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("server")), el("strong", { textContent: "Server" }), serverNote),
+				server));
+		// The server it runs on, as Health shows a Harbor server's Now: read while the update is looked for
+		const measured = mailServerHealth(server, serverNote);
 		try {
 			const check = await api("/api/mail/update");
 			if (!check.server) return update.replaceChildren(el("p", { className: "muted relay-none", textContent: "Updated from Harbor once the server it runs on is in Servers (Use for Mail on its card)." }));
@@ -14591,7 +14602,32 @@ async function showMailStatus() {
 		} catch (failure) {
 			update.replaceChildren(el("p", { className: "muted relay-none", textContent: failure.message }));
 		}
+		await measured;
 	});
+}
+// The mail server's memory, swap, disks and load as Health's tiles (past this Harbor's health limits marked), and its OS
+// updates and restart under them
+async function mailServerHealth(box, note) {
+	try {
+		const found = await api("/api/mail/health");
+		if (!found.server) return box.replaceChildren(el("p", { className: "muted relay-none", textContent: "Measured from Harbor once the server it runs on is in Servers (Use for Mail on its card)." }));
+		const { now, limits, updates } = found;
+		const past = new Set([["memory", now.memory], ["swap", now.swap], ...Object.entries(now.disks || {}).map(([mount, disk]) => ["disk:" + mount, disk.used])]
+			.filter(([key, value]) => value != null && limits[key.split(":")[0]] && value >= limits[key.split(":")[0]]).map(([key]) => key));
+		const days = Math.floor(found.uptime / 86400), hours = Math.floor(found.uptime % 86400 / 3600);
+		note.textContent = `${found.server} · up ${days ? days + " d " : ""}${hours} h`;
+		const waiting = updates ? (updates.security ? `${updates.security} security update${updates.security === 1 ? "" : "s"}` : updates.count ? `${updates.count} update${updates.count === 1 ? "" : "s"}` : "") : "";
+		const said = !updates ? "apt's updates could not be read."
+			: [waiting ? `${waiting} waiting${updates.unattended && updates.security ? ": unattended-upgrades installs the security ones by itself" : ""}.` : "Nothing waits.",
+				...(updates.reboot ? ["It asks to be restarted after an update."] : [])].join(" ");
+		box.replaceChildren(el("div", { className: "health-tiles mail-health-tiles" }, ...healthTiles(now, limits, past)),
+			el("div", { className: "relay-row mail-update-row" },
+				el("span", { className: "dns-chip mail-state " + (!updates ? "unknown" : updates.reboot ? "bad" : waiting ? "warn" : "ok"),
+					textContent: !updates ? "Unknown" : updates.reboot ? "Restart needed" : waiting ? "Updates waiting" : "Up to date" }),
+				el("span", { className: "relay-label-text", textContent: said, title: (updates?.packages || []).map((item) => item.name).join(", ") })));
+	} catch (failure) {
+		box.replaceChildren(el("p", { className: "muted relay-none", textContent: failure.message }));
+	}
 }
 
 // action: opened on the messages it did so ("reject"), as a click on What it did does

@@ -189,3 +189,38 @@ class RemoveMailServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class HealthTests(unittest.TestCase):
+	"""How the mail server is, for Mail's Status (1.0.155): lib/server_health.py run there as it is, nothing installed"""
+
+	def test_the_helper_measures_and_does_not_run_its_own_main(self):
+		import json
+		import subprocess
+		import sys
+		from pathlib import Path
+		if not Path("/proc/meminfo").is_file():
+			self.skipTest("measures /proc: Linux only")
+		helper = Path(__file__).resolve().parents[1] / "lib" / "server_health.py"
+		result = subprocess.run([sys.executable, "-c", mail_server.HEALTH_DRIVER], input=helper.read_text(), capture_output=True, text=True, timeout=180)
+		found = json.loads(result.stdout.strip().splitlines()[-1])
+		self.assertIn("memory", found["now"])
+		self.assertIn("/", found["now"]["disks"])
+		self.assertGreater(found["uptime"], 0)
+
+	def test_read_from_its_answer_and_said_when_none(self):
+		import json
+		import tempfile
+		from pathlib import Path
+		from harbor.core.system import RecordingSystem, Stop
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		root = Path(folder.name)
+		(root / "var/lib/harbor").mkdir(parents=True)
+		(root / "var/lib/harbor/servers.json").write_text(json.dumps({"mail-01": {"host": "10.0.0.100", "user": "root", "port": 22, "mail": True}}))
+		answer = json.dumps({"now": {"memory": 20.3}, "updates": None, "uptime": 3600})
+		system = RecordingSystem(root=root, answers={"ssh": lambda argv: answer})
+		self.assertEqual(mail_server.health(system, "mail-01")["uptime"], 3600)
+		system = RecordingSystem(root=root, answers={"ssh": lambda argv: ""})
+		with self.assertRaises(Stop):
+			mail_server.health(system, "mail-01")

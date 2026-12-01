@@ -404,6 +404,10 @@ def _servers(args, system):
                 raise Stop(str(error)) from None
         else:
             print(json.dumps(mail_server.relay(system, args.name)))
+    elif args.command == "mail-health":
+        from harbor.server import mail_server
+        import json
+        print(json.dumps(mail_server.health(system, args.name)))
     elif args.command == "mail-update":
         from harbor.server import mail_server
         if args.check:
@@ -1327,6 +1331,9 @@ def parser():
     command = other.add_parser("mail-relay", help="who may send through the server's mailcow without a login (JSON), or new networks or files from stdin with --set")
     command.add_argument("name")
     command.add_argument("--set", action="store_true")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-health", help="how the server is now (memory, swap, load, disks, OS updates, uptime), as JSON")
+    command.add_argument("name")
     command.set_defaults(handler=_servers)
     command = other.add_parser("mail-update", help="mailcow on the server updated by its own update.sh, or (--check) whether it has an update, as JSON")
     command.add_argument("name")

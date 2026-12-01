@@ -358,6 +358,35 @@ def link(system, name):
     system.say(f"Mail's mailcow ({settings['host']}) runs on {name}: its relay is edited under Mail.")
 
 
+# ---- how the server is (Mail's Status)
+
+# Run on the server as python3 -c, with lib/server_health.py on stdin: nothing is installed or kept there
+HEALTH_DRIVER = """
+import json, sys
+health = {"__name__": "vns_health"}
+exec(compile(sys.stdin.read(), "server_health.py", "exec"), health)
+with open("/proc/uptime") as stream:
+    uptime = int(float(stream.read().split()[0]))
+try:
+    updates = health["updates"]()
+except Exception:
+    updates = None
+print(json.dumps({"now": health["sample"](), "updates": updates, "uptime": uptime}))
+"""
+
+
+def health(system, name):
+    """How the mail server is now, as Health measures a Harbor server: its memory, swap, load and disks, the OS updates
+    waiting (from apt's lists as they are), whether it asks to be restarted, and how long it has run"""
+    from harbor.core.paths import LIB
+    entry = _entry(system, name)
+    result = _run(system, entry, f"python3 -c {shlex.quote(HEALTH_DRIVER)}", input=(LIB / "server_health.py").read_text(), check=False)
+    try:
+        return json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Stop(f"{name} could not be measured: {(result.stderr or result.stdout).strip().splitlines()[-1:] or 'no answer'}") from None
+
+
 # ---- mailcow's own update (update.sh), run on its server
 
 def update_check(system, name):

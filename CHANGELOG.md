@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.155] - Unreleased
+
+### Features
+
+- Mail's Status shows how the mail server is, as Health does a Harbor server: its memory, swap, disks and load (past Health's limits marked), how long it has run, the OS updates waiting and whether it asks to be restarted. Measured over SSH when Status opens, with Health's own helper; nothing is installed on the server.
+
 ## [1.0.154] - 2026-12-01
 
 ### Fixes

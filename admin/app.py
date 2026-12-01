@@ -878,6 +878,24 @@ def api_mail_update():
     return jsonify(server=settings["server"], **found)
 
 
+@app.route("/api/mail/health")
+def api_mail_health():
+    """How the server mailcow runs on is now (harbor servers mail-health), with this Harbor's health limits"""
+    require_admin()
+    settings = mail_settings_or_404()
+    if not mail_server_name(settings):
+        return jsonify(server="")
+    said = ""
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "mail-health", settings["server"]], capture_output=True, text=True, timeout=180)
+        said = result.stdout + result.stderr
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        lines = [line for line in said.splitlines() if line.strip()]
+        return error(lines[-1] if lines else f"{settings['server']} could not be measured.", 502)
+    return jsonify(server=settings["server"], limits=_health.load_settings(), **found)
+
+
 @app.route("/api/mail/relay")
 def api_mail_relay():
     """Who may send through Mail's mailcow without a login, read on its server in Servers (harbor servers mail-relay):
