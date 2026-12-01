@@ -4503,7 +4503,8 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-who small.rspamd-meta { display: grid; grid-template-columns: 130px 52px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0; margin-top: 4px; }
 .rspamd-from { display: flex; min-width: 0; }
 .rspamd-addresses { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rspamd-sender { display: inline-flex; max-width: 100%; min-width: 0; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--server-tone, #39c5cf) 40%, var(--line)); border-radius: 999px; background: color-mix(in srgb, var(--server-tone, #39c5cf) 10%, transparent); color: color-mix(in srgb, var(--server-tone, #39c5cf) 75%, #fff); font-size: 11px; font-weight: 600; line-height: 20px; }
+/* Neutral, never a state's pill beside what Rspamd did */
+.rspamd-sender { display: inline-flex; max-width: 100%; min-width: 0; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, .03); color: #c9d1d9; font-size: 11px; font-weight: 600; line-height: 20px; }
 .rspamd-sender .ico { flex: none; width: 11px; height: 11px; margin: 0; }
 .rspamd-sender > span:not(.os-logo) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rspamd-sender > .os-logo { display: inline-flex; flex: none; }
@@ -4516,9 +4517,16 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-line[aria-expanded="true"] { border-bottom: 1px dashed rgba(255, 255, 255, .06); }
 .rspamd-symbols small { flex-basis: 100%; }
 @media (max-width: 720px) {
-	.rspamd-line { grid-template-columns: minmax(0, 1fr) auto 16px; }
-	.rspamd-time, .rspamd-score { display: none; }
-	.rspamd-who { grid-column: 1 / -1; grid-row: 2; }
+	/* On a phone: its action and when at the right of it, then the subject, the server and size, and from → to in full */
+	.rspamd-line { grid-template-columns: auto minmax(0, 1fr) 16px; gap: 6px 10px; padding: 11px 14px; }
+	.rspamd-score { display: none; }
+	.rspamd-action { grid-column: 1; grid-row: 1; }
+	.rspamd-time { grid-column: 2; grid-row: 1; justify-self: end; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+	.rspamd-line > :last-child { grid-column: 3; grid-row: 1; }
+	.rspamd-who { grid-column: 1 / -1; grid-row: 2; gap: 6px; }
+	.rspamd-who small.rspamd-meta { grid-template-columns: auto auto minmax(0, 1fr); gap: 6px 10px; margin-top: 0; white-space: normal; overflow: visible; }
+	.rspamd-fact { text-align: left; }
+	.rspamd-addresses { grid-column: 1 / -1; color: #c9d1d9; font-size: 12px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 }
 /* Mail's welcome in its own colour, as Cloudflare's is in orange */
 #mail-panel .cf-welcome-icon { border-color: rgba(88, 166, 255, .35); color: #9ecbff; background: linear-gradient(135deg, rgba(88, 166, 255, .18), rgba(163, 113, 247, .14)); box-shadow: 0 0 60px rgba(88, 166, 255, .12); }

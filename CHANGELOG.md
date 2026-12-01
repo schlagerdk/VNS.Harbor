@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.154] - Unreleased
+
+### Fixes
+
+- Rspamd's latest messages on a phone: when each came at the right of what Rspamd did with it, its size beside its server, and from → to in full on a line of its own, closer together. The time was hidden there, and the addresses cut off after a few letters.
+- The server a message came from in Rspamd's latest messages is a neutral tag: as a pill in the server's colour it looked like a state beside No action, in the same green.
+
 ## [1.0.153] - 2026-12-01
 
 ### Fixes
