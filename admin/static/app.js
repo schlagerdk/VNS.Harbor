@@ -642,6 +642,9 @@ function showFormError(message) {
 $("#form-dialog").addEventListener("input", () => { if (!$("#form-dialog-error").hidden) showFormError(""); });
 function noAutofill(input) {
 	input.readOnly = true;
+	// A phone opens no keyboard for a field that is read only when it is tapped, nor once it is writable after: a touch
+	// makes it writable before it has the focus (a mouse waits for the focus, as Safari offers its logins on a click)
+	input.addEventListener("pointerdown", (event) => { if (event.pointerType !== "mouse") input.readOnly = false; });
 	input.addEventListener("focus", () => setTimeout(() => {
 		input.readOnly = false;
 		// Safari draws no caret in a field made writable while it has the focus, until a key is typed: the selection set
@@ -13889,6 +13892,18 @@ $("#mbox-domain-find").addEventListener("keydown", (event) => {
 	$("#mail-domains .dns-zone")?.click();
 });
 $("#mail-new-domain").onclick = () => newMailDomain();
+// On a phone the list stands over the page it opens (Mail, Cloudflare): a choice in it, or a tab on the page, brings the
+// page's head to the top, under the header, so nothing is scrolled to by hand; the page keeps a screen's height while
+// it loads, so the scroll does not jump back
+for (const layout of document.querySelectorAll(".dns-layout")) {
+	const panel = layout.querySelector(".dns-panel");
+	layout.addEventListener("click", (event) => {
+		if (!matchMedia("(max-width: 900px)").matches) return;
+		if (!event.target.closest(".dns-zone, #mail-server, .cf-recent, .mail-server-tabs [role=tab], #cf-tabs [role=tab]")) return;
+		panel.classList.add("dns-panel-chosen");
+		requestAnimationFrame(() => panel.scrollIntoView({ block: "start", behavior: "smooth" }));
+	});
+}
 // The mail server: its parts as tabs on its page; Mail server opens Status, always: how it is, first
 const MAIL_SERVER_PARTS = [["status", "Status", "activity", () => showMailStatus()], ["rspamd", "Rspamd", "shield", () => showRspamd()], ["queue", "Queue", "rows", () => showMailQueue()],
 	["quarantine", "Quarantine", "lock", () => showMailQuarantine()], ["logs", "Logs", "file", () => showMailLogs()],

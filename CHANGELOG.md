@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.151] - Unreleased
+
+### Fixes
+
+- Keep-alive's mail names and links each site by the address it answers at: an environment on another server was written as site/environment (test.example.com/production-2) and linked as if that were an address. Which site and environment it is stands beside the address.
+- A field in a dialog opens the keyboard on a phone when it is tapped: it was read only until it had the focus (to keep Safari's saved logins off it), and a phone opens no keyboard for such a field.
+- On a phone, Mail and Cloudflare bring the page to the top when a domain, Mail server or a tab is chosen: the list stands over the page there, and each choice meant scrolling down to it and up again.
+
 ## [1.0.150] - 2026-12-01
 
 ### Features

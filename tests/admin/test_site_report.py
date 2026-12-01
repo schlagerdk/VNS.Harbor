@@ -51,6 +51,22 @@ class SiteReportTests(unittest.TestCase):
         self.assertIn("Started: shop.example.com - Not answering: HTTP 502", self.sent[0][2])
         self.assertIn("Solved: shop.example.com", self.sent[1][2])
 
+    def test_an_environment_is_named_and_linked_by_its_own_address(self):
+        """An environment on another server is site/environment here: the mail must not make an address of that"""
+        on = {"enabled": True, "emails": ["ops@example.com"], "when": "change", "checks": list(report.CHECKS)}
+        name = "test.example.com/production-2"
+        self.run_with([{"name": name, "url": "https://www.example.com/", "problems": {"down": "HTTP 502"}}], on)
+        # Solved in a later run that no longer knows the address: the one kept is used
+        self.run_with([{"name": name, "problems": {}}], on)
+        self.assertEqual(len(self.sent), 2)
+        for to, subject, body, html in self.sent:
+            self.assertNotIn("https://test.example.com/production-2", html)
+            self.assertNotIn(name, subject)
+            self.assertIn("www.example.com", subject)
+            self.assertIn('href="https://www.example.com/"', html)
+            self.assertIn("www.example.com (test.example.com, environment production-2)", body)
+        self.assertIn("www.example.com: answering", self.sent[1][3])
+
     def test_only_the_chosen_checks_are_mailed_but_all_are_logged(self):
         on = {"enabled": True, "emails": ["ops@example.com"], "when": "change", "checks": ["certificate"]}
         self.run_with([{"name": "a.example.com", "problems": {"certificate_soon": "Expires in 5 days"}}], on)

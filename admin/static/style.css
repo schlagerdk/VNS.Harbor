@@ -3729,6 +3729,9 @@ button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-ac
 	.dns-layout { grid-template-columns: minmax(0, 1fr); }
 	.dns-zones-panel { position: static; height: auto; min-height: 0; }
 	.dns-zones { max-height: 240px; }
+	/* Brought to the top when something is chosen (app.js): under the sticky header, a screen high while it loads */
+	.dns-layout > .dns-panel { scroll-margin-top: 72px; }
+	.dns-layout > .dns-panel.dns-panel-chosen { min-height: calc(100dvh - 88px); }
 }
 .dns-icon { color: #ffb37a; background: rgba(240, 136, 62, .14); }
 /* The domain's name large at the head, its counts as chips under it */

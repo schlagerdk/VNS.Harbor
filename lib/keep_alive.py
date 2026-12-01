@@ -66,6 +66,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def site_url(name, configs=Path("/etc/apache2/sites-available")):
+    """The address a site here answers at, from its Apache configuration (its ServerName), or None"""
+    try:
+        config = (configs / (name + ".conf")).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    binding = re.search(r"(?m)^\s*ServerName\s+([A-Za-z0-9.-]{1,253})\s*$", config)
+    return f"{'https' if ':443>' in config else 'http'}://{binding[1]}/" if binding else None
+
+
 def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                configs=Path("/etc/apache2/sites-available"), results=None, certificates=None):
     """Request each active site here. With results, what is wrong with each is added to it: {name, problems}."""
@@ -91,9 +101,10 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                 # updating): each a problem of its own, so the report can leave out a site stopped on purpose
                 if results is not None:
                     if state.stdout.strip() == "failed":
-                        results.append({"name": folder.name, "problems": {"service": f"{unit} has failed"}})
+                        results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": {"service": f"{unit} has failed"}})
                     elif (Path("/etc/apache2/sites-enabled") / (folder.name + ".conf")).exists():
-                        results.append({"name": folder.name, "problems": {"stopped": "Visitors see the page that says it is updating"}})
+                        results.append({"name": folder.name, "url": site_url(folder.name, configs),
+                                        "problems": {"stopped": "Visitors see the page that says it is updating"}})
                 continue
             if state.returncode != 0:
                 raise RuntimeError("Could not read service state")
@@ -123,7 +134,7 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
             if ":443>" in config and results is not None:
                 problems.update(certificates(binding[1], "127.0.0.1"))
             if results is not None:
-                results.append({"name": folder.name, "problems": problems})
+                results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": problems})
             if "down" in problems:
                 raise RuntimeError(problems["down"])
         except (OSError, ValueError, RuntimeError, urllib.error.URLError, subprocess.SubprocessError) as exc:
@@ -233,7 +244,7 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
             problems = {"down": error} if error else {}
             if url.startswith("https://"):
                 problems.update(certificates(url.split("/")[2]))
-            found.append({"name": name, "problems": problems})
+            found.append({"name": name, "url": url, "problems": problems})
     if results is not None:
         try:
             results.parent.mkdir(parents=True, exist_ok=True)

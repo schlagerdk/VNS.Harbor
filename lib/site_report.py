@@ -197,10 +197,38 @@ def pill(text, tone):
             f'white-space:nowrap">{esc(text)}</span>')
 
 
-def link(name):
-    """A site's name, linked to it"""
-    return (f'<a href="https://{esc(name)}" class="tx" style="color:#111827;text-decoration:none;'
-            f'word-break:break-word">{esc(name)}</a>')
+def shown(name, urls=None):
+    """What a site or environment is called in a mail: the address it answers at (an environment on another server is
+    known here as site/environment, which is no address), or its name when no address is known"""
+    url = (urls or {}).get(name)
+    return url.split("://", 1)[-1].rstrip("/") if url else name
+
+
+def place(name, urls=None):
+    """Which site or environment an address is, when its address does not say it already"""
+    if shown(name, urls) == name:
+        return ""
+    parts = name.split("/")
+    if parts[0] == "windows" and len(parts) == 3:
+        return f"{parts[2]} on {parts[1]}"
+    if len(parts) == 2:
+        return f"{parts[0]}, environment {parts[1]}"
+    return f"site {name}"
+
+
+def named(name, urls=None):
+    """The name as the text part writes it: its address, and which site or environment it is"""
+    where = place(name, urls)
+    return shown(name, urls) + (f" ({where})" if where else "")
+
+
+def link(name, urls=None):
+    """A site's address, linked to it, and which site or environment it is when the address does not say it"""
+    url = (urls or {}).get(name) or f"https://{name}"
+    where = place(name, urls)
+    return (f'<a href="{esc(url)}" class="tx" style="color:#111827;text-decoration:none;'
+            f'word-break:break-word">{esc(shown(name, urls))}</a>'
+            + (f'<span class="mu" style="font-size:13px;font-weight:400;color:#6b7280"> &middot; {esc(where)}</span>' if where else ""))
 
 
 def row(tone, label, title, detail="", meta=""):
@@ -226,10 +254,10 @@ def section(heading, content, count=None, note=""):
             f'color:#111827">{esc(heading)}{badge}</div>{lead}{content}</td></tr>')
 
 
-def chips(names):
+def chips(names, urls=None):
     """Names that are fine, side by side"""
     return "".join(f'<span class="rw rl" style="display:inline-block;margin:0 6px 6px 0;padding:5px 11px;border:1px solid #e5e7eb;border-radius:8px;'
-                   f'background:#f9fafb;font-size:13px;line-height:18px"><span style="color:#16a34a">&#9679;</span>&nbsp;{link(name)}</span>'
+                   f'background:#f9fafb;font-size:13px;line-height:18px"><span style="color:#16a34a">&#9679;</span>&nbsp;{link(name, urls)}</span>'
                    for name in names)
 
 
@@ -377,6 +405,11 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
     append_events(state, new)
     saved["open"] = opened
     saved["checked"] = int(now)
+    # Each one's address as this run found it, kept while it is checked or wrong: the mail links and names it by that
+    known = {name: url for name, url in (saved.get("urls") or {}).items() if isinstance(url, str)} if isinstance(saved.get("urls"), dict) else {}
+    known.update({item["name"]: item["url"] for item in results if isinstance(item.get("url"), str)})
+    keep = checked | {key.split("|", 1)[0] for key in opened}
+    urls = saved["urls"] = {name: url for name, url in sorted(known.items()) if name in keep}
     report = report or {}
     if report.get("enabled") and report.get("emails"):
         wanted = set(report.get("checks") or CHECKS)
@@ -393,8 +426,8 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
                 changed += [{"at": value["since"], "name": k.split("|", 1)[0], "check": k.split("|", 1)[1], "event": "failed", "message": value["message"]}
                             for k, value in sorted(opened.items()) if k.split("|", 1)[1] in wanted and k not in mailed and k not in fresh]
                 if changed:
-                    sender(settings, report["emails"], change_subject(changed, host), change_body(changed, opened, wanted, host, now),
-                           html=change_html(changed, opened, wanted, host, now))
+                    sender(settings, report["emails"], change_subject(changed, host, urls), change_body(changed, opened, wanted, host, now, urls),
+                           html=change_html(changed, opened, wanted, host, now, urls))
                 saved["mailed"] = sorted(k for k in opened if k.split("|", 1)[1] in wanted)
             if report.get("when") in ("daily", "both"):
                 today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
@@ -405,7 +438,7 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
                     if day or still:
                         sender(settings, report["emails"], f"[{host}] Daily site report: {plural(len(still), 'problem')}"
                                + ("" if still else ", all fine now"),
-                               daily_body(day, still, host, now), html=daily_html(day, still, host, now))
+                               daily_body(day, still, host, now, urls), html=daily_html(day, still, host, now, urls))
             saved.pop("mail_error", None)
         except (OSError, RuntimeError, smtplib.SMTPException, ssl.SSLError, ValueError, KeyError) as exc:
             saved["mail_error"] = {"at": int(now), "error": str(exc)}
@@ -437,13 +470,13 @@ def footer_text(host, now, extra=""):
             f"Sent {stamp(now)}. What is mailed, and to whom, is chosen under Settings, Notifications in Harbor.")
 
 
-def change_subject(changed, host):
+def change_subject(changed, host, urls=None):
     failed = [item for item in changed if item["event"] == "failed"]
     if failed:
-        names = sorted({item["name"] for item in failed})
+        names = sorted({shown(item["name"], urls) for item in failed})
         mark = "\U0001F534" if hero_tone(item["check"] for item in failed) == "red" else "\U0001F7E1"
         return f"[{host}] {mark} {', '.join(names[:3])}{' and more' if len(names) > 3 else ''}: {CHECKS[failed[0]['check']].lower()}"
-    names = sorted({item["name"] for item in changed})
+    names = sorted({shown(item["name"], urls) for item in changed})
     if len(changed) == 1:
         return f"[{host}] ✅ {names[0]}: {RECOVERED[changed[0]['check']].lower()}"
     return f"[{host}] ✅ {plural(len(changed), 'site problem')} solved: {', '.join(names[:3])}{' and more' if len(names) > 3 else ''}"
@@ -453,14 +486,14 @@ def lasted(item):
     return f" (it lasted {duration(item['at'] - item['since'])})" if item.get("since") else ""
 
 
-def change_body(changed, opened, wanted, host, now=None):
+def change_body(changed, opened, wanted, host, now=None, urls=None):
     now = now or time.time()
     lines = [f"Keep-alive on {host} found a change.", ""]
     for item in changed:
         if item["event"] == "failed":
-            lines.append(f"Started: {item['name']} - {CHECKS[item['check']]}" + (f": {item['message']}" if item["message"] else ""))
+            lines.append(f"Started: {named(item['name'], urls)} - {CHECKS[item['check']]}" + (f": {item['message']}" if item["message"] else ""))
         else:
-            lines.append(f"Solved: {item['name']} - {RECOVERED[item['check']]}, was {CHECKS[item['check']].lower()}"
+            lines.append(f"Solved: {named(item['name'], urls)} - {RECOVERED[item['check']]}, was {CHECKS[item['check']].lower()}"
                          + (f": {item['message']}" if item["message"] else "") + lasted(item))
     told = {item["name"] + "|" + item["check"] for item in changed if item["event"] == "failed"}
     still = sorted(key for key in opened if key.split("|", 1)[1] in wanted)
@@ -471,11 +504,11 @@ def change_body(changed, opened, wanted, host, now=None):
         lines += ["", "Also wrong now:"]
         for key in rest:
             name, check = key.split("|", 1)
-            lines.append(f"  {name} - {CHECKS[check]} since {stamp(opened[key]['since'])} ({duration(now - opened[key]['since'])}): {opened[key]['message']}")
+            lines.append(f"  {named(name, urls)} - {CHECKS[check]} since {stamp(opened[key]['since'])} ({duration(now - opened[key]['since'])}): {opened[key]['message']}")
     return "\n".join(lines) + "\n"
 
 
-def change_html(changed, opened, wanted, host, now=None):
+def change_html(changed, opened, wanted, host, now=None, urls=None):
     now = now or time.time()
     failed = [item for item in changed if item["event"] == "failed"]
     solved = [item for item in changed if item["event"] != "failed"]
@@ -483,7 +516,7 @@ def change_html(changed, opened, wanted, host, now=None):
     tone = hero_tone(key.split("|", 1)[1] for key in still)
     if len(changed) == 1:
         item = changed[0]
-        title = f"{item['name']}: " + (CHECKS if failed else RECOVERED)[item["check"]].lower()
+        title = f"{shown(item['name'], urls)}: " + (CHECKS if failed else RECOVERED)[item["check"]].lower()
     elif failed and solved:
         title = f"{plural(len(failed), 'problem')} started, {len(solved)} solved"
     elif failed:
@@ -495,35 +528,35 @@ def change_html(changed, opened, wanted, host, now=None):
     rows = []
     for item in changed:
         if item["event"] == "failed":
-            rows.append(row(tone_of(item["check"]), CHECKS[item["check"]], link(item["name"]), item["message"], since_text(item["at"], now)))
+            rows.append(row(tone_of(item["check"]), CHECKS[item["check"]], link(item["name"], urls), item["message"], since_text(item["at"], now)))
         else:
             was = f"Was {CHECKS[item['check']].lower()}" + (f": {item['message']}" if item["message"] else "")
             meta = f"Solved {stamp(item['at'])}" + (f" &middot; it lasted {duration(item['at'] - item['since'])}" if item.get("since") else "")
-            rows.append(row("green", RECOVERED[item["check"]], link(item["name"]), was, meta))
+            rows.append(row("green", RECOVERED[item["check"]], link(item["name"], urls), was, meta))
     sections = [section("What changed", "".join(rows), len(changed))]
     told = {item["name"] + "|" + item["check"] for item in failed}
     rest = [key for key in still if key not in told]
     if rest:
         sections.append(section("Also wrong now", "".join(
-            row(tone_of(key.split("|", 1)[1]), CHECKS[key.split("|", 1)[1]], link(key.split("|", 1)[0]), opened[key]["message"],
+            row(tone_of(key.split("|", 1)[1]), CHECKS[key.split("|", 1)[1]], link(key.split("|", 1)[0], urls), opened[key]["message"],
                 since_text(opened[key]["since"], now)) for key in rest), len(rest)))
     return page(host, tone, title, lead, sections, footer_text(host, now))
 
 
-def daily_body(day, still, host, now=None):
+def daily_body(day, still, host, now=None, urls=None):
     now = now or time.time()
     lines = [f"Keep-alive on {host}, the last day.", "", "Wrong now:" if still else "Nothing is wrong now."]
     for key in sorted(still):
         name, check = key.split("|", 1)
-        lines.append(f"  {name} - {CHECKS[check]} since {stamp(still[key]['since'])} ({duration(now - still[key]['since'])}): {still[key]['message']}")
+        lines.append(f"  {named(name, urls)} - {CHECKS[check]} since {stamp(still[key]['since'])} ({duration(now - still[key]['since'])}): {still[key]['message']}")
     if day:
         lines += ["", "Broke in the last day:"]
-        lines += [f"  {stamp(item['at'])}  {item['name']} - {CHECKS[item['check']]}: {item['message']}"
+        lines += [f"  {stamp(item['at'])}  {named(item['name'], urls)} - {CHECKS[item['check']]}: {item['message']}"
                   + ("" if item["name"] + "|" + item["check"] in still else " (solved)") for item in day]
     return "\n".join(lines) + "\n"
 
 
-def daily_html(day, still, host, now=None):
+def daily_html(day, still, host, now=None, urls=None):
     now = now or time.time()
     keys = sorted(still)
     tone = hero_tone(key.split("|", 1)[1] for key in keys)
@@ -534,11 +567,11 @@ def daily_html(day, still, host, now=None):
     sections = []
     if keys:
         sections.append(section("Wrong now", "".join(
-            row(tone_of(key.split("|", 1)[1]), CHECKS[key.split("|", 1)[1]], link(key.split("|", 1)[0]), still[key]["message"],
+            row(tone_of(key.split("|", 1)[1]), CHECKS[key.split("|", 1)[1]], link(key.split("|", 1)[0], urls), still[key]["message"],
                 since_text(still[key]["since"], now)) for key in keys), len(keys)))
     if day:
         sections.append(section("Started in the last day", "".join(
-            row("grey" if item in solved else tone_of(item["check"]), CHECKS[item["check"]], link(item["name"]), item["message"],
+            row("grey" if item in solved else tone_of(item["check"]), CHECKS[item["check"]], link(item["name"], urls), item["message"],
                 f"{stamp(item['at'])} &middot; " + ("solved since" if item in solved else "still wrong")) for item in reversed(day)), len(day)))
     return page(host, tone, title, lead, sections, footer_text(host, now, "This is its report of the last day. "), "Daily report")
 
@@ -548,23 +581,24 @@ def test_report(results, report, host, mail=None, sender=send, now=None):
     there are any and a mail server, and returned as (subject, body, sent to, error). The log is not touched."""
     now = now or time.time()
     wanted = set((report or {}).get("checks") or CHECKS)
+    urls = {item["name"]: item["url"] for item in results if isinstance(item.get("url"), str)}
     wrong = [(item["name"], check, message) for item in results for check, message in item["problems"].items() if check in wanted]
     fine = sorted(item["name"] for item in results if not any(check in wanted for check in item["problems"]))
     subject = f"[{host}] TEST: {plural(len(wrong), 'problem')} on {plural(len(results), 'site')}"
     lines = [f"A test run of keep-alive on {host}: this is how its reports look.", "",
              "Wrong now:" if wrong else "Nothing is wrong now."]
-    lines += [f"  {name} - {CHECKS[check]}: {message}" for name, check, message in sorted(wrong)]
+    lines += [f"  {named(name, urls)} - {CHECKS[check]}: {message}" for name, check, message in sorted(wrong)]
     if fine:
-        lines += ["", "Answering, nothing wrong:"] + [f"  {name}" for name in fine]
+        lines += ["", "Answering, nothing wrong:"] + [f"  {named(name, urls)}" for name in fine]
     checked = [CHECKS[check] for check in CHECKS if check in wanted]
     lines += ["", "Checked: " + ", ".join(checked) + "."]
     body = "\n".join(lines) + "\n"
     sections = []
     if wrong:
-        sections.append(section("Wrong now", "".join(row(tone_of(check), CHECKS[check], link(name), message)
+        sections.append(section("Wrong now", "".join(row(tone_of(check), CHECKS[check], link(name, urls), message)
                                                      for name, check, message in sorted(wrong)), len(wrong)))
     if fine:
-        sections.append(section("Answering, nothing wrong", chips(fine), len(fine)))
+        sections.append(section("Answering, nothing wrong", chips(fine, urls), len(fine)))
     sections.append(section("Checked", "".join(f'<span style="display:inline-block;margin:0 6px 6px 0">{pill(name, "purple")}</span>' for name in checked)))
     markup = page(host, "blue", f"Test: {plural(len(wrong), 'problem')} on {plural(len(results), 'site')}",
                   "A test run of keep-alive: this is how its reports look. Nothing was logged.", sections,
