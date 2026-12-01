@@ -121,6 +121,41 @@ class KeepAliveTests(unittest.TestCase):
             with patch.object(helper.time, "time", return_value=time.time() + 3600):
                 self.assertEqual(helper.environment_states(results.parent), {}, "An old answer is not shown")
 
+    def test_a_site_that_sends_on_is_judged_by_the_page_it_sends_to(self):
+        """A page that only sends on with a meta refresh answers 200; the IIS name it sends to answered 404, unseen"""
+        from io import BytesIO
+        from unittest.mock import MagicMock
+
+        def page(body):
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.read.return_value = body
+            return response
+
+        def missing(url, code, location=None):
+            headers = {"Location": location} if location else {}
+            return helper.urllib.error.HTTPError(url, code, "", headers, BytesIO())
+
+        pages = {
+            "https://www.example.com/": page(b'<meta http-equiv="refresh" content="0; url=https://iis.example.com">'),
+            "https://iis.example.com": missing("https://iis.example.com", 404),
+            "https://moved.example.com/": missing("https://moved.example.com/", 301, "/da/"),
+            "https://moved.example.com/da/": page(b"<html>fine</html>"),
+            "https://login.example.com/": missing("https://login.example.com/", 302, "/umbraco"),
+            "https://login.example.com/umbraco": missing("https://login.example.com/umbraco", 401),
+        }
+
+        class Opener:
+            def open(self, request, timeout):
+                answer = pages[request.full_url]
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        self.assertEqual(helper.answer(Opener(), "https://www.example.com/"), "HTTP 404 at https://iis.example.com")
+        self.assertEqual(helper.answer(Opener(), "https://moved.example.com/"), "")
+        self.assertEqual(helper.answer(Opener(), "https://login.example.com/"), "")
+
     def test_interval_boundary_and_disable(self):
         config = self.root / "settings.json"
         state = self.root / "state"

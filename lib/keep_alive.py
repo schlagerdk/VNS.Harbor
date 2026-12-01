@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 _domains_spec = importlib.util.spec_from_file_location(
@@ -215,6 +216,44 @@ def windows_urls(web_root=Path("/var/www"), servers=SERVERS):
     return urls
 
 
+REFRESH = re.compile(rb"""<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["']?\s*(\d+)\s*[;,]\s*url\s*=\s*['"]?([^"'>\s]+)""", re.I)
+
+
+def answer(opener, url, hops=5):
+    """How an address answers where a visitor lands: a redirect (an HTTP one, or a page that only sends on at once with
+    a meta refresh) is followed, a few times, and the page at its end judged. "" when it answers, else why not"""
+    start = url
+    for _ in range(hops + 1):
+        request = urllib.request.Request(url, headers={"User-Agent": "VNS-KeepAlive", "Cache-Control": "no-cache"})
+        target = None
+        try:
+            with opener.open(request, timeout=30) as response:
+                body = response.read(4096)
+            found = REFRESH.search(body) if isinstance(body, bytes) else None
+            if found and int(found[1]) <= 5:
+                target = found[2].decode("ascii", "replace")
+        except urllib.error.HTTPError as exc:
+            location = exc.headers.get("Location") if exc.code in (301, 302, 303, 307, 308) and exc.headers else None
+            exc.close()
+            if location:
+                target = location
+            elif exc.code in (301, 302, 303, 307, 308, 401, 403):
+                # A redirect without where to, or a login: the application received the request
+                return ""
+            else:
+                return f"HTTP {exc.code}" + (f" at {url}" if url != start else "")
+        except (OSError, urllib.error.URLError, ValueError) as exc:
+            reason = str(getattr(exc, "reason", exc))
+            return reason + (f" at {url}" if url != start else "")
+        if not target:
+            return ""
+        url = urllib.parse.urljoin(url, target)
+        if not url.startswith(("http://", "https://")):
+            return ""
+    # Still sending on (a site that sets a cookie and asks again, which a browser keeps): it answered
+    return ""
+
+
 def warm_environments(web_root=Path("/var/www"), opener=None, results=None, found=None, certificates=None):
     """Request the public address of environments on other servers, Linux and Windows alike.
     How each one answered is saved in results, as site/id: {state, checked, error}, so the admin can show
@@ -225,17 +264,9 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
     answers = {}
     # The environments on other servers, and the sites the Windows servers in Servers list on Web Server
     for name, url in [*environment_urls(web_root), *windows_urls(web_root)]:
-        request = urllib.request.Request(url, headers={"User-Agent": "VNS-KeepAlive", "Cache-Control": "no-cache"})
-        error = ""
-        try:
-            with opener.open(request, timeout=30) as response:
-                response.read(1)
-        except urllib.error.HTTPError as exc:
-            if exc.code not in (301, 302, 303, 307, 308, 401, 403):
-                error = f"HTTP {exc.code}"
-            exc.close()
-        except (OSError, urllib.error.URLError, ValueError) as exc:
-            error = str(getattr(exc, "reason", exc))
+        # Where a visitor lands: a site whose address only sends on (elements.example.com to an IIS name) is down when
+        # the page it sends to is
+        error = answer(opener, url)
         if error:
             print(f"Keep-alive failed for {name} ({url}): {error}", file=sys.stderr)
             failures.append(name)

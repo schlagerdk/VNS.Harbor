@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.152] - Unreleased
+
+### Fixes
+
+- Keep-alive judges a site on another server, or on Windows, by the page a visitor lands on: a redirect, or a page that only sends on with a meta refresh, is followed. A site whose address sent on to an IIS name that answered 404 was counted as answering, and nothing was said.
+
 ## [1.0.151] - 2026-12-01
 
 ### Fixes
