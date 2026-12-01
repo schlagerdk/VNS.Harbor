@@ -19857,6 +19857,13 @@ function askRemoveServer(item) {
 					: sql ? `Not while ${sql.replace(/^SQL connections here use it/, "SQL connections here use it")}` : `Harbor ${item.harbor.name} goes: /opt/harbor and the harbor command`, false, "trash", "red"),
 			// Harbor's key goes with it: said, not asked
 			el("p", { className: "hint", textContent: reachable ? `Harbor's key is taken off ${item.name}, so this server cannot log in there any more. Adding it again needs its password once.` : `${item.name} does not answer now, so it is only forgotten here, and Harbor's key stays there.` }));
+		// The mail server Mail uses: one option, as Uninstall's, whether Mail forgets its mailcow too; off, Mail keeps it
+		// (by its API, without the server). Both ways say what is lost
+		if (item.mail) {
+			fields.push(checkOption("forget_mail", "Remove Mail's connection too",
+				"On: Mail forgets mailcow, its address and API key, and shows nothing until a mail server is used for it again. Off: Mail goes on through mailcow's API, but Relay and Update mailcow need the server and are gone until it is added again. Nothing on mailcow is changed either way.",
+				false, "mail", "red"));
+		}
 	}
 	$("#server-action-fields").replaceChildren(...fields);
 	if (form.elements.uninstall) form.elements.uninstall.disabled = !reachable || !item.harbor || (item.keep_harbor || []).length > 0;
@@ -19864,8 +19871,9 @@ function askRemoveServer(item) {
 		event.preventDefault();
 		if (envs.length) return;
 		const uninstall = Boolean(form.elements.uninstall?.checked);
+		const forgetMail = Boolean(form.elements.forget_mail?.checked);
 		serverActionDialog.close();
-		run(() => runServers({ action: "remove", name: item.name, uninstall }));
+		run(() => runServers({ action: "remove", name: item.name, uninstall, ...(forgetMail ? { forget_mail: true } : {}) }));
 	};
 	serverActionDialog.showModal();
 	$("#server-action-cancel").focus();

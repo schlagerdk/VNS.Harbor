@@ -69,6 +69,33 @@ class SenderNameTests(unittest.TestCase):
 		self.assertEqual(names["10.0.0.100"], "mailcow")
 
 
+	def test_an_address_several_servers_have_names_none_but_the_mail_server(self):
+		"""Behind a NAT many servers go out through one address: Harbor Master's mail was said to come from sql-02, the
+		first in Servers with it. Such an address names none of them; the mail server's own address is its"""
+		with tempfile.TemporaryDirectory() as folder:
+			path = Path(folder) / "servers.json"
+			path.write_text(json.dumps({"sql-02": {"host": "10.0.0.22", "public": "203.0.113.30"},
+			                            "linux-02": {"host": "10.0.0.16", "public": "203.0.113.30"},
+			                            "mail-01": {"host": "10.0.0.100", "public": "203.0.113.31", "mailcow": True},
+			                            "web-01": {"host": "10.0.0.23", "public": "203.0.113.31"}}))
+
+			def lookup(name):
+				if re.fullmatch(r"[0-9.]+", name):
+					return name
+				raise socket.gaierror(name)
+			re = __import__("re")
+			ns = {"json": json, "time": time, "re": re, "secrets": __import__("secrets"), "HARBOR_SERVERS": str(path), "ADMIN_SITE": "harbor.example.com",
+			      "SENDER_NAMES": {"until": 0, "names": {}},
+			      "socket": type("FakeSocket", (), {"gethostbyname": staticmethod(lookup), "gethostname": staticmethod(lambda: "harbor")})}
+			tree = ast.parse(APP.read_text())
+			nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "sender_names"]
+			exec(compile(ast.Module(body=nodes, type_ignores=[]), "sender names", "exec"), ns)
+			names = ns["sender_names"]()
+		self.assertEqual(names["203.0.113.30"], "", "shared: no guess")
+		self.assertEqual(names["203.0.113.31"], "mail-01", "the mail server's own")
+		self.assertEqual(names["10.0.0.22"], "sql-02")
+
+
 	def test_by_the_one_a_record_of_its_address_in_the_admins_zone(self):
 		"""A server Servers does not have (another Harbor's): named by the one A record of its address in the admin's
 		domain in Cloudflare (prod-01.example.com); sites point to their server by CNAME, and are not taken"""

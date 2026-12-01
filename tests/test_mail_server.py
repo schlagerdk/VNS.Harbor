@@ -99,5 +99,93 @@ class UpdateTests(unittest.TestCase):
 		self.assertIn("sogo-mailcow", str(stopped.exception))
 
 
+class UseForMailTests(unittest.TestCase):
+	"""Use for Mail on a server that runs mailcow, with Mail not set up yet: it failed and asked for the address and
+	API key under Mail first. The name comes from mailcow.conf, the key from mailcow over SSH"""
+
+	def setUp(self):
+		import json
+		import tempfile
+		from pathlib import Path
+		from unittest.mock import patch
+		from harbor.core.system import RecordingSystem
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		root = Path(folder.name)
+		(root / "var/lib/harbor").mkdir(parents=True)
+		(root / "var/lib/harbor/servers.json").write_text(json.dumps({"mail-01": {"host": "10.0.0.100", "user": "root", "port": 22}}))
+		self.existing = ""
+		self.sql = []
+
+		def ssh(argv, input=None):
+			command = argv[-1]
+			if "git describe" in command:
+				return "2026-11b"
+			if "mailcow.conf" in command:
+				return CONF
+			if "SSH_CLIENT" in command:
+				return "10.0.0.5"
+			if "mysql-mailcow" in command:
+				return self.existing
+			return ""
+		self.system = RecordingSystem(root=root, answers={"ssh": ssh})
+		self.saved = {}
+		fake = type("Mailcow", (), {"load": staticmethod(lambda: {}), "save": staticmethod(self.saved.update)})
+		patcher = patch.object(mail_server, "_mailcow_settings", lambda: fake)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		addresses = patch.object(mail_server, "harbor_addresses", lambda system, entry: ["10.0.0.5", "203.0.113.41"])
+		addresses.start()
+		self.addCleanup(addresses.stop)
+		real = mail_server._run
+
+		def run(system, entry, command, input=None, check=True):
+			if "mysql-mailcow" in command:
+				self.sql.append(input)
+			return real(system, entry, command, input=input, check=check)
+		runner = patch.object(mail_server, "_run", run)
+		runner.start()
+		self.addCleanup(runner.stop)
+
+	def test_mailcows_own_key_is_used_and_harbor_may_use_it(self):
+		self.existing = "ABCDEF-123456-ABCDEF-123456-ABCDEF\t192.168.88.10\t0\n"
+		mail_server.link(self.system, "mail-01")
+		self.assertEqual(self.saved["host"], "mail.example.com")
+		self.assertEqual(self.saved["key"], "ABCDEF-123456-ABCDEF-123456-ABCDEF")
+		self.assertEqual(self.saved["server"], "mail-01")
+		self.assertIn("UPDATE api SET allow_from = '192.168.88.10,10.0.0.5,203.0.113.41'", self.sql[-1])
+		self.assertFalse(any("INSERT" in item for item in self.sql))
+
+	def test_a_key_of_harbors_own_when_mailcow_has_none(self):
+		mail_server.link(self.system, "mail-01")
+		self.assertRegex(self.saved["key"], r"^[0-9A-F]{6}(-[0-9A-F]{6}){4}$")
+		self.assertIn("INSERT INTO api", self.sql[-1])
+		self.assertIn("'10.0.0.5,203.0.113.41'", self.sql[-1])
+
+
+class RemoveMailServerTests(unittest.TestCase):
+	"""Remove server on the mail server asks whether Mail keeps its mailcow: kept, only the server is no longer named
+	(Relay and Update need it); forgotten, Mail's address and API key go too"""
+
+	def run_with(self, forget):
+		from unittest.mock import patch
+		from harbor.server import servers
+		state = {"settings": {"host": "mail.example.com", "key": "K", "server": "mail-01"}}
+		fake = type("Mailcow", (), {"load": staticmethod(lambda: dict(state["settings"])),
+		                            "save": staticmethod(lambda settings: state.update(settings=settings)),
+		                            "remove": staticmethod(lambda: state.update(settings=None))})
+		with patch.object(mail_server, "_mailcow_settings", lambda: fake):
+			servers.forget_mail_server("other", forget)
+			self.assertEqual(state["settings"]["server"], "mail-01", "another server's removal touches nothing")
+			servers.forget_mail_server("mail-01", forget)
+		return state["settings"]
+
+	def test_kept(self):
+		self.assertEqual(self.run_with(False), {"host": "mail.example.com", "key": "K"})
+
+	def test_forgotten(self):
+		self.assertIsNone(self.run_with(True))
+
+
 if __name__ == "__main__":
 	unittest.main()

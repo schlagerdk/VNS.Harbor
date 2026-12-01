@@ -539,20 +539,25 @@ def adopt_environment_servers(system):
     return added
 
 
-def forget_mail_server(name):
-    """A server removed from Servers that Mail's mailcow ran on: Mail no longer names it (its relay and update need it)"""
+def forget_mail_server(name, everything=False):
+    """A server removed from Servers that Mail's mailcow ran on: Mail no longer names it (its relay and update need it).
+    With everything Mail forgets mailcow too, its address and API key: Mail is empty until a server is used for it again"""
     from harbor.server.mail_server import _mailcow_settings
     mailcow = _mailcow_settings()
     settings = mailcow.load()
-    if settings.get("server") == name:
+    if settings.get("server") != name:
+        return
+    if everything:
+        mailcow.remove()
+    else:
         mailcow.save({key: value for key, value in settings.items() if key != "server"})
 
 
-def remove(system, name, uninstall=False):
+def remove(system, name, uninstall=False, forget_mail=False):
     """A server forgotten here. Harbor's key goes from it too (authorized_keys there), so this server cannot log in
     there any more unseen: always, unless an environment of a site here runs there (it publishes and syncs with the
     key), or the server does not answer. With uninstall Harbor goes from it too (only /opt/harbor and its command),
-    unless it is used there (uninstall_blockers)."""
+    unless it is used there (uninstall_blockers). With forget_mail, Mail forgets the mailcow that ran on it too."""
     found = servers(system)
     entry = found.get(name)
     if entry is None:
@@ -564,7 +569,7 @@ def remove(system, name, uninstall=False):
             raise Stop(f"Environments here run on {name}: {', '.join(using)}. It stays in Servers while they are there.")
         del found[name]
         write_json(system.path(SERVERS), found)
-        forget_mail_server(name)
+        forget_mail_server(name, forget_mail)
         system.path(f"{SECRETS}/{name}.json").unlink(missing_ok=True)
         system.say(f"{name} is removed here, with its password. Nothing on it was changed.")
         return
@@ -575,7 +580,7 @@ def remove(system, name, uninstall=False):
         # server it is now is reached with it), only this name forgotten, with the host key it had at its old address
         del found[name]
         write_json(system.path(SERVERS), found)
-        forget_mail_server(name)
+        forget_mail_server(name, forget_mail)
         forget(system, name)
         if not any(other.get("host") == entry["host"] for other in found.values()):
             forget_host_key(system, entry["host"], entry["port"])
@@ -614,7 +619,7 @@ def remove(system, name, uninstall=False):
         remote(system, entry, f"sh -c {shlex.quote(command)}")
     del found[name]
     write_json(system.path(SERVERS), found)
-    forget_mail_server(name)
+    forget_mail_server(name, forget_mail)
     # Its host key goes too, unless another server here is at the same address
     if not any(other.get("host") == entry["host"] and int(other.get("port", 0)) == int(entry["port"]) for other in found.values()):
         forget_host_key(system, entry["host"], entry["port"])

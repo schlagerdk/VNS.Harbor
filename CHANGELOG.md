@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.153] - Unreleased
+
+### Fixes
+
+- Remove server on the mail server Mail uses has Remove Mail's connection too, beside Uninstall Harbor there: on, Mail forgets mailcow, its address and API key; off, Mail keeps it by its API, all but Relay and Update mailcow, which need the server. It says what is lost either way.
+- Use for Mail on a server that runs mailcow sets Mail up by itself when it is not yet: mailcow's name from its mailcow.conf, and its read and write API key (Harbor's addresses added to where it may be used from), or a key of Harbor's own when it has none. It stopped and asked for the address and API key under Mail first.
+- Mail server stands at the top of Mail's list, level with the tabs it opens: at the bottom, each click there meant moving up the page to its tabs.
+- Rspamd's latest messages name no server for an address several servers have (a NAT many go out through), unless one is the mail server: Harbor Master's mail was said to come from sql-02, the first in Servers with that address.
+
 ## [1.0.152] - 2026-12-01
 
 ### Fixes

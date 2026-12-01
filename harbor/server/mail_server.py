@@ -223,6 +223,34 @@ def new_key():
     return "-".join("".join(secrets.choice(alphabet) for _ in range(6)) for _ in range(5))
 
 
+def _sql():
+    """mailcow's database, a statement on stdin"""
+    return f"cd {MAILCOW} && docker compose exec -T mysql-mailcow sh -c 'mysql -N -u root -p\"$MYSQL_ROOT_PASSWORD\" mailcow' 2>/dev/null"
+
+
+def harbor_key(system, entry):
+    """An API key Harbor may use, from its own addresses: mailcow's read and write key when it has one (Harbor's
+    addresses added to those it may be used from, unless it is open to all), else a new one of Harbor's own"""
+    allow = harbor_addresses(system, entry)
+    if not allow:
+        raise Stop("Harbor's own address could not be told, so its API key would let no one in.")
+    rows = _run(system, entry, _sql(), input="SELECT api_key, allow_from, skip_ip_check FROM api WHERE access = 'rw' AND active = 1 LIMIT 1;",
+                check=False).stdout
+    row = (rows.strip().splitlines() or [""])[0].split("\t")
+    if len(row) == 3 and re.fullmatch(r"[0-9A-Fa-f-]{10,64}", row[0]):
+        key, given, open_to_all = row
+        if open_to_all.strip() != "1":
+            known = [item.strip() for item in re.split(r"[,\s]+", given) if item.strip() and item.strip() != "NULL"]
+            wanted = list(dict.fromkeys([*known, *allow]))
+            if wanted != known and all(re.fullmatch(r"[0-9A-Fa-f.:/]+", item) for item in wanted):
+                _run(system, entry, _sql(), input=f"UPDATE api SET allow_from = '{','.join(wanted)}' WHERE api_key = '{key}';")
+        return key
+    key = new_key()
+    _run(system, entry, _sql(), input=(f"INSERT INTO api (api_key, allow_from, skip_ip_check, access, active, description) "
+                                       f"VALUES ('{key}', '{','.join(allow)}', 0, 'rw', 1, 'Harbor');"))
+    return key
+
+
 def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), labels=None, admin_password=""):
     """mailcow on an empty server in Servers: Docker, mailcow at its hostname, the relay networks given, an API key of
     Harbor's own (read and write, from Harbor's addresses only, described as Harbor), and Mail set to use it"""
@@ -255,7 +283,7 @@ def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), lab
     system.step("Start mailcow (this takes a while)")
     _run(system, entry, f"cd {MAILCOW} && docker compose pull -q && docker compose up -d --quiet-pull >/dev/null 2>&1")
     system.step("Wait for mailcow to answer")
-    sql = f"cd {MAILCOW} && docker compose exec -T mysql-mailcow sh -c 'mysql -N -u root -p\"$MYSQL_ROOT_PASSWORD\" mailcow' 2>/dev/null"
+    sql = _sql()
     for _ in range(90):
         if _run(system, entry, sql, input="SELECT COUNT(*) FROM api;", check=False).ok:
             break
@@ -270,12 +298,7 @@ def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), lab
         raise Stop("mailcow's admin password could not be set: its login is still the default, admin / moohoo. Change it at once.")
     _run(system, entry, sql, input=f"UPDATE admin SET password = '{hashed}' WHERE username = 'admin';")
     system.step("Give Harbor an API key")
-    key = new_key()
-    allow = ",".join(harbor_addresses(system, entry))
-    if not allow:
-        raise Stop("Harbor's own address could not be told, so its API key would let no one in.")
-    _run(system, entry, sql, input=(f"INSERT INTO api (api_key, allow_from, skip_ip_check, access, active, description) "
-                                    f"VALUES ('{key}', '{allow}', 0, 'rw', 1, 'Harbor');"))
+    key = harbor_key(system, entry)
     system.step("Use it under Mail")
     known = servers(system)
     known[name] = {**known[name], "mail": True}
@@ -311,7 +334,8 @@ def _mailcow_settings():
 
 def link(system, name):
     """A server in Servers that runs mailcow made the one Mail uses (its relay edited here): marked in Servers, and
-    named in Mail's settings, whose server and API key were set already (Mail, Settings)"""
+    named in Mail's settings. Mail without a mailcow yet gets this one's: its name from mailcow.conf, and an API key
+    read or made over SSH (harbor_key)"""
     from harbor.server.servers import servers, write_json, SERVERS
     entry = _entry(system, name)
     if not found(system, entry)["mailcow"]:
@@ -319,7 +343,10 @@ def link(system, name):
     mailcow = _mailcow_settings()
     settings = mailcow.load()
     if not settings:
-        raise Stop("Mail has no mailcow server yet: set its address and API key under Mail first, then use this server for it.")
+        hostname = re.search(r"(?m)^MAILCOW_HOSTNAME=([^\s#]+)", _read(system, entry, f"{MAILCOW}/mailcow.conf"))
+        if not hostname or not HOSTNAME.fullmatch(hostname[1].strip("'\"").lower()):
+            raise Stop(f"mailcow on {name} has no name in its mailcow.conf (MAILCOW_HOSTNAME): set its address and API key under Mail instead.")
+        settings = {"host": hostname[1].strip("'\"").lower(), "key": harbor_key(system, entry)}
     known = servers(system)
     for other, item in known.items():
         if isinstance(item, dict) and other != name and item.get("mail"):

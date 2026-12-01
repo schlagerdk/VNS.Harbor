@@ -684,7 +684,9 @@ def reverse_names(addresses):
 def sender_names():
     """{address: server name}: Harbor's servers by their addresses, for the mail they send (Rspamd's latest messages).
     Each by the host and public address Servers has, a Windows server by its share, and any by what <its name>.<the
-    admin's domain> points to (old-prod-01.example.com); this server by its own. Kept ten minutes"""
+    admin's domain> points to (old-prod-01.example.com); this server by its own. An address several of them have (a NAT
+    many go out through) names none of them ("": the address is shown, not a guess), unless one is the mail server: what
+    comes from its own address is its. Kept ten minutes"""
     if SENDER_NAMES["until"] > time.time():
         return SENDER_NAMES["names"]
     try:
@@ -693,11 +695,11 @@ def sender_names():
     except (OSError, ValueError):
         known = {}
     domain = ".".join(ADMIN_SITE.split(".")[-2:]) if ADMIN_SITE.count(".") >= 1 else ""
-    names = {}
+    found = {}
 
     def add(address, name):
         if address and re.fullmatch(r"[0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:]*", address):
-            names.setdefault(address, name)
+            found.setdefault(address, set()).add(name)
 
     def resolve(host):
         try:
@@ -728,6 +730,12 @@ def sender_names():
     add(resolve(me), me)
     if domain:
         add(own(f"{me}.{domain}"), me)
+    mail = {name for name, entry in (known.items() if isinstance(known, dict) else [])
+            if isinstance(entry, dict) and (entry.get("mailcow") or entry.get("mail"))}
+    names = {}
+    for address, servers in found.items():
+        servers = (servers & mail) or servers
+        names[address] = next(iter(servers)) if len(servers) == 1 else ""
     SENDER_NAMES.update(until=time.time() + 600, names=names)
     return names
 
@@ -6140,7 +6148,7 @@ def servers_command(data):
             abort(400, "Nothing to change")
         return f"Edit server {name}", harbor + ["edit", name, *(["--name", new_name] if new_name else []), *(["--host", host] if host else [])], {}
     if action == "remove":
-        options = ["--uninstall"] if data.get("uninstall") is True else []
+        options = (["--uninstall"] if data.get("uninstall") is True else []) + (["--forget-mail"] if data.get("forget_mail") is True else [])
         return f"Remove server {name}", harbor + ["remove", name, *options], {}
     abort(400, "Unknown action")
 
