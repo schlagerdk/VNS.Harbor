@@ -194,6 +194,22 @@ class ProxmoxTests(unittest.TestCase):
 				for command in system.commands))
 
 
+	def test_the_update_succeeds_when_no_restart_is_asked_for(self):
+		"""new-prod-01 was updated and its agent ran, yet New VM warned: the command ended in the failed test for a restart"""
+		import subprocess
+		with tempfile.TemporaryDirectory() as folder:
+			for tool, code in (("apt-get", 0), ("dpkg", 0), ("systemctl", 0)):
+				Path(folder, tool).write_text(f"#!/bin/sh\nexit {code}\n")
+				os.chmod(Path(folder, tool), 0o755)
+			run = lambda: subprocess.run(["bash", "-c", proxmox.UPDATE], capture_output=True, text=True,
+				env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"})
+			done = run()
+			if not Path("/var/run/reboot-required").exists():
+				self.assertEqual((done.returncode, done.stdout.strip()), (0, ""))
+			# A failed update is still one
+			Path(folder, "apt-get").write_text("#!/bin/sh\nexit 100\n")
+			self.assertNotEqual(run().returncode, 0)
+
 	def test_a_taken_id_name_or_address_is_said_before_anything_is_made(self):
 		"""New VM with an ID Proxmox has, a name in Servers or Proxmox, or another's address: said at once, nothing cloned"""
 		fake = FakeProxmox()

@@ -404,11 +404,7 @@ def new_server(system, values, connection=None):
 	# and shuts it down cleanly) where the template has it not: it is in universe, whose package lists the cloud image has
 	# not until they are read. Restarted where the update asks for it (a new kernel)
 	system.step(f"Update {values['name']}")
-	update = servers.remote(system, entry, "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; apt-get update -q >/dev/null && "
-		"apt-get -y -q -o Dpkg::Options::=--force-confold full-upgrade >/dev/null && "
-		"{ dpkg -s qemu-guest-agent >/dev/null 2>&1 || apt-get install -y -q qemu-guest-agent >/dev/null; } && "
-		"systemctl start qemu-guest-agent && apt-get -y -q autoremove --purge >/dev/null; "
-		"test -f /var/run/reboot-required && echo restart", check=False)
+	update = servers.remote(system, entry, UPDATE, check=False)
 	if not update.ok:
 		system.warn(f"{values['name']} was not updated fully, or its QEMU guest agent is not running: look at it there (apt full-upgrade, apt install qemu-guest-agent).")
 	if "restart" in (update.stdout or ""):
@@ -424,6 +420,15 @@ def new_server(system, values, connection=None):
 	servers.add(system, values["name"], host)
 	system.say(f"{values['name']} runs at {host} (VM {values['vmid']} on {values['node']}). It is empty: set it up from its card, "
 		"as a new Harbor or with another server moved there.")
+
+
+# A new VM brought up to date, with the guest agent where its template has it not; "restart" said where the update asks
+# for one. Its status is the update's, not whether a restart is asked for
+UPDATE = ("export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; apt-get update -q >/dev/null && "
+	"apt-get -y -q -o Dpkg::Options::=--force-confold full-upgrade >/dev/null && "
+	"{ dpkg -s qemu-guest-agent >/dev/null 2>&1 || apt-get install -y -q qemu-guest-agent >/dev/null; } && "
+	"systemctl start qemu-guest-agent && apt-get -y -q autoremove --purge >/dev/null; status=$?; "
+	"if [ -f /var/run/reboot-required ]; then echo restart; fi; exit $status")
 
 
 # Ubuntu 26.04's initrd (dracut) takes the network card with DHCP at each boot: cloud-init cannot then name it and give it

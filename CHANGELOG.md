@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.145] - 2026-12-01
+
+### Fixes
+
+- New VM no longer warns that the VM was not updated, or that its QEMU guest agent is not running, when it was updated and the agent runs: the update's last command asked whether a restart was needed, and that it was not was taken for a failed update.
+
 ## [1.0.144] - 2026-12-01
 
 ### Fixes
