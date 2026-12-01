@@ -224,6 +224,8 @@ class MoveTests(unittest.TestCase):
 		order = [path for _, path, _ in calls]
 		self.assertLess(order.index("/nodes/pve02/lxc/300/status/shutdown"), order.index("/nodes/pve03/qemu/201/cloudinit"))
 		self.assertIn("Not running on old: www.example.com.service", system.said)
+		# The new VM's initrd without network before it is given the address: it takes it at its first restart
+		self.assertTrue(any(host == "10.0.0.15" and "90-harbor-no-network.conf" in command for host, command, _ in self.remote))
 		self.assertNotIn("new", json.loads((self.root / "var/lib/harbor/servers.json").read_text()))
 		self.assertNotIn("new", self.moves())
 

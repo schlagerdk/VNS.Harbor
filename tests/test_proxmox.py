@@ -38,6 +38,8 @@ class FakeProxmox:
 				{"type": "qemu", "vmid": 201, "name": "web-01", "node": "pve03", "template": 0}, {"type": "lxc", "vmid": 300, "node": "pve02"}]
 		elif path == "/nodes":
 			data = [{"node": "pve02", "status": "online"}, {"node": "pve01", "status": "online"}, {"node": "pve04", "status": "offline"}]
+		elif path == "/cluster/options":
+			data = {"keyboard": "da"}
 		elif path == "/cluster/nextid":
 			data = "205"
 		elif path == "/nodes/pve01/qemu/9000/config":
@@ -183,6 +185,13 @@ class ProxmoxTests(unittest.TestCase):
 			self.assertTrue(any("apt-get install -y -q qemu-guest-agent" in command for command in system.commands))
 			# This server's time zone, where the cloud image is in UTC
 			self.assertTrue(any(command.endswith("timedatectl set-timezone Europe/Copenhagen") for command in system.commands))
+			# The keyboard Proxmox is set to (da), on its console
+			self.assertTrue(any("XKBLAYOUT=\\\"dk\\\"" in command or 'XKBLAYOUT="dk"' in command for command in system.commands), system.commands)
+			# No network in its initrd, so cloud-init gives it its address at once; the agent's package lists read first
+			self.assertTrue(any("90-harbor-no-network.conf" in command for command in system.commands))
+			self.assertTrue(any("apt-get update -q" in command and "qemu-guest-agent" in command for command in system.commands))
+			# Up to date from the start
+			self.assertTrue(any("full-upgrade" in command for command in system.commands))
 
 
 	def test_a_server_s_health_and_its_move_to_another_node(self):

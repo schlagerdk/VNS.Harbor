@@ -678,6 +678,8 @@ def switch(system, target):
 	if new["kind"] != "qemu":
 		raise Stop(f"{target} is a container: only a VM is given an address with cloud-init.")
 	machine = Side(system, target).python(FACTS, {}).get("machine_id", "")
+	# No network in its initrd (a VM made before New VM did this): it takes the address at its restart, not at a second one
+	remote(system, entry, proxmox.NO_INITRD_NETWORK, check=False)
 	try:
 		system.step(f"Shut {label} down")
 		proxmox.shut_down(settings, old, sleep=system.sleep)

@@ -18412,7 +18412,7 @@ async function askNewVm() {
 			el("div", { className: "ns-grid" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
 				field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" })),
 			el("div", { className: "ns-grid" }, field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
-				field("Disk (GB)", { name: "disk", type: "number", min: 4, max: 16384, value: "40" })),
+				field("Disk (GB)", { name: "disk", type: "number", min: 8, max: 16384, value: "40" })),
 			el("div", { className: "ns-section", textContent: "Network" }), bridges, bridge,
 			el("div", { className: "ns-grid three new-vm-address" },
 				// Examples from the range kept for documentation (192.0.2.0/24), nobody's network

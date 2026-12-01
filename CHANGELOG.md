@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.143] - 2026-12-01
+
+### Fixes
+
+- New VM takes the network out of the new VM's initrd (dracut), where Ubuntu 26.04's took the network card with DHCP at each boot: cloud-init could not give it its address (the rename was "busy") until another restart, also when Switch over gave it the old server's address. Switch over does the same on the VM it gives the address to.
+- New VM installs the QEMU guest agent: it is in universe, whose package lists the cloud image has not, and it was never installed.
+- New VM updates the new VM fully, and restarts it where the update asks for it (a new kernel).
+- New VM sets the console's keyboard to the one Proxmox is set to (Datacenter, Options), where the cloud image's is US.
+- New VM needs a disk of 8 GB or more.
+- New VM restarts a VM that is not at its address after its first boot after about a minute, where it waited two and a half (a VM from a template made before this).
+
 ## [1.0.142] - 2026-12-01
 
 ### Fixes

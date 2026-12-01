@@ -258,8 +258,8 @@ def checked(data):
 		raise ValueError("Choose the node it runs on.")
 	if not NAME.fullmatch(name):
 		raise ValueError("Give it a name of lower case letters, digits and -, such as web-03.")
-	if not 1 <= sockets <= 8 or not 1 <= cores <= 128 or not 1 <= memory <= 1024 or not 4 <= disk <= 16384:
-		raise ValueError("Give it 1 to 8 sockets, 1 to 128 cores, 1 to 1024 GB memory and a disk of 4 GB or more.")
+	if not 1 <= sockets <= 8 or not 1 <= cores <= 128 or not 1 <= memory <= 1024 or not 8 <= disk <= 16384:
+		raise ValueError("Give it 1 to 8 sockets, 1 to 128 cores, 1 to 1024 GB memory and a disk of 8 GB or more.")
 	if not BRIDGE.fullmatch(bridge) or not 0 <= vlan <= 4094:
 		raise ValueError("Choose its network: a bridge, and a VLAN of 1 to 4094 (or none).")
 	match = ADDRESS.fullmatch(address)
@@ -317,7 +317,7 @@ def new_server(system, values, connection=None):
 	host = values["address"].split("/")[0]
 	# The steps as create() tells them, named in the plan before they are taken
 	planned = ["Clone the template", f"Give {values['name']} its address, size and keys", f"Start {values['name']}"]
-	system.plan([*planned, f"Wait for {values['name']} to answer", f"Install the QEMU guest agent on {values['name']}"])
+	system.plan([*planned, f"Wait for {values['name']} to answer", f"Install the QEMU guest agent on {values['name']}", f"Update {values['name']}"])
 	steps = iter(planned)
 
 	def step(text):
@@ -338,8 +338,9 @@ def new_server(system, values, connection=None):
 			system.sleep(5)
 		return False
 	# Ubuntu 26.04's cloud image brings its network card up with DHCP before cloud-init can name it and give it its
-	# address (the rename is "busy"), at its first boot only: restarted once, it comes up at its own address
-	if not answers(18):
+	# address (the rename is "busy"), at its first boot only: restarted once, it comes up at its own address. It boots in
+	# half a minute: a minute without an answer is that (a template whose initrd has no network answers at once)
+	if not answers(8):
 		system.detail("Not at its address after its first boot: restarted once, as Ubuntu's cloud image needs")
 		try:
 			upid = call(settings, "POST", f"/nodes/{values['node']}/qemu/{values['vmid']}/status/reboot", {"timeout": 60}, connection)
@@ -355,15 +356,72 @@ def new_server(system, values, connection=None):
 	zone = time_zone(system)
 	if zone:
 		servers.remote(system, entry, f"timedatectl set-timezone {zone}", check=False)
-	# The guest agent, which Ubuntu's cloud image has not: Proxmox then sees its address and disks, and shuts it down cleanly
+	# The keyboard Proxmox is set to (Datacenter, Options), for its console: the cloud image's is US
+	layout = keyboard(settings, connection)
+	if layout:
+		servers.remote(system, entry, keyboard_command(*layout), check=False)
+	# No network in its initrd from its next boot: it takes its address from cloud-init at once, also when Switch over gives
+	# it another
+	if not servers.remote(system, entry, NO_INITRD_NETWORK, check=False).ok:
+		system.warn(f"The network was not taken out of {values['name']}'s initrd: a new address in Proxmox needs a second restart there.")
+	# The guest agent, which Ubuntu's cloud image has not: Proxmox then sees its address and disks, and shuts it down cleanly.
+	# It is in universe, whose package lists the image has not
 	system.step(f"Install the QEMU guest agent on {values['name']}")
-	agent = servers.remote(system, entry, "env DEBIAN_FRONTEND=noninteractive apt-get install -y -q qemu-guest-agent >/dev/null && "
-		"systemctl start qemu-guest-agent", check=False)
+	agent = servers.remote(system, entry, "export DEBIAN_FRONTEND=noninteractive; apt-get update -q >/dev/null && "
+		"apt-get install -y -q qemu-guest-agent >/dev/null && systemctl start qemu-guest-agent", check=False)
 	if not agent.ok:
 		system.warn(f"The QEMU guest agent was not installed on {values['name']}: install it there (apt install qemu-guest-agent).")
+	# Up to date from the start, whatever the template's age: restarted where an update asks for it (a new kernel)
+	system.step(f"Update {values['name']}")
+	update = servers.remote(system, entry, "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; apt-get -y -q "
+		"-o Dpkg::Options::=--force-confold full-upgrade >/dev/null && apt-get -y -q autoremove --purge >/dev/null; "
+		"test -f /var/run/reboot-required && echo restart", check=False)
+	if not update.ok:
+		system.warn(f"{values['name']} was not updated: update it from its card once it is set up.")
+	elif "restart" in (update.stdout or ""):
+		system.detail("Restarted, as its update asks")
+		try:
+			upid = call(settings, "POST", f"/nodes/{values['node']}/qemu/{values['vmid']}/status/reboot", {"timeout": 60}, connection)
+			wait(settings, values["node"], upid, timeout=180, connection=connection, sleep=system.sleep)
+		except ProxmoxError as error:
+			raise Stop(f"Proxmox: {error}") from None
+		system.sleep(10)
+		if not answers(48):
+			raise Stop(f"{values['name']} did not answer at {host} after its restart: look at its console in Proxmox.")
 	servers.add(system, values["name"], host)
 	system.say(f"{values['name']} runs at {host} (VM {values['vmid']} on {values['node']}). It is empty: set it up from its card, "
 		"as a new Harbor or with another server moved there.")
+
+
+# Ubuntu 26.04's initrd (dracut) takes the network card with DHCP at each boot: cloud-init cannot then name it and give it
+# its address ("busy"), not until another restart. Its root is on its own disk: the initrd needs no network
+NO_INITRD_NETWORK = (
+	"if command -v dracut >/dev/null; then "
+	"printf '%s\\n' '# Harbor: no network in the initrd, so that cloud-init gives the network card its address at once' "
+	"'omit_dracutmodules+=\" network systemd-networkd net-lib dyn-netconf iscsi qemu-net kernel-network-modules \"' "
+	"> /etc/dracut.conf.d/90-harbor-no-network.conf && dracut -f --regenerate-all >/dev/null 2>&1; fi")
+
+
+# Proxmox's keyboards (Datacenter, Options, Keyboard Layout) as the console's layout and variant
+KEYBOARDS = {"da": ("dk", ""), "de": ("de", ""), "de-ch": ("ch", ""), "en-gb": ("gb", ""), "en-us": ("us", ""), "es": ("es", ""),
+	"fi": ("fi", ""), "fr": ("fr", ""), "fr-be": ("be", ""), "fr-ca": ("ca", "fr"), "fr-ch": ("ch", "fr"), "hu": ("hu", ""),
+	"is": ("is", ""), "it": ("it", ""), "ja": ("jp", ""), "lt": ("lt", ""), "mk": ("mk", ""), "nl": ("nl", ""), "no": ("no", ""),
+	"pl": ("pl", ""), "pt": ("pt", ""), "pt-br": ("br", ""), "sl": ("si", ""), "sv": ("se", ""), "tr": ("tr", "")}
+
+
+def keyboard(settings, connection=None):
+	"""(layout, variant) of the keyboard the cluster is set to, or None where it is not set (or cannot be read)"""
+	try:
+		options = call(settings, "GET", "/cluster/options", connection=connection) or {}
+	except ProxmoxError:
+		return None
+	return KEYBOARDS.get(options.get("keyboard")) if isinstance(options, dict) else None
+
+
+def keyboard_command(layout, variant=""):
+	"""The console's keyboard set on a server: /etc/default/keyboard (which Ubuntu's console reads), used at once"""
+	return (f"sed -i -e 's/^XKBLAYOUT=.*/XKBLAYOUT=\"{layout}\"/' -e 's/^XKBVARIANT=.*/XKBVARIANT=\"{variant}\"/' /etc/default/keyboard "
+		"&& { setupcon -k --force </dev/null >/dev/null 2>&1 || true; }")
 
 
 def time_zone(system):
