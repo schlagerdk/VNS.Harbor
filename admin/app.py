@@ -10406,6 +10406,8 @@ def api_windows_sites():
         answers = dict(zip(listed, executor.map(lambda name: windows_listing(name, fresh=fresh), listed)))
     # Read after the shares have answered (that can take seconds): a binding saved meanwhile is in the answer
     notes = windows_sites_notes()
+    # How each answered keep-alive (asked by its binding), while the answer is recent
+    states = keep_alive_states()
     found = []
     for name, entry in sorted(listed.items()):
         sites, why = answers[name]
@@ -10415,6 +10417,7 @@ def api_windows_sites():
                                  # What it is, read from its files: as the other sites' badges
                                  **{key: item.get(key, "") for key in ("kind", "umbraco_version", "dotnet", "framework")},
                                  "binding": (mine.get(item["folder"]) or {}).get("binding", ""),
+                                 "keep_alive": states.get(f"windows/{name}/{item['folder']}"),
                                  "backend": (mine.get(item["folder"]) or {}).get("backend", "")} for item in sites]})
     return jsonify(servers=found)
 

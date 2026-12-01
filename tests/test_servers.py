@@ -367,5 +367,22 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(main(["self", "use", "../etc"], RecordingSystem(root=self.root)), 1)
 
 
+class StatusScriptTests(unittest.TestCase):
+    def test_the_environments_it_runs_for_other_servers_are_counted_apart_from_its_own_sites(self):
+        """prod-01 runs test-01's production: a move takes those along, so they are listed, not left out"""
+        import subprocess
+        from harbor.server import servers
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("shop", "www.example.com", "blog"):
+                Path(root, "var/www", name).mkdir(parents=True)
+            Path(root, "var/lib/vns-managed").mkdir(parents=True)
+            Path(root, "var/lib/vns-managed/www.example.com").write_text("")
+            script = servers.STATUS.replace('"/', f'"{root}/')
+            result = subprocess.run([sys.executable, "-"], input=script, text=True, capture_output=True, check=True)
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(["blog", "shop"], found["own_sites"])
+        self.assertEqual(["www.example.com"], found["environments"])
+
+
 if __name__ == "__main__":
     unittest.main()

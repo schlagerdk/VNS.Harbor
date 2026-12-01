@@ -370,15 +370,25 @@ def guest_address(kind, config):
 	return (address.group(1) if address else "", gateway.group(1) if gateway else "")
 
 
+def addresses_of(host):
+	"""The IPv4 addresses a server in Servers is reached at: its host may be a name (kikayo), Proxmox has the address"""
+	try:
+		return {host} | {found[4][0] for found in socket.getaddrinfo(host, None, socket.AF_INET)}
+	except (OSError, UnicodeError):
+		return {host}
+
+
 def find_guest(settings, host, connection=None):
-	"""The VM or container Proxmox gives the address host: {kind, node, vmid, name, address, gateway}, or None"""
+	"""The VM or container Proxmox gives the address host (or the address the name host has): {kind, node, vmid,
+	name, address, gateway}, or None"""
+	wanted = addresses_of(host)
 	for item in resources(settings, connection):
 		kind = item.get("type")
 		if kind not in ("qemu", "lxc") or item.get("template"):
 			continue
 		config = call(settings, "GET", f"/nodes/{item['node']}/{kind}/{int(item['vmid'])}/config", connection=connection) or {}
 		address, gateway = guest_address(kind, config)
-		if address.split("/")[0] == host:
+		if address.split("/")[0] in wanted:
 			return {"kind": kind, "node": item["node"], "vmid": int(item["vmid"]), "name": item.get("name", ""), "address": address, "gateway": gateway,
 				"status": item.get("status", "")}
 	return None

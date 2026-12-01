@@ -305,5 +305,36 @@ class MoveTests(unittest.TestCase):
 		self.assertFalse(re.match(server_move.SYSTEM_UNITS, "www.example.com.service"))
 
 
+class MovesAtOnceTests(unittest.TestCase):
+	def test_two_servers_moved_at_once_keep_both_their_states(self):
+		"""Two moves change moves.json side by side: neither may write over the other's state"""
+		import threading
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		system = RecordingSystem(root=folder.name)
+		real = server_move.write_json
+
+		def slow(path, data, *args, **kwargs):
+			# The other move reads while this one is between reading and writing
+			import time
+			time.sleep(0.01)
+			return real(path, data, *args, **kwargs)
+
+		def move(target):
+			for step in range(15):
+				server_move.remember(system, target, state="copying", step=step)
+
+		with mock.patch.object(server_move, "write_json", slow):
+			threads = [threading.Thread(target=move, args=(name,)) for name in ("new-a", "new-b")]
+			for thread in threads:
+				thread.start()
+			for thread in threads:
+				thread.join()
+		found = server_move.moves(system)
+		self.assertEqual({"new-a", "new-b"}, set(found))
+		self.assertEqual(14, found["new-a"]["step"])
+		self.assertEqual(14, found["new-b"]["step"])
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -91,13 +91,15 @@ try:
     managed = set(os.listdir("/var/lib/vns-managed"))
 except OSError:
     managed = set()
-own = []
+own, environments = [], []
 for name in sorted(os.listdir("/var/www")) if os.path.isdir("/var/www") else []:
     path = os.path.join("/var/www", name)
-    if name in (admin, "html") or name.startswith(".") or name in managed or os.path.islink(path) or not os.path.isdir(path):
+    if name in (admin, "html") or name.startswith(".") or os.path.islink(path) or not os.path.isdir(path):
         continue
-    own.append(name)
+    (environments if name in managed else own).append(name)
 found["own_sites"] = own
+# The environments it runs for other servers: a move takes them along as well
+found["environments"] = environments
 # The names the admin is reached by (its ServerName and aliases): a site's temporary alias goes under the one that
 # reaches the server now
 found["admin_names"] = []

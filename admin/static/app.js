@@ -2005,7 +2005,10 @@ function windowsSiteCard(server, site) {
 		el("div", { className: "site-head" }, emblem,
 			el("div", { className: "site-identity" }, el("h3", { className: "site-title", textContent: site.folder, title: site.folder }),
 				windowsSiteBadges(site)),
-			el("span", { className: "dot", title: "On Windows: its state is not read" })),
+			// How it answered keep-alive at its binding (green, red), as an environment elsewhere: none noted, none asked
+			el("span", { className: "dot" + (site.keep_alive ? " " + site.keep_alive.state : ""),
+				title: !site.keep_alive ? (site.binding ? "Not asked by keep-alive yet" : "No binding noted: keep-alive does not ask it")
+					: site.keep_alive.state === "active" ? `Answered keep-alive at ${site.binding}` : `Not answering at ${site.binding}: ${site.keep_alive.error || "no answer"}` })),
 		el("div", { className: "site-links" },
 			el("div", { className: "site-link-group" },
 				el("div", { className: "site-environment-head" }, site.binding ? el("span", { className: "winlist-binding", textContent: site.binding })
@@ -3592,6 +3595,14 @@ let keptServers = [];
 let serversListed = [];
 // Servers in the order chosen for the members (the master's Servers, Order…), everywhere one is chosen: the members
 // first as ordered, then the others by name
+// Connections to move or copy to in the same order every time, as the servers are shown: the members as ordered (by the
+// server each is on: the one lending it, or its own name), then by name; read in another order, they stood otherwise
+function inConnectionOrder(items) {
+	const order = joinedMembers();
+	const serverOf = (item) => String(item.lent_by || item.name || "").toLowerCase();
+	const rank = (item) => order.includes(serverOf(item)) ? order.indexOf(serverOf(item)) : order.length;
+	return [...items].sort((a, b) => rank(a) - rank(b) || serverOf(a).localeCompare(serverOf(b)) || String(a.host).localeCompare(String(b.host)));
+}
 function inServerOrder(items) {
 	const order = joinedMembers();
 	const rank = (name) => order.includes(name) ? order.indexOf(name) : order.length;
@@ -8899,9 +8910,9 @@ async function askSqlTransfer(database, mode) {
 	const shared = mode === "move" && users.length > 1;
 	// Copied or moved to another server of its kind: not one whose SQL Server keeps its databases. Moved with a site on
 	// another member: that member's connections, the server it is on (lent by it) left out
-	const others = siteServer && mode === "move" && users.length === 1
+	const others = inConnectionOrder(siteServer && mode === "move" && users.length === 1
 		? (convertConnectionsOf[siteServer] || []).filter((item) => engineOf(item) === engine && item.lent_by !== serverContext && !item.closed)
-		: convertConns().filter((item) => engineOf(item) === engine && item.id !== connection && !item.closed);
+		: convertConns().filter((item) => engineOf(item) === engine && item.id !== connection && !item.closed));
 	const here = { id: "", name: current?.name || "This server", host: current?.host, port: current?.port, files: true, here: true };
 	const choices = mode === "copy" ? [here, ...others] : others;
 	const engineName = DATABASE_ENGINES[engine];
@@ -10127,7 +10138,7 @@ async function askMoveRead(item) {
 		login: found.login, ...(found.umbraco !== undefined && found.umbraco !== null ? { umbraco: found.umbraco } : {}) }), ...(found.source ? { source: found.source } : {}) });
 	const engineName = DATABASE_ENGINES[found.engine];
 	// Moved to another server of its kind: not one whose SQL Server keeps its databases
-	const connections = convertConns().filter((connection) => engineOf(connection) === found.engine && connection.id !== found.source && !connection.closed);
+	const connections = inConnectionOrder(convertConns().filter((connection) => engineOf(connection) === found.engine && connection.id !== found.source && !connection.closed));
 	// What Move lacks here, said on a card with Add connection: the dialog still opens, Convert to SQLite beside it
 	// Microsoft SQL Server's backup is carried between the servers' backup folders: both must be reached, here or by SSH
 	const reaches = (id) => found.engine !== "mssql" || convertConns().find((connection) => connection.id === id)?.files !== false;
@@ -18658,7 +18669,8 @@ function askSetupServer(item) {
 	const cards = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: "The server moved there" });
 	// What each one is: its sites, or its SQL Server where it has none; its address only where it is not its name
 	const what = (other) => {
-		const sites = (other.own_sites || []).length;
+		// All it runs goes along: its own sites and the environments it runs for other servers
+		const sites = (other.own_sites || []).length + (other.environments || []).length;
 		const kind = sites ? `${sites} site${sites === 1 ? "" : "s"}` : other.sql_server ? "SQL Server" : "No sites";
 		return [other.this ? "This server" : other.host !== other.name ? other.host : "", kind].filter(Boolean).join(" · ");
 	};

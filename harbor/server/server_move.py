@@ -25,7 +25,9 @@ version, so their data is read as it was written.
                                     copied (standby), finishing, finished
   /var/lib/harbor-move/             (on both, outside what is copied) standby on NAME; what was stopped on SOURCE
 """
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import json
 import re
 import shlex
@@ -273,18 +275,33 @@ def moves(system):
 	return found if isinstance(found, dict) else {}
 
 
+@contextmanager
+def moves_locked(system):
+	"""One change to moves.json at a time: several servers may be moved at once"""
+	path = system.path(MOVES + ".lock")
+	path.parent.mkdir(parents=True, exist_ok=True)
+	with open(path, "a") as handle:
+		fcntl.flock(handle, fcntl.LOCK_EX)
+		try:
+			yield
+		finally:
+			fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def remember(system, target, **change):
-	found = moves(system)
-	found[target] = {**found.get(target, {}), **change}
-	write_json(system.path(MOVES), found)
-	return found[target]
+	with moves_locked(system):
+		found = moves(system)
+		found[target] = {**found.get(target, {}), **change}
+		write_json(system.path(MOVES), found)
+		return found[target]
 
 
 def forget(system, target):
-	found = moves(system)
-	if target in found:
-		del found[target]
-		write_json(system.path(MOVES), found)
+	with moves_locked(system):
+		found = moves(system)
+		if target in found:
+			del found[target]
+			write_json(system.path(MOVES), found)
 
 
 def now():

@@ -166,6 +166,44 @@ def environment_urls(web_root=Path("/var/www")):
     return urls
 
 
+SERVERS = Path("/var/lib/harbor/servers.json")
+
+
+def windows_urls(web_root=Path("/var/www"), servers=SERVERS):
+    """The sites of the Windows servers listed on Web Server, by the binding noted for each (the admin's
+    windows-sites.json): [(windows/<server>/<folder>, url)]. One without a binding, or a folder left out, is not asked"""
+    try:
+        known = json.loads(servers.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    listed = {name: entry for name, entry in (known.items() if isinstance(known, dict) else [])
+              if isinstance(entry, dict) and entry.get("kind") == "windows" and entry.get("list_sites")}
+    if not listed:
+        return []
+    # The admin's own data, where it keeps what is noted of each site (its folder in /var/www: its app holds it)
+    notes = {}
+    for path in sorted(web_root.glob("*/app/windows-sites.json")) if web_root.is_dir() else []:
+        try:
+            notes = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    urls = []
+    for name, entry in sorted(listed.items()):
+        excluded = {str(folder).lower() for folder in entry.get("exclude") or []}
+        for folder, note in sorted((notes.get(name) or {}).items() if isinstance(notes.get(name), dict) else []):
+            binding = str((note or {}).get("binding") or "").strip() if isinstance(note, dict) else ""
+            if not binding or folder.lower() in excluded:
+                continue
+            # A binding as noted: a name, or an address with its scheme
+            url = binding if re.match(r"https?://", binding) else f"https://{binding}"
+            host = url.split("://", 1)[1].split("/", 1)[0]
+            if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}(?::\d{1,5})?", host):
+                continue
+            urls.append((f"windows/{name}/{folder}", url.rstrip("/") + "/"))
+    return urls
+
+
 def warm_environments(web_root=Path("/var/www"), opener=None, results=None, found=None, certificates=None):
     """Request the public address of environments on other servers, Linux and Windows alike.
     How each one answered is saved in results, as site/id: {state, checked, error}, so the admin can show
@@ -174,7 +212,8 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
     certificates = certificates or report.certificate_problems
     failures = []
     answers = {}
-    for name, url in environment_urls(web_root):
+    # The environments on other servers, and the sites the Windows servers in Servers list on Web Server
+    for name, url in [*environment_urls(web_root), *windows_urls(web_root)]:
         request = urllib.request.Request(url, headers={"User-Agent": "VNS-KeepAlive", "Cache-Control": "no-cache"})
         error = ""
         try:

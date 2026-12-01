@@ -193,8 +193,12 @@ with patch.dict(os.environ, {"SITE":"prod.test", "UNIT":"prod.test", "DATABASE_C
         self.assertIn('openLink(aliasLabels(env)[index], scheme + "://" + alias + "/")', alias_row)
         start = detail.index('\tif ((site.kind === "csharp" || site.kind === "umbraco") && env.database)')
         row = detail[start:detail.index('\n\tif (env.dotnet)', start)]
+        # The servers by their addresses, as /api/me gives them: a known one is named, another shown as it is
+        named = source[source.index("function serverNameOf("):source.index("function databaseServer(")]
         harness = r"""
 const assert = require("node:assert/strict");
+const currentUser = {server_names: {"172.23.3.22": "sql-02"}};
+SERVERNAME
 const el = (tag, properties, ...children) => ({tag, ...properties, children});
 const openLink = (text, url) => ({tag: "a", textContent: text, href: url});
 const aliasLabels = (env) => env?.display_aliases || env?.aliases || [];
@@ -224,8 +228,16 @@ for (const kind of ["csharp", "umbraco", "python", "html"]) {
         } else assert.equal(meta.children.length, 0);
     }
 }
+{
+    // A database Move put on sql-02 by its address: named as Servers names it, its address in the tooltip
+    const site = {kind: "umbraco"}, env = {database: "MS SQL", database_name: "shop", database_server: "172.23.3.22,1433"};
+    const meta = {children: [], append(...items) {this.children.push(...items);}};
+    ROW
+    assert.equal(meta.children[1].textContent, "MS SQL (sql-02)");
+    assert.ok(meta.children[1].title.startsWith("On 172.23.3.22,1433 in its connection string."));
+}
 """
-        result = subprocess.run(["node", "-e", harness.replace("ALIASES", alias_row).replace("ROW", row)], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", harness.replace("SERVERNAME", named).replace("ALIASES", alias_row).replace("ROW", row)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_change_bindings_dialog_includes_alias_editor(self):

@@ -210,6 +210,9 @@ class ProxmoxTests(unittest.TestCase):
 		fake = Fake()
 		guest = proxmox.find_guest(SETTINGS, "10.0.0.19", fake)
 		self.assertEqual((guest["kind"], guest["node"], guest["vmid"]), ("qemu", "pve03", 201))
+		# A server in Servers by its name (kikayo, not its address) is found by the address the name has
+		with mock.patch.object(proxmox.socket, "getaddrinfo", lambda host, *args: [(2, 1, 6, "", ("10.0.0.19", 0))] if host == "test-01" else []):
+			self.assertEqual(proxmox.find_guest(SETTINGS, "test-01", fake)["vmid"], 201)
 		found = proxmox.health(SETTINGS, guest, fake)
 		self.assertEqual(found["now"]["cpu"], 12.5)
 		# A VM's disk is inside it: no line for it; the node's CPU has one

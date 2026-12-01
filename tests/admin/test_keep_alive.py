@@ -57,6 +57,28 @@ class KeepAliveTests(unittest.TestCase):
         self.assertIn("xn--5cab8c.test", [r.get_header("Host") for r in requests])
         self.assertTrue(all(r.get_header("X-forwarded-proto") == "https" for r in requests))
 
+    def test_the_listed_windows_sites_are_asked_by_their_binding(self):
+        """A Windows server's sites listed on Web Server: each with a binding noted is asked, as an environment elsewhere"""
+        import json as _json
+        import tempfile as _tempfile
+        with _tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            servers = root / "servers.json"
+            servers.write_text(_json.dumps({
+                "windows-01": {"kind": "windows", "share": "//w/sites", "list_sites": True, "exclude": ["Old"]},
+                "windows-02": {"kind": "windows", "share": "//w2/sites"},
+                "linux-02": {"host": "10.0.0.2", "user": "root", "port": 22}}))
+            web = root / "www"
+            (web / "admin.example.com/app").mkdir(parents=True)
+            (web / "admin.example.com/app/windows-sites.json").write_text(_json.dumps({
+                "windows-01": {"Shop": {"binding": "shop.example.com"}, "Intranet": {"binding": "http://intra.example.com:8080"},
+                               "Old": {"binding": "old.example.com"}, "Draft": {"binding": ""}, "Bad": {"binding": "$(id)"}},
+                "windows-02": {"Hidden": {"binding": "hidden.example.com"}}}))
+            self.assertEqual(helper.windows_urls(web, servers), [
+                ("windows/windows-01/Intranet", "http://intra.example.com:8080/"), ("windows/windows-01/Shop", "https://shop.example.com/")])
+            # Nothing listed: nothing asked
+            self.assertEqual(helper.windows_urls(web, root / "none.json"), [])
+
     def test_environments_on_other_servers_are_requested_on_their_address(self):
         import tempfile as _tempfile
         with _tempfile.TemporaryDirectory() as directory:

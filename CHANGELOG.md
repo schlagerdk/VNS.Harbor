@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.141] - 2026-12-01
+
+### Features
+
+- Keep-alive asks the sites a Windows server in Servers lists on Web Server too, each at the binding noted for it (a folder left out, or one without a binding, is not asked), as it asks the environments on other servers: one that does not answer, or whose certificate is wrong or near its end, is in its report. Each one's dot on Web Server says how it answered (green, red, with why), where it said its state is not read.
+
+### Fixes
+
+- The servers to move or copy a database to stand in the same order every time (the members as ordered, then by name), where test-01 and sql-02 changed places.
+- Two servers can be moved at once (Migrate, Sync, Finish, Switch over on each): where they wrote their state side by side, one could write over the other's.
+- A server to migrate from counts all the sites it runs (prod-01's 26, where it said 9): the environments it runs for another server's sites were left out, though the move takes them along.
+- Switch over, Proxmox… and Migrate to another node find a server that Servers has by its name (kikayo) and not its address: Proxmox was asked for the name, and said no VM or container has it.
+- The test of a site's Datasource row gives it the servers' names, which it uses since 1.0.140 (GitHub failed on it).
+
 ## [1.0.140] - 2026-12-01
 
 ### Fixes
