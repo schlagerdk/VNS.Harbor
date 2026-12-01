@@ -113,7 +113,9 @@ class ServerToolCommandTests(unittest.TestCase):
         self.assertEqual(self.ns["servers_command"](data)[1][2:], ["servers", "new-vm", "web-03", "--template", "9000", "--vmid", "205", "--node", "pve02",
                                                                   "--sockets", "2", "--cores", "8", "--memory", "16", "--disk", "40", "--address", "10.0.0.15/24",
                                                                   "--gateway", "10.0.0.1", "--bridge", "vmbr1", "--vlan", "3"])
-        for bad in ({"address": "10.0.0.15"}, {"node": "pve02; id"}, {"cores": "many"}, {"gateway": "x"}, {"bridge": "vmbr1 x"}, {"vlan": "-1"}):
+        # An address alone is a /24 (1.0.150)
+        self.assertIn("10.0.0.15/24", self.ns["servers_command"]({**data, "address": "10.0.0.15"})[1])
+        for bad in ({"address": "10.0.0"}, {"node": "pve02; id"}, {"cores": "many"}, {"gateway": "x"}, {"bridge": "vmbr1 x"}, {"vlan": "-1"}):
             with self.assertRaises(BadRequest):
                 self.ns["servers_command"]({**data, **bad})
 

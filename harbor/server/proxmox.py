@@ -283,6 +283,9 @@ def checked(data):
 	cores, memory, disk = int(data.get("cores") or 0), int(data.get("memory") or 0), int(data.get("disk") or 0)
 	sockets = int(data.get("sockets") or 1)
 	address, gateway = str(data.get("address") or "").strip(), str(data.get("gateway") or "").strip()
+	# An address alone is a /24, as most are: its prefix need not be typed
+	if address and "/" not in address:
+		address += "/24"
 	bridge, vlan = str(data.get("bridge") or "").strip(), int(data.get("vlan") or 0)
 	if template < 100 or not 100 <= vmid <= 999999999:
 		raise ValueError("Choose the template and the new VM's ID (100 or more).")
@@ -296,7 +299,7 @@ def checked(data):
 		raise ValueError("Choose its network: a bridge, and a VLAN of 1 to 4094 (or none).")
 	match = ADDRESS.fullmatch(address)
 	if not match or not 8 <= int(match.group(2)) <= 32 or not IP.fullmatch(gateway):
-		raise ValueError("Give its address with its prefix (such as 10.0.0.15/24) and its gateway.")
+		raise ValueError("Give its address (such as 10.0.0.15, or 10.0.0.15/16 for another prefix than /24) and its gateway.")
 	return {"template": template, "vmid": vmid, "node": node, "name": name, "sockets": sockets, "cores": cores, "memory": memory, "disk": disk,
 		"address": address, "gateway": gateway, "bridge": bridge, "vlan": vlan}
 

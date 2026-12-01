@@ -2,6 +2,28 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.150] - 2026-12-01
+
+### Features
+
+- Shell on a Linux server's card in Servers (under More): a terminal on it, over SSH with Harbor's own key, an administrator's.
+
+### Fixes
+
+- A mail server Harbor set up (or Use for Mail) is reached before DNS points its name there: at its own address, by the certificate Harbor read on it over SSH, nothing sent before that is the one shown; by its name, as always, once it has another (a real one). It failed with a certificate for another name.
+- Harbor's mail has the links of its HTML part in its text part too: the spam filter scored an odd number of links (URI_COUNT_ODD, +1) on every keep-alive alert.
+- Set up stays open until Harbor takes the task: what it refuses is said in it, to be put right. It closed first, and a refusal was a note in a corner with all that was typed gone.
+- Your own address is added with a click to who may send without a login (Relay, and a new mail server's set-up), as in Who can reach the admin site; In the list when a network there has it already.
+- Set up checks the admin's address against the new server's own public address, given beside it: it was checked against the address the server goes out through, which behind a NAT many servers share (a server in a DMZ was said to be reached at that address). Unknown, the DNS card shows where the name points and judges nothing.
+- The caret shows at once in a dialog's field: Safari drew none until a key was typed.
+- The text cursor in every field is Harbor's blue: in the text's own colour it was hard to see on the dark fields.
+- Set up an empty server: the admin's address is checked in DNS as it is typed, as a site's binding is, and Set up with HTTPS is shown as New site shows it: once the address points to the server, off until chosen, in place of HTTPS or HTTP to choose blind. The three ways (New, Migrate, Mail server) stand centred in a row with short words, New says it makes a member on a master, Migrate asks for the server to move, and a mail server's time zone is chosen from a list.
+- New VM's address needs no prefix: an address alone is a /24, and its gateway is filled in from it as before; another prefix is typed with it.
+- A card's More (Servers and the other cards) is neutral grey: it was the same blue as Open admin beside it.
+- A few short choices (New VM's Proxmox nodes) stand in one row, not two to a row, and New VM's size (sockets, cores, memory, disk) too: the dialog fits without scrolling.
+- A mail server added on a master says it is one (choose Use for Mail on its card), not that it is empty and to be set up.
+- Relay under Mail server is a tab only while the server mailcow runs on is in Servers, as it edits that server's files; and Update mailcow under Status likewise. A server removed from Servers is forgotten by Mail too: Relay failed with "No server mailcow".
+
 ## [1.0.149] - 2026-12-01
 
 ### Features

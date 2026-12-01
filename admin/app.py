@@ -734,6 +734,17 @@ def sender_names():
 
 # ---- the mail server's day to day (Mail, Mail server's tabs): mailcow's API, an administrator's
 
+def mail_server_name(settings):
+    """The server in Servers Mail's mailcow runs on, while it is still there ("" when none, or it was removed)"""
+    name = (settings or {}).get("server") or ""
+    try:
+        with open(HARBOR_SERVERS, encoding="utf-8") as stream:
+            known = json.load(stream)
+    except (OSError, ValueError):
+        known = {}
+    return name if isinstance(known, dict) and name in known else ""
+
+
 def mail_settings_or_404():
     settings = _mailcow.load()
     if not settings:
@@ -846,7 +857,7 @@ def api_mail_update():
     """Whether mailcow has an update (update.sh --check on its server in Servers)"""
     require_admin()
     settings = mail_settings_or_404()
-    if not settings.get("server"):
+    if not mail_server_name(settings):
         return jsonify(server="", available=None)
     said = ""
     try:
@@ -865,7 +876,7 @@ def api_mail_relay():
     mailcow's own networks, the others with their names, whether the two files differ, and the files themselves"""
     require_admin()
     settings = _mailcow.load()
-    if not settings or not settings.get("server"):
+    if not settings or not mail_server_name(settings):
         return jsonify(server="", host=(settings or {}).get("host", ""))
     said = ""
     try:
@@ -1230,7 +1241,8 @@ def api_mail_domains():
                 item["limit"] = access.mail_limit(user, item["domain"])
             # The alias domains, for an administrator: a Cloudflare domain that is one is in mailcow already
             aliases = [item["domain"] for item in _mailcow.alias_domains(mailcow)] if is_admin() else []
-            return jsonify(domains=found, alias_domains=aliases, admin=is_admin(), host=mailcow["host"])
+            # The server in Servers it runs on: its Relay (and update) shown only then
+            return jsonify(domains=found, alias_domains=aliases, admin=is_admin(), host=mailcow["host"], server=mail_server_name(mailcow) if is_admin() else "")
         return mail_errors(listing)
     require_admin()
     data = request.get_json(silent=True) or {}
@@ -8343,7 +8355,7 @@ def terminal_targets(payload):
 
 def terminal_process(payload):
     """An action, shown in a window of its own and listed under Processes, or a terminal to type in (a shell)"""
-    return terminal_auto_close(payload) and payload.get("kind") not in ("shell", "remote_tool")
+    return terminal_auto_close(payload) and payload.get("kind") not in ("shell", "remote_tool", "server_shell")
 
 
 def terminal_scope(payload):
@@ -9090,6 +9102,16 @@ def build_command(data):
                 return title, user_shell(site, cwd), cwd
             return title, [bash, "-l"], cwd
         return "Shell: server", [bash, "-l"], "/"
+    if kind == "server_shell":
+        # A shell on a Linux server in Servers (its card's More, Shell): over SSH with Harbor's own key, as its login
+        # there, an administrator's alone
+        from harbor.server.servers import ssh as server_ssh
+        name = str(data.get("name") or "")
+        entry = learnt_servers().get(name) if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name) else None
+        if not entry or entry.get("kind") == "windows" or not entry.get("host"):
+            abort(400, "Not a Linux server in Servers")
+        entry = {**entry, "port": int(entry.get("port") or 22), "user": entry.get("user") or "root"}
+        return f"Shell: {name}", [*server_ssh(entry), "-t", f"{entry['user']}@{entry['host']}"], "/"
     if kind == "publish_both":
         site = site_arg(data)
         local = publish_entry(site)
@@ -9610,7 +9632,7 @@ def sees_session(s):
 
 
 # Tasks that run as root by choice, or open a shell: only for administrators
-ADMIN_TASKS = {"servers", "server_tool", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
+ADMIN_TASKS = {"servers", "server_tool", "server_shell", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
                "setup_site", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over", "convert_site", "convert_delete", "convert_rollback", "convert_move",
                "sql_transfer", "site_export", "export_restore"}

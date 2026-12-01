@@ -434,6 +434,26 @@ function dnsCard(input, { expect: expected = "", name: targetName = "", aliases 
 		const name = list[0] || "";
 		card.hidden = !name;
 		if (!name) { onState("empty"); return; }
+		// Another server whose public address is not known (expect "?"): where the name points is shown, nothing judged
+		if (expect === "?") {
+			records.replaceChildren(record("A", name, "the server's public address"));
+			note.textContent = "Its public address is not known: going out, it shares an address with other servers. Give the address the internet reaches it on, and the name is checked against it.";
+			note.classList.remove("warn");
+			card.classList.remove("here");
+			if (!name.includes(".")) { status.className = "dns-status muted"; status.textContent = "A local name: no public DNS"; onState("local"); return; }
+			asked = name;
+			status.className = "dns-status checking";
+			status.textContent = "Checking…";
+			let found;
+			try { found = await api(`/api/dns?name=${encodeURIComponent(name)}`); }
+			catch (error) { status.className = "dns-status muted"; status.textContent = "Could not check"; onState("unknown"); return; }
+			if (asked !== name) return;
+			status.className = "dns-status muted";
+			status.textContent = found.addresses?.length ? `Points to ${found.addresses[0]}` : "No record yet";
+			status.title = (found.addresses || []).join(", ");
+			onState("unknown");
+			return;
+		}
 		const server = expect ? null : await loadServerAddress().catch(() => null);
 		const address = expect || server?.address || "";
 		// Only an A record to the public address: the server's own host name is rarely public DNS
@@ -622,7 +642,16 @@ function showFormError(message) {
 $("#form-dialog").addEventListener("input", () => { if (!$("#form-dialog-error").hidden) showFormError(""); });
 function noAutofill(input) {
 	input.readOnly = true;
-	input.addEventListener("focus", () => setTimeout(() => { input.readOnly = false; }));
+	input.addEventListener("focus", () => setTimeout(() => {
+		input.readOnly = false;
+		// Safari draws no caret in a field made writable while it has the focus, until a key is typed: the selection set
+		// again where it is makes it draw it at once (a type without a selection, such as number, cannot)
+		if (document.activeElement !== input) return;
+		try {
+			const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? start;
+			input.setSelectionRange(start, end);
+		} catch (error) { /* none */ }
+	}));
 	input.addEventListener("blur", () => { input.readOnly = true; });
 }
 function searchForms(root) {
@@ -6978,14 +7007,15 @@ Header always edit Set-Cookie "(?i)^((?!.*;\\s*secure).*)$" "$1; Secure"` },
 
 // Your own address under a list of addresses, as in Who can reach the admin site: Add it, or In the list
 let yourAddress = null;
-function yourAddressCard(input) {
+// list: a list of its own in place of a text field ({ items(), add(address) }), as the relay networks are
+function yourAddressCard(input, list = null) {
 	const value = el("strong", { textContent: "…" });
 	const listed = el("span", { className: "your-address-in", hidden: true }, svgIcon("check"), "In the list");
 	const add = el("button", { type: "button", className: "small primary", textContent: "+ Add it", hidden: true });
 	const card = el("div", { className: "your-address" },
 		el("span", { className: "your-address-icon", ariaHidden: "true" }, svgIcon("globe")),
 		el("span", { className: "your-address-text" }, el("small", { textContent: "Your address now" }), value), listed, add);
-	const items = () => input.value.split(/[\s,]+/).filter(Boolean);
+	const items = () => list ? list.items() : input.value.split(/[\s,]+/).filter(Boolean);
 	const show = () => {
 		if (!yourAddress) return;
 		const inList = items().some((item) => addressIn(yourAddress, item));
@@ -6993,11 +7023,17 @@ function yourAddressCard(input) {
 		add.hidden = inList;
 	};
 	add.onclick = () => {
+		if (list) {
+			list.add(yourAddress);
+			return show();
+		}
 		if (!items().includes(yourAddress)) input.value = [...items(), yourAddress].join(", ");
 		show();
 		input.focus();
 	};
-	input.addEventListener("input", show);
+	input?.addEventListener("input", show);
+	// A list of its own says again whether the address is in it, as it changes
+	card.refresh = show;
 	(yourAddress ? Promise.resolve({ address: yourAddress }) : api("/api/your-address"))
 		.then(({ address }) => {
 			if (!address) throw new Error();
@@ -13793,6 +13829,9 @@ let mailDomains = [];
 let mailAdmin = false;
 // mailcow's own address (mail.example.com): Open mailcow on the mail server's tabs
 let mailHost = "";
+// The server in Servers mailcow runs on: Relay is a tab only then, as it edits that server's files
+let mailServerName = "";
+const mailServerParts = () => MAIL_SERVER_PARTS.filter(([name]) => name !== "relay" || mailServerName);
 let mailDomain = null;
 let mailData = null;
 const mailSize = (mb) => mb >= 1024 ? `${Math.round(mb / 102.4) / 10} GB` : `${mb} MB`;
@@ -13813,6 +13852,7 @@ async function openMail(domain = "") {
 	mailDomains = [...found.domains].sort((a, b) => byName(a.domain, b.domain));
 	mailAdmin = found.admin;
 	mailHost = found.host || "";
+	mailServerName = found.server || "";
 	if (mailAdmin) dnsMailNames = Promise.resolve(new Set([...mailDomains.map((item) => item.domain), ...(found.alias_domains || [])].map(dnsAscii)));
 	$("#mail-new-domain").hidden = !mailAdmin;
 	$("#mail-server").hidden = !mailAdmin;
@@ -13824,8 +13864,8 @@ async function openMail(domain = "") {
 	drawMailDomains();
 	$("#mbox-domain-find").focus({ preventScroll: true });
 	if (chosen) return showMailDomain(chosen.domain);
-	// One of the mail server's tabs, by its address (#mail/queue)
-	const part = MAIL_SERVER_PARTS.find(([name]) => name === domain);
+	// One of the mail server's tabs, by its address (#mail/queue); one not shown (Relay, no server for it) opens Status
+	const part = mailServerParts().find(([name]) => name === domain) || (MAIL_SERVER_PARTS.some(([name]) => name === domain) ? MAIL_SERVER_PARTS[0] : null);
 	if (part && mailAdmin) return part[3]();
 	drawMailWelcome();
 }
@@ -13862,7 +13902,7 @@ function mailServerBar(part) {
 	$("#mail-server").classList.add("active");
 	return el("div", { className: "mail-server-bar" },
 		el("div", { className: "cf-segments mail-server-tabs", role: "tablist", ariaLabel: "The mail server" },
-			...MAIL_SERVER_PARTS.map(([name, label, icon, open]) => el("button", { type: "button", role: "tab", ariaSelected: String(name === part),
+			...mailServerParts().map(([name, label, icon, open]) => el("button", { type: "button", role: "tab", ariaSelected: String(name === part),
 				className: "cf-segment" + (name === part ? " active" : ""), onclick: () => name !== part && run(open) }, svgIcon(icon), label))),
 		// mailcow's own UI, a click away, for the rest
 		...(mailHost ? [el("a", { className: "button-link tool-open-admin", href: `https://${mailHost}/`, target: "_blank", rel: "noopener noreferrer",
@@ -14192,6 +14232,8 @@ async function showMailRelay() {
 		afterServers(await runServers({ action: "mail_relay", name: found.server, networks }), () => run(showMailRelay));
 	});
 	const changed = () => JSON.stringify(networks) !== JSON.stringify(kept);
+	const yours = yourAddressCard(null, { items: () => networks.map((item) => item.network),
+		add: (address) => { networks.push({ network: `${address}/${address.includes(":") ? 128 : 32}`, label: "My address" }); draw(); } });
 	const draw = () => {
 		list.replaceChildren(...networks.map((item, index) => el("div", { className: "relay-row" },
 			lockedValue(item.network),
@@ -14200,6 +14242,7 @@ async function showMailRelay() {
 			tonedButton("Remove", "trash", "red", () => { networks.splice(index, 1); draw(); }))),
 			...(networks.length ? [] : [el("p", { className: "muted relay-none", textContent: "No one: every sender logs in." })]));
 		save.disabled = !changed();
+		yours.refresh?.();
 	};
 	const network = el("input", { placeholder: "203.0.113.0/24 or an address", maxLength: 64, spellcheck: false, "aria-label": "Network" });
 	const label = el("input", { placeholder: "What it is", maxLength: 60, "aria-label": "Its name" });
@@ -14231,7 +14274,7 @@ async function showMailRelay() {
 		el("section", { className: "dns-group mail-group" },
 			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("send")), el("strong", { textContent: "May send without a login" }),
 				el("small", { textContent: "Postfix lets them relay, and Rspamd does not score them as strangers" })),
-			list, el("div", { className: "relay-row relay-add" }, network, label, add)),
+			list, el("div", { className: "relay-row relay-add" }, network, label, add)), yours,
 		el("section", { className: "dns-group mail-group" },
 			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("lock")), el("strong", { textContent: "Always" }),
 				el("small", { textContent: "mailcow's own: the server itself and its containers" })),
@@ -19014,6 +19057,12 @@ function serverCard(item, release) {
 	}
 	// Its VM or container in Proxmox: its health, and Migrate to another node
 	if (proxmoxReached() && !pickedServer && item.host) actions.push(proxmoxButton(item));
+	// A shell on it, over SSH with Harbor's key: as on its own console, without a terminal of one's own
+	if (item.reachable) {
+		const shell = tonedButton("Shell", "terminal", "blue", () => openTask({ kind: "server_shell", name: item.name }));
+		shell.classList.add("desktop-only");
+		actions.push(shell);
+	}
 	actions.push(tonedButton("Edit…", "pencil", "amber", () => askEditServer(item)));
 	actions.push(Object.assign(tonedButton("Remove…", "trash", "red", () => askRemoveServer(item)), { className: "tool-danger" }));
 	// Its main actions as buttons (Open admin, Update, Set up, Trust new key), the rest in More
@@ -19078,6 +19127,11 @@ async function removeProxmox() {
 function pickCards(name, items, icon, label, chosen = "", onpick = null) {
 	const field = el("input", { type: "hidden", name, value: chosen });
 	const box = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: label });
+	// A few with short names (Proxmox's nodes) side by side in one row, each a part of it
+	if (items.length > 1 && items.length <= 4 && items.every((item) => String(item.title).length <= 14)) {
+		box.classList.add("in-a-row");
+		box.style.setProperty("--cards", items.length);
+	}
 	const draw = () => box.replaceChildren(...items.map((item) => el("button", {
 		type: "button", className: "server-card" + (field.value === String(item.value) ? " chosen" : ""), role: "radio", ariaChecked: String(field.value === String(item.value)),
 		onclick: () => { field.value = String(item.value); draw(); onpick?.(field.value); },
@@ -19111,8 +19165,9 @@ async function askNewVm() {
 	// while it is the one filled in; one typed is the one typed
 	const filledGateway = (form) => {
 		const address = form.elements.address, gateway = form.elements.gateway;
-		const match = address.value.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
-		const prefix = match ? Number(match[5]) : -1;
+		// Its prefix /24 when none is typed, as the VM is given it
+		const match = address.value.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+		const prefix = match ? Number(match[5] ?? 24) : -1;
 		if (!match || match.slice(1, 5).some((part) => Number(part) > 255) || prefix < 8 || prefix > 30) return;
 		if (gateway.value && gateway.dataset.filled !== gateway.value) return;
 		const ip = match.slice(1, 5).reduce((sum, part) => sum * 256 + Number(part), 0);
@@ -19126,17 +19181,18 @@ async function askNewVm() {
 			el("div", { className: "ns-section", textContent: "Node" }), nodes, node,
 			el("div", { className: "ns-section", textContent: "The server" }),
 			el("div", { className: "ns-grid id-name" }, field("VM ID", { name: "vmid", inputMode: "numeric", pattern: "[0-9]{3,9}", value: String(choices.next_id) }), name),
-			el("div", { className: "ns-grid" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
-				field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" })),
-			el("div", { className: "ns-grid" }, field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
+			// Its size: four short numbers side by side in one row (two by two on a phone)
+			el("div", { className: "ns-grid new-vm-size" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
+				field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" }),
+				field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
 				field("Disk (GB)", { name: "disk", type: "number", min: 8, max: 16384, value: "40" })),
 			el("div", { className: "ns-section", textContent: "Network" }), bridges, bridge,
 			el("div", { className: "ns-grid three new-vm-address" },
 				// Examples from the range kept for documentation (192.0.2.0/24), nobody's network
-				field("Address", { name: "address", placeholder: "192.0.2.15/24", pattern: "\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}" }),
+				field("Address", { name: "address", placeholder: "192.0.2.15", pattern: "\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?" }),
 				field("Gateway", { name: "gateway", placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" }),
 				el("label", {}, "VLAN", el("input", { name: "vlan", type: "number", min: 1, max: 4094, placeholder: "None", autocomplete: "off" }))),
-			el("p", { className: "hint", textContent: "The address with its prefix. Leave VLAN empty for none. The VM gets the template's SSH keys, with this Harbor's added." })],
+			el("p", { className: "hint", textContent: "The address is a /24 unless another prefix is typed (10.0.0.15/16). Leave VLAN empty for none. The VM gets the template's SSH keys, with this Harbor's added." })],
 		submit: async (form) => {
 			if (!template.value) throw new Error("Choose the template.");
 			if (!node.value) throw new Error("Choose the node it runs on.");
@@ -19400,13 +19456,33 @@ function askSetupServer(item) {
 		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon(icon)),
 		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: title }),
 			el("span", { className: "sync-option-sub", textContent: sub })));
-	const https = [el("div", { className: "ns-section", textContent: "The admin is reached over" }),
-		el("div", { className: "sync-options-row", role: "radiogroup", ariaLabel: "The admin is reached over" },
-			option("https", "y", "HTTPS", "With a Let's Encrypt certificate", "lock", "green", true),
-			option("https", "n", "HTTP", "No certificate: inside the network only", "unlock", "amber"))];
+	// The admin's address checked in DNS as it is typed, and HTTPS as New site has it: its card shown only once the name
+	// points to the server, off until it is chosen. Without it the admin is reached over HTTP
+	const binding = el("input", { name: "binding", placeholder: `admin.${item.name}.example.com`, maxLength: 253, pattern: "[A-Za-z0-9.\\-]+", autocomplete: "off", spellcheck: false });
+	const httpsValue = el("input", { type: "hidden", name: "https", value: "n" });
+	const httpsBox = el("input", { name: "https_choice", type: "checkbox" });
+	const httpsCard = el("div", { className: "copy-options https-choice", hidden: true },
+		el("label", { className: "sync-option copy-option secure" }, httpsBox, el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("lock")),
+			el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: "Set up with HTTPS" }),
+				el("span", { className: "sync-option-sub", textContent: "A certificate is issued as the admin is set up, and HTTP goes to HTTPS" }))));
+	let httpsChosen = false;
+	httpsBox.addEventListener("change", () => { httpsChosen = httpsBox.checked; httpsValue.value = httpsBox.checked ? "y" : "n"; });
+	// Where the internet reaches the new server: as found, unless other servers go out through the same address (a NAT
+	// in front of many, which says nothing of where it is reached); then given here. Unknown, nothing is judged
+	const sharedPublic = item.public && serversListed.some((other) => other.name !== item.name && other.public === item.public);
+	const publicAddress = el("input", { name: "public_address", value: item.public && !sharedPublic ? item.public : "", placeholder: "203.0.113.20",
+		maxLength: 64, autocomplete: "off", spellcheck: false, pattern: "[0-9.]+" });
+	const dns = dnsCard(binding, { expect: () => publicAddress.value.trim() || "?", onState: (state) => {
+		if (state === "checking") return;
+		const allowed = state === "here";
+		httpsCard.hidden = !allowed;
+		httpsBox.disabled = !allowed;
+		httpsBox.checked = allowed && httpsChosen;
+		httpsValue.value = httpsBox.checked ? "y" : "n";
+	} });
 	const fresh = el("div", { className: "server-kind-fields server-setup-fields" },
-		field("Admin address", { name: "binding", placeholder: `admin.${item.name}.example.com`, maxLength: 253, pattern: "[A-Za-z0-9.\\-]+" }),
-		...https,
+		el("div", { className: "ns-grid" }, el("label", {}, "Admin address", binding), el("label", {}, "Its public address", publicAddress)),
+		dns, httpsCard, httpsValue,
 		el("div", { className: "ns-grid" },
 			field("First user", { name: "user", value: "admin", maxLength: 64, pattern: "[A-Za-z0-9._@\\-]+" }),
 			field("Password", { name: "password", type: "password", autocomplete: "new-password", minLength: 8, maxLength: 256 })),
@@ -19433,7 +19509,7 @@ function askSetupServer(item) {
 		el("span", { className: "server-card-check" }, svgIcon("check")));
 	}));
 	drawSources();
-	const migrate = el("div", { className: "server-kind-fields server-setup-fields" }, el("div", { className: "ns-section", textContent: "The server moved there" }), cards, from,
+	const migrate = el("div", { className: "server-kind-fields server-setup-fields" }, el("div", { className: "ns-section", textContent: `Choose the server to move to ${item.name}` }), cards, from,
 		el("p", { className: "hint", textContent: sources.length ? `Its sites, databases, users, jobs and Harbor are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`
 			: "No server with Harbor answers to be moved here." }));
 	// A mail server: mailcow there, who may send through it without a login (Harbor's servers, by their addresses), and
@@ -19446,10 +19522,16 @@ function askSetupServer(item) {
 		}
 	}
 	const relayList = el("div", { className: "relay-list setup-relay" });
-	const drawRelay = () => relayList.replaceChildren(...relay.map((entry, index) => el("div", { className: "relay-row" },
-		lockedValue(entry.network), el("span", { className: "relay-label-text", textContent: entry.label || "—" }),
-		tonedButton("Remove", "trash", "red", () => { relay.splice(index, 1); drawRelay(); }))),
-		...(relay.length ? [] : [el("p", { className: "muted relay-none", textContent: "No one: every sender logs in." })]));
+	// Your own address, added with a click, as in Who can reach the admin site
+	const relayYours = yourAddressCard(null, { items: () => relay.map((entry) => entry.network),
+		add: (address) => { relay.push({ network: `${address}/${address.includes(":") ? 128 : 32}`, label: "My address" }); drawRelay(); } });
+	const drawRelay = () => {
+		relayList.replaceChildren(...relay.map((entry, index) => el("div", { className: "relay-row" },
+			lockedValue(entry.network), el("span", { className: "relay-label-text", textContent: entry.label || "—" }),
+			tonedButton("Remove", "trash", "red", () => { relay.splice(index, 1); drawRelay(); }))),
+			...(relay.length ? [] : [el("p", { className: "muted relay-none", textContent: "No one: every sender logs in." })]));
+		relayYours.refresh?.();
+	};
 	drawRelay();
 	const relayNetwork = el("input", { placeholder: "203.0.113.0/24", maxLength: 64, spellcheck: false, "aria-label": "Network", "data-autofill": "kept", autocomplete: "off" });
 	const relayLabel = el("input", { placeholder: "What it is", maxLength: 60, "aria-label": "Its name", "data-autofill": "kept", autocomplete: "off" });
@@ -19460,19 +19542,26 @@ function askSetupServer(item) {
 		relayNetwork.value = relayLabel.value = "";
 		drawRelay();
 	});
+	// The time zone: the page's own dropdown of every zone the browser knows, found by typing; Europe/Copenhagen to start,
+	// as Harbor's servers run. Its value in a hidden field the form sends
+	const zones = (() => { try { return Intl.supportedValuesOf("timeZone"); } catch (error) { return ["Europe/Copenhagen", "UTC"]; } })();
+	const tzValue = el("input", { type: "hidden", name: "mail_tz", value: "Europe/Copenhagen" });
+	const tzPick = premiumSelect({ options: zones.includes("Europe/Copenhagen") ? zones : ["Europe/Copenhagen", ...zones], value: "Europe/Copenhagen", label: "Time zone", search: true });
+	tzPick.addEventListener("change", () => { tzValue.value = tzPick.value; });
 	const mail = el("div", { className: "server-kind-fields server-setup-fields" },
 		el("div", { className: "ns-grid" },
 			field("Mail server's name", { name: "mail_hostname", placeholder: `mail.example.com`, maxLength: 253, pattern: "[a-z0-9.\\-]+" }),
-			field("Time zone", { name: "mail_tz", value: "Europe/Copenhagen", maxLength: 64 })),
+			el("label", { className: "mail-tz" }, "Time zone", tzPick, tzValue)),
 		field("mailcow admin's password", { name: "mail_password", type: "password", autocomplete: "new-password", minLength: 10, maxLength: 128 }),
 		el("div", { className: "ns-section", textContent: "May send without a login" }),
-		el("div", { className: "dns-group mail-group" }, relayList, el("div", { className: "relay-row relay-add" }, relayNetwork, relayLabel, relayAdd)),
+		el("div", { className: "dns-group mail-group" }, relayList, el("div", { className: "relay-row relay-add" }, relayNetwork, relayLabel, relayAdd)), relayYours,
 		el("p", { className: "hint", textContent: `Its name needs a subdomain (mail.example.com), pointing to ${item.name} from outside, and the firewall open for mail (25, 465, 587, 993) and the web (80, 443).`
 			+ (currentUser.mail_server ? " Mail then uses it in place of the mail server it has now." : " Mail then uses it.") }));
 	const choice = el("div", { className: "sync-options-row server-setup-choice", role: "radiogroup", ariaLabel: "How it is set up" },
-		option("setup_kind", "new", "New", "A Harbor of its own, with its own admin", "plus", "green", false, () => show()),
-		option("setup_kind", "migrate", "Migrate", "Another server moved here, which it then takes over from", "arrow-right", "purple", false, () => show()),
-		option("setup_kind", "mail", "Mail server", "mailcow, for Mail: Harbor gets its API key and keeps its relay", "mail", "teal", false, () => show()));
+		// On a master a new Harbor is its member at once (harbor servers setup --member)
+		option("setup_kind", "new", "New", currentUser.master && !currentUser.member_of ? "A Harbor, member of this master" : "A Harbor of its own", "plus", "green", false, () => show()),
+		option("setup_kind", "migrate", "Migrate", "Another server moved here", "arrow-right", "purple", false, () => show()),
+		option("setup_kind", "mail", "Mail server", "mailcow, run from Mail", "mail", "teal", false, () => show()));
 	const show = () => {
 		const chosen = choice.querySelector("input:checked")?.value;
 		for (const name of ["mail_hostname", "mail_password"]) mail.querySelector(`[name="${name}"]`).required = chosen === "mail";
@@ -19481,27 +19570,28 @@ function askSetupServer(item) {
 			for (const input of part.querySelectorAll("input")) input.disabled = !on;
 		}
 		for (const name of ["binding", "user", "password"]) fresh.querySelector(`[name="${name}"]`).required = chosen === "new";
+		// The HTTPS card stays off until DNS says so, whatever show() did to the part's fields
+		if (chosen === "new") httpsBox.disabled = httpsCard.hidden;
 	};
 	show();
 	openFormDialog({ icon: "server", title: `Set up ${item.name}`, text: `${item.name} has no Harbor, admin or sites yet.`,
 		fields: [choice, fresh, migrate, mail], ok: "Set up", submit: async (form) => {
 			const chosen = choice.querySelector("input:checked")?.value;
 			if (!chosen) throw new Error("Choose New, Migrate or Mail server.");
+			// The dialog stays until Harbor takes the task: what it refuses is said here, to be put right (it closed first,
+			// and a refusal was a note in a corner, with all that was typed gone)
 			if (chosen === "mail") {
 				const values = form.elements;
-				formDialog.close();
 				await runServers({ action: "mail_setup", name: item.name, hostname: values.mail_hostname.value.trim().toLowerCase(), tz: values.mail_tz.value.trim(),
 					password: values.mail_password.value, networks: relay });
 				return;
 			}
 			if (chosen === "migrate") {
 				if (!from.value) throw new Error("Choose the server moved there.");
-				formDialog.close();
 				await runServers({ action: "move_start", name: item.name, from: from.value });
 				return;
 			}
 			const values = form.elements;
-			formDialog.close();
 			await runServers({ action: "setup", name: item.name, binding: values.binding.value.trim(), https: values.https.value,
 				user: values.user.value.trim(), password: values.password.value });
 		} });

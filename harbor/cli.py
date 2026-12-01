@@ -366,7 +366,12 @@ def _servers(args, system):
             # An empty one (no Harbor, admin or sites) waits for Set up on its card: a new Harbor, or another server moved there
             from harbor.server import master
             from harbor.server.server_move import empty
-            if empty(servers.status(system, args.name)):
+            found = servers.status(system, args.name)
+            # A mail server (mailcow there): no Harbor, no member; Mail uses it from its card
+            if found.get("mailcow"):
+                system.say(f"{args.name} is a mail server (mailcow): choose Use for Mail on its card. Harbor is not installed there.")
+                return
+            if empty(found):
                 system.say(f"{args.name} is empty: set it up from its card, as a new Harbor or with another server moved there.")
                 return
             servers.install(system, args.name)

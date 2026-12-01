@@ -111,6 +111,19 @@ def save_mail(settings, path=MAIL):
             os.unlink(temporary)
 
 
+def with_links(body, html):
+    """The text part with each link of the HTML part, as often as the HTML has it, under Links: the spam filter counts
+    the links of both and scores an odd number (URI_COUNT_ODD), and parts that differ. Its own words stay first"""
+    from collections import Counter
+    wanted = Counter(re.findall(r'href="(https?://[^"\s]+)"', html or ""))
+    missing = []
+    for link, count in wanted.items():
+        missing += [link] * max(0, count - body.count(link))
+    if not missing:
+        return body
+    return body.rstrip("\n") + "\n\nLinks:\n" + "".join(f"  {link}\n" for link in missing)
+
+
 def send(settings, to, subject, body, html=None):
     """One mail through the mail server, as text and, when given, as HTML beside it; raises when it cannot be sent"""
     if not settings.get("host"):
@@ -122,7 +135,7 @@ def send(settings, to, subject, body, html=None):
     # Python adds neither, and spam filters score a mail without them up (MISSING_DATE, MISSING_MID)
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain=parseaddr(settings["sender"])[1].rpartition("@")[2] or socket.getfqdn())
-    message.set_content(body)
+    message.set_content(with_links(body, html) if html else body)
     if html:
         message.add_alternative(html, subtype="html")
     context = ssl.create_default_context()

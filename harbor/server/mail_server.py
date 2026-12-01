@@ -280,14 +280,24 @@ def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), lab
     known = servers(system)
     known[name] = {**known[name], "mail": True}
     write_json(system.path(SERVERS), known)
-    mail(system, name, hostname, key, labels or {})
+    mail(system, name, hostname, key, labels or {}, entry["host"], pin_of(system, entry))
     system.say(f"mailcow runs on {name} as {hostname}, and Mail uses it. Its own admin: https://{hostname}/admin, user admin with the password given.")
 
 
-def mail(system, name, hostname, key, labels):
+def mail(system, name, hostname, key, labels, address="", pin=""):
     """Mail set to use the mailcow on this server (the admin's /etc/harbor/secrets/mailcow.json), its relay labels kept"""
-    settings = {"host": hostname, "key": key, "server": name, **({"labels": labels} if labels else {})}
+    # Its own address and certificate too: reached by them until DNS points its name there
+    settings = {"host": hostname, "key": key, "server": name, **({"labels": labels} if labels else {}), **({"address": address} if address else {}),
+                **({"pins": [pin]} if pin else {})}
     _mailcow_settings().save(settings)
+
+
+def pin_of(system, entry):
+    """The SHA-256 of mailcow's certificate on the server, read over SSH: Mail reaches it by that at its own address
+    before DNS points its name there"""
+    result = _run(system, entry, f"openssl x509 -in {MAILCOW}/data/assets/ssl/cert.pem -outform DER | sha256sum", check=False)
+    found = (result.stdout.split() or [""])[0]
+    return found if re.fullmatch(r"[0-9a-f]{64}", found) else ""
 
 
 def _mailcow_settings():
@@ -316,7 +326,8 @@ def link(system, name):
             known[other] = {key: value for key, value in item.items() if key != "mail"}
     known[name] = {**known[name], "mail": True}
     write_json(system.path(SERVERS), known)
-    mailcow.save({**settings, "server": name})
+    pin = pin_of(system, entry)
+    mailcow.save({**settings, "server": name, "address": entry["host"], **({"pins": [pin]} if pin else {})})
     system.say(f"Mail's mailcow ({settings['host']}) runs on {name}: its relay is edited under Mail.")
 
 

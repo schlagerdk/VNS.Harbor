@@ -118,7 +118,10 @@ class ProxmoxTests(unittest.TestCase):
 
 	def test_values_are_checked(self):
 		self.assertEqual(proxmox.checked(VALUES)["address"], "10.0.0.15/24")
-		for bad in ({"name": "Web 03"}, {"address": "10.0.0.15"}, {"gateway": "x"}, {"memory": 0}, {"vmid": 5}, {"bridge": ""}, {"bridge": "vmbr1;x"},
+		# An address alone is a /24, as most are; one with another prefix keeps it (1.0.150)
+		self.assertEqual(proxmox.checked({**VALUES, "address": "10.0.0.15"})["address"], "10.0.0.15/24")
+		self.assertEqual(proxmox.checked({**VALUES, "address": "10.0.0.15/16"})["address"], "10.0.0.15/16")
+		for bad in ({"name": "Web 03"}, {"address": "10.0.0"}, {"gateway": "x"}, {"memory": 0}, {"vmid": 5}, {"bridge": ""}, {"bridge": "vmbr1;x"},
 				{"vlan": 5000}, {"sockets": 9}):
 			with self.assertRaises(ValueError):
 				proxmox.checked({**VALUES, **bad})

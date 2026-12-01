@@ -153,6 +153,34 @@ class SiteReportTests(unittest.TestCase):
         self.assertRegex(message["Message-ID"], r"^<[^@<>]+@example\.com>$")
         self.assertIsNotNone(parsedate_to_datetime(message["Date"]))
 
+    def test_the_text_part_has_the_links_of_the_html_part(self):
+        """The HTML part linked to the site, the text part only named it: the spam filter scored an odd number of links in
+        the two (URI_COUNT_ODD) and parts that differ (1.0.150). Each link of the HTML is in the text as often"""
+        sent = []
+
+        class Server:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def send_message(self, message):
+                sent.append(message)
+
+        real = report.smtplib.SMTP
+        report.smtplib.SMTP = Server
+        self.addCleanup(setattr, report.smtplib, "SMTP", real)
+        html = '<p><a href="https://shop.example.com">shop.example.com</a> and <a href="https://shop.example.com">again</a>, <a href="https://docs.example.com/x">docs</a></p>'
+        report.send({**MAIL, "security": "none"}, ["ops@example.org"], "Down", "shop.example.com is down. See https://docs.example.com/x\n", html=html)
+        text = sent[0].get_body(("plain",)).get_content()
+        self.assertEqual(text.count("https://shop.example.com"), 2)
+        self.assertEqual(text.count("https://docs.example.com/x"), 1, "one there already is not added again")
+        self.assertTrue(text.startswith("shop.example.com is down."), "its own words first")
+
     def test_a_mail_hides_nothing(self):
         """A hidden preheader (the lead for the inbox's preview) was scored MANY_INVISIBLE_PARTS by the mail server's spam
         filter on every mail (1.0.149): nothing in a mail is hidden"""

@@ -27,6 +27,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -ap
 button, select, input, textarea { font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; transition: border-color .15s, background .15s; }
 /* Fields only get a slightly brighter edge when focused. Buttons keep a ring for the keyboard. */
 input:focus, select:focus, textarea:focus { outline: none; border-color: rgba(88, 166, 255, .55); }
+/* The caret in Harbor's blue: in the text's own colour it was hard to see on the dark fields, by a placeholder above all */
+input, textarea, [contenteditable] { caret-color: var(--blue); }
 button:focus-visible { outline: none; border-color: rgba(88, 166, 255, .55); }
 button { cursor: pointer; white-space: nowrap; }
 label:has(input[type="checkbox"]), input[type="checkbox"] { cursor: pointer; }
@@ -4652,6 +4654,10 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 /* Set up an empty server: New or Migrate side by side, then what the one chosen needs, with room between its parts */
 /* Room under the choice only once a part shows under it: with nothing chosen yet, the cards end the dialog */
 .server-setup-choice { margin: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Three in a row: each its icon over its words, the whole width of the card for them */
+.server-setup-choice .sync-option, dialog.newsite .server-setup-choice label.sync-option.action-option { flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 16px 12px; text-align: center; }
+.server-setup-choice .sync-option-text { align-items: center; text-align: center; }
+@media (max-width: 640px) { .server-setup-choice .sync-option, dialog.newsite .server-setup-choice label.sync-option.action-option { flex-direction: row; justify-content: flex-start; text-align: left; } .server-setup-choice .sync-option-text { align-items: flex-start; text-align: left; } }
 @media (max-width: 640px) { .server-setup-choice { grid-template-columns: minmax(0, 1fr); } }
 .server-setup-fields:not([hidden]) { margin-top: 18px; }
 .server-setup-fields .ns-section { margin-top: 2px; }
@@ -4832,3 +4838,17 @@ button.mail-chip-link:hover:not(:where(:disabled, .disabled, .off)) .ico:last-ch
 .mail-domain-hint { margin: 10px 0 0; font-size: 13px; }
 .locked-field > .locked-field-text { overflow: hidden; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .relay-row > .locked-field { height: 34px; }
+/* A card's More (its other actions, compactActions): neutral, a menu, not one more blue action beside Open admin */
+.card-menu > .script-menu-trigger { border-color: var(--line); color: var(--text); background: var(--panel2); }
+.card-menu > .script-menu-trigger .ico { color: var(--muted); }
+.card-menu > .script-menu-trigger:hover:not(:where(:disabled, .disabled, .off)), .card-menu > .script-menu-trigger[aria-expanded="true"] { border-color: var(--muted); background: var(--hover); }
+/* A few short choices (Proxmox's nodes) in one row */
+.server-cards.in-a-row { grid-template-columns: repeat(var(--cards), minmax(0, 1fr)); }
+@media (max-width: 560px) { .server-cards.in-a-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* New VM: its size in one row of four */
+.ns-grid.new-vm-size { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ns-grid.new-vm-size label { white-space: nowrap; }
+@media (max-width: 560px) { .ns-grid.new-vm-size { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mail-tz .pselect { width: 100%; }
+/* A hint under Your address now: apart from it */
+.your-address + .hint, .your-address + p, dialog.newsite .your-address + .hint { margin-top: 12px; }

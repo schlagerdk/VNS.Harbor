@@ -78,7 +78,7 @@ def validate(data, current=None):
 	# Rspamd's own password (for Clear), and the server in Servers it runs on with the names of its relay networks: they
 	# stay with the same server
 	if current.get("host") == host:
-		settings.update({name: current[name] for name in ("rspamd_password", "server", "labels") if current.get(name)})
+		settings.update({name: current[name] for name in ("rspamd_password", "server", "labels", "address", "pins") if current.get(name)})
 	return settings
 
 
@@ -104,6 +104,50 @@ def said(message):
 	return f"{words} ({', '.join(values)})" if values and key not in MESSAGES else words
 
 
+def pinned_answer(settings, request):
+	"""The request sent to the server's own address (settings' address), over TLS to the certificate Harbor read on it
+	over SSH (its pins), before DNS points the name there or a real certificate is issued: its answer as urlopen gives
+	one, or None when the address gives another certificate (then the name is asked, as always). Nothing of the
+	request, its API key above all, is sent before the certificate is seen to be that one"""
+	import hashlib
+	import http.client
+	import io
+	import socket
+	import ssl
+	address, pins = settings.get("address"), settings.get("pins") or []
+	if not address or not pins:
+		return None
+	context = ssl.create_default_context()
+	context.check_hostname = False
+	context.verify_mode = ssl.CERT_NONE
+	try:
+		raw = socket.create_connection((address, 443), timeout=30)
+	except OSError:
+		return None
+	tls = context.wrap_socket(raw, server_hostname=settings["host"])
+	if hashlib.sha256(tls.getpeercert(binary_form=True) or b"").hexdigest() not in pins:
+		tls.close()
+		return None
+	connection = http.client.HTTPConnection(address, 443, timeout=30)
+	connection.sock = tls
+	url = urllib.parse.urlsplit(request.full_url)
+	headers = {**dict(request.header_items()), "Host": settings["host"]}
+	connection.request(request.get_method(), url.path + (f"?{url.query}" if url.query else ""), body=request.data, headers=headers)
+	response = connection.getresponse()
+	data = response.read()
+	connection.close()
+	if response.status >= 400:
+		raise urllib.error.HTTPError(request.full_url, response.status, response.reason, response.headers, io.BytesIO(data))
+	return io.BytesIO(data)
+
+
+def _open(settings, request, opener=None):
+	"""A request to mailcow: by its pinned certificate at its own address while that is the one it has, else by its name"""
+	if opener:
+		return opener(request, timeout=30)
+	return pinned_answer(settings, request) or urllib.request.urlopen(request, timeout=30)
+
+
 def call(settings, method, endpoint, body=None, opener=None):
 	"""One call to mailcow's API: its answer, or a MailcowError with what it said (a write's messages are read: mailcow
 	answers 200 to one that failed)"""
@@ -113,7 +157,7 @@ def call(settings, method, endpoint, body=None, opener=None):
 	                                 headers={"X-API-Key": settings["key"], "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "Harbor"},
 	                                 data=json.dumps(body).encode() if body is not None else None)
 	try:
-		with (opener or urllib.request.urlopen)(request, timeout=30) as response:
+		with _open(settings, request, opener) as response:
 			answer = json.loads(response.read().decode() or "{}")
 	except urllib.error.HTTPError as error:
 		try:
@@ -741,7 +785,7 @@ def rspamd_clear(settings, password, opener=None):
 		request = urllib.request.Request(f"https://{settings['host']}/rspamd/{endpoint}", method="POST", data=b"",
 		                                 headers={"Password": password, "Accept": "application/json", "User-Agent": "Harbor"})
 		try:
-			with (opener or urllib.request.urlopen)(request, timeout=30) as response:
+			with _open(settings, request, opener) as response:
 				response.read()
 		except urllib.error.HTTPError as error:
 			if error.code in (401, 403):
