@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.146] - 2026-12-01
+
+### Fixes
+
+- Switch over warns only of what can be wrong on the new server: a unit that failed, or one that ran on the old server (its sites, SQL Server, cron, the admin) and does not run there. It named every enabled service that was not running, two dozen on a VM that only run at boot or on hardware it has not (dmesg, snapd, open-vm-tools), and hid what mattered.
+- Finish drops the old server's open Health alerts on the new one (its swap, where the new one has none): the new server's own first sample says what is wrong there. Its Health history is kept.
+
 ## [1.0.145] - 2026-12-01
 
 ### Fixes

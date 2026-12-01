@@ -127,6 +127,8 @@ class MoveTests(unittest.TestCase):
 		system = self.system()
 		self.assertEqual(main(["servers", "move", "new", "finish"], system), 0, system.said)
 		self.assertEqual(self.moves()["new"]["state"], "finished")
+		# Health's open alerts were the old server's: the new one's own sample says what is wrong there
+		self.assertTrue(any(host == "10.0.0.15" and command == "rm -f /var/lib/harbor/health/alerts.json" for host, command, _ in self.remote))
 		stop = next(command for command in self.on("10.0.0.19") if "systemctl stop" in command)
 		self.assertIn("www.example.com.service", stop)
 		self.assertIn("cron.service", stop)
@@ -210,7 +212,10 @@ class MoveTests(unittest.TestCase):
 			if "boot-finished && cat /etc/machine-id" in argv[-1]:
 				return "vm-id"
 			if "list-units --state=failed" in argv[-1]:
-				return "inactive:nmbd.service\ninactive:www.example.com.service"
+				# What ran on the old server is asked by name; a unit that is only enabled is not
+				self.assertIn("systemctl is-active --quiet admin.old.example.com.service", argv[-1])
+				self.assertNotIn("list-unit-files", argv[-1])
+				return "failed:smbd.service\ndown:admin.old.example.com.service"
 			return ssh(argv, given)
 		system = RecordingSystem(root=self.root, answers={"ssh": answering, "hostname": "master"})
 		from harbor.server import proxmox
@@ -223,7 +228,8 @@ class MoveTests(unittest.TestCase):
 		# The old one is shut down before the new one takes its address
 		order = [path for _, path, _ in calls]
 		self.assertLess(order.index("/nodes/pve02/lxc/300/status/shutdown"), order.index("/nodes/pve03/qemu/201/cloudinit"))
-		self.assertIn("Not running on old: www.example.com.service", system.said)
+		self.assertIn("Failed on old: smbd.service", system.said)
+		self.assertIn("Not running on old, though they ran on the old server: admin.old.example.com.service", system.said)
 		# The new VM's initrd without network before it is given the address: it takes it at its first restart
 		self.assertTrue(any(host == "10.0.0.15" and "90-harbor-no-network.conf" in command for host, command, _ in self.remote))
 		self.assertNotIn("new", json.loads((self.root / "var/lib/harbor/servers.json").read_text()))

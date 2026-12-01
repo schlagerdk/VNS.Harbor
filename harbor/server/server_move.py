@@ -623,10 +623,12 @@ def finish(system, target):
 	names = [*site_units(found), *(f"{name}.service" for name in STOPPED if f"{name}.service" in found.get("units", {}))]
 	stop = (f"mkdir -p {WORK}; : > {WORK}/stopped; "
 		+ "".join(f"if systemctl is-active --quiet {shlex.quote(name)}; then echo {shlex.quote(name)} >> {WORK}/stopped; "
-			f"systemctl stop {shlex.quote(name)}; fi; " for name in names) + "true")
-	source.run(stop)
+			f"systemctl stop {shlex.quote(name)}; fi; " for name in names) + f"cat {WORK}/stopped")
+	stopped = (source.run(stop).stdout or "").split()
+	# What ran there and must run on the target: what was stopped here, and the admin, which runs on
+	running = sorted({*stopped, *([f"{found['admin']}.service"] if found.get("admin") else [])})
 	# Here it is finished before the last copy, so a master moved this way knows on the target that it is done
-	remember(system, target, state="finished", finished=now())
+	remember(system, target, state="finished", finished=now(), running=running)
 	try:
 		system.step(f"Make the last copy to {target}")
 		copy(system, source, entry, found, data=True)
@@ -638,6 +640,9 @@ def finish(system, target):
 		remember(system, target, state="copied", halfway=True)
 		raise
 	system.step(f"Turn on {source.label}'s services on {target}")
+	# Health's open alerts were the old server's (its swap, its disks): the new one's own first sample says what is wrong
+	# there. Its history is kept, as the server's
+	target_side.run("rm -f /var/lib/harbor/health/alerts.json", check=False)
 	target_side.script(TAKE_OVER, {"units": found.get("units", {}), "work": WORK, "hosts": found.get("hosts", [])})
 	# The last thing done there: after it the target is known by the source's host keys, not its own
 	system.step(f"Give {target} {source.label}'s host keys")
@@ -698,14 +703,18 @@ def switch(system, target):
 		raise Stop(f"{target} did not answer at {old['address'].split('/')[0]} as {label} within 5 minutes: look at its console in Proxmox. "
 			f"{label} ({old['kind']} {old['vmid']}) is shut down, and can be started again there.")
 	system.step(f"Check the services on {label}")
-	check = remote(system, source.entry, "systemctl list-units --state=failed --no-legend --plain | awk '{print $1}'; "
-		"for u in $(systemctl list-unit-files --state=enabled --no-legend --type=service | awk '{print $1}'); do "
-		"systemctl is-active --quiet \"$u\" || echo \"inactive:$u\"; done", check=False)
-	quiet = {"nmbd.service", "cloud-init.service", "cloud-config.service", "cloud-final.service", "cloud-init-local.service",
-		"systemd-networkd-wait-online.service", "e2scrub_reap.service"}
-	down = sorted({line.removeprefix("inactive:") for line in (check.stdout or "").split() if line} - quiet)
+	# What can be wrong, and only that: a unit that failed, or one that ran on the old server (its sites, SQL Server, cron,
+	# the admin) and does not here. Not every enabled one that is not running: many only run at boot, or on hardware a VM has not
+	running = [name for name in move.get("running") or [] if re.fullmatch(r"[A-Za-z0-9@._:\\-]+", name)]
+	check = remote(system, source.entry, "systemctl list-units --state=failed --no-legend --plain | awk '{print \"failed:\" $1}'; "
+		+ "".join(f"systemctl is-active --quiet {shlex.quote(name)} || echo {shlex.quote('down:' + name)}; " for name in running) + "true", check=False)
+	lines = (check.stdout or "").split()
+	failed = sorted(line.removeprefix("failed:") for line in lines if line.startswith("failed:"))
+	down = sorted(line.removeprefix("down:") for line in lines if line.startswith("down:"))
+	if failed:
+		system.warn(f"Failed on {label}: {', '.join(failed)}")
 	if down:
-		system.warn(f"Not running on {label}: {', '.join(down)}")
+		system.warn(f"Not running on {label}, though they ran on the old server: {', '.join(down)}")
 	system.step(f"Take {target} out of Servers")
 	found = servers(system)
 	found.pop(target, None)
