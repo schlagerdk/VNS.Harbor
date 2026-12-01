@@ -189,10 +189,32 @@ class ProxmoxTests(unittest.TestCase):
 			self.assertTrue(any("XKBLAYOUT=\\\"dk\\\"" in command or 'XKBLAYOUT="dk"' in command for command in system.commands), system.commands)
 			# No network in its initrd, so cloud-init gives it its address at once; the agent's package lists read first
 			self.assertTrue(any("90-harbor-no-network.conf" in command for command in system.commands))
-			self.assertTrue(any("apt-get update -q" in command and "qemu-guest-agent" in command for command in system.commands))
-			# Up to date from the start
-			self.assertTrue(any("full-upgrade" in command for command in system.commands))
+			# Up to date from the start, with the guest agent where the template has it not (its package lists read first)
+			self.assertTrue(any("apt-get update -q" in command and "full-upgrade" in command and "dpkg -s qemu-guest-agent" in command
+				for command in system.commands))
 
+
+	def test_a_taken_id_name_or_address_is_said_before_anything_is_made(self):
+		"""New VM with an ID Proxmox has, a name in Servers or Proxmox, or another's address: said at once, nothing cloned"""
+		fake = FakeProxmox()
+		found = proxmox.conflicts(SETTINGS, {"vmid": 201, "name": "web-01", "address": "10.0.0.9/24"}, {"db-01": {"host": "10.0.0.9"}}, fake)
+		self.assertEqual(found["vmid"], "VM ID 201 is taken: web-01, a VM on pve03.")
+		self.assertEqual(found["vm_name"], "Proxmox has web-01 already: a VM, 201 on pve03.")
+		self.assertEqual(found["address"], "10.0.0.9 is db-01's in Servers.")
+		self.assertEqual(proxmox.conflicts(SETTINGS, {"vmid": 205, "name": "web-03", "address": "10.0.0.15/24"}, {"web-01": {"host": "10.0.0.9"}}, fake), {})
+		self.assertEqual(proxmox.conflicts(SETTINGS, {"vmid": 205, "name": "web-01", "address": ""}, {"web-01": {"host": "10.0.0.9"}}, fake),
+			{"vm_name": "There is a server web-01 in Servers already."})
+		with tempfile.TemporaryDirectory() as folder:
+			root = Path(folder)
+			(root / "etc/harbor/secrets").mkdir(parents=True)
+			(root / "etc/harbor/secrets/proxmox.json").write_text(json.dumps(SETTINGS))
+			system = RecordingSystem(root=root)
+			with mock.patch.object(proxmox, "Connection", lambda settings, timeout=30: fake):
+				code = main(["servers", "new-vm", "web-03", "--template", "9000", "--vmid", "201", "--node", "pve02", "--cores", "8",
+					"--memory", "16", "--disk", "40", "--address", "10.0.0.15/24", "--gateway", "10.0.0.1", "--bridge", "vmbr1", "--vlan", "3"], system)
+			self.assertNotEqual(code, 0)
+			self.assertIn("VM ID 201 is taken", "\n".join(system.said))
+			self.assertFalse(any(path.endswith("/clone") for _, path, _ in fake.calls))
 
 	def test_a_server_s_health_and_its_move_to_another_node(self):
 		calls = []

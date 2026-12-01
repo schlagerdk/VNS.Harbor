@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.144] - 2026-12-01
+
+### Fixes
+
+- New VM says a VM ID that Proxmox has, a name in Servers or in Proxmox, or an address another server or guest has, as it is typed (the ID and name) or when Make VM is pressed (the address): the field is marked, and the dialog stays open with all that was typed, where the clone failed after it had closed. `harbor servers new-vm` checks them before anything is made.
+- New VM's update installs the QEMU guest agent only where the template has it not, and no longer has a step of its own; the network is taken out of the initrd only where it is not already.
+- The servers to migrate from no longer show an address on some: they are chosen by name.
+
 ## [1.0.143] - 2026-12-01
 
 ### Fixes

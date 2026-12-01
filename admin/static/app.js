@@ -18425,6 +18425,19 @@ async function askNewVm() {
 			if (!node.value) throw new Error("Choose the node it runs on.");
 			if (!bridge.value) throw new Error("Choose the bridge its network card is on.");
 			const values = form.elements;
+			// Its ID, name and address free in Proxmox and Servers, before anything is made: what is taken is marked, and the
+			// dialog stays open with all that was typed
+			const { problems } = await api("/api/proxmox/check", { json: { vmid: Number(values.vmid.value), name: values.vm_name.value.trim(),
+				address: values.address.value.trim() } });
+			const wrong = ["vmid", "vm_name", "address"].filter((key) => problems[key]);
+			if (wrong.length) {
+				for (const key of wrong) {
+					values[key].setCustomValidity(problems[key]);
+					values[key].classList.add("taken");
+				}
+				values[wrong[0]].focus();
+				throw new Error(wrong.map((key) => problems[key]).join(" "));
+			}
 			formDialog.close();
 			await runServers({ action: "new_vm", name: values.vm_name.value.trim(), template: Number(template.value), node: node.value, vmid: Number(values.vmid.value),
 				sockets: Number(values.sockets.value), cores: Number(values.cores.value), memory: Number(values.memory.value), disk: Number(values.disk.value),
@@ -18432,6 +18445,24 @@ async function askNewVm() {
 		} });
 	const form = $("#form-dialog");
 	form.elements.address.addEventListener("input", () => filledGateway(form));
+	// What is taken said as it is typed: an ID or name Proxmox has, a name in Servers (the address is asked when it is made)
+	const taken = (input, why) => {
+		input.setCustomValidity(why);
+		input.classList.toggle("taken", Boolean(why));
+		if (why) input.reportValidity();
+	};
+	const guests = choices.guests || [];
+	form.elements.vmid.addEventListener("input", (event) => {
+		const guest = guests.find((item) => item.vmid === Number(event.target.value));
+		taken(event.target, guest ? `VM ID ${guest.vmid} is taken: ${guest.name || "unnamed"} on ${guest.node}.` : "");
+	});
+	form.elements.vm_name.addEventListener("input", (event) => {
+		const value = event.target.value.trim();
+		const guest = value && guests.find((item) => (item.name || "").toLowerCase() === value);
+		taken(event.target, serversListed.some((server) => server.name === value) ? `There is a server ${value} in Servers already.`
+			: guest ? `Proxmox has ${value} already: ${guest.vmid} on ${guest.node}.` : "");
+	});
+	form.elements.address.addEventListener("input", (event) => taken(event.target, ""));
 }
 
 // A card with many actions keeps its main ones as buttons and the rest in More, a menu as the custom scripts' (the same
@@ -18667,12 +18698,13 @@ function askSetupServer(item) {
 	const sources = serversListed.filter((other) => other.kind !== "windows" && other.name !== item.name && other.reachable && other.harbor && !other.move && !other.moving_to);
 	const from = el("input", { type: "hidden", name: "from" });
 	const cards = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: "The server moved there" });
-	// What each one is: its sites, or its SQL Server where it has none; its address only where it is not its name
+	// What each one is: its sites, or its SQL Server where it has none. Chosen by its name: no address (Servers has some
+	// by their address, the rest by name, and it stood on those only)
 	const what = (other) => {
 		// All it runs goes along: its own sites and the environments it runs for other servers
 		const sites = (other.own_sites || []).length + (other.environments || []).length;
 		const kind = sites ? `${sites} site${sites === 1 ? "" : "s"}` : other.sql_server ? "SQL Server" : "No sites";
-		return [other.this ? "This server" : other.host !== other.name ? other.host : "", kind].filter(Boolean).join(" · ");
+		return [other.this ? "This server" : "", kind].filter(Boolean).join(" · ");
 	};
 	const drawSources = () => cards.replaceChildren(...sources.map((other) => {
 		const value = other.this ? "this" : other.name;

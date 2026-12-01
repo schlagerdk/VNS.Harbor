@@ -5014,10 +5014,38 @@ def api_proxmox_choices():
         return error("No Proxmox cluster is connected.", 404)
     try:
         found = {"templates": proxmox.templates(settings), "nodes": proxmox.nodes(settings), "next_id": proxmox.next_id(settings),
-                 "bridges": proxmox.bridges(settings)}
+                 "bridges": proxmox.bridges(settings),
+                 # The IDs and names taken, for the dialog to say so as they are typed
+                 "guests": [{key: guest[key] for key in ("vmid", "name", "node")} for guest in proxmox.guests(settings)]}
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
     return jsonify(found)
+
+
+@app.route("/api/proxmox/check", methods=["POST"])
+def api_proxmox_check():
+    """New VM's ID, name and address checked before it is made: {problems: {vmid|vm_name|address: why}}"""
+    require_admin()
+    from harbor.server import proxmox
+    settings = proxmox.load()
+    if not settings:
+        return error("No Proxmox cluster is connected.", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        vmid = int(data.get("vmid") or 0)
+    except (TypeError, ValueError):
+        vmid = 0
+    values = {"vmid": vmid, "name": str(data.get("name") or "").strip(), "address": str(data.get("address") or "").strip()}
+    try:
+        with open("/var/lib/harbor/servers.json", encoding="utf-8") as stream:
+            listed = json.load(stream)
+    except (OSError, ValueError):
+        listed = {}
+    try:
+        problems = proxmox.conflicts(settings, values, listed if isinstance(listed, dict) else {})
+    except proxmox.ProxmoxError as exc:
+        return error(f"Proxmox: {exc}", 502)
+    return jsonify({"problems": problems})
 
 
 def member_entry(name):

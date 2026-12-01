@@ -183,6 +183,37 @@ def next_id(settings, connection=None):
 	return int(call(settings, "GET", "/cluster/nextid", connection=connection))
 
 
+def guests(settings, connection=None):
+	"""Every VM, container and template the token sees: [{vmid, name, node, kind, template}], by ID"""
+	return sorted(({"vmid": int(item["vmid"]), "name": item.get("name", ""), "node": item.get("node", ""), "kind": item.get("type", ""),
+		"template": bool(item.get("template"))} for item in resources(settings, connection) if item.get("vmid") is not None), key=lambda item: item["vmid"])
+
+
+def conflicts(settings, values, listed, connection=None):
+	"""What stands in a new VM's way, by its field: {vmid|vm_name|address: why}. Its ID taken, its name in Servers or in
+	Proxmox, its address another's (in Servers, or a guest's in Proxmox). listed: Servers' entries"""
+	found = {}
+	what = lambda guest: "a template" if guest["template"] else ("a container" if guest["kind"] == "lxc" else "a VM")
+	every = guests(settings, connection)
+	vmid, name, host = values.get("vmid"), values.get("name") or "", (values.get("address") or "").split("/")[0]
+	taken = next((guest for guest in every if guest["vmid"] == vmid), None)
+	if taken:
+		found["vmid"] = f"VM ID {vmid} is taken: {taken['name'] or 'unnamed'}, {what(taken)} on {taken['node']}."
+	named = next((guest for guest in every if name and guest["name"].lower() == name.lower()), None)
+	if name in listed:
+		found["vm_name"] = f"There is a server {name} in Servers already."
+	elif named:
+		found["vm_name"] = f"Proxmox has {name} already: {what(named)}, {named['vmid']} on {named['node']}."
+	if host:
+		server = next((key for key, entry in listed.items() if isinstance(entry, dict) and entry.get("host") == host), None)
+		guest = None if server else find_guest(settings, host, connection)
+		if server:
+			found["address"] = f"{host} is {server}'s in Servers."
+		elif guest:
+			found["address"] = f"{host} is {guest['name'] or 'unnamed'}'s: {what({**guest, 'template': False})} {guest['vmid']} on {guest['node']}."
+	return found
+
+
 def vm_config(settings, node, vmid, connection=None):
 	return call(settings, "GET", f"/nodes/{node}/qemu/{int(vmid)}/config", connection=connection) or {}
 
@@ -312,12 +343,17 @@ def new_server(system, values, connection=None):
 	settings = load(system.path(str(SETTINGS)))
 	if not settings:
 		raise Stop("No Proxmox cluster is connected (Servers, Proxmox).")
-	if values["name"] in servers.servers(system):
-		raise Stop(f"There is a server {values['name']} in Servers already.")
+	# Its ID, name and address free, before anything is made
+	try:
+		found = conflicts(settings, values, servers.servers(system), connection)
+	except ProxmoxError as error:
+		raise Stop(f"Proxmox: {error}") from None
+	if found:
+		raise Stop(" ".join(found.values()))
 	host = values["address"].split("/")[0]
 	# The steps as create() tells them, named in the plan before they are taken
 	planned = ["Clone the template", f"Give {values['name']} its address, size and keys", f"Start {values['name']}"]
-	system.plan([*planned, f"Wait for {values['name']} to answer", f"Install the QEMU guest agent on {values['name']}", f"Update {values['name']}"])
+	system.plan([*planned, f"Wait for {values['name']} to answer", f"Update {values['name']}"])
 	steps = iter(planned)
 
 	def step(text):
@@ -364,21 +400,18 @@ def new_server(system, values, connection=None):
 	# it another
 	if not servers.remote(system, entry, NO_INITRD_NETWORK, check=False).ok:
 		system.warn(f"The network was not taken out of {values['name']}'s initrd: a new address in Proxmox needs a second restart there.")
-	# The guest agent, which Ubuntu's cloud image has not: Proxmox then sees its address and disks, and shuts it down cleanly.
-	# It is in universe, whose package lists the image has not
-	system.step(f"Install the QEMU guest agent on {values['name']}")
-	agent = servers.remote(system, entry, "export DEBIAN_FRONTEND=noninteractive; apt-get update -q >/dev/null && "
-		"apt-get install -y -q qemu-guest-agent >/dev/null && systemctl start qemu-guest-agent", check=False)
-	if not agent.ok:
-		system.warn(f"The QEMU guest agent was not installed on {values['name']}: install it there (apt install qemu-guest-agent).")
-	# Up to date from the start, whatever the template's age: restarted where an update asks for it (a new kernel)
+	# Up to date from the start, whatever the template's age, with the guest agent (Proxmox then sees its address and disks,
+	# and shuts it down cleanly) where the template has it not: it is in universe, whose package lists the cloud image has
+	# not until they are read. Restarted where the update asks for it (a new kernel)
 	system.step(f"Update {values['name']}")
-	update = servers.remote(system, entry, "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; apt-get -y -q "
-		"-o Dpkg::Options::=--force-confold full-upgrade >/dev/null && apt-get -y -q autoremove --purge >/dev/null; "
+	update = servers.remote(system, entry, "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; apt-get update -q >/dev/null && "
+		"apt-get -y -q -o Dpkg::Options::=--force-confold full-upgrade >/dev/null && "
+		"{ dpkg -s qemu-guest-agent >/dev/null 2>&1 || apt-get install -y -q qemu-guest-agent >/dev/null; } && "
+		"systemctl start qemu-guest-agent && apt-get -y -q autoremove --purge >/dev/null; "
 		"test -f /var/run/reboot-required && echo restart", check=False)
 	if not update.ok:
-		system.warn(f"{values['name']} was not updated: update it from its card once it is set up.")
-	elif "restart" in (update.stdout or ""):
+		system.warn(f"{values['name']} was not updated fully, or its QEMU guest agent is not running: look at it there (apt full-upgrade, apt install qemu-guest-agent).")
+	if "restart" in (update.stdout or ""):
 		system.detail("Restarted, as its update asks")
 		try:
 			upid = call(settings, "POST", f"/nodes/{values['node']}/qemu/{values['vmid']}/status/reboot", {"timeout": 60}, connection)
@@ -396,7 +429,7 @@ def new_server(system, values, connection=None):
 # Ubuntu 26.04's initrd (dracut) takes the network card with DHCP at each boot: cloud-init cannot then name it and give it
 # its address ("busy"), not until another restart. Its root is on its own disk: the initrd needs no network
 NO_INITRD_NETWORK = (
-	"if command -v dracut >/dev/null; then "
+	"if command -v dracut >/dev/null && ! [ -f /etc/dracut.conf.d/90-harbor-no-network.conf ]; then "
 	"printf '%s\\n' '# Harbor: no network in the initrd, so that cloud-init gives the network card its address at once' "
 	"'omit_dracutmodules+=\" network systemd-networkd net-lib dyn-netconf iscsi qemu-net kernel-network-modules \"' "
 	"> /etc/dracut.conf.d/90-harbor-no-network.conf && dracut -f --regenerate-all >/dev/null 2>&1; fi")

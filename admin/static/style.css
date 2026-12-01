@@ -4566,6 +4566,8 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 @media (max-width: 560px) { .ns-grid.id-name { grid-template-columns: minmax(0, 1fr); } }
 /* New VM: room between the bridge's cards and the address under them */
 .new-vm-address { margin-top: 14px; }
+/* New VM: an ID, name or address that is taken, marked where it was typed */
+input.taken, input.taken:focus { border-color: color-mix(in srgb, var(--red) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 16%, transparent); }
 /* A server in Proxmox: its facts in a row, and the hour as a line under each tile */
 .proxmox-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .proxmox-spark { display: block; width: 100%; height: 26px; }
