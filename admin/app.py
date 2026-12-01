@@ -552,7 +552,35 @@ def api_mail_rspamd():
         return error("No mailcow server is set up.", 404)
     # One action: every message it did so, of all Rspamd keeps (a filter of What it did)
     action = request.args.get("action") or None
-    return mail_errors(lambda: jsonify(**_mailcow.rspamd(settings, action=action), host=settings["host"]))
+    return mail_errors(lambda: jsonify(**_mailcow.rspamd(settings, action=action), host=settings["host"],
+                                       rspamd_password=bool(settings.get("rspamd_password"))))
+
+
+@app.route("/api/mail/rspamd/clear", methods=["POST"])
+def api_mail_rspamd_clear():
+    """Rspamd's latest messages emptied, with the password of its own UI: the one given, kept for the next time, or
+    the one kept. A kept one Rspamd no longer takes is forgotten, so it is asked for again"""
+    require_admin()
+    settings = _mailcow.load()
+    if not settings:
+        return error("No mailcow server is set up.", 404)
+    given = str((request.get_json(silent=True) or {}).get("password") or "")
+    password = given or settings.get("rspamd_password", "")
+    if not password:
+        return error("Type the password of Rspamd's own UI.")
+    try:
+        _mailcow.rspamd_clear(settings, password)
+    except _mailcow.RspamdPasswordError as exc:
+        if not given and settings.pop("rspamd_password", None):
+            _mailcow.save(settings)
+        return error(str(exc), 403)
+    except _mailcow.MailcowError as exc:
+        return error(str(exc), 502)
+    if given and given != settings.get("rspamd_password"):
+        settings["rspamd_password"] = given
+        _mailcow.save(settings)
+    audit("Cleared Rspamd's latest messages")
+    return jsonify(ok=True)
 
 
 def mail_zone(name):

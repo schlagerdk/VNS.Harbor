@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.148] - 2026-12-01
+
+### Features
+
+- Clear on Mail, Rspamd empties its list of the latest messages, so what comes in after a change is seen alone. It takes the password of Rspamd's own UI, asked for the first time and kept with the mailcow server; What it did and the counts stay.
+
+### Fixes
+
+- Multi action on a master works on each site where it is: every chosen site was sent to the master, which said "Unknown site" for a member's. Now each server gets a task with its own sites.
+
 ## [1.0.147] - 2026-12-01
 
 ### Fixes

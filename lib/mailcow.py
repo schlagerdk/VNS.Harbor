@@ -45,6 +45,10 @@ class MailcowError(Exception):
 	"""mailcow said no, or was not reached: its message, for the admin to show"""
 
 
+class RspamdPasswordError(MailcowError):
+	"""Rspamd did not take the password of its own UI"""
+
+
 def load(path=SETTINGS):
 	try:
 		found = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -69,7 +73,11 @@ def validate(data, current=None):
 	key = str(data.get("key") or "").strip() or (current.get("key", "") if current.get("host") == host else "")
 	if not KEY.fullmatch(key or ""):
 		raise ValueError("Paste the API key from mailcow (Configuration, Access, API: read and write).")
-	return {"host": host, "key": key}
+	settings = {"host": host, "key": key}
+	# Rspamd's own password (for Clear), kept by Clear itself: it stays with the same server
+	if current.get("host") == host and current.get("rspamd_password"):
+		settings["rspamd_password"] = current["rspamd_password"]
+	return settings
 
 
 def save(settings, path=SETTINGS):
@@ -721,6 +729,22 @@ def rspamd(settings, count=100, opener=None, action=None):
 	return {"searched": searched, "kept": kept, "version": stats.get("version", ""), "uptime": int(stats.get("uptime") or 0), "scanned": int(stats.get("scanned") or 0),
 	        "spam": int(stats.get("spam_count") or 0), "ham": int(stats.get("ham_count") or 0), "learned": int(stats.get("learned") or 0),
 	        "actions": {action: int(actions.get(action) or 0) for action in RSPAMD_ACTIONS}, "history": history}
+
+
+def rspamd_clear(settings, password, opener=None):
+	"""Rspamd's latest messages emptied (its controller's historyreset, through mailcow's /rspamd/): with the password
+	of Rspamd's own UI, as mailcow's API has no way to do it. What it did and its counts stay"""
+	request = urllib.request.Request(f"https://{settings['host']}/rspamd/historyreset", method="POST", data=b"",
+	                                 headers={"Password": password, "Accept": "application/json", "User-Agent": "Harbor"})
+	try:
+		with (opener or urllib.request.urlopen)(request, timeout=30) as response:
+			response.read()
+	except urllib.error.HTTPError as error:
+		if error.code in (401, 403):
+			raise RspamdPasswordError("Rspamd did not take the password: use the one of Rspamd's own UI (mailcow, Configuration, Rspamd UI).") from None
+		raise MailcowError(f"Rspamd answered {error.code}.") from None
+	except OSError as error:
+		raise MailcowError(f"Rspamd was not reached: {error}") from None
 
 
 def public_records(wanted, run=None):

@@ -5992,6 +5992,15 @@ $("#btn-multi-action").onclick = () => {
 	multiDialog.focus();
 };
 multiForm.addEventListener("change", (event) => { if (event.target.name === "action") syncMultiAction(); });
+// The sites chosen, by the server each is on ("" this one), in the order the servers come first in the list
+function multiSitesByServer() {
+	const groups = new Map();
+	for (const name of multiSites) {
+		const server = allSites.find((site) => site.name === name)?.harbor_server || "";
+		groups.set(server, [...(groups.get(server) || []), name]);
+	}
+	return groups;
+}
 $("#multi-close").onclick = () => multiDialog.close();
 let submittingMulti = false;
 multiForm.onsubmit = (event) => {
@@ -5999,12 +6008,13 @@ multiForm.onsubmit = (event) => {
 	if (submittingMulti) return;
 	const payload = formValues(multiForm);
 	payload.kind = "bulk";
-	payload.sites = Array.from(multiSites);
 	submittingMulti = true;
 	$("#multi-submit").disabled = true;
 	run(async () => {
 		try {
-			await openTask(payload);
+			// On a master's list (every server's sites), each site is worked on where it is: one task a server, with
+			// that server's sites. Sent all to the master, a member's sites were an "Unknown site" there
+			for (const [server, sites] of multiSitesByServer()) await openTask({ ...payload, sites }, { server });
 			multiDialog.close();
 			multiSelecting = false;
 			multiSites.clear();
@@ -13882,6 +13892,20 @@ const mailRelayOf = (form) => form.querySelector("input[name=mail_relay]:checked
 // Rspamd, the spam filter (an administrator's): its counts, what it did, and the latest messages it scanned, found by
 // typing; each opens to the symbols that weighed most. Its own UI a click away
 const RSPAMD_TONES = { "no action": "ok", greylist: "grey", "add header": "warn", "rewrite subject": "warn", "soft reject": "warn", reject: "bad" };
+// Clear: Rspamd's latest messages emptied, so what comes in after a change is seen alone. It takes the password of
+// Rspamd's own UI, asked for the first time and kept; What it did and the counts stay as they are
+function askRspamdClear(kept) {
+	const fields = kept ? [] : [el("label", {}, "Rspamd's password",
+		el("input", { name: "password", type: "password", required: true, maxLength: 256, autocomplete: "off", "data-1p-ignore": "", "data-lpignore": "true", "data-focus": "" })),
+		el("p", { className: "hint", textContent: "The password of Rspamd's own UI (Open Rspamd). Kept for the next time." })];
+	openFormDialog({ icon: "trash", title: "Clear the latest messages?", ok: "Clear", danger: true, fields,
+		text: "Rspamd's list of the messages it scanned is emptied. What it did and its counts stay.",
+		submit: async (form) => {
+			await api("/api/mail/rspamd/clear", { json: { password: form.elements.namedItem("password")?.value || "" } });
+			toast("Rspamd's latest messages cleared", "ok");
+			run(showRspamd);
+		} });
+}
 async function showRspamd() {
 	mailDomain = null;
 	history.replaceState(null, "", "#mail/rspamd");
@@ -13898,6 +13922,7 @@ async function showRspamd() {
 				chip("alert", `${found.spam} spam`, "Rejected, or marked as spam"), chip("check", `${found.ham} ham`), chip("clock", `Up ${days ? days + " d " : ""}${hours} h`, "Since Rspamd started"))),
 		el("div", { className: "mail-head-actions" }, el("a", { className: "button-link tool-open-admin", href: `https://${found.host}/rspamd/`, target: "_blank", rel: "noopener noreferrer",
 			title: "Rspamd's own UI, with its password" }, svgIcon("external"), "Open Rspamd"),
+			tonedButton("Clear", "trash", "red", () => askRspamdClear(found.rspamd_password)),
 			tonedButton("Read again", "sync", "blue", showRspamd)));
 	// What it did, as one bar in parts, each action's share in its colour
 	const actions = Object.entries(found.actions).filter(([, count]) => count);

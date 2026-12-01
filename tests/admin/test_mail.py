@@ -403,6 +403,29 @@ class RspamdTests(unittest.TestCase):
 			mailcow.rspamd(SETTINGS, opener=call, action="anything")
 
 
+	def test_the_latest_messages_are_cleared_with_rspamds_password(self):
+		"""Clear on Rspamd (1.0.148): its controller's historyreset through mailcow's /rspamd/, with the password of
+		Rspamd's own UI (mailcow's API cannot); a wrong one is said as such"""
+		asked = []
+
+		def call(request, timeout=None):
+			asked.append((request.get_method(), request.full_url, request.get_header("Password")))
+			if request.get_header("Password") != "right":
+				raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(b'{"error":"Unauthorized"}'))
+			return Answer(b'{"success":true}')
+		mailcow.rspamd_clear(SETTINGS, "right", opener=call)
+		self.assertEqual(asked, [("POST", "https://mail.example.com/rspamd/historyreset", "right")])
+		with self.assertRaises(mailcow.RspamdPasswordError):
+			mailcow.rspamd_clear(SETTINGS, "wrong", opener=call)
+
+	def test_rspamds_password_is_kept_with_the_server(self):
+		"""Saving the mailcow server again keeps Rspamd's password, unless it is another server"""
+		current = {**SETTINGS, "rspamd_password": "secret"}
+		self.assertEqual(mailcow.validate({"host": "mail.example.com", "key": ""}, current)["rspamd_password"], "secret")
+		self.assertNotIn("rspamd_password", mailcow.validate({"host": "other.example.com", "key": SETTINGS["key"]}, current))
+		self.assertNotIn("rspamd_password", mailcow.shown(current))
+
+
 class RelayTests(unittest.TestCase):
 	def test_a_relay_domain_as_mailcow_says_it(self):
 		"""mailcow's Relay, Relay All and Relay Non-Local: read as its badges are, and sent as its flags. A relay
