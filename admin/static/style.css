@@ -4459,6 +4459,11 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .mail-relay-card.tone-amber { --tone: #d29922; }
 .mail-relay-card.tone-green { --tone: var(--green); }
 .mail-relay-card.tone-red { --tone: var(--red); }
+.mail-relay-card.tone-blue { --tone: var(--blue); }
+.mail-relay-card.tone-grey { --tone: var(--muted); }
+/* Converting a site: what is done with the files in its folder's root, three side by side */
+.root-file-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 640px) { .root-file-cards { grid-template-columns: minmax(0, 1fr); } }
 .mail-relay-card input { position: absolute; opacity: 0; pointer-events: none; }
 .mail-relay-card:hover:not(:where(:disabled, .disabled, .off)) { border-color: color-mix(in srgb, var(--tone) 55%, var(--line)); }
 .mail-relay-card:has(input:checked) { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 10%, transparent); box-shadow: 0 0 0 1px var(--tone) inset; }

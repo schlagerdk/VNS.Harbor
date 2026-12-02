@@ -2854,6 +2854,14 @@ function renderSite(name) {
 	if (site.not_set_up && site.setup_kind !== "python") {
 		headActions.push(el("button", { type: "button", textContent: "Set up site…", className: "small env-head-action", onclick: () => run(() => openSetupSiteDialog(site)) }));
 	}
+	// An HTML site whose folder now holds a Python app or a C# project or build: made a site of that kind, its bindings
+	// and certificate kept (harbor site convert-kind)
+	if (site.convertible && currentUser.admin) {
+		const to = site.convertible === "python" ? "Python" : "C#";
+		const button = tonedButton(`Convert to ${to}…`, "sync", "purple", () => run(() => askConvertKind(site)));
+		button.classList.add("small", "env-head-action");
+		headActions.push(button);
+	}
 	if ((site.adopt_into || []).length) {
 		headActions.push(el("button", { type: "button", textContent: "Move under main site", className: "small env-head-action", onclick: () => run(() => openAdoptDialog(site)) }));
 	}
@@ -3009,6 +3017,33 @@ function focusSiteEnvironment(name) {
 		void panel.offsetWidth;
 		panel.classList.add("env-focused");
 	});
+}
+
+// An HTML site made a Python or C# site (harbor site convert-kind): what happens, and what is done with the static
+// files in its folder's root (an index.html it served until now), which are not served from there any more
+const ROOT_FILE_CHOICES = [["move", "Move to wwwroot", "Served at their own addresses, such as /index.html; / is the app's", "folder", "blue"],
+	["delete", "Delete", "Gone: the app serves its own pages", "trash", "red"],
+	["keep", "Keep", "Left in the folder's root, not served", "file", "grey"]];
+function askConvertKind(site) {
+	const to = site.convertible === "python" ? "Python" : "C#";
+	const files = site.root_files || [];
+	const choices = el("div", { className: "mail-relay-cards root-file-cards", role: "radiogroup", ariaLabel: "The files in the folder's root" },
+		...ROOT_FILE_CHOICES.map(([value, title, text, icon, tone]) => el("label", { className: "mail-relay-card tone-" + tone },
+			// None chosen beforehand: what happens to them is chosen, not assumed
+			el("input", { type: "radio", name: "root_files", value, required: true }),
+			el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
+			el("span", { className: "mail-relay-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")))));
+	openFormDialog({ icon: "sync", title: `Convert ${site.name} to ${to}?`, ok: `Convert to ${to}`,
+		text: site.convertible === "python"
+			? "Its folder holds a Python app: it gets a virtual environment with its requirements.txt, a service that runs it with gunicorn, and an Apache config that sends the visits to it; what is in wwwroot Apache serves itself. Its bindings, aliases and certificate stay."
+			: `Its folder holds a C# ${site.has_project ? "project: it is built into _publish" : "build: it is run as it is"}, and gets a service and an Apache config that sends the visits to it, as Set up site makes them. Its bindings, aliases and certificate stay.`,
+		fields: files.length ? [el("div", { className: "ns-section", textContent: "The files in the folder's root" }),
+			el("p", { className: "hint", textContent: `${files.join(", ")}: served until now, not from there once it is converted.` }), choices] : [],
+		submit: async (form) => {
+			const t = await openTask({ kind: "convert_kind", site: site.name, root_files: form.querySelector("input[name=root_files]:checked")?.value || "keep" });
+			if (t) t.afterTask = () => run(() => loadSites());
+		} });
 }
 
 async function updatePackages(site, update) {

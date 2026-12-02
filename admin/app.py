@@ -4484,7 +4484,7 @@ def site_info(name, states):
         packages, package_errors = package_references(projects)
         if kind == "umbraco":
             umbraco = umbraco_version(root, projects)
-    elif os.path.isfile(os.path.join(root, "app", "app.py")):
+    elif os.path.isfile(os.path.join(root, "app", "app.py")) or "/venv/bin/gunicorn " in service_text:
         kind = "python"
     else:
         published = published_project_info(root, service_text)
@@ -4599,13 +4599,19 @@ def site_info(name, states):
         environment["display_aliases"] = [display_dns_name(alias) for alias in environment.get("aliases", [])]
     # A folder put in /var/www by hand: no Apache config and no service. Apache's own default site is not one.
     # A C# site with an Apache config but no service was only half set up (its build may have failed): Set up site finishes it.
-    not_set_up = name != ADMIN_SITE and not service_text and (
+    # An HTML site whose folder now holds a Python app or a C# project or build: its card offers to convert it, its
+    # bindings and certificate kept (rather than Set up site, which would ask them again)
+    convertible = site_convertible(name) if name != ADMIN_SITE and not service_text and os.path.exists(conf) else ""
+    not_set_up = name != ADMIN_SITE and not service_text and not convertible and (
         (not os.path.exists(conf) and not (name == "html" and os.path.exists(os.path.join(APACHE_SITES, "000-default.conf"))))
         or kind in ("csharp", "umbraco"))
     return {
         "name": name,
         "display_name": display_dns_name(name),
         "kind": kind,
+        "convertible": convertible,
+        # The static files in its folder's root, asked about as it is converted
+        "root_files": site_root_files(name) if convertible else [],
         "has_project": bool(projects),
         # Imported from a live Windows server, and not taken over yet: Refresh from Windows and Take over
         "windows_source": os.path.isfile(os.path.join(HARBOR_SITES, name, "windows-source.json")),
@@ -9292,6 +9298,14 @@ def build_command(data):
     if kind == "release_site":
         site = site_arg(data)
         return "Move out: " + site, [*harbor_argv("adopt_site.sh --release"), site, target_arg(site, data)], HARBOR_DIR
+    if kind == "convert_kind":
+        # An HTML site whose folder now holds a Python app or a C# project or build (harbor/sites/convert_kind.py)
+        site = site_arg(data)
+        files = data.get("root_files", "keep")
+        if files not in ("move", "delete", "keep"):
+            abort(400, "The files in the folder's root are moved, deleted or kept")
+        return "Convert to " + {"python": "Python", "csharp": "C#"}.get(site_convertible(site), "another kind") + ": " + site, \
+            ["/usr/bin/python3", HARBOR_COMMAND, "site", "convert-kind", site, "--root-files", files], HARBOR_DIR
     if kind == "setup_site":
         site = site_arg(data)
         certificate = data.get("certificate", "y")
@@ -9677,7 +9691,7 @@ def sees_session(s):
 
 # Tasks that run as root by choice, or open a shell: only for administrators
 ADMIN_TASKS = {"servers", "server_tool", "server_shell", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
-               "setup_site", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
+               "setup_site", "convert_kind", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over", "convert_site", "convert_delete", "convert_rollback", "convert_move",
                "sql_transfer", "site_export", "export_restore"}
 
@@ -11192,15 +11206,33 @@ def managed_export_items(sites):
         return [item for found in executor.map(lambda pair: read(*pair), groups.items()) for item in found]
 
 
+def site_convertible(name):
+    """What an HTML site's folder now holds, to make it a site of: "python", "csharp" or "" (its card's Convert button)"""
+    try:
+        from harbor.sites.convert_kind import convertible
+        return convertible(os.path.join(WEB_ROOT, name), os.path.join(APACHE_SITES, name + ".conf"), os.path.join(SERVICE_DIR, service_name(name) + ".service"))
+    except (ImportError, OSError):
+        return ""
+
+
+def site_root_files(name):
+    try:
+        from harbor.sites.convert_kind import root_files
+        return root_files(os.path.join(WEB_ROOT, name))
+    except (ImportError, OSError):
+        return []
+
+
 def site_kind(name):
     """What a site is, as its card says: umbraco, csharp, python or html (from its project, else what it runs)"""
     root = os.path.join(WEB_ROOT, name)
     projects = [path for path in glob.glob(os.path.join(glob.escape(root), "*.csproj")) if os.path.isfile(path)]
     if projects:
         return "umbraco" if any("Umbraco.Cms" in read_text(path) for path in projects) else "csharp"
-    if os.path.isfile(os.path.join(root, "app", "app.py")):
+    service = read_text(os.path.join(SERVICE_DIR, service_name(name) + ".service"))
+    if os.path.isfile(os.path.join(root, "app", "app.py")) or "/venv/bin/gunicorn " in service:
         return "python"
-    published = published_project_info(root, read_text(os.path.join(SERVICE_DIR, service_name(name) + ".service")))
+    published = published_project_info(root, service)
     return published["kind"] if published else "html"
 
 

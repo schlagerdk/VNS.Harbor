@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.162] - Unreleased
+
+### Features
+
+- An HTML site whose folder now holds an app is converted from its card, never by itself: Convert to Python… or Convert to C#…, its bindings, aliases and certificate kept (harbor site convert-kind). Python: an app in the folder or in app/ (app.py, main.py, wsgi.py or asgi.py, or Django's), a virtual environment with its requirements.txt, and gunicorn (its gunicorn.conf.py read), with uvicorn's worker for an ASGI app such as FastAPI. C#: a project, built, or a build, as Set up site sets one up, without a new certificate. The static files the HTML site served from its folder's root (an index.html) are moved to wwwroot, deleted or kept, as chosen in the dialog.
+- What Convert does may be said in harbor.json in the site's folder, each key optional: kind (python or csharp), app (its file and object, such as app/app.py:app), asgi, requirements and wwwroot. A wrong one is said when Convert runs.
+- A Python site's wwwroot is served by Apache: its assets, robots.txt and a folder with an index.html; everything else, its front page always, goes to the app. For new and converted Python sites; those there keep their config.
+
 ## [1.0.161] - 2026-12-02
 
 ### Fixes

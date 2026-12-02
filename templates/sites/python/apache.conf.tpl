@@ -19,10 +19,15 @@
 
   ProxyPreserveHost On
   ProxyRequests Off
-  # The offline page (install_apache_conf.sh) is Apache's own, never the service's
-  ProxyPass /vns-offline/ !
-  ProxyPass /.well-known/acme-challenge/ !
-  ProxyPass / http://127.0.0.1:@PORT_HTTP@/ nocanon
+  # What is in wwwroot is Apache's own (its assets, robots.txt, a folder with an index.html); everything else goes to
+  # the app, its front page always. The offline page (install_apache_conf.sh) and the certificate's challenge are
+  # Apache's own too.
+  RewriteEngine On
+  RewriteRule ^/$ http://127.0.0.1:@PORT_HTTP@/ [P,NE,L]
+  RewriteCond %{REQUEST_URI} !^/(vns-offline|\.well-known/acme-challenge)/
+  RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI} !-f
+  RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI}index.html !-f
+  RewriteRule ^/?(.*)$ http://127.0.0.1:@PORT_HTTP@/$1 [P,NE,L]
   ProxyPassReverse / http://127.0.0.1:@PORT_HTTP@/
 
   SSLEngine On

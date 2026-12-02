@@ -1,0 +1,300 @@
+"""An HTML site whose folder now holds an app, made a site of that kind: its bindings, aliases and certificate kept.
+
+  Python  an app in the folder or in app/: app.py, main.py, wsgi.py or asgi.py with the app in it, or Django (manage.py
+          and its project's wsgi.py). A virtual environment with its requirements.txt; gunicorn runs it, with uvicorn's
+          worker for an ASGI app (FastAPI, Starlette, Quart, Litestar). Its service and Apache config as New site makes
+          a Python site's.
+  C#      a project (.csproj), built into _publish, or a build, run as it is: as Set up site sets one up.
+
+The site's card offers it (Convert to Python…, Convert to C#…) where its folder holds one and it has no service yet.
+
+What Harbor would guess may be said in harbor.json in the site's folder, each key optional:
+  {"kind": "python",                       python or csharp: what it is made, whatever else the folder holds
+   "app": "app/app.py:app",                 the app's file and the object gunicorn runs (:app when left out)
+   "asgi": false,                           true: an ASGI app (FastAPI, Starlette), run with uvicorn's worker
+   "requirements": "app/requirements.txt",  the packages installed in its virtual environment
+   "wwwroot": "wwwroot"}                    the folder Apache serves files from
+Paths are the site folder's own. No secrets in it: while the site is HTML, Apache serves every file in its folder.
+"""
+import json
+from pathlib import Path
+import re
+
+from harbor.core.bindings import replace_server_aliases, server_aliases_from_config
+from harbor.core.names import normalize_site_name
+from harbor.core.paths import SITE_TEMPLATES
+from harbor.core.ports import allocate_port
+from harbor.core.site_config import SSL_ON, http_only, read_template
+from harbor.core.system import CommandFailed, Stop
+from harbor.core.templates import Site, render
+
+ENTRY_FILES = ("app.py", "main.py", "wsgi.py", "asgi.py")
+# The frameworks whose app is ASGI: run with uvicorn's worker
+ASGI = re.compile(r"\b(FastAPI|Starlette|Quart|Litestar)\s*\(|get_asgi_application\s*\(")
+# The app made in the file: app = Flask(__name__), application = get_wsgi_application(), api = FastAPI()
+APP_OBJECT = re.compile(r"^(\w+)\s*(?::\s*\w+\s*)?=\s*(?:[\w.]+\.)?(Flask|FastAPI|Starlette|Quart|Litestar|Bottle|Falcon|App|get_wsgi_application|"
+                        r"get_asgi_application|create_app|make_app)\s*\(", re.M)
+LEFT_OUT = {"venv", ".venv", "node_modules", ".git", "scripts"}
+
+
+SETTINGS = "harbor.json"
+KEYS = {"kind": str, "app": str, "asgi": bool, "requirements": str, "wwwroot": str}
+
+
+def inside(root, relative):
+    """A path the settings give, in the site's folder: never outside it"""
+    path = Path(relative)
+    if not relative or path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"{SETTINGS}: {relative} is not a path in the site's folder")
+    return Path(root) / path
+
+
+def settings(root):
+    """What harbor.json in the site's folder says, checked: {} when there is none. ValueError when it is wrong."""
+    path = Path(root) / SETTINGS
+    if not path.is_file() or path.is_symlink():
+        return {}
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{SETTINGS} is not JSON: {error}") from None
+    if not isinstance(found, dict):
+        raise ValueError(f"{SETTINGS} is an object, such as {{\"kind\": \"python\"}}")
+    for key, value in found.items():
+        if key not in KEYS:
+            raise ValueError(f"{SETTINGS}: {key} is not one of {', '.join(KEYS)}")
+        if not isinstance(value, KEYS[key]):
+            raise ValueError(f"{SETTINGS}: {key} is {'true or false' if KEYS[key] is bool else 'text'}")
+    if found.get("kind", "python") not in ("python", "csharp"):
+        raise ValueError(f"{SETTINGS}: kind is python or csharp")
+    for key in ("requirements", "wwwroot"):
+        if key in found:
+            inside(root, found[key])
+    if "app" in found:
+        file, _, name = found["app"].partition(":")
+        if not file.endswith(".py") or (name and not name.isidentifier()):
+            raise ValueError(f"{SETTINGS}: app is the app's file and its object, such as app/app.py:app")
+        inside(root, file)
+    return found
+
+
+def python_app(root):
+    """The Python app in a site's folder: {folder, module, object, asgi, requirements}, or None. What harbor.json says
+    goes before what is guessed."""
+    root = Path(root)
+    given = settings(root)
+    found = given_app(root, given) if "app" in given else guessed_app(root)
+    if found and "asgi" in given:
+        found["asgi"] = given["asgi"]
+    if found and "requirements" in given:
+        found["requirements"] = str(inside(root, given["requirements"]))
+    return found
+
+
+def given_app(root, given):
+    file, _, name = given["app"].partition(":")
+    path = inside(root, file)
+    if not path.is_file():
+        raise ValueError(f"{SETTINGS}: there is no {file}")
+    requirements = next((str(candidate) for candidate in (path.parent / "requirements.txt", root / "requirements.txt") if candidate.is_file()), "")
+    return {"folder": str(path.parent), "module": path.stem, "object": name or "app", "asgi": bool(ASGI.search(path.read_text(errors="replace"))),
+            "requirements": requirements}
+
+
+def guessed_app(root):
+    candidates = [(folder, name) for folder in (root / "app", root) for name in ENTRY_FILES]
+    # Django: manage.py, and its project's wsgi.py (or asgi.py) in a folder of its own
+    if (root / "manage.py").is_file():
+        for package in sorted(path for path in root.iterdir() if path.is_dir() and not path.is_symlink() and path.name not in LEFT_OUT):
+            candidates += [(root, f"{package.name}/wsgi.py"), (root, f"{package.name}/asgi.py")]
+    for folder, name in candidates:
+        path = folder / name
+        if not path.is_file() or path.is_symlink():
+            continue
+        text = path.read_text(errors="replace")
+        found = APP_OBJECT.search(text)
+        if not found:
+            continue
+        module = name[:-len(".py")].replace("/", ".")
+        requirements = next((str(candidate) for candidate in (folder / "requirements.txt", root / "requirements.txt") if candidate.is_file()), "")
+        return {"folder": str(folder), "module": module, "object": found.group(1), "asgi": bool(ASGI.search(text) or name.endswith("asgi.py")),
+                "requirements": requirements}
+    return None
+
+
+def csharp_in(root):
+    """A C# project or build in a site's folder: its project's name, or None"""
+    root = Path(root)
+    projects = sorted(path for path in root.glob("*.csproj") if path.is_file())
+    if len(projects) == 1:
+        return projects[0].stem
+    for folder in (root, root / "_publish"):
+        for runtime in sorted(folder.glob("*.runtimeconfig.json")) if folder.is_dir() else []:
+            name = runtime.name[:-len(".runtimeconfig.json")]
+            if (folder / f"{name}.dll").is_file():
+                return name
+    return None
+
+
+# The static files an HTML site served from its folder's root: asked, as it is converted, whether they go to wwwroot,
+# are deleted or stay where they are (they are not served from there any more)
+STATIC = {".html", ".htm", ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".avif", ".txt", ".xml",
+          ".webmanifest", ".woff", ".woff2", ".ttf", ".pdf"}
+NOT_STATIC = {"requirements.txt"}
+ROOT_FILES = ("move", "delete", "keep")
+
+
+def root_files(root):
+    """The static files in a site folder's root, by name"""
+    root = Path(root)
+    return sorted(path.name for path in root.iterdir() if path.is_file() and not path.is_symlink() and not path.name.startswith(".")
+                  and path.suffix.lower() in STATIC and path.name.lower() not in NOT_STATIC) if root.is_dir() else []
+
+
+def static_folder(root, kind):
+    """Where an app's static files are served from: wwwroot beside a Python app or a C# project, in a build's own folder,
+    or where harbor.json says"""
+    root = Path(root)
+    given = settings(root)
+    if "wwwroot" in given:
+        return inside(root, given["wwwroot"])
+    if kind == "csharp" and not any(root.glob("*.csproj")):
+        build = next((folder for folder in (root, root / "_publish") if folder.is_dir() and any(folder.glob("*.runtimeconfig.json"))), root)
+        return build / "wwwroot"
+    return root / "wwwroot"
+
+
+def handle_root_files(system, root, kind, choice):
+    """The static files in the folder's root moved to where the app serves them, deleted, or kept as they are"""
+    names = root_files(root)
+    if not names or choice == "keep":
+        if names:
+            system.say(f"Kept in the folder's root, no longer served: {', '.join(names)}")
+        return
+    if choice == "delete":
+        for name in names:
+            (root / name).unlink()
+        system.say(f"Deleted: {', '.join(names)}")
+        return
+    target = static_folder(root, kind)
+    target.mkdir(parents=True, exist_ok=True)
+    moved, kept = [], []
+    for name in names:
+        if (target / name).exists():
+            kept.append(name)
+        else:
+            (root / name).rename(target / name)
+            moved.append(name)
+    if moved:
+        system.say(f"Moved to {target.name}: {', '.join(moved)}")
+    if kept:
+        system.warn(f"Left in the folder's root, as {target.name} has its own: {', '.join(kept)}")
+
+
+def convertible(root, config, service):
+    """What an HTML site's folder now holds, to be made a site of: "python", "csharp" or "" (a site that is not HTML,
+    or holds static files only). Paths, so the admin asks it as Harbor does."""
+    if not Path(config).is_file() or Path(service).exists() or not Path(root).is_dir():
+        return ""
+    try:
+        kind, python = settings(root).get("kind", ""), python_app(root)
+    except ValueError:
+        # A wrong harbor.json: offered as Harbor guesses, and Convert says what is wrong with it
+        kind, python = "", guessed_app(root)
+    if kind == "csharp":
+        return "csharp" if csharp_in(root) else ""
+    if python:
+        return "python"
+    return "csharp" if kind != "python" and csharp_in(root) else ""
+
+
+def service_text(site, app):
+    """The Python site's service, as New site makes it, running this app"""
+    text = render(read_template(SITE_TEMPLATES / "python/service.tpl"), site)
+    worker = "-k uvicorn.workers.UvicornWorker " if app["asgi"] else ""
+    text = re.sub(r"(?m)^WorkingDirectory=.*$", f"WorkingDirectory={app['folder']}", text)
+    return re.sub(r"(?m)^ExecStart=.*$", f"ExecStart={site.site_root}/venv/bin/gunicorn --bind 127.0.0.1:{site.port_http} {worker}{app['module']}:{app['object']}", text)
+
+
+def convert(system, name, files="keep"):
+    """files: what is done with the static files in the folder's root (ROOT_FILES)"""
+    if files not in ROOT_FILES:
+        raise Stop("The files in the folder's root are moved, deleted or kept: move, delete or keep.")
+    try:
+        name = normalize_site_name(name)
+    except ValueError:
+        raise Stop("Invalid site name. Use a DNS name containing only letters, numbers, dots and hyphens.") from None
+    site = Site(name)
+    root, config = system.path(site.site_root), system.path(site.config_path)
+    try:
+        settings(root)
+    except ValueError as error:
+        raise Stop(str(error)) from None
+    kind = convertible(root, config, system.path(site.service_path))
+    if not kind:
+        if system.path(site.service_path).exists():
+            raise Stop(f"{name} runs as a service already: only an HTML site is converted.")
+        raise Stop(f"{name} holds no Python app or C# project or build to make it a site of.")
+    old = config.read_text()
+    binding = next((line.split()[1] for line in old.splitlines() if line.split()[:1] == ["ServerName"] and len(line.split()) > 1), name).lower()
+    https = bool(SSL_ON.search(old))
+    aliases = server_aliases_from_config(old, binding, not https)
+    site.binding = binding
+    handle_root_files(system, root, kind, files)
+    if kind == "csharp":
+        from harbor.sites.setup import setup_site
+        system.say(f"{name} holds a C# {'project' if any(root.glob('*.csproj')) else 'build'}: it is set up as Set up site sets one up")
+        setup_site(system, name, binding, "y" if https else "n", reuse_certificate=True)
+    else:
+        # Its paths as the server has them (system.path may put the server's folders elsewhere)
+        app = {key: (site.site_root + value[len(str(root)):] if key in ("folder", "requirements") and value else value)
+               for key, value in python_app(root).items()}
+        site.doc_root = site.site_root + str(static_folder(root, "python"))[len(str(root)):]
+        convert_python(system, site, app, https)
+    if aliases:
+        # Its aliases as they were: the new config has its binding alone
+        text = config.read_text()
+        config.write_text(replace_server_aliases(text, aliases))
+        system.run("apache2ctl", "configtest")
+        system.run("systemctl", "reload", "apache2")
+    system.say(f"{name} is a {'Python' if kind == 'python' else 'C#'} site now: {'https' if https else 'http'}://{binding}/"
+               + (f" (aliases: {' '.join(aliases)})" if aliases else ""))
+
+
+def convert_python(system, site, app, https):
+    from harbor.sites.create import install_scripts
+    venv = f"{site.site_root}/venv"
+    packages = ["gunicorn", *(["uvicorn"] if app["asgi"] else [])]
+    system.say(f"Found: {app['module']}:{app['object']} in {app['folder']}, an {'ASGI' if app['asgi'] else 'WSGI'} app"
+               + (f", its packages in {app['requirements']}" if app["requirements"] else ""))
+    system.plan(["Make its virtual environment and install its packages", "Set up its service and Apache"])
+    reservation = allocate_port(system, site.name)
+    try:
+        site.port_http = str(reservation.port)
+        system.step("Make its virtual environment and install its packages")
+        system.run("python3", "-m", "venv", venv)
+        if app["requirements"]:
+            system.run(f"{venv}/bin/pip", "install", "-r", app["requirements"])
+        system.run(f"{venv}/bin/pip", "install", *packages)
+        system.step("Set up its service and Apache")
+        # Its folder the site's, as Fix permissions leaves it: the service runs as www-data
+        system.run("chown", "-R", "www-data:www-data", site.site_root)
+        site.doc_root = site.doc_root or f"{site.site_root}/wwwroot"
+        for folder in (site.doc_root, f"/var/lib/vns-roots/{site.name}"):
+            system.path(folder).mkdir(parents=True, exist_ok=True)
+        install_scripts(system, site, "service", "python")
+        system.say("Create service")
+        system.path(site.service_path).write_text(service_text(site, app))
+        system.run("systemctl", "daemon-reload")
+        system.run("systemctl", "enable", site.service_name)
+        system.run("systemctl", "restart", site.service_name)
+        system.say("Create Apache config")
+        text = render(read_template(SITE_TEMPLATES / "python/apache.conf.tpl"), site)
+        system.path(site.config_path).write_text(text if https else http_only(text))
+        system.run("apache2ctl", "configtest")
+        system.run("systemctl", "reload", "apache2")
+        system.run("systemctl", "status", site.service_name, "--no-pager", check=False)
+    except CommandFailed as error:
+        raise Stop(str(error)) from None
+    finally:
+        reservation.release()

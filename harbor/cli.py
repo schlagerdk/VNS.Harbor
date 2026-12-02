@@ -146,6 +146,11 @@ def _setup_site(args, system):
     setup_site(system, args.site, args.binding, args.certificate, args.environment)
 
 
+def _convert_kind(args, system):
+    from harbor.sites.convert_kind import convert
+    convert(system, args.site, args.root_files)
+
+
 def _create_external(args, system):
     from harbor.sites.receive_build import create_external
     create_external(system, args.site, args.project, args.binding, args.https, args.environment)
@@ -1078,6 +1083,11 @@ def parser():
     command.add_argument("certificate", nargs="?", default="", help="y or n")
     command.add_argument("environment", nargs="?", default="")
     command.set_defaults(handler=_setup_site)
+    command = site.add_parser("convert-kind", help="an HTML site whose folder now holds a Python app or a C# project or build, made a site of that kind (its bindings and certificate kept)")
+    command.add_argument("site")
+    command.add_argument("--root-files", choices=("move", "delete", "keep"), default="keep",
+                         help="the static files in the folder's root (an index.html): moved to wwwroot, deleted, or kept")
+    command.set_defaults(handler=_convert_kind)
     command = site.add_parser("create-external", help="a C# site published from an external source: made now from an empty "
                               "web project's build (the project is not kept), to be replaced by builds of PROJECT.dll")
     command.add_argument("site")

@@ -65,7 +65,9 @@ def what_is_in(system, site):
     return "html", "", ".", ""
 
 
-def setup_site(system, name="", binding="", certificate="", environment=""):
+def setup_site(system, name="", binding="", certificate="", environment="", reuse_certificate=False):
+    """reuse_certificate: the certificate the site has already is used, none issued (an HTML site converted to C#:
+    harbor.sites.convert_kind)"""
     if not name:
         name = system.ask("Enter folder name: ").strip()
     try:
@@ -137,12 +139,13 @@ def setup_site(system, name="", binding="", certificate="", environment=""):
 
     reservation = None
     build = kind_of_folder == "project" and not system.path(f"{site.publish_root}/{project}.dll").is_file()
-    system.plan([*([f"Issue a certificate for {binding}"] if certificate == "y" else []), *([f"Build the project into {publish}"] if build else []),
+    issue = certificate == "y" and not reuse_certificate
+    system.plan([*([f"Issue a certificate for {binding}"] if issue else []), *([f"Build the project into {publish}"] if build else []),
                  "Set up Apache" if kind_of_folder == "html" else "Set up Apache and start the service"])
     try:
         if kind_of_folder == "html":
             site.doc_root = site.site_root
-            if certificate == "y":
+            if issue:
                 system.step(f"Issue a certificate for {binding}")
                 issue_certificate(system, site, binding)
             system.step("Set up Apache")
@@ -156,7 +159,7 @@ def setup_site(system, name="", binding="", certificate="", environment=""):
             site.port_http = str(reservation.port)
             system.path(site.doc_root).mkdir(parents=True, exist_ok=True)
             system.path(f"/var/lib/vns-roots/{name}").mkdir(parents=True, exist_ok=True)
-            if certificate == "y":
+            if issue:
                 system.step(f"Issue a certificate for {binding}")
                 issue_certificate(system, site, binding)
             # A project's own tools (publish, outdated, create_prod, change_env) only for a project: a build is run as it is
