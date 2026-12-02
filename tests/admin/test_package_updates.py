@@ -149,40 +149,52 @@ class PackageUpdateTests(unittest.TestCase):
             "version": 1, "projects": [{"path": "/tmp/Empty.csproj"}]})), [])
         self.assertEqual(len(tracking.parse_updates(update_output([PACKAGE_UPDATE, PACKAGE_UPDATE]))), 1)
 
+    PROJECT = ('<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n    <PackageReference Include="Example" Version="1.0" />\n'
+               '    <PackageReference Include="Other" Version="3.0" />\n  </ItemGroup>\n</Project>\n')
+
     def test_individual_update_uses_exact_checked_version_and_refreshes(self):
+        self.project.write_text(self.PROJECT)
         tracking.record(self.root, "updates", tracking.fingerprint(self.root), status="available",
                         packages=[{"name": "Example", "current": "1.0", "latest": "2.0"},
                                   {"name": "Other", "current": "3.0", "latest": "4.0"}])
         with patch.object(tracking.subprocess, "run", return_value=Mock(returncode=0)) as run, \
                 patch.object(tracking, "check_updates") as check:
             self.assertEqual(tracking.upgrade_packages(self.root, "Example"), 0)
-        self.assertEqual(run.call_args.args[0],
-                         ["dotnet", "add", str(self.project), "package", "Example", "--version", "2.0"])
+        # The version written in the project file as text; dotnet only restores it (as the build user, where root)
+        self.assertIn('<PackageReference Include="Example" Version="2.0" />', self.project.read_text())
+        self.assertIn('<PackageReference Include="Other" Version="3.0" />', self.project.read_text())
+        self.assertEqual(run.call_args.args[0], ["dotnet", "restore", str(self.project)])
         self.assertEqual(run.call_count, 1)
         check.assert_called_once_with(self.root, show_output=True, planned=True)
 
+    def test_root_never_runs_dotnet_add(self):
+        """dotnet add reads the project with MSBuild, which can run code: as root it would give the server away"""
+        source = (ROOT_DIR / "lib/publish_status.py").read_text()
+        upgrade = source[source.index("def upgrade_packages"):source.index("def script_scope")]
+        self.assertNotIn('"add"', upgrade)
+
     def test_update_all_stops_at_failure_and_does_not_claim_success(self):
+        self.project.write_text(self.PROJECT)
         tracking.record(self.root, "updates", tracking.fingerprint(self.root), status="available",
                         packages=[{"name": "Example", "current": "1.0", "latest": "2.0"},
                                   {"name": "Other", "current": "3.0", "latest": "4.0"}])
-        with patch.object(tracking.subprocess, "run", side_effect=[Mock(returncode=0), Mock(returncode=7)]) as run, \
+        with patch.object(tracking.subprocess, "run", return_value=Mock(returncode=7, stdout="", stderr="")) as run, \
                 patch.object(tracking, "check_updates") as check:
             self.assertEqual(tracking.upgrade_packages(self.root), 7)
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 1)
         check.assert_not_called()
 
     def test_update_all_snapshots_packages_before_fingerprint_changes(self):
+        self.project.write_text(self.PROJECT)
         tracking.record(self.root, "updates", tracking.fingerprint(self.root), status="available",
                         packages=[{"name": "Example", "current": "1.0", "latest": "2.0"},
                                   {"name": "Other", "current": "3.0", "latest": "4.0"}])
-        def upgrade(*args, **kwargs):
-            self.project.write_text("<Project>Updated</Project>")
-            return Mock(returncode=0)
-        with patch.object(tracking.subprocess, "run", side_effect=upgrade) as run, \
+        with patch.object(tracking.subprocess, "run", return_value=Mock(returncode=0)), \
                 patch.object(tracking, "check_updates") as check:
             self.assertEqual(tracking.upgrade_packages(self.root), 0)
-        self.assertEqual([call.args[0][-3:] for call in run.call_args_list],
-                         [["Example", "--version", "2.0"], ["Other", "--version", "4.0"]])
+        text = self.project.read_text()
+        self.assertIn('Include="Example" Version="2.0"', text)
+        self.assertIn('Include="Other" Version="4.0"', text)
         check.assert_called_once_with(self.root, show_output=True, planned=True)
 
     def test_upgrade_rejects_unknown_package_and_stale_check(self):

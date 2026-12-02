@@ -35,7 +35,7 @@ class BulkTests(unittest.TestCase):
         (self.root / "one/scripts/publish_prod.sh").write_text("exit 0\n")
         nodes = [node for node in ast.parse((APP / "app.py").read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name == "build_command"]
-        self.ns = dict(os=os, glob=glob, sys=sys, json=json, abort=abort,
+        self.ns = dict(os=os, glob=glob, sys=sys, json=json, abort=abort, shlex=__import__("shlex"),
                        WEB_ROOT=str(self.root), HARBOR_DIR=str(ROOT_DIR), LIB_DIR=str(ROOT_DIR / "lib"),
                        SCRIPT_RE=re.compile(r"^[A-Za-z0-9_.-]+\.sh$"),
                        PACKAGE_RE=re.compile(r"^[A-Za-z0-9_.-]+$"),
@@ -128,8 +128,14 @@ class BulkTests(unittest.TestCase):
             _, argv, _ = self.command(action=action, package="Example.Package", version="1.2.3")
             tasks = json.loads(argv[-1])
             for task in tasks:
-                self.assertEqual(task["argv"][:4], ["dotnet", action, "package", "Example.Package"])
-                self.assertEqual("--version" in task["argv"], action == "add")
+                # The project file changed as text (lib/csproj_packages.py), never with dotnet as root; then a restore
+                # as the build user
+                self.assertEqual(task["argv"][:2], ["/bin/bash", "-c"])
+                edit, restore = (__import__("shlex").split(part) for part in task["argv"][2].split(" && "))
+                self.assertEqual(edit[1], str(ROOT_DIR / "lib/csproj_packages.py"))
+                self.assertEqual(edit[2:], ["set" if action == "add" else "remove", str(self.root / task["site"] / "Project.csproj"),
+                                            "Example.Package", *(["1.2.3"] if action == "add" else [])])
+                self.assertEqual(restore[1:], [str(ROOT_DIR / "lib/build_as.py"), "--", "dotnet", "restore"])
         with self.assertRaises(BadRequest):
             self.command(action="add", package="bad;command")
 
@@ -162,7 +168,8 @@ class BulkTests(unittest.TestCase):
     def test_outdated_upgrades_each_project_without_interactive_script(self):
         _, argv, _ = self.command(action="outdated")
         for task in json.loads(argv[-1]):
-            self.assertEqual(task["argv"], ["dotnet", "outdated", "--upgrade"])
+            # Checked and updated as Update packages does, never dotnet outdated as root
+            self.assertEqual(task["argv"], [sys.executable, str(ROOT_DIR / "lib/publish_status.py"), "update", task["cwd"]])
             self.assertTrue(Path(task["cwd"], "Project.csproj").is_file())
 
     def test_check_lists_outdated_packages_without_upgrading(self):

@@ -194,6 +194,8 @@ class Creation:
         system.step("Create html")
         system.path(site.doc_root).mkdir(parents=True, exist_ok=True)
         render_to(system, site, SOLUTION / "html/site/index.html", f"{site.doc_root}/index.html")
+        # Apache serves it as www-data, which owns what it serves, as Fix permissions leaves it (else only root may change it)
+        system.run("chown", "-R", "www-data:www-data", site.doc_root)
         self.https()
         system.step("Set up Apache")
         install_apache_config(system, site, SOLUTION / "html/apache.conf.tpl", certificate=self.certificate == "y")
@@ -302,6 +304,9 @@ class Creation:
         conf, service = kind_folder / "apache.conf.tpl", kind_folder / "service.tpl"
         install_apache_config(system, site, conf if conf.is_file() else SOLUTION / "csharp/apache.conf.tpl", certificate=self.certificate == "y")
         install_service(system, site, service if service.is_file() else SOLUTION / "csharp/service.tpl")
+        # Its project www-data's too, as Fix permissions leaves it, so it can be changed as the site's files are (a
+        # Samba share as www-data, the browser, SFTP): obj and bin stay the build user's (lib/site_permissions.py)
+        system.run("env", f"SITE={self.name}", f"ROOT={site.site_root}", "python3", str(LIB / "site_permissions.py"))
 
     def create_umbraco_project(self, project):
         system, site = self.system, self.site

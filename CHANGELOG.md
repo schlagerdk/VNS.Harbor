@@ -2,6 +2,23 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.156] - Unreleased
+
+### Features
+
+- Editing a DNS record puts the cursor at the end of its value (the target, address, text or value), not in its name: what is changed is mostly where it points. A new record still starts in its name.
+- On Harbor Master, the server picker in Settings marks each server with what waits on it (red when something is wrong), as Settings' menu marks each part: the master's own apart from its members', so it is seen which server it is.
+- Every site's permissions are fixed each night, on every server: one of Harbor's own jobs (/etc/cron.d/vns-fix-permissions), put in place by init and by every update, not one a user changes. Each site is checked as its Fix permissions button checks it, and fixed where it needs it; Settings, General says when it runs, what the last run fixed and what it could not. The button on each site stays, for what comes up in between.
+
+### Fixes
+
+- The DNS record and redirect rule dialogs show their option cards (Proxied, Locked for users, Keep the query string, On) one under another, as Harbor's other dialogs do, not side by side with uneven heights.
+- Root never runs dotnet on a site's project any more: adding, removing and updating NuGet packages (Update packages, Multi action's Update outdated, harbor site outdated) change the .csproj, or Directory.Packages.props, as text, and the restore runs as the build user. dotnet add, dotnet remove and dotnet outdated read the project with MSBuild, which can run code: as root, anyone who could change a file in the project could take the server.
+- Fix permissions also gives a C# site's project (its .cs and .csproj files, its wwwroot) to www-data, so it can be changed over a Samba share as www-data, in the browser or by SFTP; obj and bin stay the build user's, scripts and .git as they are. A build no longer takes the project folder back to root. Fix permissions shows on a C# site whose project is still root's.
+- A new C# site's project is www-data's, as Fix permissions leaves it, not root's alone.
+- The redirect rule dialog has room between the example above its option cards and the cards.
+- A new HTML site's folder is owned by www-data, as Fix permissions leaves it, also one made from Harbor Master on a member. It was root's, and only root could change its files.
+
 ## [1.0.155] - 2026-12-01
 
 ### Features

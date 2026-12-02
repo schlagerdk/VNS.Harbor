@@ -128,6 +128,8 @@ function showServerPicker() {
 		el("span", { className: "settings-server-label", textContent: "Server" }), el("div", { className: "settings-server-row" }, svgIcon("server"), pick));
 	box.dataset.value = pickedServer;
 	placeServerPicker(box);
+	// What waits on each server, in its options
+	refreshAttention();
 	if (pickedServer) {
 		// Settings say which server they are of: its name in their head, and the name a site there falls back to
 		const title = $(".server-page-title h2");
@@ -3161,7 +3163,7 @@ function envPanel(site, env) {
 	if (!site.admin && env.mode !== "windows" && !missing) {
 		// Shown only when there is something to fix: asked in the background as the card is drawn (permissionsNeeded)
 		settings.append(el("button", { textContent: "Fix permissions", className: "small fix-permissions", hidden: true, onclick: () => run(async () => {
-			if (await ask({ title: "Fix permissions?", message: "Restore www-data ownership and content access for this environment. Scripts and symbolic links are skipped. No service restart is needed.", input: false, ok: "Fix permissions" })) {
+			if (await ask({ title: "Fix permissions?", message: "Restore www-data ownership and content access for this environment. A C# project's own files (.cs, .csproj, its wwwroot) become www-data's too, so they can be changed over a share, in the browser or by SFTP; obj and bin stay the build's. Scripts and symbolic links are skipped. No service restart is needed.", input: false, ok: "Fix permissions" })) {
 				const t = await openTask({ kind: "fix_permissions", site: site.name, scope: isTarget(env) ? "prod" : "test", ...targetFields(env) });
 				// Asked again once it is done: the button goes when nothing is left to fix
 				if (t) t.afterTask = () => { permissionsChecked.delete(site.name + "/" + envKeyOf(env)); renderSite(site.name); };
@@ -6196,7 +6198,7 @@ function syncMultiAction() {
 		local: "Build and restart each selected main site.",
 		prod: "Build and deploy every environment of each selected site, one at a time per site.",
 		both: "Publish each main site, then all its environments. Four sites run at a time.",
-		outdated: "Run dotnet outdated --upgrade for every selected project. Review changes and publish afterward.",
+		outdated: "Check every selected project's packages and update each that has a newer version. Review changes and publish afterward.",
 		clear_logs: "Delete the Umbraco logs of each selected main site. Sites that are not Umbraco are skipped.",
 		clear_logs_prod: "Delete the Umbraco logs of every environment of the selected sites. Sites that are not Umbraco, or have no environments, are skipped.",
 		clear_logs_all: "Delete the Umbraco logs of each selected main site and all its environments. Sites that are not Umbraco are skipped.",
@@ -9042,6 +9044,13 @@ function premiumSelect({ options, value, label = "", className = "", search = fa
 	Object.defineProperty(box, "value", { get: () => current, set: (next) => { if (values.includes(next)) { current = next; shown.textContent = textOf(next); items.forEach((item, at) => item.setAttribute("aria-selected", String(values[at] === next))); } } });
 	// Closed with the dialog it is in
 	box.closeList = close;
+	// A mark on an option, before its check (such as what waits on a server), or none
+	box.setBadge = (wanted, badge) => {
+		const item = items[values.indexOf(wanted)];
+		if (!item) return;
+		item.querySelector(".pselect-badge")?.remove();
+		if (badge) item.lastElementChild.before(Object.assign(badge, { className: badge.className + " pselect-badge" }));
+	};
 	return box;
 }
 
@@ -9581,14 +9590,16 @@ async function openServerSettings() {
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the settings…"));
 	try {
-		const [server, keepAlive] = await Promise.all([loadServerAddress().catch(() => null),
-			api("/api/keep-alive").catch(() => ({ installed: false, enabled: false, interval_minutes: 5 }))]);
+		const [server, keepAlive, fixAuto] = await Promise.all([loadServerAddress().catch(() => null),
+			api("/api/keep-alive").catch(() => ({ installed: false, enabled: false, interval_minutes: 5 })),
+			api("/api/fix-permissions/auto").catch(() => ({ unavailable: true }))]);
 		// A member's users sign in on the master (Forgot password and the addresses it took over are the master's): not its
 		const member = Boolean(pickedServer || currentUser?.member_of);
 		const [domains, signIn] = await Promise.all([api("/api/temp-domains").catch(() => ({ domains: [] })), member ? null : api("/api/sign-in").catch(() => null)]);
 		// The address and the temporary addresses, then keep-alive (its mail and the mail server are under Notifications),
 		// then the sign-in page
-		list.replaceChildren(publicAddressCard(server), tempDomainsCard(domains.domains, server), keepAliveCard(keepAlive), ...(signIn ? [signInCard(signIn)] : []));
+		list.replaceChildren(publicAddressCard(server), tempDomainsCard(domains.domains, server), keepAliveCard(keepAlive),
+			...(fixAuto.unavailable ? [] : [fixPermissionsCard(fixAuto)]), ...(signIn ? [signInCard(signIn)] : []));
 	} finally {
 		list.removeAttribute("aria-busy");
 	}
@@ -10934,8 +10945,11 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 	// A field marked to be typed in first (data-focus) has it before the first one
 	const typed = form.querySelector("[data-focus]:not(:disabled)")
 		|| form.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not(:disabled), textarea:not(:disabled)");
-	if (typed) typed.focus();
-	else if (formDialog.contains(document.activeElement)) document.activeElement.blur();
+	if (typed) {
+		typed.focus();
+		// A value to change: the cursor after it, not before
+		if ("focus" in typed.dataset && typeof typed.setSelectionRange === "function" && !["number", "email"].includes(typed.type)) typed.setSelectionRange(typed.value.length, typed.value.length);
+	} else if (formDialog.contains(document.activeElement)) document.activeElement.blur();
 }
 $("#form-dialog-cancel").onclick = () => formDialog.close();
 // A field kept read only against suggestions is writable again before the dialog's own check of what is required (the
@@ -12289,6 +12303,23 @@ function keepAliveTimes(keepAlive) {
 	return ` · last ${time(last)} · next ${time(next)}`;
 }
 
+// Harbor's nightly Fix permissions: every site here checked as its Fix permissions button checks it, and fixed where it
+// needs it (harbor/sites/permissions_auto.py). One of Harbor's own jobs: shown, not turned off. The button on each site
+// stays, for what comes up between two nights.
+function fixPermissionsCard(auto) {
+	const last = auto.last;
+	const lastSaid = !last ? " · not run yet" : ` · last run ${formatDate(last.at * 1000)}: ` + (last.failed?.length ? `${last.failed.length} could not be fixed`
+		: last.fixed?.length ? `${last.fixed.length} fixed` : "nothing to fix");
+	const card = toolCard({ icon: "shield", tone: "teal", title: "Fix permissions",
+		detail: auto.on ? `Each night at ${auto.at}` + lastSaid : "Its job comes with the next update",
+		state: !auto.on ? "Not installed" : last?.failed?.length ? "Needs a look" : "On", stateClass: !auto.on ? "" : last?.failed?.length ? "bad" : "ok",
+		text: "Each night every site here is checked as its Fix permissions button checks it, and fixed where a file is not www-data's or cannot be read by it. The button on a site stays for what comes up in between." });
+	// What the last run fixed, and what it could not
+	const lines = [...(last?.failed || []).map((item) => toolRow(item.site, item.error || "It stopped", { on: false })),
+		...(last?.fixed || []).map((item) => toolRow(item.site, item.example ? `Fixed, such as ${item.example}` : "Fixed", { on: true }))];
+	if (lines.length) card.append(el("ul", { className: "tool-rows" }, ...lines));
+	return card;
+}
 function keepAliveCard(keepAlive) {
 	const minutes = keepAlive.interval_minutes;
 	const every = (KEEP_ALIVE_CHOICES.find(([value]) => value === minutes) || [minutes, `${minutes} min`])[1];
@@ -15640,6 +15671,8 @@ function editDnsRecord(record = null) {
 	};
 	for (const input of types.querySelectorAll("input")) input.onchange = show;
 	show();
+	// A record changed: its value has the focus, not its name (what is changed is mostly where it points)
+	if (record) ({ A: address, AAAA: address, TXT: txt, SRV: srvTarget, CAA: caaValue }[record.type] || target).dataset.focus = "";
 	// A record changed is one type: a dialog of normal width, its type said in the head (SRV's four fields want room)
 	const [, typeTitle, typeAbout] = DNS_TYPES.find(([value]) => value === type0) || [type0, type0, ""];
 	openFormDialog({ icon: "cloud", title: record ? `${record.type} ${dnsShortName(record.name)}` : `New record in ${dnsZone.name}`, ok: record ? "Save" : "Create record",
@@ -17602,19 +17635,42 @@ function withMembers(own, members) {
 	}
 	return merged;
 }
+// The server picker says what waits on each server, as Settings' menu says it of each part: the master's own (not its
+// members' with it), each member's as it answered (the one shown, read just now)
+async function drawPickerBadges(own, server, shown) {
+	const pick = $("#server-picker .pselect");
+	if (!pick?.setBadge || !currentUser?.master) return;
+	const members = { ...await membersAttention().catch(() => ({})), ...(server ? { [server]: shown } : {}) };
+	const badge = (found) => {
+		const items = Object.values(found || {});
+		const count = items.reduce((sum, item) => sum + (item.count || 0), 0);
+		if (!count) return null;
+		const title = items.map((item) => item.title).join("\n");
+		return el("span", { className: "server-nav-badge " + (items.some((item) => item.tone === "red") ? "red" : "amber"),
+			textContent: count > 99 ? "99+" : String(count), title, ariaLabel: `${count} waiting: ${title}` });
+	};
+	pick.setBadge("", badge(own));
+	for (const name of currentUser.members || []) pick.setBadge(name, badge(members[name]));
+}
 async function refreshAttention() {
 	if (!currentUser?.admin) return;
 	const asked = ++attentionAsked;
 	const server = pickedServer;
 	let found = {};
 	try { found = await api(viaPath(server, "/api/attention")); } catch (error) { found = {}; }
+	const own = server ? null : found;
 	// The master's own with its members' (Health and Usage), where the master's Settings are shown
 	if (!server && currentUser.master) found = withMembers(found, await membersAttention().catch(() => ({})));
 	if (asked !== attentionAsked) return;
 	// This server's, on Settings in the top menu: how many wait in all, red when any of it is wrong. A member's shown in
 	// Settings does not change it
-	if (!server) drawSettingsBadge(found);
-	else api("/api/attention").then(async (own) => drawSettingsBadge(currentUser.master ? withMembers(own, await membersAttention().catch(() => ({}))) : own)).catch(() => {});
+	if (!server) {
+		drawSettingsBadge(found);
+		drawPickerBadges(own, server, null);
+	} else api("/api/attention").then(async (mine) => {
+		drawSettingsBadge(currentUser.master ? withMembers(mine, await membersAttention().catch(() => ({}))) : mine);
+		drawPickerBadges(mine, server, found);
+	}).catch(() => {});
 	for (const tab of SERVER_TABS) {
 		const button = $("#server-tab-" + tab), item = found[tab];
 		let badge = button.querySelector(".server-nav-badge");

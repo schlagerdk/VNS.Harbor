@@ -23,6 +23,14 @@ def _build_as():
     return module
 
 
+def _csproj_packages():
+    """lib/csproj_packages.py, as _build_as"""
+    spec = importlib.util.spec_from_file_location("vns_csproj_packages", Path(__file__).with_name("csproj_packages.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def fingerprint(root):
     root = Path(root).resolve()
     projects = sorted(root.glob("*.csproj"))
@@ -340,10 +348,8 @@ def upgrade_packages(root, name=None):
         if not packages:
             raise ValueError("Package has no checked update: " + name)
     # The window shows a step for each package, the restore, and the check after; dotnet's own output only when it fails
-    as_root = os.geteuid() == 0
     name = Path(root).name
-    steps = [f'Update {item["name"]} to {item["latest"]}' for item in packages] + (["Restore the project"] if as_root else []) \
-        + [f"Check the NuGet packages of {name}"]
+    steps = [f'Update {item["name"]} to {item["latest"]}' for item in packages] + ["Restore the project", f"Check the NuGet packages of {name}"]
     progress({"type": "plan", "steps": steps})
 
     def failed(result):
@@ -354,19 +360,14 @@ def upgrade_packages(root, name=None):
     for item in packages:
         progress({"type": "step", "text": f'Update {item["name"]} to {item["latest"]}'})
         print(f'Update {item["name"]}: {item["current"]} -> {item["latest"]}', flush=True)
-        # As root only the version is written in the project file (its --no-restore warning is expected); the restore,
-        # which can run build steps, is the build user's, once for all of them
-        result = subprocess.run(
-            ["dotnet", "add", str(projects[0]), "package", item["name"], "--version", item["latest"], *(["--no-restore"] if as_root else [])],
-            cwd=root, capture_output=True, text=True)
-        if result.returncode:
-            return failed(result)
-    if as_root:
-        progress({"type": "step", "text": "Restore the project"})
-        argv, env = _build_as().command_for(["dotnet", "restore", str(projects[0])], root)
-        result = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True)
-        if result.returncode:
-            return failed(result)
+        # Written in the project file as text, never with dotnet add: dotnet reads the project with MSBuild, which can
+        # run code, and this runs as root (csproj_packages.py). The restore, which can run build steps, is the build user's
+        _csproj_packages().set_package(projects[0], item["name"], item["latest"])
+    progress({"type": "step", "text": "Restore the project"})
+    argv, env = _build_as().command_for(["dotnet", "restore", str(projects[0])], root)
+    result = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True)
+    if result.returncode:
+        return failed(result)
     check_updates(root, show_output=True, planned=True)
     return 0
 
@@ -390,11 +391,14 @@ def run_publish(root, scope, command):
 def main(args):
     if len(args) in (2, 3) and args[0] == "upgrade":
         return upgrade_packages(args[1], args[2] if len(args) == 3 else None)
+    # Check, and update every package with a newer version (Multi action's Update outdated)
+    if len(args) == 2 and args[0] == "update":
+        return upgrade_packages(args[1]) if check_updates(args[1], show_output=True) == "available" else 0
     if len(args) == 2 and args[0] == "check":
         check_updates(args[1], show_output=True)
         return 0
     if len(args) < (3 if args[:1] == ["both"] else 4) or args[0] not in ("run", "both"):
-        raise ValueError("Usage: publish_status.py check ROOT | upgrade ROOT [PACKAGE] | run ROOT test|prod COMMAND... | both ROOT LOCAL_SCRIPT PROD_SCRIPT")
+        raise ValueError("Usage: publish_status.py check ROOT | update ROOT | upgrade ROOT [PACKAGE] | run ROOT test|prod COMMAND... | both ROOT LOCAL_SCRIPT PROD_SCRIPT")
     action, root = args[:2]
     if action == "both":
         # The scripts run one at a time, and the first failure stops the rest

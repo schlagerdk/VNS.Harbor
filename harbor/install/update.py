@@ -164,6 +164,8 @@ def after_update(system):
         worked.append(attempt(system, "The keep-alive job was not updated.", "python3", f"{LIB}/keep_alive.py", "--install"))
         # The server's health, sampled every 5 minutes for Health (1.0.92): it only reads, and mails only when asked
         worked.append(attempt(system, "The health job was not installed.", "python3", f"{LIB}/server_health.py", "--install"))
+        # Every site's permissions fixed each night (1.0.156): one of Harbor's own jobs, on every server
+        worked.append(attempt(system, "The Fix permissions job was not installed.", "python3", harbor, "server", "fix-permissions", "install"))
     system.step("Bring the sites up to date")
     worked.append(attempt(system, "Harbor's copy of the sites' state was not updated.", "python3", harbor, "state", "sync"))
     worked.append(attempt(system, "Not every site was migrated: sudo harbor migrate --dry-run tells why.", "python3", harbor, "migrate"))

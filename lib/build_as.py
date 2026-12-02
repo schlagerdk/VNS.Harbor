@@ -72,14 +72,17 @@ def group_may_write(folder):
 
 
 def prepare(project, account, keep):
-    """The build user may write obj/ and bin/, and read the rest of the project. The project folder stays root's,
-    with the sticky bit, as /tmp has it: the build user may add files of its own there (a build writes some, like
-    Umbraco's JSON schemas), but cannot rename, remove or replace what is root's, such as scripts/ and the project
-    file. A build that could change those could change what root runs."""
+    """The build user may write obj/ and bin/, and read the rest of the project. The project folder keeps its owner
+    (root, or www-data once Fix permissions has given the project to it, so it can be changed as the site's files are),
+    with the build user's group and the sticky bit, as /tmp has it: the build user may add files of its own there (a
+    build writes some, like Umbraco's JSON schemas), but cannot rename, remove or replace what is not its own, such as
+    scripts/ and the project file. Root never runs dotnet on the project itself (csproj_packages.py), so what www-data
+    may change is only ever read by the build user."""
     if project.is_symlink() or not project.is_dir():
         raise ValueError("The project folder is missing or is a symbolic link")
     group = grp.getgrnam(USER).gr_gid
-    os.chown(project, 0, group)
+    # Never the build user's own: it could then remove what is not its own
+    os.chown(project, 0 if project.stat().st_uid == pwd.getpwnam(USER).pw_uid else -1, group)
     os.chmod(project, (project.stat().st_mode & 0o7777) | stat.S_ISVTX | stat.S_IRGRP | stat.S_IWGRP | stat.S_IXGRP)
     group_may_write(project)
     # Root's own records stay root's: made here first, so the build user cannot make them
@@ -107,8 +110,17 @@ def prepare(project, account, keep):
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode) or info.st_mode & stat.S_IROTH:
                 continue
-            os.lchown(path, -1, group)
-            os.chmod(path, info.st_mode | stat.S_IRGRP | (stat.S_IXGRP if stat.S_ISDIR(info.st_mode) else 0))
+            # On the file itself, never through a symbolic link put in its place since (the project may be www-data's)
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue
+            try:
+                if stat.S_ISDIR(os.fstat(fd).st_mode) or stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.fchown(fd, -1, group)
+                    os.fchmod(fd, info.st_mode | stat.S_IRGRP | (stat.S_IXGRP if stat.S_ISDIR(info.st_mode) else 0))
+            finally:
+                os.close(fd)
 
 
 # What the last publish put in the publish folder, kept there: the next publish deletes what its build no longer has

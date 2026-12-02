@@ -69,11 +69,61 @@ def entries(target):
             yield Path(directory) / name
 
 
+# A C# site's project (the .csproj, its code, its wwwroot) is www-data's too, so it can be changed as the site's files
+# are (a Samba share as www-data, the browser, SFTP), never root's alone. Not these: the build's output (obj, bin: the
+# build user's), Harbor's own (scripts, .vns-publish), .git, venv, and what is left out of the content folder too
+PROJECT_LEFT_OUT = {"obj", "bin", "scripts", ".vns-publish", ".git", "venv"}
+
+
+def project_entries(root, content):
+    """The project's folder and what is in it, when the site has a project (a .csproj in its folder): without the
+    content folder (fixed as content) and what PROJECT_LEFT_OUT names. Nothing when the content folder is the site's
+    own folder: then it is all content."""
+    root = Path(root).resolve()
+    projects = [path for path in root.glob("*.csproj") if path.is_file() and not path.is_symlink()]
+    if content == root or not projects:
+        return
+    # The publish folders of its other environments here (left out of its build), and any folder with a build in it:
+    # each the content of a site of its own, never the project's
+    builds = {name for project in projects for name in re.findall(r"""\bRemove\s*=\s*["']([^"'/\\*]+)[/\\]\*\*["']""", project.read_text(errors="replace"))}
+    builds.update(path.name for path in root.iterdir() if path.is_dir() and not path.is_symlink() and any(path.glob("*.runtimeconfig.json")))
+    yield root
+
+    def walk_error(error):
+        raise error
+
+    for directory, folders, files in os.walk(root, followlinks=False, onerror=walk_error):
+        here = Path(directory)
+        folders[:] = [name for name in folders if name not in PROJECT_LEFT_OUT and not (here / name).is_symlink()
+                      and (here / name) != content and not (here == root and name in builds)]
+        for name in folders + files:
+            if name in (".env", "vns-harbor.json") or name.startswith(".env."):
+                continue
+            yield here / name
+
+
+def fix_mode(path, mode):
+    """A mode set on the file itself, never through a symbolic link put in its place since it was looked at (the folder
+    is www-data's, and this runs as root)"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        if not (stat.S_ISDIR(os.fstat(fd).st_mode) or stat.S_ISREG(os.fstat(fd).st_mode)):
+            return False
+        os.fchmod(fd, mode)
+        return True
+    finally:
+        os.close(fd)
+
+
 def needs_fixing(root, service, uid, gid, web_root=Path("/var/www")):
     """The first entry fixing would change in a way that matters: not owned by www-data, or one www-data cannot read
     (a folder it cannot enter). None when there is none. A file's mode alone (644 where fixing sets 640) or its group is
     not counted: every publish leaves those, and they do the site no harm."""
-    for path in entries(content_folder(root, service, web_root)):
+    content = content_folder(root, service, web_root)
+    for path in entries(content):
         info = path.lstat()
         if stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
             continue
@@ -81,6 +131,11 @@ def needs_fixing(root, service, uid, gid, web_root=Path("/var/www")):
         if info.st_uid != uid:
             return str(path)
         if not info.st_mode & stat.S_IRUSR or (stat.S_ISDIR(info.st_mode) and not info.st_mode & stat.S_IXUSR):
+            return str(path)
+    # The project: only who owns it (its modes are the build's to read, and stay)
+    for path in project_entries(root, content):
+        info = path.lstat()
+        if not stat.S_ISLNK(info.st_mode) and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)) and info.st_uid != uid:
             return str(path)
     return None
 
@@ -98,12 +153,26 @@ def repair(root, service, uid, gid, web_root=Path("/var/www")):
             return
         mode = 0o750 if stat.S_ISDIR(info.st_mode) or info.st_mode & 0o111 else 0o640
         os.chown(path, uid, gid, follow_symlinks=False)
-        os.chmod(path, mode)
+        fix_mode(path, mode)
         changed += 1
 
     for path in entries(target):
         update(path)
-    print("Permissions fixed on %s (%d entries). No service restart required." % (target, changed))
+    # The project www-data's, its group and modes kept (the build user reads it by them), but its owner may always
+    # read and write it
+    project = 0
+    for path in project_entries(root, target):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            continue
+        if info.st_uid != uid:
+            os.chown(path, uid, -1, follow_symlinks=False)
+            project += 1
+        wanted = info.st_mode & 0o7777 | stat.S_IRUSR | stat.S_IWUSR | (stat.S_IXUSR if stat.S_ISDIR(info.st_mode) else 0)
+        if wanted != info.st_mode & 0o7777:
+            fix_mode(path, wanted)
+    print("Permissions fixed on %s (%d entries%s). No service restart required." % (
+        target, changed, f"; the project's {project} given to www-data" if project else ""))
 
 
 if __name__ == "__main__":

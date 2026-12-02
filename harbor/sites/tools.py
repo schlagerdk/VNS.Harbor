@@ -174,24 +174,26 @@ def reissue_certificate(system, name):
 
 
 def outdated(system, name):
-    """The project's outdated NuGet packages, and an upgrade if wanted"""
+    """The project's outdated NuGet packages, and an upgrade if wanted. As the package check and Update packages do it:
+    the project is read by dotnet as the build user, and its file changed as text by root, never dotnet outdated as
+    root, which restores the project and can run its build steps (lib/publish_status.py, lib/csproj_packages.py)"""
     site = site_named(system, name)
-    dotnet = shutil.which("dotnet")
-    if not dotnet:
+    if not shutil.which("dotnet"):
         raise Stop("dotnet SDK not found. Please install it first.")
-    # dotnet-outdated is an apphost that needs DOTNET_ROOT when .NET is not in /usr/share/dotnet
-    env = {} if os.environ.get("DOTNET_ROOT") else {"DOTNET_ROOT": os.path.dirname(os.path.realpath(dotnet))}
-    system.plan(["Running dotnet outdated..."])
-    system.step("Running dotnet outdated...")
-    output = system.run("dotnet", "outdated", capture=True, check=False, env=env, cwd=site.site_root)
+    helper = str(LIB / "publish_status.py")
+    system.plan(["Check the NuGet packages"])
+    system.step("Check the NuGet packages")
+    output = system.run("python3", helper, "check", site.site_root, capture=True, check=False)
     system.say((output.stdout + output.stderr).rstrip("\n"))
-    if "No outdated dependencies were detected" in output.stdout + output.stderr:
+    if not output.ok:
+        raise Stop("The packages could not be checked.")
+    if "Updates available" not in output.stdout:
         system.say("\nDone.")
         return
     if system.ask("\nDo you want to upgrade the packages? (y/n): ").strip() in ("y", "Y"):
-        system.plan(["Running dotnet outdated --upgrade..."])
-        system.step("Running dotnet outdated --upgrade...")
-        system.run("dotnet", "outdated", "--upgrade", env=env, cwd=site.site_root)
+        system.plan(["Update the packages"])
+        system.step("Update the packages")
+        system.run("python3", helper, "upgrade", site.site_root)
         system.say("Upgrade completed.")
     else:
         system.say("No upgrade performed.")

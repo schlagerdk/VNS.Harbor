@@ -5370,6 +5370,19 @@ def system_update_status(refresh=False):
         return response
 
 
+@app.route("/api/fix-permissions/auto")
+def api_fix_permissions_auto():
+    """Harbor's nightly Fix permissions: whether its job is in place, when it runs, and how its last run ended"""
+    require_admin()
+    try:
+        from harbor.core.system import System
+        from harbor.sites import permissions_auto
+        return jsonify(permissions_auto.status(System()))
+    except (ImportError, OSError) as exc:
+        app.logger.error("Could not read the nightly Fix permissions: %s", exc)
+        return jsonify(on=False, at="", last=None, unavailable=True)
+
+
 @app.route("/api/system-update/auto")
 def api_system_update_auto():
     """Whether Harbor updates itself, when, and how its last run ended (harbor/install/autoupdate.py)"""
@@ -9068,8 +9081,9 @@ def build_command(data):
                 projects = sorted(glob.glob(os.path.join(WEB_ROOT, site, "*.csproj")))
                 if len(projects) != 1:
                     abort(400, "Expected exactly one C# project in this site")
-                argv = [sys.executable, os.path.join(LIB_DIR, "publish_status.py"),
-                        "check", os.path.dirname(projects[0])] if action == "check" else ["dotnet", "outdated", "--upgrade"]
+                # Update outdated: checked and updated as Update packages does (the project file changed as text, the
+                # restore the build user's), never dotnet outdated, which would restore the project as root
+                argv = [sys.executable, os.path.join(LIB_DIR, "publish_status.py"), "check" if action == "check" else "update", os.path.dirname(projects[0])]
                 tasks.append({"site": site, "argv": argv,
                               "cwd": os.path.dirname(projects[0])})
                 continue
@@ -9230,20 +9244,19 @@ def build_command(data):
         if action == "add":
             if not isinstance(version, str) or len(version) > 128 or (version and not VERSION_RE.fullmatch(version)):
                 abort(400, "Invalid package version")
-            # Added without a restore (that runs as the build user), dotnet would write Version="*": the newest is named
+            # Without a version given, the newest stable one is named
             version = version or newest_package_version(package)
-            argv = ["dotnet", "add", "package", package, *(["--version", version] if version else [])]
+            change = ["set", projects[0], package, version]
             title = "Add NuGet package: " + package
         else:
-            argv = ["dotnet", "remove", "package", package]
+            change = ["remove", projects[0], *packages]
             title = "Remove NuGet package" + ("s: " + ", ".join(packages) if len(packages) > 1 else ": " + package)
-        # As root only the project file is changed; the restore, which can run build steps, runs as the build user
-        if os.geteuid() == 0:
-            restore = [sys.executable, os.path.join(LIB_DIR, "build_as.py"), "--", "dotnet", "restore"]
-            changes = [argv + ["--no-restore"]] if argv[1] == "add" else [["dotnet", "remove", "package", item] for item in packages]
-            argv = ["/bin/bash", "-c", " && ".join(" ".join(shlex.quote(item) for item in change) for change in [*changes, restore])]
-        elif len(packages) > 1:
-            argv = ["/bin/bash", "-c", " && ".join("dotnet remove package " + shlex.quote(item) for item in packages)]
+        # The project file is changed as text, never with dotnet add/remove: dotnet reads the project with MSBuild, which
+        # can run code, and this runs as root (lib/csproj_packages.py). The restore, which can run build steps, runs as
+        # the build user, once after them
+        edit = [sys.executable, os.path.join(LIB_DIR, "csproj_packages.py"), *change]
+        restore = [sys.executable, os.path.join(LIB_DIR, "build_as.py"), "--", "dotnet", "restore"]
+        argv = ["/bin/bash", "-c", " && ".join(" ".join(shlex.quote(item) for item in command) for command in (edit, restore))]
         return title + " (" + site + ")", argv, os.path.dirname(projects[0])
     if kind == "create_prod":
         site = site_arg(data)

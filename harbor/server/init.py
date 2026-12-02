@@ -1,6 +1,6 @@
 """A new server made ready for sites: Apache, acme.sh and the keep-alive job (was apache/init.sh). Each step is harmless
 to repeat. .NET comes with the first site that needs it (harbor.core.dotnet), Samba from Server tools (harbor.server.samba)."""
-from harbor.core.paths import LIB
+from harbor.core.paths import BIN, LIB
 from harbor.core.site_config import ACME, ACME_FOLDERS
 from harbor.core.templates import ADMIN_MAIL
 
@@ -60,6 +60,8 @@ def init(system):
     system.step("Install the keep-alive job")
     system.run("python3", f"{LIB}/keep_alive.py", "--install")
     system.run("python3", f"{LIB}/server_health.py", "--install")
+    # Every site's permissions fixed each night: one of Harbor's own jobs
+    system.run("python3", str(BIN), "server", "fix-permissions", "install")
     system.run("systemctl", "enable", "--now", "cron")
     marker = system.path(INITIALIZED)
     marker.parent.mkdir(parents=True, exist_ok=True)

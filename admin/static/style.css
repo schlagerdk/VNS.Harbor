@@ -1869,6 +1869,8 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .sql-connection-pick[hidden] { display: none; }
 .pselect-option[aria-selected="true"] .ico { visibility: visible; }
 .pselect-option.active { background: rgba(163, 113, 247, .16); }
+/* What waits on an option (a server in the picker), right before its check */
+.pselect-option .pselect-badge { margin-left: auto; }
 .confirm-field-label { color: var(--muted); font-size: 12.5px; }
 /* Usage under Settings: the alerts, then the sites and each connection's databases, each across the width */
 #server-usage-list > .tool-card { grid-column: 1 / -1; }
@@ -3905,11 +3907,11 @@ dialog .dns-proxy-row .switch:checked { border-color: #f0883e; background: #f088
 @media (max-width: 900px) {
 	.cf-setting, .cf-purge-body { grid-template-columns: minmax(0, 1fr); }
 }
-.cf-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-/* One option shown takes the row; none shown, no row */
-.cf-options:has(> [hidden]) { grid-template-columns: minmax(0, 1fr); }
+/* Option cards one under another, as in Harbor's other dialogs; none shown, no row */
+.cf-options { display: grid; gap: 8px; }
 .cf-options:not(:has(> :not([hidden]))) { display: none; }
-@media (max-width: 640px) { .cf-options { grid-template-columns: minmax(0, 1fr); } }
+/* Straight in a dialog's fields (a redirect, a rule), apart from what is above them, as the DNS dialog has them */
+#form-dialog-fields > .cf-options { margin-top: 12px; }
 .add-first-card.cf-first { width: 100%; min-height: 190px; padding: 32px 24px; gap: 14px; }
 /* Rules: each kind a section of its own, built the same, a line between them */
 .cf-rule-section { display: grid; gap: 12px; min-width: 0; }

@@ -686,6 +686,18 @@ def _server_ssh_root(args, system):
     set_root_login(system, args.mode)
 
 
+def _server_fix_permissions(args, system):
+    import json
+    from harbor.sites import permissions_auto
+    if args.state == "install":
+        permissions_auto.install(system)
+    elif args.state == "run":
+        return permissions_auto.run(system)
+    else:
+        print(json.dumps(permissions_auto.status(system)))
+    return 0
+
+
 def _server_samba(args, system):
     import json
     from harbor.server import samba
@@ -932,6 +944,9 @@ def parser():
     command = server.add_parser("sql", help="whether this server's SQL Server takes new databases from Convert, Move and Copy (on) or keeps its own (closed)")
     command.add_argument("state", choices=("on", "closed"))
     command.set_defaults(handler=_server_sql)
+    command = server.add_parser("fix-permissions", help="every site's permissions fixed each night, one of Harbor's own jobs: install it, run: the nightly run, status: as JSON")
+    command.add_argument("state", choices=("install", "run", "status"))
+    command.set_defaults(handler=_server_fix_permissions)
     command = server.add_parser("ssh-root", help="how root may log in over SSH: yes (a password or a key), prohibit-password (a key only) or no")
     command.add_argument("mode", choices=("yes", "prohibit-password", "no"))
     command.set_defaults(handler=_server_ssh_root)

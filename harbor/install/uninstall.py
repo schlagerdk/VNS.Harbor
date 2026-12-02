@@ -14,7 +14,7 @@ import shutil
 from harbor.core.system import Stop
 
 BACKUP_FOLDER = "/root"
-GONE = ("/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/var/lib/vns", "/etc/vns")
+GONE = ("/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/var/lib/vns", "/etc/vns")
 
 
 def uninstall(system, assume_yes=False):

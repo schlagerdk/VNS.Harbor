@@ -65,7 +65,11 @@ class CreateSiteTests(unittest.TestCase):
                     if not line.startswith("bash TEMP ") and not line.startswith("dotnet add package VNS.Harbor")
                     and not line.startswith("/usr/lib/dotnet/dotnet --list-")
                     # harbor sets up the service's security settings (lib/harden_service.py), which the script did not
-                    and "harden_service.py" not in line]
+                    and "harden_service.py" not in line
+                    # harbor gives an HTML site's folder to www-data, which the script left root's (test_html)
+                    and not re.fullmatch(r"chown -R www-data:www-data /var/www/[^/ ]+", line)
+                    # and a C# site's project to www-data, as Fix permissions does (test_umbraco)
+                    and not line.startswith("env SITE=")]
         self.assertEqual(commands, without_temporary(self.old.commands()))
         if code == 0:
             self.assertPlanned(system)
@@ -84,6 +88,8 @@ class CreateSiteTests(unittest.TestCase):
                 result, system = self.compare("blog.dk", "html", "", "", "", "blog.dk", "", "", certificate)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(system.said[-1], f"Site created: {'https' if certificate == 'y' else 'http'}://blog.dk/ (folder: blog.dk)")
+                # Its folder is www-data's, as Fix permissions leaves it: not root's alone
+                self.assertIn("chown -R www-data:www-data /var/www/blog.dk", system.commands)
 
     def test_python(self):
         result, system = self.compare("app.dk", "python", "", "", "", "app.dk", "", "", "y")
@@ -97,6 +103,9 @@ class CreateSiteTests(unittest.TestCase):
                 result, system = self.compare("shop.dk", "csharp", "umbraco", version, "Shop", "shop.dk", publish, "Release", certificate)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(any("dotnet publish" in line for line in system.commands))
+                # Its project www-data's, as Fix permissions leaves it, not root's alone
+                self.assertTrue(any(line.startswith("env SITE=shop.dk ROOT=/var/www/shop.dk python3 ") and line.endswith("lib/site_permissions.py")
+                                    for line in system.commands), system.commands)
 
     def test_umbraco_gets_vns_harbor(self):
         # Umbraco 18 and newer: the package's versions follow Umbraco's

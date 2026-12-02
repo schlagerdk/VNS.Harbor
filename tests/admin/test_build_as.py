@@ -34,6 +34,38 @@ class GroupMayWriteTests(unittest.TestCase):
             self.assertFalse(allowed.called)
 
 
+class PrepareOwnerTests(unittest.TestCase):
+    """A project given to www-data (so it can be changed over Samba, in the browser or by SFTP) stays www-data's when it
+    is built: the build no longer takes the folder back to root"""
+    def prepare(self, build_uid):
+        import os
+        from types import SimpleNamespace
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        project = Path(folder.name) / "site"
+        project.mkdir()
+        (project / "Program.cs").write_text("")
+        (project / "Program.cs").chmod(0o600)
+        account = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
+        with mock.patch.object(build_as.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=os.getgid())), \
+                mock.patch.object(build_as.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=build_uid)), \
+                mock.patch.object(build_as, "group_may_write"), \
+                mock.patch.object(build_as.os, "chown") as chown:
+            build_as.prepare(project, account, set())
+        return project, chown
+
+    def test_the_folder_keeps_its_owner_and_files_get_the_build_group(self):
+        import os
+        project, chown = self.prepare(os.getuid() + 1)
+        chown.assert_called_once_with(project, -1, os.getgid())
+        self.assertEqual((project / "Program.cs").stat().st_mode & 0o777, 0o640, "readable by the build user's group")
+
+    def test_a_folder_the_build_user_owns_goes_to_root(self):
+        import os
+        project, chown = self.prepare(os.getuid())
+        chown.assert_called_once_with(project, 0, os.getgid())
+
+
 class FreshPackageListsTests(unittest.TestCase):
     """A version uploaded to nuget.org minutes ago is not in NuGet's cached lists (NU1102 on test-01)"""
     def setUp(self):
