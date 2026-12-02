@@ -57,16 +57,20 @@ class AttentionTests(unittest.TestCase):
 	def test_each_part_counts_what_waits_there(self):
 		self.write("health/alerts.json", {"open": {"disk:/": "/ is 95 % full", "memory": "92 % used"}})
 		self.write("health/updates.json", {"security": 3, "reboot": True})
-		self.write("cron-watch/alerts.json", {"open": {"a": {"name": "Backup"}}, "mail_error": {"error": "refused"}})
+		self.write("cron-watch/alerts.json", {"open": {"a": {"name": "Backup", "command": "/usr/local/bin/backup"}}, "mail_error": {"error": "refused"}})
 		self.write("data/usage-state.json", {"open": {"x": {}}})
 		found = lifted(self.state, update={"status": "available", "mode": "release", "latest_version": "9.9.9"})()
 		self.assertEqual(found["health"]["count"], 4)
 		self.assertEqual(found["health"]["tone"], "red")
 		self.assertIn("3 security updates", found["health"]["title"])
-		self.assertEqual(found["jobs"], {"count": 1, "tone": "red", "title": "1 job failing: Backup"})
+		# Each says what on its part it is about, ringed when the part is opened from its badge
+		self.assertEqual(found["jobs"], {"count": 1, "tone": "red", "title": "1 job failing: Backup", "focus": ["job:/usr/local/bin/backup"]})
+		self.assertEqual(found["health"]["focus"], ["health"])
+		self.assertEqual(found["usage"]["focus"], ["usage"])
+		self.assertEqual(found["notifications"]["focus"], ["notify:jobs"])
 		self.assertEqual(found["usage"]["tone"], "amber")
 		self.assertEqual(found["notifications"]["title"], "Could not be mailed: Job alerts")
-		self.assertEqual(found["updates"], {"count": 1, "tone": "amber", "title": "Harbor v9.9.9 is out"})
+		self.assertEqual(found["updates"], {"count": 1, "tone": "amber", "title": "Harbor v9.9.9 is out", "focus": ["harbor"]})
 
 	def test_a_mail_error_put_right_since_shows_no_badge(self):
 		"""Usage alerts said "No mail server is set up" from before there was one: a badge on Notifications stayed after the
@@ -98,7 +102,7 @@ class AttentionTests(unittest.TestCase):
 				   {"name": "off-01", "reachable": False, "compatible": True, "harbor": harbor("1.0.1-ccc")},
 				   {"name": "win", "kind": "windows", "reachable": True}]
 		found = lifted(self.state, servers=servers)()["servers"]
-		self.assertEqual(found, {"count": 2, "tone": "amber", "title": "2 servers have an older Harbor: sql-01, test-01"})
+		self.assertEqual(found, {"count": 2, "tone": "amber", "title": "2 servers have an older Harbor: sql-01, test-01", "focus": ["server:sql-01", "server:test-01"]})
 		# Not read yet: no badge, and nothing waits for it
 		self.assertNotIn("servers", lifted(self.state, servers=None)())
 
@@ -110,11 +114,11 @@ class AttentionTests(unittest.TestCase):
 		self.write("health/alerts.json", {"open": {"updates": "1 security update waiting"}})
 		self.assertEqual(lifted(self.state)()["health"]["count"], 2)
 		self.write("health/updates.json", {"security": 1, "reboot": False})
-		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "red", "title": "1 security update waiting"})
+		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "red", "title": "1 security update waiting", "focus": ["health"]})
 
 	def test_only_updates_waiting_is_amber(self):
 		self.write("health/updates.json", {"security": 0, "reboot": True})
-		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "amber", "title": "The server needs a restart"})
+		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "amber", "title": "The server needs a restart", "focus": ["health"]})
 
 
 if __name__ == "__main__":

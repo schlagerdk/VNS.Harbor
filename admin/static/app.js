@@ -10751,7 +10751,7 @@ function drawUpdates() {
 		await checkSystemUpdate(true);
 		toast(lastUpdateCheck.status === "available" ? "An update is there." : lastUpdateCheck.status === "current" ? "Harbor is up to date." : "Checked.", "ok");
 	});
-	const version = toolCard({ icon: "package", tone: "purple", title: `Harbor ${installed}`, detail: available ? `${latest} is out` : unknown ? "The version installed is not known" : "The newest release",
+	const version = toolCard({ icon: "package", tone: "purple", attention: "harbor", title: `Harbor ${installed}`, detail: available ? `${latest} is out` : unknown ? "The version installed is not known" : "The newest release",
 		state: result.status === "error" ? "Not checked" : available ? "Update available" : unknown ? "Unknown" : "Up to date",
 		stateClass: result.status === "error" ? "bad" : available || unknown ? "warn" : "ok",
 		text: result.status === "error" ? result.error : `Checked ${lastUpdateCheck?.checkedAt ? formatDate(lastUpdateCheck.checkedAt) : "—"}.`,
@@ -11239,7 +11239,7 @@ function healthAlertsCard(alerts) {
 	const watched = [alerts.disk && `disk ${alerts.disk} %`, alerts.memory && `memory ${alerts.memory} %`, alerts.swap && `swap ${alerts.swap} %`,
 		alerts.updates !== "off" && (alerts.updates === "security" ? "security updates" : "updates"), alerts.reboot && "restart needed"].filter(Boolean);
 	const open = Object.keys(alerts.open || {}).length;
-	const card = toolCard({ icon: "activity", tone: "blue", title: "Server health",
+	const card = toolCard({ icon: "activity", tone: "blue", attention: "notify:health", title: "Server health",
 		detail: alerts.enabled ? `Mailed to ${alerts.emails.join(", ")}` + (alerts.mail ? "" : " · no mail server yet") : alerts.emails.length ? `Off · set up for ${alerts.emails.join(", ")}` : "Not set up",
 		state: alerts.enabled ? (open ? `${open} past a limit` : "On") : "Off", stateClass: alerts.enabled ? (open ? "bad" : "ok") : "",
 		text: `A mail when the server needs someone, and when it is fine again: ${watched.join(", ") || "nothing chosen"}. Its charts are under Health.`,
@@ -11388,7 +11388,7 @@ async function refreshNotifications() {
 function siteReportCard(keepAlive) {
 	const report = keepAlive.report;
 	const when = report ? { change: "when something breaks", daily: "once a day", both: "when something breaks, and once a day" }[report.when] : "";
-	const card = toolCard({ icon: "activity", tone: "green", title: "Site problems",
+	const card = toolCard({ icon: "activity", tone: "green", attention: "notify:site", title: "Site problems",
 		detail: report?.enabled ? `Mailed to ${report.emails.join(", ")} · ${when}` + (keepAlive.mail ? "" : " · no mail server yet")
 			: report?.emails?.length ? `Off · set up for ${report.emails.join(", ")}, ${when}` : "Not set up",
 		state: report?.enabled ? "On" : "Off", stateClass: report?.enabled ? "ok" : "",
@@ -11461,7 +11461,7 @@ function usageLines(over, members = null) {
 		: [el("li", { className: "report-ok" }, svgIcon("check"), el("span", { textContent: members ? `Nothing is over its limit, here or on ${members.join(", ")}.` : "Nothing is over its limit." }))];
 }
 function usageCard(usage) {
-	const card = toolCard({ icon: "archive", tone: "amber", title: "Usage alerts",
+	const card = toolCard({ icon: "archive", tone: "amber", attention: "notify:usage", title: "Usage alerts",
 		detail: usage.enabled ? `Mailed to ${usage.emails.join(", ")}` + (usage.mail ? "" : " · no mail server yet") : usage.emails.length ? `Off · set up for ${usage.emails.join(", ")}` : "Not set up",
 		state: usage.enabled ? "On" : "Off", stateClass: usage.enabled ? "ok" : "",
 		text: "A mail when a site or database a user made grows past the size their limits allow, and when it is under again. The limits are set on each user, under Users. Checked once an hour.",
@@ -17586,6 +17586,10 @@ async function showServerTab(tab) {
 	// Health and Usage just read on every member: their badges read anew with them
 	if (MEMBER_PARTS.includes(tab)) membersAttentionAt = 0;
 	refreshAttention();
+	if (attentionFocusTab === tab) {
+		attentionFocusTab = null;
+		focusAttention(tab);
+	}
 }
 function showToolCards() {
 	// Access is two columns (SSH and Samba, then its shares and users); the other tools three
@@ -17624,17 +17628,52 @@ async function membersAttention() {
 }
 function withMembers(own, members) {
 	const merged = JSON.parse(JSON.stringify(own || {}));
+	// What each is about, with whose it is (key@server, the master's own key@): Health and Usage show every server's
+	for (const tab of MEMBER_PARTS) if (merged[tab]) merged[tab].focus = (merged[tab].focus || []).map((key) => key + "@");
 	for (const [name, found] of Object.entries(members || {})) {
 		for (const tab of MEMBER_PARTS) {
 			const item = found?.[tab];
 			if (!item) continue;
-			const into = merged[tab] ||= { count: 0, tone: "amber", title: "" };
+			const into = merged[tab] ||= { count: 0, tone: "amber", title: "", focus: [] };
 			into.count += item.count || 0;
 			if (item.tone === "red") into.tone = "red";
 			into.title = [into.title, `${name}: ${item.title}`].filter(Boolean).join("\n");
+			into.focus = [...(into.focus || []), ...(item.focus || []).map((key) => `${key}@${name}`)];
 		}
 	}
 	return merged;
+}
+// A badge in Settings' menu clicked: what it is about is shown on the part it opens, with the blue ring a site's
+// environment gets when it is opened from the overview, and scrolled to
+let attentionFound = {};
+let attentionFocusTab = null;
+function attentionTargets(tab, keys) {
+	const pane = $("#server-pane-" + paneOf(tab));
+	if (!pane) return [];
+	const found = new Set();
+	for (const key of keys) {
+		// A member's, on the master's own Health or Usage: in that member's section
+		const at = MEMBER_PARTS.includes(tab) ? key.lastIndexOf("@") : -1;
+		const name = at >= 0 ? key.slice(0, at) : key;
+		const scope = (at >= 0 && pane.querySelector(`.member-pane[data-harbor-server="${CSS.escape(key.slice(at + 1))}"]`)) || pane;
+		const hits = name === "health" ? [...scope.querySelectorAll(".health-now")]
+			: name === "usage" ? [...scope.querySelectorAll(".usage-meter.over")].map((meter) => meter.closest(".usage-site-group") || meter)
+			: [...scope.querySelectorAll("[data-attention]")].filter((item) => item.dataset.attention === name);
+		for (const item of hits) found.add(item);
+	}
+	return [...found];
+}
+function focusAttention(tab) {
+	const targets = attentionTargets(tab, attentionFound[tab]?.focus || []);
+	if (!targets.length) return;
+	requestAnimationFrame(() => {
+		targets[0].scrollIntoView({ block: "center", behavior: "smooth" });
+		for (const item of targets) {
+			item.classList.remove("attention-focused");
+			void item.offsetWidth;
+			item.classList.add("attention-focused");
+		}
+	});
 }
 // The server picker says what waits on each server, as Settings' menu says it of each part: the master's own (not its
 // members' with it), each member's as it answered (the one shown, read just now)
@@ -17663,6 +17702,7 @@ async function refreshAttention() {
 	// The master's own with its members' (Health and Usage), where the master's Settings are shown
 	if (!server && currentUser.master) found = withMembers(found, await membersAttention().catch(() => ({})));
 	if (asked !== attentionAsked) return;
+	attentionFound = found;
 	// This server's, on Settings in the top menu: how many wait in all, red when any of it is wrong. A member's shown in
 	// Settings does not change it
 	if (!server) {
@@ -17689,6 +17729,8 @@ refreshAttention();
 // Each opens at the top: never where the part before was scrolled to
 for (const tab of SERVER_TABS) $("#server-tab-" + tab).onclick = () => {
 	window.scrollTo({ top: 0, behavior: "instant" });
+	// From its badge: what it is about is shown once the part is drawn (showServerTab)
+	attentionFocusTab = $("#server-tab-" + tab).querySelector(".server-nav-badge") ? tab : null;
 	if (tab !== serverTab || location.hash !== "#server/" + tab) return go("#server/" + tab);
 	toolsDrawn = false;
 	run(() => showServerTab(tab));
@@ -17752,13 +17794,15 @@ function updateButton(newer, onclick) {
 	return toolButton(newer ? `Update to ${newer}` : "Update", onclick, (newer ? "primary " : "ghost ") + "tool-row-action");
 }
 
-function toolCard({ icon, tone, title, detail, state, stateClass, text, rows, actions }) {
+function toolCard({ icon, tone, title, detail, state, stateClass, text, rows, actions, attention = "" }) {
 	const head = el("div", { className: "tool-head" },
 		el("span", { className: "tool-icon" }, svgIcon(icon)),
 		el("div", { className: "tool-title" }, el("strong", { textContent: title }), el("small", { textContent: detail || "—", title: detail || "" })),
 		// A card with no state (an action, such as Apache's) has no chip
 		...(state ? [el("span", { className: "tool-state " + (stateClass || ""), textContent: state })] : []));
 	const card = el("section", { className: "tool-card tone-" + tone }, head);
+	// What a badge in Settings' menu may be about (focusAttention)
+	if (attention) card.dataset.attention = attention;
 	if (text) card.append(el("p", { className: "tool-text", textContent: text }));
 	if (rows && rows.length) card.append(el("ul", { className: "tool-rows" }, ...rows));
 	if (actions && actions.length) card.append(el("div", { className: "tool-actions" }, ...actions));
@@ -18348,7 +18392,7 @@ function renderCrontab() {
 	const kept = crontabEntries.length - jobs.length;
 	$("#crontab-count").textContent = jobs.length ? String(jobs.length) : "";
 	$("#crontab-text").textContent = "What this server runs on a schedule, as root" + (kept ? ` · ${kept} other line${kept === 1 ? "" : "s"} (variables, comments) kept as they are` : "");
-	$("#crontab-list").replaceChildren(...(jobs.length ? jobs.map(([entry, index]) => { const row = el("li", { className: "crontab-row" },
+	$("#crontab-list").replaceChildren(...(jobs.length ? jobs.map(([entry, index]) => { const row = el("li", { className: "crontab-row", "data-attention": "job:" + entry.command },
 		el("span", { className: "crontab-icon" }, svgIcon(HARBOR_JOBS[entry.harbor] ? "database" : "clock")),
 		el("div", { className: "crontab-text" }, ...cronTitle(entry),
 			el("code", { className: "crontab-command", textContent: entry.command, title: entry.command }), ...cronStatus(entry)),
@@ -18401,7 +18445,7 @@ function cronAlertsCard() {
 	// On the master, who is mailed is its members' too, and the jobs are each server's own: chosen apart
 	const spread = masterSettings() && joinedMembers().length > 0;
 	const edit = () => askCronAlerts(spread ? "recipients" : "all");
-	const card = toolCard({ icon: "clock", tone: "pink", title: "Job alerts",
+	const card = toolCard({ icon: "clock", tone: "pink", attention: "notify:jobs", title: "Job alerts",
 		detail: alerts.enabled ? `${watched} job${watched === 1 ? "" : "s"} watched · mailed to ${alerts.emails.join(", ")}` + (alerts.mail ? "" : " · no mail server yet")
 			: alerts.emails.length ? `Off · set up for ${alerts.emails.join(", ")}` : "Not set up",
 		state: alerts.enabled ? (alerts.failing ? `${alerts.failing} failing` : "On") : "Off", stateClass: alerts.enabled ? (alerts.failing ? "bad" : "ok") : "",
@@ -19012,7 +19056,12 @@ async function openServers() {
 			...(icon === "server" && currentUser.master && !serverContext && joinedMembers().length > 1 ? [tonedButton("Order…", "rows", "purple", askServerOrder),
 				// The members' names in each member's /etc/hosts, so they reach one another at their internal addresses
 				tonedButton("Names…", "link", "teal", () => run(askMemberHosts))] : [])),
-			...items.map((item) => belowActions(toneServer(serverCard(item, data.release), item.name)))];
+			...items.map((item) => {
+				const card = belowActions(toneServer(serverCard(item, data.release), item.name));
+				// What the Servers badge may be about (focusAttention): one with an older Harbor
+				card.dataset.attention = "server:" + item.name;
+				return card;
+			})];
 		// Each kind its own dashed card after its servers, which adds one of that kind
 		// On a master, one added becomes its member at once
 		const addLinux = addFirstCard(currentUser.master && !serverContext ? "Add a member" : "Add a Linux server",
@@ -19093,7 +19142,7 @@ function serverCard(item, release) {
 	const order = harbor && release ? compareVersions(releaseVersion(release), releaseVersion(harbor)) : 0;
 	const current = harbor && order <= 0;
 	const state = !item.reachable ? ["Not reachable", "bad"] : !item.compatible ? ["Cannot run Harbor", "bad"] : item.empty ? ["Empty", "warn"]
-		: !harbor ? ["No Harbor", "warn"] : order < 0 ? ["Newer than this server", "ok"] : current ? ["Up to date", "ok"] : ["Update available", "warn"];
+		: !harbor ? ["No Harbor", "next"] : order < 0 ? ["Newer than this server", "ok"] : current ? ["Up to date", "ok"] : ["Update available", "warn"];
 	// On a member chosen at the top: another member there was made known to it by Harbor Master (so its sites publish to
 	// its environments there, and copy and move to it): the master updates, rolls back and removes it, not this one
 	const fellow = Boolean(pickedServer) && !item.this && joinedMembers().includes(item.name);

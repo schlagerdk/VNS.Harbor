@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.159] - Unreleased
+
+### Features
+
+- A part of Settings opened from its badge shows what the badge is about, with the blue ring a site's environment gets when it is opened from the overview, and scrolls to it: Harbor's version on Updates, the servers with an older Harbor, the server's Now on Health (each server's on the master), the failing jobs, what is over its limit, and the alerts that could not be mailed.
+
+### Fixes
+
+- No Harbor on a server's card is blue, not amber as Update available beside it: an empty server waits to be set up, it is not behind.
+
 ## [1.0.158] - 2026-12-02
 
 ### Fixes

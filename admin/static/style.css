@@ -644,6 +644,9 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 .env.env-focused { animation: env-focused 1.8s ease-out; }
 @keyframes env-focused { 0%, 35% { box-shadow: 0 0 0 2px var(--blue), 0 0 22px rgba(88, 166, 255, .35); } 100% { box-shadow: 0 0 0 2px transparent; } }
 @media (prefers-reduced-motion: reduce) { .env.env-focused { animation: none; } }
+/* What a badge in Settings' menu is about, on the part it opens: the same ring, a moment */
+.attention-focused { animation: env-focused 1.8s ease-out; }
+@media (prefers-reduced-motion: reduce) { .attention-focused { animation: none; } }
 .env.prod { border-top-color: var(--orange); }
 /* Same header as the NuGet panel beside it */
 .env-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 -20px 14px; padding: 16px 20px; border-bottom: 1px solid var(--line); border-radius: 9px 9px 0 0; background: linear-gradient(110deg, rgba(163, 113, 247, .08), transparent); }

@@ -6320,10 +6320,13 @@ def api_attention():
     require_admin()
     found = {}
 
-    def note(tab, tone, title, count=None):
-        item = found.setdefault(tab, {"count": 0, "tone": "amber", "titles": []})
+    # focus: what on the tab it is about, shown with a blue ring when the tab is opened from its badge (the card's
+    # data-attention in app.js; health and usage are found there by what they show)
+    def note(tab, tone, title, count=None, focus=()):
+        item = found.setdefault(tab, {"count": 0, "tone": "amber", "titles": [], "focus": []})
         item["count"] += count or 1
         item["titles"].append(title)
+        item["focus"] += [key for key in focus if key not in item["focus"]]
         if tone == "red":
             item["tone"] = "red"
 
@@ -6339,45 +6342,46 @@ def api_attention():
         update = system_update_status()
         if update.get("status") in ("available", "unknown"):
             note("updates", "amber", "Harbor's version is not known" if update["status"] == "unknown"
-                 else f"Harbor v{update.get('latest_version')} is out" if update.get("mode") == "release" else "A newer Harbor is out")
+                 else f"Harbor v{update.get('latest_version')} is out" if update.get("mode") == "release" else "A newer Harbor is out", focus=["harbor"])
     except Exception:  # noqa: BLE001  (the badge is a hint: GitHub out of reach leaves it out)
         app.logger.exception("attention: system update")
     try:
         from harbor.core.system import System
         from harbor.install import autoupdate
         if ((autoupdate.status(System()).get("last") or {}).get("result")) == "failed":
-            note("updates", "red", "The last automatic update failed")
+            note("updates", "red", "The last automatic update failed", focus=["harbor"])
     except (ImportError, OSError, ValueError, AttributeError):
         pass
     # The other servers with an older Harbor, as Servers last read them (read again behind it every half hour)
     behind = servers_behind(servers_status_kept(), this_release())
     if behind:
         note("servers", "amber", (f"{len(behind)} servers have" if len(behind) != 1 else "1 server has") + " an older Harbor: "
-             + ", ".join(str(item.get("name", "")) for item in behind), len(behind))
+             + ", ".join(str(item.get("name", "")) for item in behind), len(behind), ["server:" + str(item.get("name", "")) for item in behind])
     health = saved(_health.read_json, _health.STATE / "alerts.json")
     opened = health.get("open") if isinstance(health.get("open"), dict) else {}
     if opened:
-        note("health", "red", "; ".join(str(why) for why in opened.values()), len(opened))
+        note("health", "red", "; ".join(str(why) for why in opened.values()), len(opened), ["health"])
     # What an open alert says already (Updates waiting, Restart needed) is not counted twice
     os_updates = saved(_health.read_json, _health.STATE / "updates.json")
     if os_updates.get("security") and "updates" not in opened:
-        note("health", "amber", plural(os_updates["security"], "security update") + " for the OS")
+        note("health", "amber", plural(os_updates["security"], "security update") + " for the OS", focus=["health"])
     if os_updates.get("reboot") and "reboot" not in opened:
-        note("health", "amber", "The server needs a restart")
+        note("health", "amber", "The server needs a restart", focus=["health"])
     jobs = saved(_cron_watch.read_json, _cron_watch.STATE / "alerts.json")
     failing = jobs.get("open") if isinstance(jobs.get("open"), dict) else {}
     if failing:
-        note("jobs", "red", plural(len(failing), "job") + " failing: " + ", ".join(str(item.get("name", "")) for item in failing.values()), len(failing))
+        note("jobs", "red", plural(len(failing), "job") + " failing: " + ", ".join(str(item.get("name", "")) for item in failing.values()), len(failing),
+             ["job:" + str(item.get("command", "")) for item in failing.values()])
     usage = saved(_keep_alive_module.report.read_json, Path(DATA) / "usage-state.json")
     over = usage.get("open") if isinstance(usage.get("open"), dict) else {}
     if over:
-        note("usage", "amber", plural(len(over), "site or database") + " over its limit", len(over))
+        note("usage", "amber", plural(len(over), "site or database") + " over its limit", len(over), ["usage"])
     report = saved(_keep_alive_module.report.read_json, _keep_alive_module.STATE / "report.json")
-    unsent = [name for name, state in (("Site problems", report), ("Usage alerts", usage), ("Health alerts", health), ("Job alerts", jobs))
-              if mail_error_shown(state.get("mail_error"), state.get("mail_error_at"))]
+    unsent = [(name, key) for name, key, state in (("Site problems", "site", report), ("Usage alerts", "usage", usage), ("Health alerts", "health", health),
+                                                   ("Job alerts", "jobs", jobs)) if mail_error_shown(state.get("mail_error"), state.get("mail_error_at"))]
     if unsent:
-        note("notifications", "red", "Could not be mailed: " + ", ".join(unsent), len(unsent))
-    return jsonify({tab: {"count": item["count"], "tone": item["tone"], "title": "\n".join(item["titles"])} for tab, item in found.items()})
+        note("notifications", "red", "Could not be mailed: " + ", ".join(name for name, _ in unsent), len(unsent), ["notify:" + key for _, key in unsent])
+    return jsonify({tab: {"count": item["count"], "tone": item["tone"], "title": "\n".join(item["titles"]), "focus": item["focus"]} for tab, item in found.items()})
 
 
 def save_job_alerts(data):
