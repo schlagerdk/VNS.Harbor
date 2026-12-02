@@ -14848,7 +14848,9 @@ async function showRspamd(action = "") {
 			: [el("span", { className: "muted", textContent: "No symbol weighed." })]));
 		// Opened only where a rule weighed against it: one that only counted for it (MIME_GOOD -0.1 alone) has nothing to show
 		const worth = item.symbols.some((symbol) => symbol.score > 0);
-		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip].join(" ").toLowerCase() },
+		// Found by what it shows: its addresses, subject, action, and the server it came from by name and address (and who
+		// logged in to send it)
+		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip, item.server, item.user].filter(Boolean).join(" ").toLowerCase() },
 			el(worth ? "button" : "div", worth ? { type: "button", className: "rspamd-line", ariaExpanded: "false", onclick: (event) => {
 				symbols.hidden = !symbols.hidden;
 				event.currentTarget.setAttribute("aria-expanded", String(!symbols.hidden));
@@ -20058,7 +20060,16 @@ async function runServers(payload) {
 			const pushed = await api("/api/master/push-users", { method: "POST" }).catch((error) => ({ said: error.message }));
 			if (pushed.said) toast(`Updated; the users were not all sent again: ${pushed.said}`, "error");
 		}
-		if (serverTabOpen("servers")) return openServers();
+		// What waits on each server read anew, not as the master kept it for five minutes: an update takes Update all and
+		// the members' badges away. Read again a little later too, for a member whose admin was still starting again
+		membersAttentionAt = 0;
+		const again = async () => {
+			if (serverTabOpen("servers")) await openServers();
+			membersAttentionAt = 0;
+			await refreshAttention();
+		};
+		await again();
+		if (["install", "install_all"].includes(payload.action)) setTimeout(() => run(again), 30000);
 	};
 	return t;
 }

@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.174] - Unreleased
+
+### Fixes
+
+- After Update all (or one server's update) under Servers, the servers and what waits on each are read anew: Update all and the members' badges go, not after the five minutes the master kept the members' badges, and again half a minute later for a member whose admin was still starting.
+- Rspamd's latest messages are found by the server they came from as its tag names it (old-prod-01), and by who logged in to send them, as by their address: !old-prod-01 found nothing to leave out.
+
 ## [1.0.173] - 2026-12-02
 
 ### Features
