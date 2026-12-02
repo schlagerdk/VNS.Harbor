@@ -8525,8 +8525,8 @@ def terminal_auto_close(payload):
                 # Moving sites and environments from Windows: an action with its steps, not a terminal
                 "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
-                # A site's database converted (Settings, Convert)
-                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "site_export", "export_restore"):
+                # A site's database converted (Settings, Convert); an HTML site made a Python or C# site
+                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "site_export", "export_restore", "convert_kind"):
         return True
     if kind == "remote_tool":
         return payload.get("tool") == "shell"
