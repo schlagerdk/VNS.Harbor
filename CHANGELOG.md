@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.175] - Unreleased
+
+### Fixes
+
+- A task that goes well while its window is closed (sent to the background, or another shown) does what it does after at once, the page drawn again: it waited for a window to be closed that was not there, and Update all left its button and Settings' badge until the page was reloaded.
+
 ## [1.0.174] - 2026-12-02
 
 ### Fixes

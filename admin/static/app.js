@@ -8199,6 +8199,13 @@ function finishTask(t, code, problem) {
 		setTaskOutput(t, true);
 	}
 	renderTask(t);
+	// Gone well in the background (its window closed while it ran, or another shown): what it does after (the page drawn
+	// again) at once, as there is no window to close. Update all left its button and the badges until a reload
+	if (t.taskState === "done" && !keepOpen && taskShown !== t && t.afterTask) {
+		const after = t.afterTask;
+		t.afterTask = null;
+		setTimeout(after, 0);
+	}
 	// Someone reading the output decides when it closes
 	if (t.taskState === "done" && t.autoClose && !keepOpen && !(taskShown === t && t.outputOpen)) {
 		// The tick is seen for a moment, with a line running out, then it closes by itself. Show output keeps it open.
