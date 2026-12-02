@@ -1037,6 +1037,17 @@ function toast(message, type) {
 	positionToasts();
 }
 
+// A search's words, as every search field takes them: each must be in what is searched, and one with ! before it must
+// not be (!anden.dk: everything but anden.dk; nomeco !test: nomeco's, not the test ones). A ! alone is no word
+function searchWords(value) {
+	return String(value || "").toLowerCase().split(/\s+/).filter((word) => word && word !== "!");
+}
+function matchesWords(words, has) {
+	return words.every((word) => word.startsWith("!") ? !has(word.slice(1)) : has(word));
+}
+// One text searched: whether a search's words are in it
+const matchesSearch = (text, value) => matchesWords(searchWords(value), (word) => String(text || "").toLowerCase().includes(word));
+
 async function run(action) {
 	try {
 		return await action();
@@ -1730,10 +1741,9 @@ function siteOwnerText(site) {
 	return owner?.text || "";
 }
 function matchesQuery(site) {
-	const text = query.trim().toLowerCase();
 	const haystack = site.name + " " + siteLabel(site) + " " + site.environments.map((e) => e.binding + " " + bindingLabel(e) + " " + (e.host || "")).join(" ")
 		+ " " + siteOwnerText(site);
-	return !text || haystack.toLowerCase().includes(text);
+	return matchesSearch(haystack, query);
 }
 
 function matches(site) {
@@ -2070,9 +2080,9 @@ async function refreshWindowsSites(fresh = false, again = false) {
 // Each Windows server with its sites the search finds (none for a user, who is not shown them)
 function windowsSearched() {
 	if (!currentUser?.admin || !windowsSites.length) return [];
-	const words = $("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#search").value);
 	// By its folder, binding and server, and by whose it is (its domain's owner, as on the other sites)
-	const found = (server, site) => words.every((word) => [site.folder, site.binding, site.backend, server.name, siteOwnerText(windowsAsSite(site))].join(" ").toLowerCase().includes(word));
+	const found = (server, site) => matchesWords(words, (word) => [site.folder, site.binding, site.backend, server.name, siteOwnerText(windowsAsSite(site))].join(" ").toLowerCase().includes(word));
 	return windowsSites.map((server) => ({ ...server, sites: server.sites.filter((site) => found(server, site)) }));
 }
 // A Windows site under the filter chosen: All, its kind, and its Umbraco version; the others are read of this server's
@@ -3580,7 +3590,7 @@ function parseLog(text) {
 	return entries;
 }
 function renderLogs() {
-	const words = $("#logs-search").value.trim().toLowerCase();
+	const words = $("#logs-search").value;
 	const counts = { all: logEntries.filter((entry) => !entry.file).length, error: 0, warn: 0, blocked: 0 };
 	for (const entry of logEntries) if (entry.level in counts) counts[entry.level] += 1;
 	// Only the levels the log has: a level that is gone shows every line again
@@ -3591,7 +3601,7 @@ function renderLogs() {
 		button.querySelector("span").textContent = counts[button.dataset.level] || "";
 	}
 	const matches = logEntries.filter((entry) => entry.file || ((logLevel === "all" || entry.level === logLevel)
-		&& (!words || `${entry.source} ${entry.message}`.toLowerCase().includes(words))));
+		&& matchesSearch(`${entry.source} ${entry.message}`, words)));
 	// A file is only shown with lines under it: an empty log, or one the filter leaves nothing of, has no group
 	const shown = matches.filter((entry, index) => !entry.file || (matches[index + 1] && !matches[index + 1].file));
 	const list = $("#logs-text");
@@ -4490,11 +4500,11 @@ async function listWindowsSites() {
 }
 let windowsFilter = "can";
 function applyWindowsFilter() {
-	const text = $("#windows-filter-text").value.trim().toLowerCase();
+	const text = $("#windows-filter-text").value;
 	let shown = 0;
 	for (const row of $("#windows-sites").children) {
 		const kind = windowsFilter === "all" || (windowsFilter === "can" ? row.dataset.can : row.dataset.kind === windowsFilter);
-		row.hidden = !(kind && (!text || row.dataset.folder.toLowerCase().includes(text)));
+		row.hidden = !(kind && matchesSearch(row.dataset.folder, text));
 		shown += row.hidden ? 0 : 1;
 	}
 	$("#windows-filter-empty").hidden = shown > 0;
@@ -4585,8 +4595,8 @@ $("#settings-windows-move").onclick = () => run(async () => {
 	windowsMoveDialog.showModal();
 });
 $("#windows-move-filter").oninput = () => {
-	const text = $("#windows-move-filter").value.trim().toLowerCase();
-	for (const row of $("#windows-move-list").querySelectorAll(".windows-site")) row.hidden = text && !`${row.dataset.binding} ${row.dataset.site}`.toLowerCase().includes(text);
+	const text = $("#windows-move-filter").value;
+	for (const row of $("#windows-move-list").querySelectorAll(".windows-site")) row.hidden = !matchesSearch(`${row.dataset.binding} ${row.dataset.site}`, text);
 	updateWindowsMoveChoice();
 };
 let windowsMoveNames = {};
@@ -6073,10 +6083,10 @@ adoptForm.onsubmit = (event) => {
 	});
 };
 function filterTargets() {
-	const words = $("#targets-search").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#targets-search").value);
 	let shown = 0;
 	for (const panel of $("#env-targets").children) {
-		panel.hidden = !words.every((word) => (panel.dataset.search || "").includes(word));
+		panel.hidden = !matchesWords(words, (word) => (panel.dataset.search || "").includes(word));
 		if (!panel.hidden) shown += 1;
 	}
 	$("#targets-no-match").hidden = shown > 0 || !words.length;
@@ -6428,8 +6438,8 @@ function openPackageDialog(site, action) {
 		$("#package-filter").value = "";
 		$("#package-filter").hidden = packages.length < 7;
 		$("#package-filter").oninput = () => {
-			const words = $("#package-filter").value.trim().toLowerCase();
-			for (const row of list.querySelectorAll(".package-pick-row")) row.hidden = Boolean(words) && !row.dataset.name.includes(words);
+			const words = $("#package-filter").value;
+			for (const row of list.querySelectorAll(".package-pick-row")) row.hidden = !matchesSearch(row.dataset.name, words);
 		};
 	}
 	packageDialog.showModal();
@@ -8530,8 +8540,8 @@ for (const button of document.querySelectorAll("#sql-tabs [data-tab]")) {
 // The filter over the three tabs: each word in a row's name, owner (or, for a login, its databases); a database's
 // tables go with it, and Users' databases opens when one of them is found
 function applySqlFilter() {
-	const words = $("#sql-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	const found = (item) => words.every((word) => (item.dataset.search || "").includes(word));
+	const words = searchWords($("#sql-filter").value);
+	const found = (item) => matchesWords(words, (word) => (item.dataset.search || "").includes(word));
 	for (const item of document.querySelectorAll("#view-sql tr[data-search], #sql-logins .sql-login[data-search]")) {
 		const hide = words.length > 0 && !found(item);
 		item.classList.toggle("sql-filtered", hide);
@@ -9070,8 +9080,8 @@ function premiumSelect({ options, value, label = "", className = "", search = fa
 	if (find) {
 		list.prepend(el("li", { className: "pselect-search-row", role: "presentation" }, find));
 		find.oninput = () => {
-			const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-			items.forEach((item, at) => { item.hidden = Boolean(items_[at].prompt) || !words.every((word) => items_[at].label.toLowerCase().includes(word)); });
+			const words = searchWords(find.value);
+			items.forEach((item, at) => { item.hidden = Boolean(items_[at].prompt) || !matchesWords(words, (word) => items_[at].label.toLowerCase().includes(word)); });
 			const first = items.findIndex((item) => !item.hidden);
 			if (first >= 0) mark(first);
 		};
@@ -10062,12 +10072,12 @@ let usageFiltering = 0;
 function applyUsageFilter() {
 	usageFiltering = 0;
 	const list = $("#server-usage-list");
-	const words = $("#usage-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#usage-filter").value);
 	const units = [...list.querySelectorAll(USAGE_UNITS)];
 	// Shown where there is more than one thing to look for in
 	$("#usage-filter-box").hidden = units.length < 2 && !words.length;
 	let kept = 0;
-	const has = (text) => words.every((word) => text.toLowerCase().includes(word));
+	const has = (text) => matchesWords(words, (word) => text.toLowerCase().includes(word));
 	for (const unit of units) {
 		// On Harbor Master every member's part is here: a customer is found on all of them at once, and a server's name
 		// keeps all of that server's
@@ -10109,11 +10119,11 @@ $("#usage-filter-clear").onclick = () => { $("#usage-filter").value = ""; applyU
 new MutationObserver(() => { if (!usageFiltering) usageFiltering = requestAnimationFrame(applyUsageFilter); })
 	.observe($("#server-usage-list"), { childList: true, subtree: true });
 function applyConvertFilter() {
-	const words = $("#convert-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#convert-filter").value);
 	const list = $("#server-convert-list");
 	let kept = 0;
 	for (const group of list.querySelectorAll(".convert-group")) {
-		const shown = !words.length || words.every((word) => group.dataset.search.includes(word));
+		const shown = !words.length || matchesWords(words, (word) => group.dataset.search.includes(word));
 		group.classList.toggle("sql-filtered", !shown);
 		if (shown) kept += 1;
 	}
@@ -10342,9 +10352,9 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 }
 // As Convert DB's filter: every word typed is in the site's name, kind, environments or exports
 function applyExportFilter() {
-	const words = $("#export-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#export-filter").value);
 	for (const group of document.querySelectorAll("#server-export-list .convert-group")) {
-		group.classList.toggle("sql-filtered", words.length > 0 && !words.every((word) => group.dataset.search.includes(word)));
+		group.classList.toggle("sql-filtered", words.length > 0 && !matchesWords(words, (word) => group.dataset.search.includes(word)));
 	}
 }
 $("#export-filter").addEventListener("input", applyExportFilter);
@@ -14033,9 +14043,9 @@ async function openMail(domain = "") {
 	drawMailWelcome();
 }
 function drawMailDomains() {
-	const words = $("#mbox-domain-find").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#mbox-domain-find").value);
 	// Found by its name as it reads too (tømrer finds xn--tmrerentreprisen-lxb.dk), or by whose it is
-	const shown = mailDomains.filter((item) => words.every((word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)
+	const shown = mailDomains.filter((item) => matchesWords(words, (word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)
 		|| (dnsOwnerOf(item)?.text || "").toLowerCase().includes(word)));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
 		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name),
@@ -14573,9 +14583,9 @@ async function showMailLogs(kind = "postfix") {
 		const list = el("div", { className: "mail-log-list" }, ...rows);
 		const none = el("p", { className: "muted relay-none", textContent: "Nothing matches.", hidden: true });
 		filter.addEventListener("input", () => {
-			const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+			const words = searchWords(filter.value);
 			let shown = 0;
-			for (const row of rows) { row.hidden = !words.every((word) => row.dataset.search.includes(word)); shown += !row.hidden; }
+			for (const row of rows) { row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word)); shown += !row.hidden; }
 			none.hidden = shown > 0;
 		});
 		const kinds = el("div", { className: "cf-segments mail-log-kinds", role: "radiogroup", ariaLabel: "Log" },
@@ -14894,10 +14904,10 @@ async function showRspamd(action = "") {
 	const shownCount = el("span", { className: "dns-group-count", textContent: String(rows.length) });
 	const none = el("p", { className: "muted mail-none", hidden: true });
 	function applyRspamdFilter() {
-		const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+		const words = searchWords(filter.value);
 		let shown = 0;
 		rows.forEach((row) => {
-			row.hidden = !words.every((word) => row.dataset.search.includes(word));
+			row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word));
 			if (!row.hidden) shown += 1;
 		});
 		filterBox.hidden = !rows.length;
@@ -15418,9 +15428,9 @@ function domainRowText(item, name) {
 function drawDnsZones() {
 	// Not read yet: its own loading stays
 	if (!dnsZones) return;
-	const words = $("#dns-zone-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = searchWords($("#dns-zone-filter").value);
 	// Found by its name, or by whose it is (a customer's name, a user's)
-	const shown = dnsZones.filter((item) => words.every((word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
+	const shown = dnsZones.filter((item) => matchesWords(words, (word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.id === dnsZone?.id ? " active" : ""),
 		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"),
 		domainRowText(item, item.name),
@@ -15436,8 +15446,8 @@ $("#dns-zone-filter").addEventListener("keydown", (event) => {
 });
 $("#dns-new").onclick = () => editDnsRecord();
 $("#dns-filter").addEventListener("input", () => {
-	const words = $("#dns-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	for (const row of document.querySelectorAll("#dns-records .dns-record[data-search]")) row.hidden = !words.every((word) => row.dataset.search.includes(word));
+	const words = searchWords($("#dns-filter").value);
+	for (const row of document.querySelectorAll("#dns-records .dns-record[data-search]")) row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word));
 	// A group with nothing found goes with it
 	for (const group of document.querySelectorAll("#dns-records .dns-group")) group.hidden = !group.querySelector(".dns-record:not([hidden])");
 });
@@ -16733,8 +16743,8 @@ function renderUsers() {
 	if (users.length <= 4) $("#people-filter").value = "";
 	$("#users-layout-grid").setAttribute("aria-pressed", String(usersLayout === "grid"));
 	$("#users-layout-list").setAttribute("aria-pressed", String(usersLayout === "list"));
-	const words = $("#people-filter").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-	const shown = users.filter((user) => words.every((word) => userText(user).includes(word)));
+	const words = searchWords($("#people-filter").value);
+	const shown = users.filter((user) => matchesWords(words, (word) => userText(user).includes(word)));
 	const list = usersLayout === "list" && users.length > 1;
 	$("#users-list").classList.toggle("as-list", list);
 	const add = addFirstCard(users.length ? "Add a user" : "Add your first user", "Give someone a login of their own, with only the sites and databases they may use", () => openUserEditor());
@@ -16810,10 +16820,10 @@ function grantSearch(list, placeholder, itemSelector = ".grant-site, .grant-chip
 	const empty = el("p", { className: "muted grant-no-match", textContent: "Nothing matches the filter.", hidden: true });
 	const items = () => [...list.children].filter((item) => item.matches(itemSelector));
 	const apply = () => {
-		const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+		const words = searchWords(input.value);
 		let shown = 0;
 		for (const item of items()) {
-			item.hidden = !words.every((word) => (item.dataset.search || item.textContent).toLowerCase().includes(word));
+			item.hidden = !matchesWords(words, (word) => (item.dataset.search || item.textContent).toLowerCase().includes(word));
 			if (!item.hidden) shown += 1;
 		}
 		empty.hidden = box.hidden || shown > 0 || !words.length;
@@ -17708,8 +17718,8 @@ async function deleteUser(id) {
 const auditDialog = $("#dlg-audit");
 let auditEntries = [];
 function renderAudit() {
-	const words = $("#audit-search").value.trim().toLowerCase();
-	const shown = auditEntries.filter((entry) => !words || `${entry.user} ${entry.message} ${entry.ip}`.toLowerCase().includes(words));
+	const words = $("#audit-search").value;
+	const shown = auditEntries.filter((entry) => matchesSearch(`${entry.user} ${entry.message} ${entry.ip}`, words));
 	$("#audit-list").replaceChildren(...(shown.length ? shown.map((entry) => el("div", { className: "log-row audit-row" },
 		el("span", { className: "log-time", textContent: formatDate(entry.time * 1000) }),
 		el("span", { className: "log-source", textContent: entry.user, title: entry.ip }),

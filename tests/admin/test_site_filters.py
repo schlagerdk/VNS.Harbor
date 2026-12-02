@@ -49,7 +49,8 @@ console.log(JSON.stringify([run([1, 2, 3], { search: false }), run([1], { search
 		"""Umbraco, its versions and C# / .NET counted and filtered this server's sites, never the Windows servers' (1.0.120)"""
 		text = (ADMIN / "static/app.js").read_text()
 		start = text.index("const umbracoMajorOf = ")
-		parts = [text[start:text.index("\n", start)], function_source(text, "umbracoMajors"), function_source(text, "windowsSearched")]
+		parts = [text[start:text.index("\n", start)], function_source(text, "umbracoMajors"), function_source(text, "windowsSearched"),
+				 text[text.index("function searchWords("):text.index("async function run(action)")]]
 		start = text.index("const windowsMatches = ")
 		parts.append(text[start:text.index(";\n", start) + 2])
 		harness = """

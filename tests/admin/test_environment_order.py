@@ -239,7 +239,9 @@ console.log(JSON.stringify(["13.13.0", "18.3.0", "18.3.1", "18.4.2", ""].map((um
     def test_filter_shows_with_more_than_two_environments_and_matches_all_words(self):
         source = (APP / "static/app.js").read_text()
         self.assertIn("search.hidden = targets.childElementCount <= 2;", source)
-        code = source[source.index("function filterTargets()"):source.index('$("#targets-search").oninput')]
+        # The search's own helpers (searchWords, matchesWords: ! leaves a word out) with it
+        code = source[source.index("function searchWords("):source.index("async function run(action)")] \
+            + source[source.index("function filterTargets()"):source.index('$("#targets-search").oninput')]
         script = """
 const search = {value: ""}, none = {hidden: true};
 const panels = [{dataset: {search: "help.kikayo.dk production"}}, {dataset: {search: "tømrer.dk production server.test"}}, {dataset: {search: "dev.test development"}}];

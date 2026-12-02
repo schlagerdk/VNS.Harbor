@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.173] - Unreleased
+
+### Features
+
+- Every search field leaves out what a word with ! before it matches: !anden.dk shows everything but anden.dk, and nomeco !test nomeco's without the test ones. The same in each: the sites at the top, Cloudflare's and Mail's domains, records, SQL, users, logs, Usage, Convert, Export and the dropdowns that can be searched. Those that matched what was typed as one phrase (the logs, the audit log, the Windows lists, the package picker) take it word by word now, as the others.
+
 ## [1.0.172] - 2026-12-02
 
 ### Fixes
