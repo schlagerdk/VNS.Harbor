@@ -1740,7 +1740,34 @@ def api_dns_zones():
     except _cloudflare.CloudflareError as exc:
         return error(str(exc), 502)
     user = me()
-    return jsonify(zones=[item for item in found if access.dns_zone(user, item["name"])])
+    zones = [item for item in found if access.dns_zone(user, item["name"])]
+    # An administrator sees whose each is: the users it is given to, else what was noted (our own, or a customer's)
+    if access.is_admin(user):
+        owners = cfg.get("dns_owners") or {}
+        zones = [{**item, "given_to": given_to(lambda person, name=item["name"]: access.dns_zone(person, name)),
+                  "owner": owners.get(item["name"].lower())} for item in zones]
+    return jsonify(zones=zones)
+
+
+@app.route("/api/dns/zones/<zone>/owner", methods=["PUT"])
+def api_dns_zone_owner(zone):
+    """Whose a domain is, noted by an administrator until it is given to a user: our own, or a customer's by name
+    ({"kind": "own"|"customer"|"", "customer": name}; "" forgets it)"""
+    require_admin()
+    found = dns_zone_of(dns_account(), zone)
+    data = request.get_json(silent=True) or {}
+    kind, customer = data.get("kind", ""), " ".join(str(data.get("customer", "")).split())
+    if kind not in ("own", "customer", "") or (kind == "customer" and not customer) or len(customer) > 80:
+        return error("Choose our own, or a customer by name (80 characters at most)")
+    with CONFIG_LOCK:
+        owners = cfg.setdefault("dns_owners", {})
+        if kind:
+            owners[found["name"].lower()] = {"kind": kind, **({"customer": customer} if kind == "customer" else {})}
+        else:
+            owners.pop(found["name"].lower(), None)
+        save_config()
+    audit(f"Cloudflare: {found['name']} is " + ("our own" if kind == "own" else f"{customer}'s" if kind else "no one's noted"))
+    return jsonify(owner=owners.get(found["name"].lower()))
 
 
 # The Cloudflare accounts a domain may be added to (Settings, DNS, Accounts…): {"allowed": [ids]}; none kept, every one
@@ -1825,8 +1852,11 @@ def api_dns_zone_remove(zone):
     except (ValueError, _cloudflare.CloudflareError) as exc:
         return error(f"Cloudflare did not remove it: {exc}", 502)
     audit(f"Cloudflare: removed the domain {found['name']}")
-    # No user keeps it any more: their cards and menus no longer show it
+    # No user keeps it any more: their cards and menus no longer show it; whose it was is forgotten with it
     grants_forgotten("dns_domains", found["name"])
+    with CONFIG_LOCK:
+        if (cfg.get("dns_owners") or {}).pop(found["name"].lower(), None) is not None:
+            save_config()
     return jsonify(ok=True)
 
 

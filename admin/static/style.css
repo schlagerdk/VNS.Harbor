@@ -4461,9 +4461,23 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .mail-relay-card.tone-red { --tone: var(--red); }
 .mail-relay-card.tone-blue { --tone: var(--blue); }
 .mail-relay-card.tone-grey { --tone: var(--muted); }
-/* Converting a site: what is done with the files in its folder's root, three side by side */
-.root-file-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 640px) { .root-file-cards { grid-template-columns: minmax(0, 1fr); } }
+/* Whose a domain is, at the right of its row in the list of domains: a user's green, our own purple, a customer's blue */
+.dns-zone .dns-zone-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-zone .dns-zone-owner { flex: 0 1 auto; max-width: 45%; margin-left: auto; padding: 1px 8px; border-radius: 999px; overflow: hidden; text-overflow: ellipsis;
+	white-space: nowrap; font-size: 11px; font-weight: 600; }
+.dns-zone-owner.user { color: var(--green); background: rgba(63, 185, 80, .12); }
+.dns-zone-owner.own { color: #d2a8ff; background: rgba(163, 113, 247, .14); }
+.dns-zone-owner.customer { color: var(--blue); background: rgba(88, 166, 255, .12); }
+/* Converting a site (and whose a domain is): the choices one under another across the dialog, each on a line, as
+   Harbor's other dialogs have their options */
+.root-file-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 4px; }
+.root-file-cards .mail-relay-card { align-items: center; padding: 11px 14px; }
+/* The files in the folder's root, by name */
+.root-file-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.root-file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+	background: rgba(255, 255, 255, .03); }
+.root-file-chip .ico { width: 13px; height: 13px; margin: 0; color: var(--muted); }
+.root-file-chip code { background: none; padding: 0; font-size: 12.5px; color: var(--text); }
 .mail-relay-card input { position: absolute; opacity: 0; pointer-events: none; }
 .mail-relay-card:hover:not(:where(:disabled, .disabled, .off)) { border-color: color-mix(in srgb, var(--tone) 55%, var(--line)); }
 .mail-relay-card:has(input:checked) { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 10%, transparent); box-shadow: 0 0 0 1px var(--tone) inset; }

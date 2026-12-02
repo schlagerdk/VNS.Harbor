@@ -3021,9 +3021,9 @@ function focusSiteEnvironment(name) {
 
 // An HTML site made a Python or C# site (harbor site convert-kind): what happens, and what is done with the static
 // files in its folder's root (an index.html it served until now), which are not served from there any more
-const ROOT_FILE_CHOICES = [["move", "Move to wwwroot", "Served at their own addresses, such as /index.html; / is the app's", "folder", "blue"],
-	["delete", "Delete", "Gone: the app serves its own pages", "trash", "red"],
-	["keep", "Keep", "Left in the folder's root, not served", "file", "grey"]];
+const ROOT_FILE_CHOICES = [["move", "Move to wwwroot", "Still served at their own address; the front page is the app's", "folder", "blue"],
+	["delete", "Delete", "Gone for good: the app serves its own pages", "trash", "red"],
+	["keep", "Keep", "Left where they are, no longer served", "file", "grey"]];
 function askConvertKind(site) {
 	const to = site.convertible === "python" ? "Python" : "C#";
 	const files = site.root_files || [];
@@ -3038,8 +3038,11 @@ function askConvertKind(site) {
 		text: site.convertible === "python"
 			? "Its folder holds a Python app: it gets a virtual environment with its requirements.txt, a service that runs it with gunicorn, and an Apache config that sends the visits to it; what is in wwwroot Apache serves itself. Its bindings, aliases and certificate stay."
 			: `Its folder holds a C# ${site.has_project ? "project: it is built into _publish" : "build: it is run as it is"}, and gets a service and an Apache config that sends the visits to it, as Set up site makes them. Its bindings, aliases and certificate stay.`,
-		fields: files.length ? [el("div", { className: "ns-section", textContent: "The files in the folder's root" }),
-			el("p", { className: "hint", textContent: `${files.join(", ")}: served until now, not from there once it is converted.` }), choices] : [],
+		// The files by name, as chips, then what is done with them: one choice under another
+		fields: files.length ? [el("div", { className: "ns-section", textContent: `The ${files.length === 1 ? "file" : "files"} in the folder's root` }),
+			el("div", { className: "root-file-list" }, ...files.map((name) => el("span", { className: "root-file-chip" }, svgIcon("file"), el("code", { textContent: name })))),
+			el("p", { className: "hint", textContent: `Served until now. Once it is converted, the folder's root is not: choose what becomes of ${files.length === 1 ? "it" : "them"}.` }),
+			choices] : [],
 		submit: async (form) => {
 			const t = await openTask({ kind: "convert_kind", site: site.name, root_files: form.querySelector("input[name=root_files]:checked")?.value || "keep" });
 			if (t) t.afterTask = () => run(() => loadSites());
@@ -10968,10 +10971,14 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 			}
 		});
 	};
-	// A name to type first (confirmField): the button is off until it is typed as it is, as in the other confirmations
+	// A name to type first (confirmField): the button is off until it is typed as it is, as in the other confirmations.
+	// A choice to make (required cards with none chosen yet): off until one is chosen
 	const confirm = form.querySelector("input[data-match]");
-	const syncConfirm = () => { $("#form-dialog-ok").disabled = Boolean(confirm) && confirm.value !== confirm.dataset.match; };
+	const choiceOpen = () => [...new Set([...form.querySelectorAll("input[type=radio][required]")].map((input) => input.name))]
+		.some((name) => !form.querySelector(`input[type=radio][name="${CSS.escape(name)}"]:checked`));
+	const syncConfirm = () => { $("#form-dialog-ok").disabled = (Boolean(confirm) && confirm.value !== confirm.dataset.match) || choiceOpen(); };
 	if (confirm) confirm.addEventListener("input", syncConfirm);
+	form.onchange = syncConfirm;
 	syncConfirm();
 	// Open already when one dialog takes another's place in it (Convert's Move and Convert to SQLite)
 	if (!formDialog.open) formDialog.showModal();
@@ -15308,14 +15315,24 @@ async function fillCfPart(part) {
 	const data = await api(`/api/dns/zones/${dnsZone.id}/settings/${part}`);
 	drawCfSettings(box, part, data.settings);
 }
+// Whose a domain is, for an administrator: the users it is given to, else what was noted (our own, or a customer's
+// by name until it is given to a user)
+function dnsOwnerOf(zone) {
+	if (zone.given_to?.length) return { tone: "user", text: zone.given_to.join(", "), title: `Given to ${zone.given_to.join(", ")}` };
+	if (zone.owner?.kind === "own") return { tone: "own", text: "Own", title: "Our own" };
+	if (zone.owner?.kind === "customer") return { tone: "customer", text: zone.owner.customer, title: `${zone.owner.customer}'s, noted until it is given to a user` };
+	return null;
+}
 function drawDnsZones() {
 	// Not read yet: its own loading stays
 	if (!dnsZones) return;
 	const words = $("#dns-zone-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	const shown = dnsZones.filter((item) => words.every((word) => item.name.includes(word))).sort((a, b) => byName(a.name, b.name));
+	// Found by its name, or by whose it is (a customer's name, a user's)
+	const shown = dnsZones.filter((item) => words.every((word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.id === dnsZone?.id ? " active" : ""),
-		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"), el("span", { textContent: item.name }),
-		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : [])))
+		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"), el("span", { className: "dns-zone-name", textContent: item.name }),
+		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : []),
+		...(dnsOwnerOf(item) ? [el("small", { className: "dns-zone-owner " + dnsOwnerOf(item).tone, textContent: dnsOwnerOf(item).text, title: dnsOwnerOf(item).title })] : [])))
 		: [el("p", { className: "muted dns-zones-none", textContent: "No domain matches." })]));
 }
 $("#dns-zone-filter").addEventListener("input", drawDnsZones);
@@ -15451,11 +15468,49 @@ async function showDnsZone(id, known = null) {
 		if (cfPart !== shown && cfPart !== "dns") await showCfPart(cfPart);
 	}
 }
+// Whose a domain is, noted by an administrator: our own, or a customer's by name until it is given to a user (then
+// its user shows, and what is noted here is kept for when it is not)
+const DNS_OWNER_CHOICES = [["own", "Own", "Ours, not a customer's", "flag", "purple"], ["customer", "A customer", "Theirs, by name", "user", "blue"],
+	["", "Not noted", "Nothing said of it", "minus", "grey"]];
+function askDnsOwner(zone) {
+	const noted = zone.owner?.kind || "";
+	const customer = el("input", { name: "customer", maxLength: 80, autocomplete: "off", value: zone.owner?.customer || "", placeholder: "The customer's name",
+		"data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other" });
+	const customerField = el("label", { className: "dns-field" }, "Customer", customer);
+	const show = () => {
+		const kind = form().querySelector("input[name=dns_owner]:checked")?.value;
+		customerField.hidden = kind !== "customer";
+		customer.required = kind === "customer";
+		if (kind === "customer") customer.focus();
+	};
+	const form = () => choices.closest("form") || choices;
+	const choices = el("div", { className: "mail-relay-cards root-file-cards", role: "radiogroup", ariaLabel: "Whose it is" },
+		...DNS_OWNER_CHOICES.map(([value, title, text, icon, tone]) => el("label", { className: "mail-relay-card tone-" + tone },
+			el("input", { type: "radio", name: "dns_owner", value, required: true, checked: !!zone.owner && value === noted, onchange: show }),
+			el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
+			el("span", { className: "mail-relay-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")))));
+	customerField.hidden = noted !== "customer";
+	openFormDialog({ icon: "user", title: `Whose is ${zone.name}?`, ok: "Save",
+		text: zone.given_to?.length ? `Given to ${zone.given_to.join(", ")}: shown as theirs. What is noted here shows once it is not.`
+			: "Shown beside it in the list of domains, and found by it, until it is given to a user: then that user shows.",
+		fields: [choices, customerField],
+		submit: async (form) => {
+			const kind = form.querySelector("input[name=dns_owner]:checked")?.value || "";
+			const found = await api(`/api/dns/zones/${zone.id}/owner`, { method: "PUT", json: { kind, customer: customer.value.trim() } });
+			zone.owner = found.owner || null;
+			const listed = (dnsZones || []).find((item) => item.id === zone.id);
+			if (listed) listed.owner = zone.owner;
+			toast(kind === "own" ? `${zone.name} is noted as our own.` : kind ? `${zone.name} is noted as ${customer.value.trim()}'s.` : `Nothing is noted of ${zone.name}.`, "ok");
+			drawDnsZones();
+		} });
+}
 // A domain's own actions (Remove…, an administrator's) and, while it waits for its name servers, the ones to set at its
 // registrar with Copy and Check now
 function drawDnsZoneState() {
 	const zone = dnsZone;
-	$("#dns-zone-actions").replaceChildren(...(currentUser.admin && zone?.id ? [tonedButton("Remove…", "trash", "red", () => removeDnsZone(zone))] : []));
+	$("#dns-zone-actions").replaceChildren(...(currentUser.admin && zone?.id ? [tonedButton("Owner…", "user", "blue", () => askDnsOwner(zone)),
+		tonedButton("Remove…", "trash", "red", () => removeDnsZone(zone))] : []));
 	drawDnsMailAction(zone);
 	const pending = zone?.status && zone.status !== "active";
 	const box = $("#dns-zone-pending");

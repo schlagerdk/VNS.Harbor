@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.164] - Unreleased
+
+### Features
+
+- Cloudflare's domains say whose each is, at the right of its row and found by it: the users it is given to, else what an administrator noted with Owner… on the domain (our own, or a customer by name until it is given to a user). Forgotten with the domain when it is removed.
+
+### Fixes
+
+- Converting a site: the files in its folder's root are shown by name, and what becomes of them is chosen from options one under another across the dialog, as Harbor's other dialogs have them; three narrow cards wrapped their words.
+- A dialog with a choice to make keeps its button off until one is chosen (Convert's files in the folder's root, a domain's owner), as a confirmation keeps it off until the name is typed.
+- A test of Publish from your machine took "pip" anywhere in a command as an install: a temporary folder's random name held it once on GitHub.
+
 ## [1.0.163] - 2026-12-02
 
 ### Fixes
