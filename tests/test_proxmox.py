@@ -328,5 +328,148 @@ class PutKeyTests(unittest.TestCase):
 		self.assertEqual(agent.calls, [])
 
 
+class SetUpFromRootTests(unittest.TestCase):
+	"""Root's login given once: Harbor's own role, user and token made, only the token kept"""
+
+	class Fake:
+		def __init__(self, roles=(), users=(), pools=(), tfa=False):
+			self.calls = []
+			self.roles, self.users, self.pools, self.tfa = roles, users, pools, tfa
+
+		def request(self, method, path, body=None):
+			self.calls.append((method, path, body))
+			data = None
+			if path == "/access/ticket":
+				data = {"ticket": "PVE:!tfa!x" if self.tfa else "PVE:root@pam:abc", "CSRFPreventionToken": "csrf", "username": "root@pam"}
+			elif path == "/access/roles" and method == "GET":
+				data = [{"roleid": name} for name in self.roles]
+			elif path == "/access/users" and method == "GET":
+				data = [{"userid": name} for name in self.users]
+			elif path == "/pools" and method == "GET":
+				data = [{"poolid": name} for name in self.pools]
+			elif "/token/" in path and method == "DELETE":
+				return 500, "no such token", json.dumps({"data": None, "message": "no such token"})
+			elif "/token/" in path and method == "POST":
+				data = {"full-tokenid": "harbor@pve!" + path.rsplit("/", 1)[1], "value": "0b9e3c1a-aaaa-bbbb-cccc-ddddeeeeffff"}
+			return 200, "OK", json.dumps({"data": data})
+
+	def test_a_first_set_up_makes_the_role_user_pool_acl_and_token(self):
+		fake = self.Fake()
+		settings, done = proxmox.set_up({"host": "pve01.example.com", "user": "root@pam", "password": "s3cret", "pool": "harbor", "fingerprint": "AA:" * 31 + "AA"},
+			connection=fake, host_name="linux-01.example.com")
+		calls = [(method, path) for method, path, _body in fake.calls]
+		self.assertIn(("POST", "/access/roles"), calls)
+		self.assertIn(("POST", "/access/users"), calls)
+		self.assertIn(("POST", "/pools"), calls)
+		acl = next(body for method, path, body in fake.calls if path == "/access/acl")
+		self.assertEqual(acl, {"path": "/", "users": "harbor@pve", "roles": "Harbor", "propagate": 1})
+		role = next(body for method, path, body in fake.calls if path == "/access/roles" and method == "POST")
+		self.assertIn("VM.Migrate", role["privs"].split(","))
+		# A token of this server's own, its secret kept, root's password not
+		self.assertEqual(settings["token_id"], "harbor@pve!harbor-linux-01")
+		self.assertEqual(settings["secret"], "0b9e3c1a-aaaa-bbbb-cccc-ddddeeeeffff")
+		self.assertNotIn("s3cret", json.dumps(settings))
+		self.assertEqual(next(body for method, path, body in fake.calls if "/token/" in path and method == "POST")["privsep"], 0)
+		self.assertEqual(len(done), 5)
+
+	def test_run_again_brings_the_role_up_to_date_and_makes_the_token_anew(self):
+		fake = self.Fake(roles=("Harbor",), users=("harbor@pve",), pools=("harbor",))
+		proxmox.set_up({"host": "pve01.example.com", "password": "s3cret", "pool": "harbor"}, connection=fake, host_name="linux-01")
+		calls = [(method, path) for method, path, _body in fake.calls]
+		self.assertIn(("PUT", "/access/roles/Harbor"), calls)
+		self.assertNotIn(("POST", "/access/users"), calls)
+		self.assertNotIn(("POST", "/pools"), calls)
+		self.assertLess(calls.index(("DELETE", "/access/users/harbor@pve/token/harbor-linux-01")), calls.index(("POST", "/access/users/harbor@pve/token/harbor-linux-01")))
+
+	def test_without_a_pool_given_harbor_s_own_is_made_and_kept(self):
+		fake = self.Fake()
+		settings, _done = proxmox.set_up({"host": "pve01.example.com", "password": "s3cret"}, connection=fake, host_name="linux-01")
+		self.assertEqual(next(body for method, path, body in fake.calls if path == "/pools" and method == "POST")["poolid"], "harbor")
+		self.assertEqual(settings["pool"], "harbor")
+
+	def test_only_a_token_harbor_made_goes_with_it(self):
+		self.assertTrue(proxmox.made_by_harbor({"token_id": "harbor@pve!harbor-linux-02"}))
+		self.assertFalse(proxmox.made_by_harbor({"token_id": "harbor@pve!harbor"}))
+		self.assertFalse(proxmox.made_by_harbor({"token_id": "ops@pve!harbor-x"}))
+		# With root's login: a token may not take itself out
+		fake = self.CleanFake()
+		self.assertEqual(proxmox.remove_token({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=fake),
+			["Removed the API token harbor@pve!harbor-linux-02"])
+		self.assertEqual(fake.calls[0][:2], ("POST", "/access/ticket"))
+		self.assertEqual(fake.calls[-1][:2], ("DELETE", "/access/users/harbor@pve/token/harbor-linux-02"))
+		with self.assertRaises(ValueError):
+			proxmox.remove_token({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": ""}, connection=fake)
+
+	class CleanFake(Fake):
+		def __init__(self, tokens=("harbor-linux-02",), members=(), users=("harbor@pve",)):
+			super().__init__(roles=("Harbor",), users=users, pools=("harbor",))
+			self.tokens, self.members = tokens, members
+
+		def request(self, method, path, body=None):
+			if path == "/access/users/harbor@pve/token" and method == "GET":
+				self.calls.append((method, path, body))
+				return 200, "OK", json.dumps({"data": [{"tokenid": name} for name in self.tokens]})
+			if "/token/" in path and method == "DELETE":
+				# The token there, taken out
+				self.calls.append((method, path, body))
+				return 200, "OK", json.dumps({"data": None})
+			if path == "/pools/harbor" and method == "GET":
+				self.calls.append((method, path, body))
+				return 200, "OK", json.dumps({"data": {"members": [{"vmid": vmid} for vmid in self.members]}})
+			return super().request(method, path, body)
+
+	def test_the_last_server_cleans_up_user_role_and_an_empty_pool(self):
+		fake = self.CleanFake()
+		done = proxmox.clean_up({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=fake)
+		calls = [(method, path) for method, path, _body in fake.calls]
+		self.assertIn(("DELETE", "/access/users/harbor@pve"), calls)
+		self.assertIn(("DELETE", "/access/roles/Harbor"), calls)
+		self.assertIn(("DELETE", "/pools/harbor"), calls)
+		self.assertEqual(len(done), 3)
+
+	def test_a_pool_with_vms_is_kept(self):
+		fake = self.CleanFake(members=(201,))
+		done = proxmox.clean_up({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=fake)
+		self.assertNotIn(("DELETE", "/pools/harbor"), [(method, path) for method, path, _body in fake.calls])
+		self.assertIn("Kept the pool harbor", done[-1])
+
+	def test_refused_while_another_harbor_server_uses_the_user(self):
+		fake = self.CleanFake(tokens=("harbor-linux-02", "harbor-linux-01"))
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "harbor@pve!harbor-linux-01"):
+			proxmox.clean_up({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=fake)
+		self.assertFalse([path for method, path, _body in fake.calls if method == "DELETE"])
+
+	def test_other_tokens_chosen_go_with_the_user(self):
+		fake = self.CleanFake(tokens=("harbor-linux-02", "harbor"))
+		with self.assertRaises(proxmox.TokensLeft) as refused:
+			proxmox.clean_up({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=fake)
+		self.assertEqual(refused.exception.others, ["harbor"])
+		done = proxmox.clean_up({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret", "also_tokens": ["harbor"]}, connection=fake)
+		self.assertIn(("DELETE", "/access/users/harbor@pve"), [(method, path) for method, path, _body in fake.calls])
+		self.assertEqual(done[0], "Removed the user harbor@pve and its tokens")
+
+	def test_what_another_server_cleaned_up_is_passed_by(self):
+		fake = self.CleanFake(users=())
+		fake.roles = ()
+		done = proxmox.clean_up({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=fake)
+		self.assertEqual(done[0], "The user harbor@pve was gone already")
+		self.assertNotIn(("DELETE", "/access/users/harbor@pve"), [(method, path) for method, path, _body in fake.calls])
+
+	def test_a_token_gone_already_is_not_an_error(self):
+		gone = self.Fake()
+		self.assertEqual(proxmox.remove_token({**SETTINGS, "token_id": "harbor@pve!harbor-linux-02"}, {"password": "s3cret"}, connection=gone),
+			["The API token harbor@pve!harbor-linux-02 was gone already"])
+
+	def test_a_second_factor_is_said(self):
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "second factor"):
+			proxmox.set_up({"host": "pve01.example.com", "password": "s3cret"}, connection=self.Fake(tfa=True), host_name="linux-01")
+
+	def test_the_login_is_checked(self):
+		with self.assertRaises(ValueError):
+			proxmox.set_up({"host": "pve01.example.com", "user": "root", "password": "x"}, connection=self.Fake())
+		with self.assertRaises(ValueError):
+			proxmox.set_up({"host": "pve01.example.com", "password": ""}, connection=self.Fake())
+
+
 if __name__ == "__main__":
 	unittest.main()

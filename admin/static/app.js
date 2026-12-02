@@ -9,16 +9,13 @@ let backgroundScrollPosition = null;
 function syncModalScrollLock() {
 	const locked = !!document.querySelector("dialog[open], #dock:not([hidden])");
 	if (locked && backgroundScrollPosition === null) {
-		backgroundScrollPosition = { x: window.scrollX, y: window.scrollY };
-		document.body.style.setProperty("--modal-scroll-top", `${-backgroundScrollPosition.y}px`);
-		document.body.style.setProperty("--modal-scroll-left", `${-backgroundScrollPosition.x}px`);
+		// Where it is down the page, put back should anything have moved it while the dialog was open
+		backgroundScrollPosition = { x: 0, y: window.scrollY };
 		document.documentElement.classList.add("modal-scroll-locked");
 	} else if (!locked && backgroundScrollPosition !== null) {
 		const position = backgroundScrollPosition;
 		backgroundScrollPosition = null;
 		document.documentElement.classList.remove("modal-scroll-locked");
-		document.body.style.removeProperty("--modal-scroll-top");
-		document.body.style.removeProperty("--modal-scroll-left");
 		window.scrollTo(position.x, position.y);
 	}
 }
@@ -624,6 +621,17 @@ function secretField(input) {
 		input.setSelectionRange(caret, caret);
 		input.dispatchEvent(new Event("input", { bubbles: true }));
 	});
+	// A password filled in by a password manager or the browser (autofill) is set as the field's value, with no key
+	// typed: taken as the secret, and shown as dots at once, never as itself
+	const filled = () => {
+		const raw = VALUE.get.call(input) || "";
+		if (raw === (shown ? secret : "•".repeat(secret.length)) || raw.includes("•")) return;
+		secret = raw.replace(/[\r\n]/g, "");
+		show();
+		input.setSelectionRange(secret.length, secret.length);
+	};
+	input.addEventListener("input", filled, true);
+	input.addEventListener("change", filled, true);
 	// Its value is the password for the dialogs; set (to empty, or a password given back) it shows as many dots
 	Object.defineProperty(input, "value", { configurable: true, get: () => secret, set: (value) => { secret = String(value ?? ""); show(); } });
 	input.form?.addEventListener("reset", () => setTimeout(() => { secret = ""; shown = false; show(); }));
@@ -996,7 +1004,8 @@ async function apiCall(url, options = {}) {
 	const data = await response.json().catch(() => ({}));
 	// Apache answers 502 or 503 itself while the admin site starts (after an update): no JSON of its own
 	if ((response.status === 502 || response.status === 503) && !data.error) throw new Error("The admin site is starting. Try again in a moment.");
-	if (!response.ok) throw new Error(data.error || response.statusText);
+	// What the server said with it (more than its message) goes with the error, for the one who asked
+	if (!response.ok) throw Object.assign(new Error(data.error || response.statusText), { data });
 	// Saved on the master, but a member did not take it
 	if (data.members_error) toast(`Saved here; not sent to ${data.members_error}`, "error");
 	return data;
@@ -10980,7 +10989,7 @@ function menuCard() {
 		await openMenuSettings();
 	} });
 	const extras = [
-		...(currentUser.dns_account ? [{ key: "dns_menu", setting: currentUser.menu_setting?.dns || "auto", label: "Cloudflare", icon: "cloud" }] : []),
+		...(currentUser.dns_account || currentUser.simply ? [{ key: "dns_menu", setting: currentUser.menu_setting?.dns || "auto", label: "DNS", icon: "cloud" }] : []),
 		...(currentUser.mail_server ? [{ key: "mail_menu", setting: currentUser.menu_setting?.mail || "auto", label: "Mail", icon: "mail" }] : [])];
 	card.append(row("grid", "In the menu", chips("In the top menu", [
 		{ label: "Automatic", icon: "sync", on: automatic, click: async () => {
@@ -10997,8 +11006,8 @@ function menuCard() {
 			toast(next === "hide" ? `${label} is out of the top menu.` : `${label} is in the top menu.`, "ok");
 			await openMenuSettings();
 		} }))]),
-		automatic ? "Automatic: Web Server while there are sites here, SQL Server while SQL Server or its tools are. Cloudflare and Mail while they are set up; users given a domain keep them in theirs."
-			: "Web Server and SQL Server as chosen. Cloudflare and Mail while they are set up; users given a domain keep them in theirs."));
+		automatic ? "Automatic: Web Server while there are sites here, SQL Server while SQL Server or its tools are. DNS (Cloudflare, Simply.com) and Mail while they are set up; users given a domain keep them in theirs."
+			: "Web Server and SQL Server as chosen. DNS (Cloudflare, Simply.com) and Mail while they are set up; users given a domain keep them in theirs."));
 	// Where the admin opens: the user's own choice while both are in the menu, else the one there is
 	const START_CHOICES = [["sites", "Web Server", "globe"], ["sql", "SQL Server", "database"]];
 	card.append(shown.web && shown.sql
@@ -13901,7 +13910,8 @@ async function simplyCard() {
 		text: configured ? "Its domains are under DNS in the top menu with Cloudflare's: each says where its DNS is, and moves between Simply.com and Cloudflare (records, DNSSEC and name servers). The key is kept for root only, and never shown again."
 			: "Connect the Simply.com account the domains are bought through: its domains are listed under DNS in the top menu, and moved to Cloudflare and back by Harbor, nothing to do at Simply.com.",
 		actions: [tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "globe", configured ? "blue" : "green", askSimplyAccount),
-			...(configured ? [tonedButton("Remove…", "trash", "red", () => run(removeSimplyAccount))] : [])] });
+			// Its domains under DNS, as Cloudflare's card opens them
+			...(configured ? [tonedButton("Open", "external", "teal", () => go("#dns")), tonedButton("Remove…", "trash", "red", () => run(removeSimplyAccount))] : [])] });
 	card.classList.add("tool-card-wide", "actions-below");
 	return card;
 }
@@ -14004,33 +14014,32 @@ let mailSettings = {};
 async function openMailSettings() {
 	mailSettings = await api("/api/mail/settings");
 	const configured = mailSettings.configured;
-	const card = toolCard({ icon: "mail", tone: "blue", title: "mailcow",
-		detail: configured ? mailSettings.host : "Not set up", state: configured ? "Connected" : "Not set up", stateClass: configured ? "ok" : "",
-		text: configured ? "Its domains are under Mail in the top menu. The API key is kept for root only, and never shown again."
-			: "Connect the mailcow server, and its domains, mailboxes and aliases are kept under Mail in the top menu, by administrators and the users given a domain. A new domain gets its DNS records in Cloudflare, or at Simply.com where its DNS is kept there.",
-		actions: [tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "mail", configured ? "blue" : "green", askMailServer),
-			...(configured ? [tonedButton("Open Mail", "mail", "teal", () => go("#mail")), tonedButton("Remove…", "trash", "red", () => run(removeMailServer))] : [])] });
+	const actions = () => [tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "mail", configured ? "blue" : "green", askMailServer),
+		...(configured ? [tonedButton("Open", "external", "teal", () => go("#mail")), tonedButton("Remove…", "trash", "red", () => run(removeMailServer))] : [])];
+	const text = configured ? "Its domains are under Mail in the top menu. The API key is kept for root only, and never shown again."
+		: "Connect the mailcow server, and its domains, mailboxes and aliases are kept under Mail in the top menu, by administrators and the users given a domain. A new domain gets its DNS records in Cloudflare, or at Simply.com where its DNS is kept there.";
+	// One card: the server, how it runs (its version, its containers and storage, read after), and what is done with it
+	const card = toolCard({ icon: "mail", tone: "blue", title: "mailcow", detail: configured ? mailSettings.host : "Not set up",
+		state: configured ? "Reading…" : "Not set up", stateClass: "", text, actions: actions() });
 	card.classList.add("tool-card-wide", "actions-below");
-	const cards = [card];
-	if (configured) {
-		const state = toolCard({ icon: "activity", tone: "green", title: "Server state", detail: mailSettings.host, state: "Reading…", rows: [] });
-		state.classList.add("tool-card-wide");
-		cards.push(state);
-		api("/api/mail/status").then((found) => {
-			const allUp = found.running === found.total;
-			const down = found.containers.filter((item) => item.state !== "running");
-			state.replaceWith(Object.assign(toolCard({ icon: "activity", tone: allUp ? "green" : "amber", title: `mailcow ${found.version}`, detail: found.host,
-				state: allUp ? "Runs" : `${down.length} stopped`, stateClass: allUp ? "ok" : "warn",
-				rows: [toolRow("Containers", `${found.running} of ${found.total} running`, { on: allUp }),
-					...(found.disk.total ? [toolRow("Mail storage", `${found.disk.used} of ${found.disk.total} (${found.disk.percent} %)`, { on: Number(found.disk.percent) < 90 })] : []),
-					...down.map((item) => toolRow(item.name, item.state || "stopped", { on: false }))] }), { className: "tool-card tool-card-wide tone-" + (allUp ? "green" : "amber") }));
-		}).catch((failure) => {
-			state.querySelector(".tool-state").textContent = "Not reached";
-			state.querySelector(".tool-state").className = "tool-state bad";
-			state.append(el("p", { className: "tool-text", textContent: failure.message }));
-		});
-	}
-	$("#server-mail-list").replaceChildren(...cards);
+	$("#server-mail-list").replaceChildren(card);
+	if (!configured) return;
+	api("/api/mail/status").then((found) => {
+		const allUp = found.running === found.total;
+		const down = found.containers.filter((item) => item.state !== "running");
+		const shown = toolCard({ icon: "mail", tone: allUp ? "blue" : "amber", title: `mailcow ${found.version}`, detail: found.host,
+			state: allUp ? "Runs" : `${down.length} stopped`, stateClass: allUp ? "ok" : "warn", text,
+			rows: [toolRow("Containers", `${found.running} of ${found.total} running`, { on: allUp }),
+				...(found.disk.total ? [toolRow("Mail storage", `${found.disk.used} of ${found.disk.total} (${found.disk.percent} %)`, { on: Number(found.disk.percent) < 90 })] : []),
+				...down.map((item) => toolRow(item.name, item.state || "stopped", { on: false }))],
+			actions: actions() });
+		shown.classList.add("tool-card-wide", "actions-below");
+		card.replaceWith(shown);
+	}).catch((failure) => {
+		card.querySelector(".tool-state").textContent = "Not reached";
+		card.querySelector(".tool-state").className = "tool-state bad";
+		card.querySelector(".tool-text").textContent = failure.message;
+	});
 }
 // The server and its API key, tried before they are kept
 function askMailServer() {
@@ -18631,6 +18640,8 @@ function toolCard({ icon, tone, title, detail, state, stateClass, text, rows, ac
 	return card;
 }
 
+// A line with its button on a card with buttons under it: no box of its own, so its button stands right over theirs
+const flushRow = (row) => (row.classList.add("flush"), row);
 function toolRow(name, detail, { on = null, action = null, code = false } = {}) {
 	const row = el("li", { className: "tool-row" });
 	if (on !== null) row.append(el("span", { className: "dot" + (on ? " on" : "") }));
@@ -18651,7 +18662,10 @@ function serverToolCards(status) {
 	cards.push(toolCard({
 		icon: "database", tone: "purple", title: "Microsoft SQL Server", detail: sql.installed ? `Version ${sql.version}` : "For the sites' databases",
 		state: sql.installed ? (sql.running ? "Running" : "Stopped") : "Not installed", stateClass: sql.installed ? (sql.running ? "ok" : "bad") : "",
-		text: sql.installed ? "" : "Not needed when the sites use a Microsoft SQL Server elsewhere.",
+		// Its own login, which the backups and the database scripts use: said once, and a short line of it changed from there
+		text: sql.installed ? "The backups (in Scheduled jobs) and the database scripts log in with its sa password." : "Not needed when the sites use a Microsoft SQL Server elsewhere.",
+		rows: sql.installed ? [flushRow(toolRow("sa password", sa.set ? "Set" : "Not set",
+			{ on: sa.set, action: Object.assign(tonedButton(sa.set ? "Change…" : "Set…", "key", sa.set ? "blue" : "green", () => askServerTool("sa_password")), { className: "tool-row-action" }) }))] : [],
 		actions: sql.installed
 			? [updateButton(sql.newer ?? null, () => confirmServerTool("Update Microsoft SQL Server?", `Takes the newest update of this version${sql.newer ? ` (${sql.newer})` : ""}. The service restarts, so take a backup first.`, "Update", { tool: "sql_update" })),
 				toolButton("Remove…", () => askServerTool("sql_uninstall", { tools: tools.installed }), "ghost tool-danger")]
@@ -18665,18 +18679,14 @@ function serverToolCards(status) {
 			? toolButton("Remove", () => confirmServerTool("Remove the Microsoft SQL Server tools?", "sqlcmd goes, the backups stop, and the Microsoft SQL Server connections on the SQL Server page are removed: none of them works without it. Microsoft SQL Server and its databases stay.", "Remove", { tool: "tools_uninstall" }, true), "ghost tool-danger")
 			: toolButton("Install", () => runServerTool({ tool: "tools_install" }), "primary")],
 	}));
-	if (sql.installed) cards.push(toolCard({
-		icon: "key", tone: "amber", title: "sa password", detail: "Microsoft SQL Server's own login",
-		state: sa.set ? "Set" : "Not set", stateClass: sa.set ? "ok" : "warn",
-		text: sa.set ? "The backups (in Scheduled jobs) and the database scripts log in with it." : "The backups and the database scripts need it.",
-		actions: [toolButton(sa.set ? "Change…" : "Set…", () => askServerTool("sa_password"), sa.set ? "ghost" : "primary")],
-	}));
 	const pg = status.postgres || {}, pgTools = status.postgres_tools || {}, pgPassword = status.postgres_password || {};
 	cards.push(sqlGroup("PostgreSQL"));
 	cards.push(toolCard({
 		icon: "database", tone: "blue", title: "PostgreSQL", detail: pg.installed ? `Version ${pg.version}` : "For C# and Python sites' databases",
 		state: pg.installed ? (pg.running ? "Running" : "Stopped") : "Not installed", stateClass: pg.installed ? (pg.running ? "ok" : "bad") : "",
-		text: pg.installed ? "" : "Not needed when the sites use a PostgreSQL elsewhere. Umbraco does not run on PostgreSQL.",
+		text: pg.installed ? "The backups (in Scheduled jobs) and the connection here log in with its postgres password." : "Not needed when the sites use a PostgreSQL elsewhere. Umbraco does not run on PostgreSQL.",
+		rows: pg.installed ? [flushRow(toolRow("postgres password", pgPassword.set ? "Set" : "Not set",
+			{ on: pgPassword.set, action: Object.assign(tonedButton(pgPassword.set ? "Change…" : "Set…", "key", pgPassword.set ? "blue" : "green", () => askServerTool("pg_password")), { className: "tool-row-action" }) }))] : [],
 		actions: pg.installed
 			? [updateButton(pg.newer ?? null, () => confirmServerTool("Update PostgreSQL?", `Takes the newest update of this version${pg.newer ? ` (${pg.newer})` : ""}. The service restarts, so take a backup first.`, "Update", { tool: "pg_update" })),
 				toolButton("Remove…", () => askServerTool("pg_uninstall"), "ghost tool-danger")]
@@ -18690,12 +18700,6 @@ function serverToolCards(status) {
 		actions: pg.installed ? [] : [pgTools.installed
 			? toolButton("Remove", () => confirmServerTool("Remove the PostgreSQL tools?", "psql, pg_dump and pg_restore go, and the PostgreSQL connections on the SQL Server page are removed: none of them works without them.", "Remove", { tool: "pg_tools_uninstall" }, true), "ghost tool-danger")
 			: toolButton("Install", () => runServerTool({ tool: "pg_tools_install" }), "primary")],
-	}));
-	if (pg.installed) cards.push(toolCard({
-		icon: "key", tone: "amber", title: "postgres password", detail: "PostgreSQL's own login",
-		state: pgPassword.set ? "Set" : "Not set", stateClass: pgPassword.set ? "ok" : "warn",
-		text: pgPassword.set ? "The backups (in Scheduled jobs) and the connection here log in with it." : "The backups and the connection here need it.",
-		actions: [toolButton(pgPassword.set ? "Change…" : "Set…", () => askServerTool("pg_password"), pgPassword.set ? "ghost" : "primary")],
 	}));
 	// The backups are jobs of Scheduled jobs, suggested there once SQL Server and its tools are here
 	// Scheduled jobs is a tab of its own
@@ -20083,24 +20087,105 @@ function askProxmox() {
 	const secret = el("input", { name: "proxmox_secret", type: "password", ...ignore, required: !proxmoxSettings.configured,
 		placeholder: proxmoxSettings.configured ? "Kept: leave empty to keep it" : "Paste the token's secret" });
 	const pool = input("proxmox_pool", { placeholder: "Optional, such as harbor", value: proxmoxSettings.pool || "" });
+	// How Harbor gets in: root's login once, and Harbor makes its own user, role and token (recommended); or a token made
+	// by hand in Proxmox. Root's password is used for that alone, and never kept
+	const login = input("proxmox_login", { value: "root@pam" });
+	const password = el("input", { name: "proxmox_root_password", type: "password", ...ignore, placeholder: "Used once, never kept" });
+	const auth = proxmoxSettings.configured ? "token" : "root";
+	const kinds = el("div", { className: "type-cards dns-auth" },
+		...[["root", "Root login", "Harbor makes its own user, role and token in Proxmox: nothing to set up there"],
+			["token", "API token", "One made by hand in Proxmox, with the role it needs"]].map(([value, title, text]) => el("label", { className: "type-card" },
+			el("input", { type: "radio", name: "proxmox_auth", value, checked: value === auth }),
+			el("span", { className: "tc-title", textContent: title }), el("span", { className: "tc-sub", textContent: text }))));
+	const rootFields = el("div", { className: "dns-auth-fields" }, el("div", { className: "ns-grid" }, el("label", {}, "Login", login), el("label", {}, "Password", password)),
+		el("p", { className: "hint", textContent: "Harbor logs in once as it, makes the user harbor@pve, the role Harbor (what Harbor does in Proxmox: its VMs cloned, configured, started, stopped, moved and watched) over the datacenter, the pool harbor its new VMs go in, and an API token for this server, and keeps only the token." }));
+	// The pool is asked with a token alone: with root's login Harbor makes its own, harbor
+	const tokenFields = el("div", { className: "dns-auth-fields" }, el("div", { className: "ns-grid" }, el("label", {}, "Token ID", token), el("label", {}, "Secret", secret)),
+		el("label", {}, "Pool", pool),
+		el("p", { className: "hint", textContent: "Datacenter, Permissions: a user and API token of Harbor's own (privilege separation off), with a role of VM.Allocate, VM.Audit, VM.Clone, VM.Config.*, VM.GuestAgent.Unrestricted, VM.Migrate, VM.PowerMgmt, Datastore.AllocateSpace, Datastore.Audit, Pool.Audit, Pool.Allocate, SDN.Use and Sys.Audit over the datacenter." }));
+	const show = () => {
+		const kind = kinds.querySelector("input:checked").value;
+		rootFields.hidden = kind !== "root";
+		tokenFields.hidden = kind !== "token";
+		password.required = kind === "root";
+		login.required = kind === "root";
+		token.required = kind === "token";
+		secret.required = kind === "token" && !proxmoxSettings.configured;
+	};
+	for (const choice of kinds.querySelectorAll("input")) choice.onchange = show;
+	show();
 	openFormDialog({ icon: "cloud", title: proxmoxSettings.configured ? "Proxmox cluster" : "Connect Proxmox", ok: proxmoxSettings.configured ? "Save" : "Connect",
-		text: "Harbor tries the token against Proxmox before it is kept, and trusts the certificate Proxmox shows now from then on. The secret is kept for root only.",
-		fields: [el("div", { className: "ns-grid" }, el("label", {}, "Host", host), el("label", {}, "Port", port)),
-			el("div", { className: "ns-grid" }, el("label", {}, "Token ID", token), el("label", {}, "Secret", secret)),
-			el("label", {}, "Pool", pool),
-			el("p", { className: "hint", textContent: "Datacenter, Permissions: a user and API token of Harbor's own, with a role that may clone, configure, start and stop VMs (VM.Clone, VM.Allocate, VM.Config.*, VM.PowerMgmt, VM.Audit, Datastore.AllocateSpace, Sys.Audit), on the pool Harbor's VMs are put in and on the template." })],
+		text: "Harbor tries it against Proxmox before it is kept, and trusts the certificate Proxmox shows now from then on. What it keeps is kept for root only.",
+		fields: [el("div", { className: "ns-grid" }, el("label", {}, "Host", host), el("label", {}, "Port", port)), kinds, rootFields, tokenFields],
 		submit: async () => {
-			const saved = await api("/api/proxmox/settings", { method: "PUT", json: { host: host.value.trim(), port: port.value.trim(), token_id: token.value.trim(),
-				secret: secret.value.trim(), pool: pool.value.trim() } });
-			toast(`Proxmox ${saved.version} reached. Its certificate ${saved.fingerprint.slice(0, 23)}… is trusted from now on.`, "ok");
+			const kind = kinds.querySelector("input:checked").value;
+			const saved = await api("/api/proxmox/settings", { method: "PUT", json: kind === "root"
+				? { auth: "root", host: host.value.trim(), port: port.value.trim(), user: login.value.trim(), password: password.value }
+				: { host: host.value.trim(), port: port.value.trim(), token_id: token.value.trim(), secret: secret.value.trim(), pool: pool.value.trim() } });
+			toast(`Proxmox ${saved.version} reached` + (saved.done?.length ? `: ${saved.done.join(", ")}` : "") + `. Its certificate ${saved.fingerprint.slice(0, 23)}… is trusted from now on.`, "ok");
 			if (serverTabOpen("servers")) await openServers();
 		} });
 }
 async function removeProxmox() {
-	if (!await ask({ title: "Remove the Proxmox cluster?", message: "New VM goes until it is connected again. Nothing in Proxmox is touched, and the servers keep running.",
-		input: false, danger: true, ok: "Remove" })) return;
-	await api("/api/proxmox/settings", { method: "DELETE" });
-	if (serverTabOpen("servers")) await openServers();
+	// A token Harbor made for this server goes from Proxmox with it, with root's login once (a token may not take itself
+	// out). What Harbor made there besides (its user, role and pool) is chosen in the login's own window, as the last
+	// Harbor server lets the cluster go: refused there (another server still uses them), it is unticked and sent again.
+	// A token made by hand is left there
+	const own = /^harbor@pve!harbor-/.test(proxmoxSettings.token_id || "");
+	const host = proxmoxSettings.host;
+	// Its token refused by Proxmox (401): gone there already (its user removed), so only forgotten here
+	const gone = own && /\b401\b/.test(proxmoxSettings.error || "");
+	if (!await ask({ title: "Remove the Proxmox cluster?", danger: true, ok: "Remove", match: host,
+		message: (gone ? `Harbor forgets the cluster here, and New VM… is not offered until it is connected again. Its token (${proxmoxSettings.token_id}) is refused by Proxmox: it is gone there already, so nothing is asked of root.`
+			: own ? `Harbor forgets the cluster here, and New VM… is not offered until it is connected again. In Proxmox, this server's own token (${proxmoxSettings.token_id}) is deleted: root's login is asked next for it.`
+			: "Harbor forgets the cluster here, and New VM… is not offered until it is connected again. Nothing in Proxmox is changed: the token you made there is kept.")
+			+ ` No VM is stopped or deleted. Type ${host} to confirm.` })) return;
+	const done = (gone) => {
+		toast(gone.done?.length ? `Proxmox is removed here. In Proxmox: ${gone.done.join(", ")}.`
+			: gone.token_left ? `Proxmox is removed here. Its token ${gone.token_left} is left in Proxmox: remove it there, under Datacenter, Permissions, API Tokens.`
+			: "Proxmox is removed here.", gone.token_left ? "info" : "ok");
+		if (serverTabOpen("servers")) run(openServers);
+	};
+	if (!own) return done(await api("/api/proxmox/settings", { method: "DELETE" }));
+	if (gone) {
+		await api("/api/proxmox/settings", { method: "DELETE", json: { leave: true } });
+		toast(`Proxmox is removed here. Its token ${proxmoxSettings.token_id} was gone from Proxmox already.`, "ok");
+		if (serverTabOpen("servers")) run(openServers);
+		return;
+	}
+	// Root's login, once, as when Harbor set itself up: only an administrator takes a token, a user or a role out
+	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
+	const login = el("input", { name: "proxmox_login", type: "text", ...ignore, autocapitalize: "off", value: "root@pam", required: true });
+	const password = el("input", { name: "proxmox_root_password", type: "password", ...ignore, placeholder: "Used once, never kept", required: true });
+	const cleanUp = checkOption("proxmox_clean_up", "Also remove the user, role and pool Harbor made",
+		"harbor@pve, the role Harbor and the pool harbor (while no VM is in it): for the last Harbor server using them. Refused while another still does", false, "trash", "red");
+	// Without root's password: forgotten here alone, the token left in Proxmox to be removed there
+	const leave = tonedButton("Leave it in Proxmox", "x", "amber", () => run(async () => {
+		formDialog.close();
+		done(await api("/api/proxmox/settings", { method: "DELETE", json: { leave: true } }));
+	}));
+	// Refused for other tokens of harbor@pve: named, and offered to go with it, for one that no server uses any more
+	const others = el("div", { hidden: true });
+	let otherTokens = [];
+	openFormDialog({ icon: "trash", title: "Root's login for Proxmox", ok: "Remove", danger: true,
+		text: `Harbor logs in once as it to delete this server's token (${proxmoxSettings.token_id}) on ${host}: Proxmox lets only an administrator take a token out.`,
+		fields: [el("div", { className: "ns-grid" }, el("label", {}, "Login", login), el("label", {}, "Password", password)), cleanUp, others], extra: [leave],
+		submit: async (form) => {
+			const also = form.elements.proxmox_also_tokens?.checked ? otherTokens.map((name) => name.split("!")[1]) : [];
+			try {
+				done(await api("/api/proxmox/settings", { method: "DELETE",
+					json: { clean_up: form.elements.proxmox_clean_up.checked, also_tokens: also, user: login.value.trim(), password: password.value } }));
+			} catch (failure) {
+				// Shown once, and as it was ticked when asked again (the same tokens)
+				if (failure.data?.others?.length && failure.data.others.join() !== otherTokens.join()) {
+					otherTokens = failure.data.others;
+					others.hidden = false;
+					others.replaceChildren(checkOption("proxmox_also_tokens", `Also remove ${otherTokens.join(", ")}`,
+						"Only if no Harbor server or anything else uses it any more: a token made by hand stays in Proxmox when its server lets the cluster go", false, "trash", "red"));
+				}
+				throw failure;
+			}
+		} });
 }
 // Cards to choose one of, as the servers in other dialogs: a hidden field holds the one chosen
 function pickCards(name, items, icon, label, chosen = "", onpick = null) {

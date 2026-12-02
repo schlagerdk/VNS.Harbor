@@ -2,10 +2,11 @@
 
   /etc/harbor/secrets/proxmox.json   {host, port, token_id, secret, fingerprint, pool} (root only)
 
-The token (Datacenter, Permissions, API Tokens: user@realm!name and its secret) should have a role of its own with only
-what Harbor does, on a pool of Harbor's VMs: VM.Clone, VM.Allocate, VM.Config.*, VM.PowerMgmt, VM.Audit,
-Datastore.AllocateSpace and Sys.Audit. Proxmox's certificate is its own (self-signed): its SHA-256 fingerprint is kept
-when the cluster is connected, and every call after checks it, so a certificate that changes is refused, not trusted.
+The token (user@realm!name and its secret) has a role of its own with only what Harbor does (PRIVILEGES). Harbor makes
+them itself from root's login, given once and not kept (set_up): the user harbor@pve, the role Harbor over the
+datacenter, and a token for each Harbor server; or one is made by hand in Proxmox and given. Proxmox's certificate is
+its own (self-signed): its SHA-256 fingerprint is kept when the cluster is connected, and every call after checks it,
+so a certificate that changes is refused, not trusted.
 
 A new server is a clone of a template made with cloud-init (phase 16): its name, CPU, memory and disk, its address and
 gateway, and the template's SSH keys with this Harbor's added, so Harbor logs in to it as root from its first boot.
@@ -36,6 +37,15 @@ BRIDGE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,15}")
 
 class ProxmoxError(Exception):
 	"""Proxmox said no, or was not reached: its message, for the admin to show"""
+
+
+class TokensLeft(ProxmoxError):
+	"""Harbor's user has tokens besides this server's: another Harbor server's, or one left there (made by hand). others:
+	their names, to be removed with the user only when that is chosen"""
+
+	def __init__(self, message, others):
+		super().__init__(message)
+		self.others = others
 
 
 def load(path=SETTINGS):
@@ -126,7 +136,7 @@ class Connection:
 			seen = formatted(connection.sock.getpeercert(binary_form=True))
 			if seen != settings.get("fingerprint"):
 				raise ProxmoxError(f"Proxmox's certificate is not the one kept ({seen}): connect it again if it was renewed.")
-			headers = {"Authorization": f"PVEAPIToken={settings['token_id']}={settings['secret']}", "User-Agent": "Harbor"}
+			headers = self.headers()
 			data = None
 			if body is not None:
 				# A list (a guest agent's command) as the same name again for each part, as Proxmox takes an array
@@ -140,6 +150,29 @@ class Connection:
 			raise ProxmoxError(f"Proxmox was not reached: {error}") from None
 		finally:
 			connection.close()
+
+
+	def headers(self):
+		return {"Authorization": f"PVEAPIToken={self.settings['token_id']}={self.settings['secret']}", "User-Agent": "Harbor"}
+
+
+class TicketConnection(Connection):
+	"""Logged in as a user (root, once, to set Harbor up): its ticket as a cookie, and the CSRF token Proxmox wants on
+	every change"""
+
+	def __init__(self, settings, ticket, csrf, timeout=30):
+		super().__init__(settings, timeout)
+		self.ticket, self.csrf = ticket, csrf
+
+	def headers(self):
+		return {"Cookie": f"PVEAuthCookie={self.ticket}", "CSRFPreventionToken": self.csrf, "User-Agent": "Harbor"}
+
+
+class LoginConnection(Connection):
+	"""Before there is a ticket: the login itself"""
+
+	def headers(self):
+		return {"User-Agent": "Harbor"}
 
 
 def call(settings, method, path, body=None, connection=None):
@@ -157,6 +190,154 @@ def call(settings, method, path, body=None, connection=None):
 		message = answer.get("message", "").strip() if isinstance(answer, dict) and isinstance(answer.get("message"), str) else ""
 		raise ProxmoxError(detail or message or f"Proxmox answered {status} {reason}".strip())
 	return answer.get("data") if isinstance(answer, dict) else None
+
+
+# ---- Set up from root: Harbor's own user, role and API token made by Harbor, root's password used once and not kept
+# What Harbor does in Proxmox, and nothing more: clone, configure, start and stop, move and watch VMs, reach their guest
+# agent (its SSH key, its address), and read the nodes and storage
+ROLE = "Harbor"
+USER = "harbor@pve"
+# The pool Harbor's new VMs go in, made where it is not there
+POOL_NAME = "harbor"
+PRIVILEGES = ("VM.Allocate", "VM.Audit", "VM.Clone", "VM.Config.CPU", "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.Memory",
+	"VM.Config.Network", "VM.Config.Options", "VM.GuestAgent.Unrestricted", "VM.Migrate", "VM.PowerMgmt", "Datastore.AllocateSpace",
+	"Datastore.Audit", "Pool.Audit", "Pool.Allocate", "SDN.Use", "Sys.Audit")
+LOGIN = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
+
+
+def token_name(host_name=None):
+	"""This Harbor's token: a token each, so one Harbor setting itself up does not undo another's"""
+	name = re.sub(r"[^a-z0-9-]", "-", (host_name or socket.gethostname()).split(".")[0].lower()).strip("-") or "server"
+	return f"harbor-{name}"[:60]
+
+
+def set_up(data, connection=None, host_name=None):
+	"""Harbor's role, user and API token made in Proxmox, logged in once as an administrator (root@pam): the settings to
+	keep (the token, never root's password) and what was done. Run again, it brings the role up to date and makes the
+	token anew. data: {host, port, user, password, pool}"""
+	if not isinstance(data, dict):
+		raise ValueError("Give the Proxmox host, and root's login.")
+	host = str(data.get("host") or "").strip().lower()
+	port = str(data.get("port") or "8006").strip()
+	user = str(data.get("user") or "root@pam").strip()
+	password = str(data.get("password") or "")
+	pool = str(data.get("pool") or "").strip() or POOL_NAME
+	if not HOST.fullmatch(host):
+		raise ValueError("Give the Proxmox host: one of its nodes' names or addresses.")
+	if not port.isdigit() or not 1 <= int(port) <= 65535:
+		raise ValueError("Give Proxmox's port (8006).")
+	if not LOGIN.fullmatch(user) or not password or len(password) > 512:
+		raise ValueError("Give the login (root@pam) and its password.")
+	if not POOL.fullmatch(pool):
+		raise ValueError("A pool's name is letters, digits and . _ -")
+	settings = {"host": host, "port": int(port), "fingerprint": fingerprint(host, port) if connection is None else data.get("fingerprint", "")}
+	logged_in = root_login(settings, user, password, connection)
+	done = []
+	privileges = ",".join(PRIVILEGES)
+	roles = {item.get("roleid") for item in call(settings, "GET", "/access/roles", connection=logged_in) or [] if isinstance(item, dict)}
+	if ROLE in roles:
+		call(settings, "PUT", f"/access/roles/{ROLE}", {"privs": privileges}, logged_in)
+		done.append(f"The role {ROLE} brought up to date")
+	else:
+		call(settings, "POST", "/access/roles", {"roleid": ROLE, "privs": privileges}, logged_in)
+		done.append(f"Made the role {ROLE}")
+	users = {item.get("userid") for item in call(settings, "GET", "/access/users", connection=logged_in) or [] if isinstance(item, dict)}
+	if USER not in users:
+		call(settings, "POST", "/access/users", {"userid": USER, "comment": "Harbor: made by Harbor, for its API tokens", "enable": 1}, logged_in)
+		done.append(f"Made the user {USER}")
+	pools = {item.get("poolid") for item in call(settings, "GET", "/pools", connection=logged_in) or [] if isinstance(item, dict)}
+	if pool not in pools:
+		call(settings, "POST", "/pools", {"poolid": pool, "comment": "Harbor's VMs"}, logged_in)
+		done.append(f"Made the pool {pool}")
+	# Over the whole datacenter: Harbor finds its servers' VMs wherever they are, and the nodes they may move to
+	call(settings, "PUT", "/access/acl", {"path": "/", "users": USER, "roles": ROLE, "propagate": 1}, logged_in)
+	done.append(f"Gave {USER} the role {ROLE} over the datacenter")
+	name = token_name(host_name)
+	try:
+		call(settings, "DELETE", f"/access/users/{USER}/token/{name}", connection=logged_in)
+	except ProxmoxError:
+		pass
+	token = call(settings, "POST", f"/access/users/{USER}/token/{name}", {"privsep": 0, "comment": "Harbor on this server: made by Harbor"}, logged_in) or {}
+	if not token.get("value"):
+		raise ProxmoxError("Proxmox made no token secret.")
+	done.append(f"Made the API token {USER}!{name}")
+	return {**settings, "token_id": token.get("full-tokenid") or f"{USER}!{name}", "secret": token["value"], "pool": pool}, done
+
+
+def root_login(settings, user, password, connection=None):
+	"""Logged in as an administrator (root@pam) with its password, once: a connection with its ticket. A login with a
+	second factor is said, not asked: a token is given instead"""
+	found = call(settings, "POST", "/access/ticket", {"username": user, "password": password}, connection or LoginConnection(settings)) or {}
+	if not found.get("ticket") or found.get("NeedTFA") or str(found.get("ticket", "")).startswith("PVE:!tfa!"):
+		raise ProxmoxError(f"{user} logs in with a second factor: make the API token in Proxmox, and give it here instead.")
+	return connection or TicketConnection(settings, found["ticket"], found.get("CSRFPreventionToken", ""))
+
+
+def clean_up(settings, data, connection=None):
+	"""What set_up made taken out of Proxmox again, logged in once as root, as the last Harbor server lets the cluster
+	go: the user harbor@pve (with its token), the role Harbor, and the pool while no VM is in it. Refused while another
+	Harbor server's token is the user's: it would stop working. [what was done]"""
+	user = str((data or {}).get("user") or "root@pam").strip()
+	password = str((data or {}).get("password") or "")
+	if not LOGIN.fullmatch(user) or not password or len(password) > 512:
+		raise ValueError("Give the login (root@pam) and its password.")
+	logged_in = root_login(settings, user, password, connection)
+	own = settings.get("token_id", "").partition("!")[2]
+	# Gone already (another Harbor server cleaned up): what is left is still taken out, what is gone is passed by
+	users = {item.get("userid") for item in call(settings, "GET", "/access/users", connection=logged_in) or [] if isinstance(item, dict)}
+	present = USER in users
+	tokens = [item.get("tokenid") for item in call(settings, "GET", f"/access/users/{USER}/token", connection=logged_in) or [] if isinstance(item, dict)] if present else []
+	others = [name for name in tokens if name and name != own]
+	# Removed with the user only as chosen (a token no Harbor server uses any more, made by hand, say)
+	chosen = set((data or {}).get("also_tokens") or [])
+	if others and not set(others) <= chosen:
+		raise TokensLeft(f"{USER} has other tokens: {', '.join(f'{USER}!{name}' for name in others)}. If nothing uses them any more, tick "
+			"Also remove them below and Remove again; else remove Proxmox on the servers using them first.", others)
+	done = []
+	if present:
+		call(settings, "DELETE", f"/access/users/{USER}", connection=logged_in)
+		done.append(f"Removed the user {USER} and its token{'s' if others else ''}")
+	else:
+		done.append(f"The user {USER} was gone already")
+	roles = {item.get("roleid") for item in call(settings, "GET", "/access/roles", connection=logged_in) or [] if isinstance(item, dict)}
+	if ROLE in roles:
+		call(settings, "DELETE", f"/access/roles/{ROLE}", connection=logged_in)
+		done.append(f"Removed the role {ROLE}")
+	pool = settings.get("pool") or ""
+	pools = {item.get("poolid") for item in call(settings, "GET", "/pools", connection=logged_in) or [] if isinstance(item, dict)}
+	if pool and pool in pools:
+		members = (call(settings, "GET", f"/pools/{urllib.parse.quote(pool)}", connection=logged_in) or {}).get("members") or []
+		if members:
+			done.append(f"Kept the pool {pool}: {len(members)} VM{'s' if len(members) != 1 else ''} or disk{'s' if len(members) != 1 else ''} in it")
+		else:
+			call(settings, "DELETE", f"/pools/{urllib.parse.quote(pool)}", connection=logged_in)
+			done.append(f"Removed the pool {pool}")
+	return done
+
+
+def made_by_harbor(settings):
+	"""Whether the token kept is one Harbor made for this server (set_up): then it goes from Proxmox when the cluster is
+	removed here"""
+	return str(settings.get("token_id") or "").startswith(f"{USER}!harbor-")
+
+
+def remove_token(settings, data, connection=None):
+	"""This server's token taken out of Proxmox, logged in once as root (Proxmox does not let a token take itself out):
+	the user harbor@pve and the role Harbor stay, for other Harbor servers"""
+	user = str((data or {}).get("user") or "root@pam").strip()
+	password = str((data or {}).get("password") or "")
+	if not LOGIN.fullmatch(user) or not password or len(password) > 512:
+		raise ValueError("Give the login (root@pam) and its password.")
+	logged_in = root_login(settings, user, password, connection)
+	owner, _, name = settings["token_id"].partition("!")
+	try:
+		call(settings, "DELETE", f"/access/users/{owner}/token/{name}", connection=logged_in)
+	except ProxmoxError as error:
+		# Gone already (its user removed by another Harbor server): nothing left to take out
+		if "no such" not in str(error).lower():
+			raise
+		return [f"The API token {settings['token_id']} was gone already"]
+	return [f"Removed the API token {settings['token_id']}"]
 
 
 def verify(settings, connection=None):

@@ -6427,21 +6427,47 @@ def api_proxmox_settings():
     from harbor.server import proxmox
     current = proxmox.load()
     if request.method == "DELETE":
+        # A token Harbor made for this server goes from Proxmox too; one made by hand there is left to whoever made it
+        token, why, done = "", "", []
+        data = request.get_json(silent=True) or {}
+        # A token Harbor made for this server goes from Proxmox with root's login, given once (a token may not take itself
+        # out); with clean_up, the user, role and pool too. Refused, nothing is removed here either, so it is tried again.
+        # Without the login (leave), the token is left in Proxmox and said so
+        if current and proxmox.made_by_harbor(current) and not data.get("leave"):
+            try:
+                done = proxmox.clean_up(current, data) if data.get("clean_up") is True else proxmox.remove_token(current, data)
+            except ValueError as exc:
+                return error(str(exc))
+            except proxmox.TokensLeft as exc:
+                # The other tokens named, so the window can offer to remove them too
+                return jsonify(error=f"Proxmox did not take it: {exc}", others=[f"{proxmox.USER}!{name}" for name in exc.others]), 409
+            except proxmox.ProxmoxError as exc:
+                return error(f"Proxmox did not take it: {exc}", 409)
+            token = current["token_id"]
+        elif current and proxmox.made_by_harbor(current):
+            why = "left there, as chosen"
         proxmox.remove()
-        audit("Removed the Proxmox cluster")
-        return jsonify(proxmox.shown({}))
+        audit("Removed the Proxmox cluster" + (f" and its token {token}" if token else "") + (f": {'; '.join(done)}" if done else ""))
+        return jsonify(**proxmox.shown({}), token_removed=token, token_error=why, done=done,
+                       token_left=current.get("token_id", "") if current and not token else "")
     if request.method == "PUT":
+        data = request.get_json(silent=True) or {}
+        done = []
         try:
-            settings = proxmox.validate(request.get_json(silent=True), current)
-            settings["fingerprint"] = proxmox.fingerprint(settings["host"], settings["port"])
+            if data.get("auth") == "root":
+                # Logged in once as root: Harbor's own role, user and token made there; root's password is not kept
+                settings, done = proxmox.set_up(data)
+            else:
+                settings = proxmox.validate(data, current)
+                settings["fingerprint"] = proxmox.fingerprint(settings["host"], settings["port"])
             version = proxmox.verify(settings)
         except ValueError as exc:
             return error(str(exc))
         except proxmox.ProxmoxError as exc:
             return error(f"Proxmox did not take it: {exc}")
         proxmox.save(settings)
-        audit(f"Set the Proxmox cluster {settings['host']} ({settings['token_id']})")
-        return jsonify(**proxmox.shown(settings), version=version)
+        audit(f"Set the Proxmox cluster {settings['host']} ({settings['token_id']})" + (f": {'; '.join(done)}" if done else ""))
+        return jsonify(**proxmox.shown(settings), version=version, done=done)
     if not current:
         return jsonify(proxmox.shown({}))
     try:
@@ -6461,6 +6487,12 @@ def api_proxmox_guest():
     if not settings:
         return error("No Proxmox cluster is connected.", 404)
     host = request.args.get("host", "")
+    # A server added by its name (sql-02): its address as this server's resolver has it, which Proxmox knows it by
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host) and not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
+        try:
+            host = socket.gethostbyname(host)
+        except (OSError, UnicodeError):
+            return error(f"{host} is not found by its name here: give it its address in Edit…")
     if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
         return error("Give the server's address.")
     try:

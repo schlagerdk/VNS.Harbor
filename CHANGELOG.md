@@ -2,6 +2,21 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.183] - 2026-12-02
+
+### Changes
+
+- Settings, DNS: the Simply.com card has Open, as Cloudflare's has, to its domains under DNS.
+- Settings, Mail: mailcow is one card, its version, containers and storage with what is done with it (Open, as the DNS cards have it).
+- Servers, Proxmox: Connect with root's login, given once and not kept: Harbor makes its own user (harbor@pve), the role Harbor with what it does (VM.Migrate too) over the datacenter, the pool harbor its new VMs go in, and an API token for the server itself, and keeps only the token; Remove… (the host typed to confirm) takes that token out of Proxmox again with root's login once more (a token may not take itself out; Leave it in Proxmox forgets it here alone), and as the last Harbor server the user, the role and the pool while empty too; refused while the user has another token, which is named and may be chosen to go too (one made by hand stays in Proxmox when its server lets the cluster go). What another server cleaned up already is passed by, and a token Proxmox refuses (gone there) is forgotten here without root's login. An API token made by hand can still be given, and is left in Proxmox on Remove….
+- Settings, Top menu: Cloudflare is DNS, there with Simply.com alone too. Settings, SQL Server: the sa and postgres passwords are a line of their server's card, changed from there.
+
+### Fixes
+
+- The page never scrolls sideways, and a dialog holds it still without moving it: with a password manager's menu open under a field, the page and the dialog were shown shifted.
+- A password in a dialog filled in by a password manager (autofill) is shown as dots and taken: it was shown as it is, and left out.
+- Servers: Proxmox… on a server added by its name (not its address) finds its VM by the address its name has here; it said "Give the server's address".
+
 ## [1.0.182] - 2026-12-02
 
 ### Changes
