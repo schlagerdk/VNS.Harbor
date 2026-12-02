@@ -70,6 +70,8 @@ class CreateSiteTests(unittest.TestCase):
                     and not re.fullmatch(r"chown -R www-data:www-data /var/www/[^/ ]+", line)
                     # and a C# site's project to www-data, as Fix permissions does (test_umbraco)
                     and not line.startswith("env SITE=")]
+        # harbor gives a Python site's wwwroot to www-data too, which the script left root's (test_python)
+        commands = [line.replace(" /var/www/app.dk/wwwroot", "") if line.startswith("chown -R www-data:www-data /var/www/app.dk/app ") else line for line in commands]
         self.assertEqual(commands, without_temporary(self.old.commands()))
         if code == 0:
             self.assertPlanned(system)
@@ -95,6 +97,8 @@ class CreateSiteTests(unittest.TestCase):
         result, system = self.compare("app.dk", "python", "", "", "", "app.dk", "", "", "y")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("/var/www/app.dk/venv/bin/pip install -r /var/www/app.dk/app/requirements.txt", system.commands)
+        # Its wwwroot www-data's, as Fix permissions leaves it: Fix permissions showed on a new Python site (mintest)
+        self.assertIn("chown -R www-data:www-data /var/www/app.dk/app /var/www/app.dk/venv /var/www/app.dk/wwwroot", system.commands)
 
     def test_umbraco(self):
         for version, certificate, publish in (("18.3.1", "n", "_publish"), ("18.3.1", "y", ""), ("17.2.0", "y", "_publish")):

@@ -277,11 +277,12 @@ def convert_python(system, site, app, https):
             system.run(f"{venv}/bin/pip", "install", "-r", app["requirements"])
         system.run(f"{venv}/bin/pip", "install", *packages)
         system.step("Set up its service and Apache")
-        # Its folder the site's, as Fix permissions leaves it: the service runs as www-data
-        system.run("chown", "-R", "www-data:www-data", site.site_root)
         site.doc_root = site.doc_root or f"{site.site_root}/wwwroot"
         for folder in (site.doc_root, f"/var/lib/vns-roots/{site.name}"):
             system.path(folder).mkdir(parents=True, exist_ok=True)
+        # Its folder the site's, as Fix permissions leaves it (its wwwroot made first, so it is too): the service runs
+        # as www-data
+        system.run("chown", "-R", "www-data:www-data", site.site_root)
         install_scripts(system, site, "service", "python")
         system.say("Create service")
         system.path(site.service_path).write_text(service_text(site, app))

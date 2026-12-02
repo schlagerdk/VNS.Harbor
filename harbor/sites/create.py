@@ -214,7 +214,8 @@ class Creation:
             render_to(system, site, template, f"{site.site_root}/app/{template.name}")
         system.run("python3", "-m", "venv", f"{site.site_root}/venv")
         system.run(f"{site.site_root}/venv/bin/pip", "install", "-r", f"{site.site_root}/app/requirements.txt")
-        system.run("chown", "-R", "www-data:www-data", f"{site.site_root}/app", f"{site.site_root}/venv")
+        # Its wwwroot too, as Fix permissions leaves it: Apache serves it, and the app may write there
+        system.run("chown", "-R", "www-data:www-data", f"{site.site_root}/app", f"{site.site_root}/venv", site.doc_root)
         system.step(SERVICE_STEP)
         install_scripts(system, site, "common", "service", "python")
         install_apache_config(system, site, SOLUTION / "python/apache.conf.tpl", certificate=self.certificate == "y")

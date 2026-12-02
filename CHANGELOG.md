@@ -7,6 +7,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 ### Fixes
 
 - Convert to Python… and Convert to C#… run in the window with their steps, as every other action does, not as a terminal with every line pip writes.
+- A new Python site's wwwroot is www-data's, and a converted one's too: it was root's, and Fix permissions showed on a site just made (mintest.linux-01.vns.dk).
 
 ## [1.0.170] - 2026-12-02
 
