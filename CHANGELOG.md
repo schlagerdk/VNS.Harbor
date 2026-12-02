@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.160] - Unreleased
+
+### Fixes
+
+- A redirect's example takes a * right after http as the s of https, also where the pattern has no colon after it (http*//): it showed httpshop//www…, as if the * were a name before the domain. A * for the name before the domain is www there too, as it mostly is: in http*//*.example.com/* it showed blog.
+
 ## [1.0.159] - 2026-12-02
 
 ### Features

@@ -16014,8 +16014,10 @@ function cfWildcardExample(patternInput, targetInput, style) {
 		let pathAt = 0;
 		const sampleAt = (offset) => {
 			const before = pattern.slice(0, offset), after = pattern.slice(offset + 1);
-			if (/http$/i.test(before) && after.startsWith("://")) return "s";
-			const inHost = !before.includes("://") ? !before.includes("/") : !before.slice(before.indexOf("://") + 3).includes("/");
+			// Right after http: the s of https, with the colon where the pattern leaves it to the * (http*//)
+			if (/http$/i.test(before)) return after.startsWith("//") ? "s:" : "s";
+			const scheme = before.indexOf("//");
+			const inHost = scheme < 0 ? !before.includes("/") : !before.slice(scheme + 2).includes("/");
 			// At the start of the name: a name of its own before the domain (www.), or a whole one before a dot
 			const hostStart = /(^|\/\/)$/.test(before);
 			if (inHost && after.startsWith(".")) return hostStart || before.endsWith(".") ? "www" : "shop";
