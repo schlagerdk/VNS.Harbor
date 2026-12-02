@@ -7,7 +7,8 @@ All notable changes to VNS Harbor are listed here, newest first.
 ### Fixes
 
 - The server picker's badges stand at the right edge, in one column down the list, the check of the server chosen just before its badge; they stood in the middle of the row beside an empty space.
-- The server picker names the master Harbor Master (This server under it), as the members are named, not only This server: it is Harbor Master that is reached.
+- With a member chosen in the server picker, Harbor Master's badge, and Settings' in the top menu, are the master's own again: they showed the member's.
+- The server picker names the master Harbor Master, with Master under it as Member is under each member, not This server: it is Harbor Master that is reached, also from a member.
 
 ## [1.0.156] - 2026-12-02
 

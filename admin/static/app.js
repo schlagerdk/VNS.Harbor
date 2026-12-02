@@ -112,7 +112,7 @@ function showServerPicker() {
 	if (box && box.dataset.value === pickedServer) return;
 	box?.remove();
 	const pick = premiumSelect({ label: "Server", value: pickedServer, className: "settings-server-select",
-		options: [{ value: "", label: "Harbor Master", sub: "This server" }, ...members.map((name) => ({ value: name, label: name, sub: "Member" }))] });
+		options: [{ value: "", label: "Harbor Master", sub: "Master" }, ...members.map((name) => ({ value: name, label: name, sub: "Member" }))] });
 	// Where the page stands goes with it to the other server: Settings' tab, SQL Server, the sites; a site's own page is
 	// the sites there, as that site is this server's
 	pick.addEventListener("change", () => {
@@ -783,7 +783,8 @@ const takesNoSites = (server) => server ? [...(currentUser?.members_no_web || []
 // see what is where (one with less sees one Harbor, no server named)
 const namesServers = () => Boolean(currentUser?.admin) || (currentUser?.create_on || []).length > 1;
 // Cloudflare's own (/api/dns/…) is the master's; a name's DNS checked for a site (/api/dns?name=) is the server's own
-const MASTER_PATHS = ["/api/me", "/api/master/", "/api/via/", "/api/users", "/api/user-templates", "/api/dns/", "/api/profile", "/api/preferences",
+// /api/attention: the master's own, beside each member's (asked of it by its via path), as the server picker shows them
+const MASTER_PATHS = ["/api/me", "/api/attention", "/api/master/", "/api/via/", "/api/users", "/api/user-templates", "/api/dns/", "/api/profile", "/api/preferences",
 	"/api/sign-in", "/api/your-address", "/api/windows-sites", "/api/windows-fs/", "/api/mail/"];
 // The SQL connection and engine chosen, kept a server each: one of a member's is not this server's
 // A user's are one list, kept as one: their connections on every server are theirs alike
