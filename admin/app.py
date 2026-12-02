@@ -5656,6 +5656,7 @@ def api_sites():
                             results={name: value for name, value in update_check["results"].items() if name in names})
     else:
         # An administrator sees who each site is given to, and who made it
+        claim_unknown_sites()
         for site in sites:
             site["given_to"] = given_to(lambda person, name=site["name"]: access.site_access(person, name) is not None)
             maker = made_by("sites", site["name"])
@@ -9745,6 +9746,24 @@ def maker(kind, name, connection=None):
     return None
 
 
+def claim_unknown_sites():
+    """Once on each server (1.0.161): the sites Harbor was not told who made (made before it kept it, in 1.0.82, or
+    imported from Windows, set up from a folder or migrated here) are its own administrator's, who set it up. Until then
+    every site was theirs: Harbor ran at no customer's yet. A site made after it is noted as it is made."""
+    if cfg.get("made_by_claimed"):
+        return
+    with CONFIG_LOCK:
+        if cfg.get("made_by_claimed"):
+            return
+        place = cfg.setdefault("made_by", {}).setdefault("sites", {})
+        now = int(time.time())
+        for name in site_dirs():
+            if name != ADMIN_SITE and name not in place and not maker("sites", name):
+                place[name] = {"by": access.ROOT, "at": now}
+        cfg["made_by_claimed"] = now
+        save_config()
+
+
 def made_by(kind, name, connection=None):
     """Who made it, by name; "" when not known"""
     return (maker(kind, name, connection) or {}).get("name", "")
@@ -9760,10 +9779,14 @@ def remember_maker(data):
     """What a task makes or deletes, kept in the register when it has gone well: a site made or copied, or deleted; a
     database (and its login) made, copied or restored to, or dropped"""
     uid = (me() or {}).get("id", "")
-    if data.get("kind") in ("create_site", "copy_site"):
+    if data.get("kind") in ("create_site", "copy_site", "windows_import"):
         # The sites there are after it that were not before
         before = set(site_dirs())
         return lambda status: status == 0 and [note_made("sites", made, None, uid) for made in set(site_dirs()) - before]
+    if data.get("kind") == "setup_site":
+        # A folder there already, made a site: the one who set it up made it, unless Harbor knows another
+        site = data.get("site", "")
+        return lambda status: status == 0 and site in site_dirs() and not maker("sites", site) and note_made("sites", site, None, uid)
     if data.get("kind") == "delete_site" and (data.get("scope") or "all") == "all":
         return lambda status: status == 0 and not os.path.isdir(os.path.join(WEB_ROOT, data.get("site", ""))) and forget_made_by("sites", data.get("site", ""))
     if data.get("kind") != "sql_action":

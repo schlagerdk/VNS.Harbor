@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.161] - Unreleased
+
+### Fixes
+
+- Every site shows who made it: once on each server, the sites Harbor was not told of (made before it kept it in 1.0.82, imported from Windows, set up from a folder or migrated here) become its own administrator's, who set it up, as all of them were. A site set up from a folder or imported from Windows is noted as it is made, as New site and Copy site were already.
+
 ## [1.0.160] - 2026-12-02
 
 ### Fixes
