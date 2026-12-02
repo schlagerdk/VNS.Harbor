@@ -20129,8 +20129,9 @@ function askSqlState(item) {
 		} });
 	document.activeElement?.blur();
 }
-async function confirmServers(title, message, ok, payload) {
-	if (await ask({ title, message, input: false, ok, danger: true })) await runServers(payload);
+// danger: for what takes something away; Update all does not, and has the plain button as every other update
+async function confirmServers(title, message, ok, payload, danger = false) {
+	if (await ask({ title, message, input: false, ok, danger })) await runServers(payload);
 }
 
 // A server's name in Servers, and a Linux server's address: for one given another IP, such as the one that takes over a
