@@ -44,6 +44,10 @@ def content_folder(root, service, web_root=Path("/var/www")):
             raise ValueError("Service WorkingDirectory is outside the site")
         if admin_data(target):
             raise ValueError("Admin site permissions must remain root-owned")
+        # A Python site (its venv's gunicorn) is its whole folder, not only the folder it runs from: its wwwroot, and
+        # what it keeps beside its app (dl.502.dk's upload/ had a folder of root's that was never looked at)
+        if re.search(r"(?m)^ExecStart=\S*/venv/bin/", text):
+            target = root
     # No service: an HTML site, its whole folder its content, also one holding an app it is not converted to yet
     # (harbor site convert-kind): dl.502.dk could not be told, and showed Fix permissions with nothing to fix
     if not target.is_dir():

@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.172] - Unreleased
+
+### Fixes
+
+- Fix permissions looks at a Python site's whole folder, not only the folder it runs from: its wwwroot, and what it keeps beside its app (dl.502.dk runs from app/, and a folder of root's in its upload/ was never looked at, so the button did not show). Its venv, .git and .env are left out as before.
+
 ## [1.0.171] - 2026-12-02
 
 ### Fixes

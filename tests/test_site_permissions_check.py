@@ -58,6 +58,17 @@ class NeedsFixingTests(unittest.TestCase):
         self.assertIsNone(self.check())
 
 
+    def test_a_python_site_is_its_whole_folder(self):
+        """dl.502.dk runs from app/: a folder of root's in its upload/ was never looked at"""
+        (self.site / "app").mkdir()
+        (self.site / "upload").mkdir()
+        self.service.write_text(f"[Service]\nWorkingDirectory={self.site}/app\nExecStart={self.site}/venv/bin/gunicorn --bind 127.0.0.1:4003 app:app\n")
+        self.assertEqual(permissions.content_folder(self.site, self.service, self.web), self.site.resolve())
+        # A C# site's runs from its publish folder as before
+        self.service.write_text(f"[Service]\nWorkingDirectory={self.site}/app\nExecStart=/usr/lib/dotnet/dotnet {self.site}/app/shop.dll\n")
+        self.assertEqual(permissions.content_folder(self.site, self.service, self.web), (self.site / "app").resolve())
+
+
 class ProjectEntriesTests(unittest.TestCase):
     """A C# site's project is www-data's too (its .cs and .csproj were root's alone, and could not be changed over a
     Samba share as www-data): not its build output, Harbor's own files or its content folder, fixed as content"""
