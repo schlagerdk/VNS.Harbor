@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.158] - 2026-12-02
+
+### Fixes
+
+- With a member chosen, the server picker and Settings show the master's own badge, the master is named Harbor Master, and the badges stand in one column (1.0.157)
+
 ## [1.0.157] - 2026-12-02
 
 ### Fixes
