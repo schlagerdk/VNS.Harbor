@@ -16431,7 +16431,9 @@ function editDnsRecord(record = null) {
 		}))] : [],
 		submit: async () => {
 			const kind = types.querySelector("input:checked").value;
-			const body = { type: kind, name: name.value.trim(), ttl: Number(ttlPick.value), proxied: proxied.checked };
+			const body = { type: kind, name: name.value.trim(), ttl: Number(ttlPick.value), proxied: proxied.checked,
+				// A new one locked or open as chosen (an administrator's): kept with it as it is made
+				...(!record && dnsAdmin ? { locked: lockRow.querySelector("input").checked } : {}) };
 			if (kind === "A" || kind === "AAAA") body.content = address.value;
 			else if (kind === "TXT") body.content = txt.value;
 			else if (kind === "MX") Object.assign(body, { content: target.value, priority: Number(mxPriority.value) });
@@ -20205,20 +20207,121 @@ function pickCards(name, items, icon, label, chosen = "", onpick = null) {
 	draw();
 	return [box, field];
 }
-async function askNewVm() {
-	const choices = await api("/api/proxmox/choices");
-	if (!choices.templates.length) {
-		toast("Proxmox has no template the token can clone: make one from Ubuntu's cloud image with a cloud-init drive.", "error");
+// A template made where Proxmox has none: Ubuntu's newest cloud image fetched by a node, a VM made from it with a
+// cloud-init drive and the guest agent, made a template, the image deleted after. Root's login once (fetching a file to
+// a node is beyond Harbor's own role), in the task's environment only
+function askProxmoxTemplate(choices) {
+	const size = (bytes) => bytes >= 2 ** 40 ? `${(bytes / 2 ** 40).toFixed(1)} TB` : `${Math.round(bytes / 2 ** 30)} GB`;
+	const storageCards = (node, wanted, name, label) => {
+		const listed = (choices.storages?.[node] || []).filter((item) => wanted(item));
+		// The likeliest first chosen: local for the image, the first that holds disks for the disk
+		const first = (listed.find((item) => item.storage === (name === "tpl_storage" ? "local" : "local-lvm")) || listed[0])?.storage || "";
+		// A network share's free space is what the share says, which on a thin volume (a NAS) may be far from what is
+		// there: not shown for one, its kind said instead
+		const shared = (item) => ["cifs", "nfs", "cephfs", "glusterfs", "pbs"].includes(item.type);
+		return pickCards(name, listed.map((item) => ({ value: item.storage, title: item.storage, sub: shared(item) ? `${item.type} · network share` : `${item.type} · ${size(item.avail)} free` })),
+			"archive", label, first);
+	};
+	const nodeNames = choices.nodes;
+	const [nodes, node] = pickCards("tpl_node", nodeNames.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node", nodeNames[0] || "", () => drawStorage());
+	const storageBox = el("div"), diskBox = el("div");
+	let storage, diskStorage;
+	const drawStorage = () => {
+		const [cards, field] = storageCards(node.value, (item) => ["dir", "nfs", "cifs", "cephfs"].includes(item.type), "tpl_storage", "Image");
+		const [disks, diskField] = storageCards(node.value, (item) => item.content.includes("images"), "tpl_disk_storage", "Disk");
+		storage = field; diskStorage = diskField;
+		storageBox.replaceChildren(cards, field);
+		diskBox.replaceChildren(disks, diskField);
+	};
+	drawStorage();
+	// While it is made ready it has a passing address on the bridge: suggested from its network, as New VM does
+	const tplAddress = el("input", { name: "tpl_address", autocomplete: "off", spellcheck: false, required: true, placeholder: "192.0.2.15", pattern: "\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?" });
+	const tplGateway = el("input", { name: "tpl_gateway", autocomplete: "off", spellcheck: false, required: true, placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" });
+	const [bridges, bridge] = pickCards("tpl_bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "Network bridge" })), "link", "Bridge", choices.bridges[0] || "",
+		(picked) => suggestOnBridge(choices, picked, tplAddress, tplGateway));
+	if (bridge.value) suggestOnBridge(choices, bridge.value, tplAddress, tplGateway);
+	const taken = new Set((choices.guests || []).map((item) => item.vmid));
+	const vmid = el("input", { name: "tpl_vmid", type: "number", min: 100, step: 1, inputMode: "numeric", required: true, value: String(taken.has(9000) ? choices.next_id : 9000) });
+	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
+	const login = el("input", { name: "tpl_login", type: "text", ...ignore, autocapitalize: "off", value: "root@pam", required: true });
+	const password = el("input", { name: "tpl_root_password", type: "password", ...ignore, placeholder: "Used once, never kept", required: true });
+	// Root's password on the console of the template and its clones (Proxmox's Cloud-Init Password): optional, a key logs
+	// in without it
+	// Shown as dots by Harbor (a masked text field), not a password field: with two of those, Safari takes the window for
+	// one that makes a new password, and no longer offers root's saved one in the login's field
+	const consolePassword = el("input", { name: "tpl_console_secret", type: "text", className: "masked-password", ...ignore, autocapitalize: "off",
+		placeholder: "Optional: SSH keys log in without it" });
+	// Side by side, two to a row, so the window is no larger than the others: node and network, where the image and the
+	// disk go, then the ID and root's login on one line
+	const column = (title, ...body) => el("div", { className: "tpl-column" }, el("div", { className: "ns-section", textContent: title }), ...body);
+	openFormDialog({ icon: "cloud", title: "Make a template", ok: "Make template",
+		text: "Proxmox has no template to clone. Harbor makes one from Ubuntu's newest cloud image: started once at a passing address, made ready (time, keyboard, updates, guest agent, no network in its initrd), cleared for its clones and made a template. The image is deleted once its disk is made.",
+		fields: [el("div", { className: "tpl-grid" }, column("Node", nodes, node), column("Network", bridges, bridge)),
+			el("div", { className: "tpl-grid" }, column("Image, fetched to", storageBox), column("Disk", diskBox)),
+			el("div", { className: "tpl-grid" }, el("label", {}, "Address while made ready", tplAddress), el("label", {}, "Gateway", tplGateway)),
+			el("label", {}, "Root's console login, on it and its clones", consolePassword),
+			el("div", { className: "tpl-grid tpl-login" }, el("label", {}, "VM ID", vmid), el("label", {}, "Login", login), el("label", {}, "Password", password))],
+		submit: async () => {
+			if (!storage.value || !diskStorage.value || !bridge.value) throw new Error("Choose where the image goes, where the disk goes, and the bridge.");
+			if (taken.has(Number(vmid.value))) throw new Error(`${vmid.value} is taken: choose another VM ID.`);
+			const t = await openTask({ kind: "servers", action: "proxmox_template", name: "ubuntu", node: node.value, storage: storage.value, disk_storage: diskStorage.value,
+				bridge: bridge.value, vmid: Number(vmid.value), address: tplAddress.value.trim(), gateway: tplGateway.value.trim(),
+				...(consolePassword.value ? { console_password: consolePassword.value } : {}), login: login.value.trim(), password: password.value });
+			// Made: New VM again, with the template to clone; only when Proxmox has one now, never this window again
+			if (t) t.afterTask = () => run(async () => {
+				// Proxmox lists a new template a few seconds after it is made: asked again a little while
+				let now = await api("/api/proxmox/choices");
+				for (let tries = 0; !now.templates.length && t.taskState !== "failed" && tries < 5; tries++) {
+					await new Promise((resolve) => setTimeout(resolve, 2000));
+					now = await api("/api/proxmox/choices");
+				}
+				if (now.templates.length) return askNewVm();
+				toast("No template was made: its window says where it stopped. A VM it made is left in Proxmox, to be deleted there before it is tried again.", "error");
+			});
+		} });
+}
+// The bridge's own network (as its node has it): its gateway filled in, an address on it suggested, the first above the
+// node's own that is not the gateway (whether it is free is checked as it is used). New VM's and Make a template's
+function suggestOnBridge(choices, name, address, gateway) {
+	const net = choices.networks?.[name];
+	const parts = net?.cidr.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/);
+	if (!parts) {
+		address.placeholder = "192.0.2.15";
+		if (gateway.dataset.filled === gateway.value) { gateway.value = ""; delete gateway.dataset.filled; }
+		gateway.placeholder = "192.0.2.1";
 		return;
 	}
+	const toInt = (a, b, c, d) => ((Number(a) << 24) | (Number(b) << 16) | (Number(c) << 8) | Number(d)) >>> 0;
+	const toText = (value) => [24, 16, 8, 0].map((shift) => (value >>> shift) & 255).join(".");
+	const bits = Number(parts[5]), own = toInt(parts[1], parts[2], parts[3], parts[4]);
+	const mask = bits ? (0xffffffff << (32 - bits)) >>> 0 : 0, broadcast = ((own & mask) | (~mask >>> 0)) >>> 0;
+	const gw = net.gateway ? toInt(...net.gateway.split(".")) : null;
+	let next = own + 1;
+	while (next === gw) next += 1;
+	address.placeholder = next < broadcast ? `${toText(next)}${bits === 24 ? "" : "/" + bits}` : `${toText(own & mask)}.…`;
+	if (net.gateway && (!gateway.value || gateway.dataset.filled === gateway.value)) {
+		gateway.value = net.gateway;
+		gateway.dataset.filled = net.gateway;
+	}
+}
+async function askNewVm() {
+	const choices = await api("/api/proxmox/choices");
+	// None to clone: one made first, from Ubuntu's newest cloud image
+	if (!choices.templates.length) return askProxmoxTemplate(choices);
 	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, required: true, ...props }));
-	// The node and bridge are each picked; the template too, unless there is only one, which there is nothing to choose among
+	// The template, node and bridge are each picked, each chosen already where there is only one: nothing to choose among
 	const [templates, template] = pickCards("template", choices.templates.map((item) => ({ value: item.vmid, title: item.name || `VM ${item.vmid}`, sub: `${item.vmid} on ${item.node}` })),
 		"package", "Template", choices.templates.length === 1 ? String(choices.templates[0].vmid) : "");
-	const [nodes, node] = pickCards("node", choices.nodes.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node");
+	const only = (list) => list.length === 1 ? String(list[0]) : "";
+	const [nodes, node] = pickCards("node", choices.nodes.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node", only(choices.nodes));
 	// The bridges as cards, as the template and node are
 	// A bridge chosen: on to its address, the next thing to type
-	const [bridges, bridge] = pickCards("bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "Network bridge" })), "link", "Bridge", "", () => {
+	const suggest = (name) => {
+		const form = $("#form-dialog");
+		if (form?.elements.address) suggestOnBridge(choices, name, form.elements.address, form.elements.gateway);
+	};
+	const [bridges, bridge] = pickCards("bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "Network bridge" })), "link", "Bridge", only(choices.bridges), (picked) => {
+		suggest(picked);
 		const address = $("#form-dialog").elements.address;
 		address.focus({ preventScroll: true });
 		address.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -20300,6 +20403,8 @@ async function askNewVm() {
 			: guest ? `Proxmox has ${value} already: ${guest.vmid} on ${guest.node}.` : "");
 	});
 	form.elements.address.addEventListener("input", (event) => taken(event.target, ""));
+	// The only bridge, chosen already: its network's address and gateway suggested from the start
+	if (bridge.value) suggest(bridge.value);
 }
 
 // A card with many actions keeps its main ones as buttons and the rest in More, a menu as the custom scripts' (the same

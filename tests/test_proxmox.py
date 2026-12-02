@@ -471,5 +471,129 @@ class SetUpFromRootTests(unittest.TestCase):
 			proxmox.set_up({"host": "pve01.example.com", "password": ""}, connection=self.Fake())
 
 
+class TemplateTests(unittest.TestCase):
+	"""A template made where there is none, as template 9000 was: Ubuntu's newest image fetched and made a VM (the image
+	deleted at once), started once at a passing address, made ready, cleared for its clones, shut down, a template"""
+	LISTING = '<a href="24.04/">24.04/</a> <a href="25.10/">25.10/</a> <a href="26.04/">26.04/</a> <a href="server/">server/</a>'
+	SUMS = "a" * 64 + " *ubuntu-26.04-server-cloudimg-amd64.img\n" + "b" * 64 + " *ubuntu-26.04-server-cloudimg-arm64.img\n"
+
+	def fetch(self, url):
+		if url == proxmox.UBUNTU:
+			return self.LISTING
+		if url.endswith("26.04/release/SHA256SUMS"):
+			return self.SUMS
+		raise OSError("not there")
+
+	class Fake:
+		def __init__(self, content="iso,vztmpl,backup", fail=None):
+			self.calls = []
+			self.content, self.fail = content, fail
+
+		def request(self, method, path, body=None):
+			self.calls.append((method, path, body))
+			data = None
+			if path == "/access/ticket":
+				data = {"ticket": "PVE:root@pam:abc", "CSRFPreventionToken": "csrf"}
+			elif path == "/storage/local" and method == "GET":
+				data = {"content": self.content}
+			elif path == "/cluster/options":
+				data = {"keyboard": "da"}
+			elif self.fail and self.fail in path and method == "POST":
+				return 500, "failed", json.dumps({"data": None, "message": "no room"})
+			elif "/tasks/" in path:
+				data = {"status": "stopped", "exitstatus": "OK"}
+			elif path.endswith("/status/current"):
+				data = {"status": "stopped"}
+			elif path == "/cluster/resources?type=vm":
+				data = [{"type": "qemu", "vmid": 9000, "node": "pve01", "template": 1}]
+			elif method in ("POST", "DELETE") and ("download-url" in path or path.endswith("/qemu") or "/content/" in path or path.endswith("/template")
+					or path.endswith("/status/start")):
+				data = "UPID:pve01:0001:task"
+			return 200, "OK", json.dumps({"data": data})
+
+	VALUES = {"node": "pve01", "storage": "local", "disk_storage": "local-lvm", "vmid": 9000, "bridge": "vmbr0", "disk": 8,
+		"address": "192.168.0.11", "gateway": "192.168.0.1"}
+
+	def setUp(self):
+		from harbor.server import servers
+		self.commands = []
+		for name, value in (("key", lambda system: "ssh-ed25519 AAAAharbor harbor@here"), ("forget_host_key", lambda system, host, port=22: None),
+				("remote", lambda system, entry, command, input=None, check=True, capture=True: self.commands.append(command) or Result(0, "", ""))):
+			patcher = mock.patch.object(servers, name, value)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+		patcher = mock.patch.object(proxmox, "time_zone", lambda system: "Europe/Copenhagen")
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def make(self, fake):
+		system = RecordingSystem(root=Path(tempfile.mkdtemp()))
+		proxmox.make_template(system, SETTINGS, self.VALUES, "root@pam", "s3cret", connection=fake, fetch=self.fetch, sleep=lambda seconds: None)
+		system.finished()
+		return [(method, path) for method, path, _body in fake.calls]
+
+	def test_the_newest_release_with_a_server_image(self):
+		found = proxmox.newest_ubuntu(self.fetch)
+		self.assertEqual(found["version"], "26.04")
+		self.assertEqual(found["sha256"], "a" * 64)
+		self.assertEqual(proxmox.template_name(found["version"]), "ubuntu-2604-template")
+
+	def test_a_template_made_ready_as_9000_was(self):
+		fake = self.Fake()
+		calls = self.make(fake)
+		storage = next(body for method, path, body in fake.calls if path == "/storage/local" and method == "PUT")
+		self.assertEqual(storage, {"content": "iso,vztmpl,backup,import"})
+		fetched = next(body for method, path, body in fake.calls if path.endswith("/download-url"))
+		self.assertEqual((fetched["content"], fetched["filename"], fetched["checksum"]), ("import", "ubuntu-26.04-server-cloudimg-amd64.qcow2", "a" * 64))
+		made = next(body for method, path, body in fake.calls if path == "/nodes/pve01/qemu" and method == "POST")
+		self.assertEqual(made["scsi0"], "local-lvm:0,import-from=local:import/ubuntu-26.04-server-cloudimg-amd64.qcow2,discard=on")
+		# Its standard display (no serial console), root's login with Harbor's key, its passing address
+		self.assertNotIn("vga", made)
+		self.assertEqual((made["ciuser"], made["ipconfig0"], made["pool"]), ("root", "ip=192.168.0.11/24,gw=192.168.0.1", "harbor"))
+		self.assertIn("AAAAharbor", urllib.parse.unquote(made["sshkeys"]))
+		self.assertNotIn("cipassword", made, "no console password unless one is given")
+		# The image deleted once the VM is made, before it is started
+		deleted = next(index for index, (method, path) in enumerate(calls) if method == "DELETE" and "/content/" in path)
+		self.assertLess(deleted, calls.index(("POST", "/nodes/pve01/qemu/9000/status/start")))
+		# Made ready as New VM makes a clone, then cleared for its clones
+		joined = "\n".join(self.commands)
+		for part in ("timedatectl set-timezone Europe/Copenhagen", "XKBLAYOUT", "90-harbor-no-network.conf", "qemu-guest-agent", "cloud-init clean"):
+			self.assertIn(part, joined)
+		cleared = next(body for method, path, body in fake.calls if path == "/nodes/pve01/qemu/9000/config" and method == "PUT")
+		self.assertEqual(cleared, {"delete": "ipconfig0,sshkeys"})
+		self.assertLess(calls.index(("PUT", "/nodes/pve01/qemu/9000/config")), calls.index(("POST", "/nodes/pve01/qemu/9000/template")))
+
+	def test_a_console_password_given_is_the_template_s(self):
+		fake = self.Fake()
+		system = RecordingSystem(root=Path(tempfile.mkdtemp()))
+		proxmox.make_template(system, SETTINGS, {**self.VALUES, "cipassword": "s3cret-console"}, "root@pam", "s3cret", connection=fake, fetch=self.fetch,
+			sleep=lambda seconds: None)
+		made = next(body for method, path, body in fake.calls if path == "/nodes/pve01/qemu" and method == "POST")
+		self.assertEqual(made["cipassword"], "s3cret-console")
+
+	def test_a_storage_that_holds_images_already_is_left(self):
+		self.assertNotIn(("PUT", "/storage/local"), self.make(self.Fake(content="iso,import")))
+
+	def test_the_image_is_deleted_when_the_vm_is_not_made(self):
+		from harbor.core.system import Stop
+		fake = self.Fake(fail="/nodes/pve01/qemu")
+		with self.assertRaisesRegex(Stop, "no room"):
+			proxmox.make_template(RecordingSystem(root=Path(tempfile.mkdtemp())), SETTINGS, self.VALUES, "root@pam", "s3cret", connection=fake,
+				fetch=self.fetch, sleep=lambda seconds: None)
+		self.assertTrue(any(method == "DELETE" and "/content/" in path for method, path, _body in fake.calls))
+
+
+class BridgeNetworkTests(unittest.TestCase):
+	def test_each_bridge_with_its_nodes_address_and_gateway(self):
+		class Fake(FakeProxmox):
+			def request(self, method, path, body=None):
+				if path.endswith("/network?type=any_bridge"):
+					self.calls.append((method, path, body))
+					return 200, "OK", json.dumps({"data": [{"iface": "vmbr0", "cidr": "192.168.0.10/24", "gateway": "192.168.0.1"}, {"iface": "vmbr1"}]})
+				return super().request(method, path, body)
+		found = proxmox.bridge_networks(SETTINGS, connection=Fake())
+		self.assertEqual(found, {"vmbr0": {"cidr": "192.168.0.10/24", "gateway": "192.168.0.1"}})
+
+
 if __name__ == "__main__":
 	unittest.main()

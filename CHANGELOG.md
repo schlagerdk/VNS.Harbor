@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.184] - 2026-12-02
+
+### Changes
+
+- Servers, Proxmox: New VM… where Proxmox has no template makes one, with root's login once: Ubuntu's newest cloud image fetched by the node chosen (its storage let hold images to import), a VM made from it (the image deleted at once, also when it fails), started once at a passing address and made ready as New VM makes a clone (time zone, keyboard, no network in its initrd, updates, guest agent), cleared for its clones (cloud-init, machine-id, host keys, keys), shut down and made a template, with the standard display and, where given, root's console password for it and its clones (harbor servers proxmox-template, its steps in a window).
+
+### Fixes
+
+- DNS: a proxied record an administrator makes is locked for users only as chosen in its dialog; it was locked because it was proxied.
+- Servers, Proxmox: New VM has the node and the bridge chosen where there is only one, as the template is. The bridge chosen fills in its network's gateway and suggests an address on it, as its node has the bridge set.
+
 ## [1.0.183] - 2026-12-02
 
 ### Changes

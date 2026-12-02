@@ -457,6 +457,207 @@ def bridges(settings, connection=None):
 	return sorted(found)
 
 
+# ---- A template made by Harbor where Proxmox has none: Ubuntu's newest cloud image fetched by Proxmox itself to a node,
+# a VM made from it with a cloud-init drive and the guest agent, made a template, and the image deleted after. Root's
+# login once: fetching a file to a node is Sys.Modify, which Harbor's own role has not
+UBUNTU = "https://cloud-images.ubuntu.com/releases/"
+VERSION = re.compile(r"\d{2}\.\d{2}")
+
+
+def storages(settings, node, connection=None):
+	"""A node's storage that is on: [{storage, content: [...], type, avail}]"""
+	if not NODE.fullmatch(node or ""):
+		raise ValueError("Choose the node.")
+	return sorted(({"storage": item["storage"], "content": [part for part in str(item.get("content") or "").split(",") if part], "type": item.get("type", ""),
+		"avail": int(item.get("avail") or 0)} for item in call(settings, "GET", f"/nodes/{node}/storage?enabled=1", connection=connection) or []
+		if isinstance(item, dict) and item.get("storage") and item.get("active", 1)), key=lambda item: item["storage"])
+
+
+def newest_ubuntu(fetch=None):
+	"""Ubuntu's newest release with a cloud image: {version, url, sha256, file}, read from cloud-images.ubuntu.com (its
+	releases, newest first, the first with the image in its SHA256SUMS)"""
+	import urllib.request
+
+	def read(url):
+		if fetch:
+			return fetch(url)
+		with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Harbor"}), timeout=30) as response:
+			return response.read().decode("utf-8", "replace")
+	try:
+		versions = sorted(set(re.findall(r'href="(\d{2}\.\d{2})/"', read(UBUNTU))), key=lambda item: tuple(int(part) for part in item.split(".")), reverse=True)
+		for version in versions:
+			image = f"ubuntu-{version}-server-cloudimg-amd64.img"
+			try:
+				sums = read(f"{UBUNTU}{version}/release/SHA256SUMS")
+			except OSError:
+				continue
+			found = re.search(rf"^([0-9a-f]{{64}}) [ *]{re.escape(image)}$", sums, re.M)
+			if found:
+				return {"version": version, "url": f"{UBUNTU}{version}/release/{image}", "sha256": found[1], "file": image}
+	except OSError as error:
+		raise ProxmoxError(f"Ubuntu's cloud images were not reached: {error}") from None
+	raise ProxmoxError("Ubuntu's cloud images list no release with a server image.")
+
+
+def template_name(version):
+	return f"ubuntu-{version.replace('.', '')}-template"
+
+
+def make_template(system, settings, values, login, password, connection=None, fetch=None, sleep=None):
+	"""harbor servers proxmox-template: the newest Ubuntu made a template on a node, as template 9000 was made by hand: a
+	VM made from the cloud image, started once at a passing address with Harbor's key, made ready (the time zone and
+	keyboard of the others, no network in its initrd, up to date with the guest agent), cleared of what each clone makes
+	anew, shut down and made a template; the image deleted once its disk is made. values: {node, storage (where the
+	image is fetched to), disk_storage, vmid, bridge, disk (GB), address (with its prefix), gateway}"""
+	from harbor.core.system import Stop
+	from harbor.server import servers
+	sleep = sleep or system.sleep
+	node, storage, disk_storage, bridge = values["node"], values["storage"], values["disk_storage"], values["bridge"]
+	vmid, disk = int(values["vmid"]), int(values.get("disk") or 8)
+	address, gateway = str(values.get("address") or ""), str(values.get("gateway") or "")
+	if not all(NODE.fullmatch(str(item) or "") for item in (node, storage, disk_storage)) or not BRIDGE.fullmatch(bridge or "") or not 100 <= vmid <= 999999999:
+		raise Stop("Choose the node, its storage, the VM ID and the bridge.")
+	if "/" not in address:
+		address += "/24"
+	if not ADDRESS.fullmatch(address) or not IP.fullmatch(gateway):
+		raise Stop("Give an address it may have while it is made ready, and its gateway.")
+	host = address.split("/")[0]
+	find, allow, fetch_step = "Find Ubuntu's newest cloud image", f"Let {storage} hold disk images to import", f"Fetch the image to {storage} on {node}"
+	make, clean, start = f"Make the VM {vmid} from it", "Delete the image", f"Start {vmid} once at {host}"
+	ready, clear, turn = f"Make {vmid} ready: its time, keyboard, updates and guest agent", f"Clear what each clone makes anew, and shut {vmid} down", f"Make {vmid} a template"
+	system.plan([find, allow, fetch_step, make, clean, start, ready, clear, turn])
+	system.step(find)
+	image = newest_ubuntu(fetch)
+	name = template_name(image["version"])
+	system.say(f"Ubuntu {image['version']}: {image['url']}")
+	# Kept as Proxmox takes a disk image to import (qcow2, as Ubuntu's .img is)
+	file = f"ubuntu-{image['version']}-server-cloudimg-amd64.qcow2"
+	volume = f"{storage}:import/{file}"
+	entry = {"host": host, "user": "root", "port": 22}
+	try:
+		logged_in = root_login(settings, login, password, connection)
+		config = call(settings, "GET", f"/storage/{storage}", connection=logged_in) or {}
+		content = [part for part in str(config.get("content") or "").split(",") if part]
+		if "import" in content:
+			system.skip(allow)
+		else:
+			system.step(allow)
+			call(settings, "PUT", f"/storage/{storage}", {"content": ",".join([*content, "import"])}, logged_in)
+		system.step(fetch_step)
+		fetched = False
+		try:
+			upid = call(settings, "POST", f"/nodes/{node}/storage/{storage}/download-url", {"url": image["url"], "content": "import", "filename": file,
+				"checksum": image["sha256"], "checksum-algorithm": "sha256", "verify-certificates": 1}, logged_in)
+			fetched = True
+			wait(settings, node, upid, timeout=3600, connection=logged_in, sleep=sleep)
+			system.step(make)
+			# As template 9000 is: its standard display (the console shows it), its card on the bridge with no VLAN (New VM
+			# sets one), the guest agent, root logging in with the keys cloud-init is given
+			body = {"vmid": vmid, "name": name, "memory": 2048, "cores": 2, "ostype": "l26", "scsihw": "virtio-scsi-single",
+				"scsi0": f"{disk_storage}:0,import-from={volume},discard=on", "ide2": f"{disk_storage}:cloudinit", "boot": "order=scsi0",
+				"agent": "enabled=1", "net0": f"virtio,bridge={bridge}", "ciuser": "root", "ipconfig0": f"ip={address},gw={gateway}",
+				"sshkeys": urllib.parse.quote(servers.key(system) + "\n", safe=""), "ciupgrade": 0}
+			if settings.get("pool"):
+				body["pool"] = settings["pool"]
+			# Root's password on the console, where one is given: kept by Proxmox (hashed) in its cloud-init, so each
+			# clone has it too
+			if values.get("cipassword"):
+				body["cipassword"] = values["cipassword"]
+			upid = call(settings, "POST", f"/nodes/{node}/qemu", body, logged_in)
+			wait(settings, node, upid, timeout=1800, connection=logged_in, sleep=sleep)
+			try:
+				call(settings, "PUT", f"/nodes/{node}/qemu/{vmid}/resize", {"disk": "scsi0", "size": f"{disk}G"}, logged_in)
+			except ProxmoxError as error:
+				system.say(f"Its disk kept as the image has it: {error}")
+		finally:
+			# The image is not kept, done or not: its disk is made from it, and that is all it is for
+			if fetched:
+				system.step(clean)
+				try:
+					upid = call(settings, "DELETE", f"/nodes/{node}/storage/{storage}/content/{urllib.parse.quote(volume, safe='')}", connection=logged_in)
+					if isinstance(upid, str) and upid.startswith("UPID:"):
+						wait(settings, node, upid, timeout=300, connection=logged_in, sleep=sleep)
+				except ProxmoxError as error:
+					system.say(f"The image was not deleted: {error}. Delete {volume} in Proxmox.")
+		system.step(start)
+		servers.forget_host_key(system, host, 22)
+		upid = call(settings, "POST", f"/nodes/{node}/qemu/{vmid}/status/start", {}, logged_in)
+		wait(settings, node, upid, connection=logged_in, sleep=sleep)
+
+		def answers(tries):
+			for _ in range(tries):
+				if servers.remote(system, entry, "test -f /var/lib/cloud/instance/boot-finished", check=False).ok:
+					return True
+				sleep(5)
+			return False
+		# The cloud image's own first boot takes its card with DHCP before cloud-init gives it the address: restarted once,
+		# as New VM does (the template made here has no network in its initrd, so its clones do not)
+		if not answers(12):
+			system.detail("Not at its address after its first boot: restarted once, as Ubuntu's cloud image needs")
+			upid = call(settings, "POST", f"/nodes/{node}/qemu/{vmid}/status/reboot", {"timeout": 60}, logged_in)
+			wait(settings, node, upid, timeout=180, connection=logged_in, sleep=sleep)
+			if not answers(48):
+				raise Stop(f"VM {vmid} did not answer at {host}: look at its console in Proxmox (its address, gateway and bridge). It is left as it is, not a template.")
+		system.step(ready)
+		zone = time_zone(system)
+		if zone:
+			servers.remote(system, entry, f"timedatectl set-timezone {zone}", check=False)
+		layout = keyboard(settings, logged_in)
+		if layout:
+			servers.remote(system, entry, keyboard_command(*layout), check=False)
+		if not servers.remote(system, entry, NO_INITRD_NETWORK, check=False).ok:
+			system.warn("The network was not taken out of its initrd: each clone will need a restart at its first boot.")
+		if not servers.remote(system, entry, UPDATE, check=False).ok:
+			system.warn("It was not updated fully, or its guest agent is not running: New VM does it on each clone.")
+		system.step(clear)
+		# Each clone a machine of its own: cloud-init runs again, a new machine-id and SSH host keys, no address of its own
+		# and no key in it; then shut down from inside, as it is
+		servers.remote(system, entry, CLEAR_FOR_TEMPLATE, check=False)
+		for _ in range(60):
+			status = call(settings, "GET", f"/nodes/{node}/qemu/{vmid}/status/current", connection=logged_in) or {}
+			if status.get("status") == "stopped":
+				break
+			sleep(2)
+		else:
+			upid = call(settings, "POST", f"/nodes/{node}/qemu/{vmid}/status/stop", {}, logged_in)
+			wait(settings, node, upid, timeout=120, connection=logged_in, sleep=sleep)
+		# Its passing address and Harbor's key taken out: New VM gives each clone its own
+		call(settings, "PUT", f"/nodes/{node}/qemu/{vmid}/config", {"delete": "ipconfig0,sshkeys"}, logged_in)
+		system.step(turn)
+		upid = call(settings, "POST", f"/nodes/{node}/qemu/{vmid}/template", {}, logged_in)
+		if isinstance(upid, str) and upid.startswith("UPID:"):
+			wait(settings, node, upid, timeout=600, connection=logged_in, sleep=sleep)
+		# Proxmox's list of the cluster's VMs (what New VM reads) says so a few seconds after: waited for, so New VM finds
+		# it as this ends
+		for _ in range(30):
+			listed = call(settings, "GET", "/cluster/resources?type=vm", connection=logged_in) or []
+			if any(isinstance(item, dict) and int(item.get("vmid") or 0) == vmid and item.get("template") for item in listed):
+				break
+			sleep(2)
+	except ProxmoxError as error:
+		raise Stop(f"Proxmox: {error}") from None
+	system.say(f"{name} ({vmid}) on {node} is a template: New VM clones it.")
+
+
+# A VM made ready to be a template cleared of what each clone makes anew (as template 9000 was): cloud-init's state and
+# its network file, the machine-id, the SSH host keys and root's keys; then shut down
+CLEAR_FOR_TEMPLATE = ("cloud-init clean --logs --machine-id --seed >/dev/null 2>&1; rm -f /etc/netplan/50-cloud-init.yaml /etc/ssh/ssh_host_* "
+	"/root/.ssh/authorized_keys; truncate -s 0 /etc/machine-id; rm -f /var/lib/dbus/machine-id; sync; "
+	"(sleep 2; systemctl poweroff) >/dev/null 2>&1 &")
+
+
+def bridge_networks(settings, connection=None):
+	"""The network each bridge is on, as a node has it set (its own address): {bridge: {cidr, gateway}}, the first node
+	that gives one an address. One without an address (a bridge for VMs alone) is not there"""
+	found = {}
+	for node in nodes(settings, connection):
+		for item in call(settings, "GET", f"/nodes/{node}/network?type=any_bridge", connection=connection) or []:
+			cidr = str(item.get("cidr") or "")
+			if item.get("iface") and item["iface"] not in found and ADDRESS.fullmatch(cidr):
+				found[item["iface"]] = {"cidr": cidr, "gateway": str(item.get("gateway") or "")}
+	return found
+
+
 def checked(data):
 	"""A new VM's values, as the admin sends them"""
 	template, vmid = int(data.get("template") or 0), int(data.get("vmid") or 0)

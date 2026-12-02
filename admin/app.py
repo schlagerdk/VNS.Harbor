@@ -2475,10 +2475,16 @@ def api_dns_records(zone):
         if request.method == "POST":
             cloudflare_part_of("dns")
             # Proxied for anyone on a record open to them: a new one is theirs, open also when it is proxied
-            body = _cloudflare.record_body(request.get_json(silent=True), found["name"], True)
+            data = request.get_json(silent=True)
+            body = _cloudflare.record_body(data, found["name"], True)
             made = _cloudflare.create(settings, zone, body)
             if made.get("id"):
-                _cloudflare.keep_open(CLOUDFLARE_LOCKS, zone, made["id"], is_admin())
+                if is_admin():
+                    # An administrator's new record: locked for users as chosen in its dialog, open unless so chosen
+                    # (not locked because it is proxied, which is for records made outside Harbor)
+                    _cloudflare.set_lock(CLOUDFLARE_LOCKS, zone, made["id"], isinstance(data, dict) and data.get("locked") is True)
+                else:
+                    _cloudflare.keep_open(CLOUDFLARE_LOCKS, zone, made["id"], False)
             audit(f"DNS: made {body['type']} {body['name']} in {found['name']}")
             return jsonify(id=made.get("id"))
         # The records only for one who has DNS; the parts they have, for the page's tabs
@@ -6518,8 +6524,13 @@ def api_proxmox_choices():
     if not settings:
         return error("No Proxmox cluster is connected.", 404)
     try:
-        found = {"templates": proxmox.templates(settings), "nodes": proxmox.nodes(settings), "next_id": proxmox.next_id(settings),
+        nodes = proxmox.nodes(settings)
+        found = {"templates": proxmox.templates(settings), "nodes": nodes, "next_id": proxmox.next_id(settings),
+                 # Each node's storage, for a template made where there is none
+                 "storages": {node: proxmox.storages(settings, node) for node in nodes},
                  "bridges": proxmox.bridges(settings),
+                 # The network each bridge is on, for the address and gateway New VM suggests
+                 "networks": proxmox.bridge_networks(settings),
                  # The IDs and names taken, for the dialog to say so as they are typed
                  "guests": [{key: guest[key] for key in ("vmid", "name", "node")} for guest in proxmox.guests(settings)]}
     except proxmox.ProxmoxError as exc:
@@ -6775,6 +6786,30 @@ def servers_command(data):
     if action == "trust_key":
         # Its SSH host key changed: the one it shows now trusted
         return f"Trust {name}'s new key", harbor + ["trust-key", name], {}
+    if action == "proxmox_template":
+        # Ubuntu's newest cloud image made a template, root's login in the task's environment only
+        for key in ("node", "storage", "disk_storage", "bridge"):
+            if not isinstance(data.get(key), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", data[key]):
+                abort(400, "Choose the node, its storage and the bridge")
+        login, password = str(data.get("login") or "root@pam"), data.get("password")
+        if not re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+", login) or not isinstance(password, str) or not password or len(password) > 512:
+            abort(400, "Give root's login and its password")
+        try:
+            vmid, disk = int(data.get("vmid")), int(data.get("disk") or 8)
+        except (TypeError, ValueError):
+            abort(400, "Give the VM ID")
+        if not 100 <= vmid <= 999999999 or not 4 <= disk <= 2048:
+            abort(400, "Give the VM ID (100 or more) and the disk's size")
+        address, gateway = str(data.get("address") or "").strip(), str(data.get("gateway") or "").strip()
+        if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?", address) or not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", gateway):
+            abort(400, "Give an address it may have while it is made ready, and its gateway")
+        return (f"Make a template ({name})", harbor + ["proxmox-template", name, "--node", data["node"], "--storage", data["storage"],
+                "--disk-storage", data["disk_storage"], "--vmid", str(vmid), "--bridge", data["bridge"], "--disk", str(disk),
+                "--address", address, "--gateway", gateway],
+                {"HARBOR_PROXMOX_LOGIN": login, "HARBOR_PROXMOX_PASSWORD": password,
+                 # Root's password on the template's console (and its clones'), where one is given
+                 **({"HARBOR_TEMPLATE_PASSWORD": data["console_password"]} if isinstance(data.get("console_password"), str)
+                    and 0 < len(data["console_password"]) <= 256 else {})})
     if action == "new_vm":
         # A VM cloned from a Proxmox template, added as an empty server (harbor servers new-vm), its values checked first
         from harbor.server import proxmox

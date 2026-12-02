@@ -4679,6 +4679,14 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .dns-simply-text strong { font-size: 13.5px; }
 .dns-simply-text small { color: var(--muted); font-size: 12.5px; }
 /* Where a domain given is, on its chip in the user window (both accounts set up) */
+/* Make a template: its choices two to a row, each column's cards one under another, the ID and login on one line */
+.tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
+.tpl-grid + .tpl-grid { margin-top: 4px; }
+.tpl-column { display: grid; gap: 8px; min-width: 0; }
+.tpl-column .ns-section { margin: 0; }
+.tpl-column .server-cards, .tpl-column .server-cards.in-a-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.tpl-login { grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 640px) { .tpl-grid, .tpl-login { grid-template-columns: minmax(0, 1fr); } }
 .grant-chip-where { margin-left: 2px; color: var(--muted); font-size: 10.5px; }
 /* A domain where none of the user's parts are (Cloudflare's or Simply.com's): not offered */
 #dlg-user .grant-chip.off-host { display: none; }

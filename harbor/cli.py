@@ -440,6 +440,16 @@ def _servers(args, system):
         except ValueError as error:
             raise Stop(str(error)) from None
         proxmox.new_server(system, values)
+    elif args.command == "proxmox-template":
+        # Ubuntu's newest cloud image made a template in Proxmox, root's login from the task's environment (never kept)
+        from harbor.server import proxmox
+        settings = proxmox.load()
+        if not settings:
+            raise Stop("No Proxmox cluster is connected (Servers, Proxmox).")
+        proxmox.make_template(system, settings, {"node": args.node, "storage": args.storage, "disk_storage": args.disk_storage, "vmid": args.vmid,
+                                                  "bridge": args.bridge, "disk": args.disk, "address": args.address, "gateway": args.gateway,
+                                                  "cipassword": os.environ.get("HARBOR_TEMPLATE_PASSWORD", "")},
+                              os.environ.get("HARBOR_PROXMOX_LOGIN", "root@pam"), os.environ.get("HARBOR_PROXMOX_PASSWORD", ""))
     elif args.command == "setup":
         from harbor.server.server_move import setup
         setup(system, args.name, args.site, args.binding, args.user, args.https == "y", args.member, os.environ.get("VNS_ADMIN_PASSWORD", ""))
@@ -1374,6 +1384,18 @@ def parser():
     command.set_defaults(handler=_servers)
     command = other.add_parser("trust-key", help="a server whose SSH host key changed is trusted with the one it shows now (and forgotten where a move copies to it)")
     command.add_argument("name")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("proxmox-template", help="Ubuntu's newest cloud image made a template in Proxmox, its image deleted after (root's "
+                                                        "login from HARBOR_PROXMOX_LOGIN and HARBOR_PROXMOX_PASSWORD)")
+    command.add_argument("name", help="the template's name, as Harbor gives it (ubuntu-2604-template)")
+    command.add_argument("--node", required=True)
+    command.add_argument("--storage", required=True, help="where the image is fetched to (it is let hold images to import)")
+    command.add_argument("--disk-storage", required=True, help="where the template's disk is")
+    command.add_argument("--vmid", type=int, required=True)
+    command.add_argument("--bridge", required=True)
+    command.add_argument("--disk", type=int, default=8, help="GB")
+    command.add_argument("--address", required=True, help="an address it has while it is made ready, with its prefix (10.0.0.15/24)")
+    command.add_argument("--gateway", required=True)
     command.set_defaults(handler=_servers)
     command = other.add_parser("new-vm", help="a VM cloned from a Proxmox template, started and added here as an empty server, to be set up")
     command.add_argument("name", help="its name, in Proxmox and here")

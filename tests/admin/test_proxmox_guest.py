@@ -5,6 +5,7 @@ import re
 import sys
 import types
 import unittest
+from unittest import mock
 
 from flask import Flask, jsonify, request
 
@@ -15,15 +16,15 @@ APP = ROOT_DIR / "admin/app.py"
 class ProxmoxGuestTests(unittest.TestCase):
 	def setUp(self):
 		self.asked = []
-		proxmox = types.ModuleType("harbor.server.proxmox")
-		proxmox.ProxmoxError = type("ProxmoxError", (Exception,), {})
-		proxmox.load = lambda: {"host": "pve.example.com"}
-		proxmox.find_guest = lambda settings, host: self.asked.append(host) or {"vmid": 101, "node": "pve01", "kind": "qemu", "address": host}
-		proxmox.health = lambda settings, guest: {"guest": guest}
-		proxmox.nodes = lambda settings: ["pve01", "pve02"]
-		proxmox.node_loads = lambda settings: {}
-		self.addCleanup(sys.modules.pop, "harbor.server.proxmox", None)
-		sys.modules["harbor.server.proxmox"] = proxmox
+		# The real module, its calls to Proxmox replaced: the route imports it from its package, as other tests may have
+		sys.path.insert(0, str(ROOT_DIR))
+		from harbor.server import proxmox
+		for name, value in (("load", lambda: {"host": "pve.example.com"}),
+				("find_guest", lambda settings, host: self.asked.append(host) or {"vmid": 101, "node": "pve01", "kind": "qemu", "address": host}),
+				("health", lambda settings, guest: {"guest": guest}), ("nodes", lambda settings: ["pve01", "pve02"]), ("node_loads", lambda settings: {})):
+			patcher = mock.patch.object(proxmox, name, value)
+			patcher.start()
+			self.addCleanup(patcher.stop)
 		self.app = Flask(__name__)
 		nodes = [node for node in ast.parse(APP.read_text()).body if isinstance(node, ast.FunctionDef) and node.name == "api_proxmox_guest"]
 		resolver = types.SimpleNamespace(gethostbyname=lambda name: {"sql-02": "192.0.2.21"}.get(name) or (_ for _ in ()).throw(OSError("unknown")))
