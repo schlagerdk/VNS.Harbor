@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.182] - 2026-12-02
+
+### Changes
+
+- DNS: with both Cloudflare and Simply.com set up, a domain whose DNS is still at Simply.com says Simply.com in small on its row, found by searching for it (as pending is), to be moved; with Simply.com alone nothing is said.
+
+### Fixes
+
+- Settings, DNS: Simply.com can be connected without a Cloudflare account, as an alternative to it.
+- DNS: a domain at Simply.com whose name servers are not Simply.com's says so over its records (its registry's name servers), and its records there are shown, not made or changed: they are not used. Its NS records are its registry's, those that answer, and it has no DNSSEC tab and no filter: nothing of it is done at Simply.com.
+
 ## [1.0.181] - 2026-12-02
 
 ### Fixes

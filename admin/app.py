@@ -2268,6 +2268,9 @@ def api_dns_simply_record(name, record_id=None):
     if record_id is not None and not str(record_id).isdigit():
         return error("Unknown record", 404)
     try:
+        # Its name servers not Simply.com's: its records here are not used, and not changed from Harbor
+        if not _simply.keeps_dns(_simply.name_servers(simply, product["object"])):
+            return error(f"{product['name']}'s name servers are not Simply.com's: change its records where its DNS is answered from.", 409)
         there = _simply.records(simply, product["object"])
         current = next((item for item in there if str(item.get("record_id")) == str(record_id)), None) if record_id else None
         if record_id and not current:

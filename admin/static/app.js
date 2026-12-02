@@ -13887,7 +13887,8 @@ async function openDnsSettings() {
 			...(configured ? [refresh, tonedButton("Accounts…", "users", "purple", () => run(askDnsAccounts)), tonedButton("Open", "external", "teal", () => go("#dns")),
 				tonedButton("Remove…", "trash", "red", () => run(removeDnsAccount))] : [])] });
 	card.classList.add("tool-card-wide", "actions-below");
-	$("#server-dns-list").replaceChildren(card, ...(configured ? [await simplyCard()] : []));
+	// Simply.com beside it whether Cloudflare is set up or not: either, or both
+	$("#server-dns-list").replaceChildren(card, await simplyCard());
 }
 // Simply.com, the registrar Danish domains are bought through: with its API key, a new domain's DNS is moved from there
 // to Cloudflare by Harbor (records, DNSSEC off, name servers), nothing left to do at Simply.com
@@ -15485,7 +15486,9 @@ const simplyMay = (part) => (currentUser.simply_parts || []).includes(part);
 function dnsTabs() {
 	if (!dnsZone && simplyShown) {
 		const may = simplyFound?.may || {};
-		return [...(may.records ? [["dns", "DNS", "globe"]] : []), ...(may.dnssec ? [["dnssec", "DNSSEC", "key"]] : [])];
+		// Its name servers elsewhere: nothing of its DNS is done at Simply.com, DNSSEC neither
+		const answers = simplyFound?.served === "simply";
+		return [...(may.records ? [["dns", "DNS", "globe"]] : []), ...(may.dnssec && answers ? [["dnssec", "DNSSEC", "key"]] : [])];
 	}
 	const atSimply = dnsZone && simplyOf(dnsZone.name);
 	return CF_PARTS.filter(([part]) => cfParts.includes(part) || part === "dnssec" && atSimply && simplyMay("dnssec"));
@@ -15579,20 +15582,24 @@ function drawDnsZones() {
 	if (!dnsZones) return;
 	const words = searchWords($("#dns-zone-filter").value);
 	const known = new Set(dnsZones.map((item) => dnsAscii(item.name.toLowerCase())));
-	const all = [...dnsZones.map((item) => ({ name: item.name, zone: item, simply: simplyOf(item.name) })),
+	const every = [...dnsZones.map((item) => ({ name: item.name, zone: item, simply: simplyOf(item.name) })),
 		...simplyDomains.filter((item) => !known.has(dnsAscii(item.ascii))).map((item) => ({ name: item.name, zone: null, simply: item }))];
 	// Found by its name, or by whose it is (a customer's name, a user's)
-	const shown = all.filter((item) => matchesWords(words, (word) => `${item.name} ${item.zone ? dnsOwnerOf(item.zone)?.text || "" : ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
-	$("#dns-zones-count").textContent = all.length ? String(all.length) : "";
+	// With both accounts: a domain whose DNS is still at Simply.com says so in small, to be found and moved; with
+	// Simply.com alone every domain is there, and nothing is said
+	const markSimply = currentUser.cloudflare && currentUser.simply;
+	// What its row says in small is found too: Simply.com (where its DNS still is), pending
+	const said = (item) => item.zone ? (item.zone.status && item.zone.status !== "active" ? item.zone.status : "") : markSimply && item.simply?.at_simply ? "simply.com" : "";
+	const shown = every.filter((item) => matchesWords(words, (word) => `${item.name} ${dnsOwnerOf(item.zone || item.simply || {})?.text || ""} ${said(item)}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
+	$("#dns-zones-count").textContent = every.length ? String(every.length) : "";
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => {
 		const active = item.zone ? item.zone.id === dnsZone?.id : !dnsZone && simplyShown === item.simply.ascii;
 		return el("button", { type: "button", className: "dns-zone" + (active ? " active" : "") + (item.zone ? "" : " at-simply"),
 			ariaCurrent: active ? "true" : "false", onclick: () => run(() => item.zone ? showDnsZone(item.zone.id) : showSimplyDomain(item.simply.ascii)) }, svgIcon("globe"),
 			domainRowText(item.zone || item.simply, item.name),
 			...(item.zone ? (item.zone.status && item.zone.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.zone.status })] : [])
-				// Where it is is said on its page, not here
-				: []));
-	}) : [el("p", { className: "muted dns-zones-none", textContent: all.length ? "No domain matches." : "No domains." })]));
+				: markSimply && item.simply?.at_simply ? [el("small", { className: "dns-zone-status simply", textContent: "Simply.com" })] : []));
+	}) : [el("p", { className: "muted dns-zones-none", textContent: every.length ? "No domain matches." : "No domains." })]));
 }
 // A domain at Simply.com (not in Cloudflare): where its DNS is, Move to Cloudflare, and the records Simply.com keeps
 async function showSimplyDomain(name) {
@@ -15638,19 +15645,32 @@ function drawSimplyDomain(found) {
 	$("#dns-zone-actions").replaceChildren(...actions);
 	// Mail where Simply.com keeps its DNS: Add to mail… makes its records there, as in Cloudflare
 	if (found.served === "simply" && found.may.records) drawDnsMailAction({ name: found.ascii }, simplyShown);
-	// Its parts as tabs, as a domain in Cloudflare has them: DNS, DNSSEC, Name servers
-	box.replaceChildren();
-	box.hidden = true;
+	// Its name servers not Simply.com's: what Simply.com keeps for it is not used, so it is shown, not changed, and
+	// said over it (as Simply.com's own page says it)
+	const answers = found.served === "simply";
+	box.hidden = answers;
+	box.replaceChildren(...(answers ? [] : [el("section", { className: "simply-elsewhere" },
+		el("span", { className: "simply-elsewhere-icon", ariaHidden: "true" }, svgIcon("alert")),
+		el("span", { className: "simply-elsewhere-text" },
+			el("strong", { textContent: "Its name servers are not Simply.com's" }),
+			// Which they are is in its NS records under it
+			el("small", { textContent: "The records Simply.com keeps for it are not used, and are not changed here: change them where its DNS is answered from." })))]));
 	// Its records as Cloudflare's are shown and changed: the same list, filter, New record and dialog
-	dnsRecords = found.records;
+	// Pointed elsewhere: its own NS records are the registry's (those that answer), not the ones Simply.com's zone keeps
+	const registry = !answers && found.name_servers.length;
+	dnsRecords = answers ? found.records : [
+		...found.records.filter((record) => !(registry && record.type === "NS" && record.name === found.ascii)).map((record) => ({ ...record, readonly: true })),
+		...(registry ? found.name_servers.map((server, index) => ({ id: `registry-ns-${index}`, type: "NS", name: found.ascii, content: server, ttl: 86400,
+			proxied: false, proxiable: false, readonly: true, keeper: nameServerKeeper(server) })) : [])];
 	// An administrator locks and opens them for users, as in Cloudflare
 	dnsAdmin = Boolean(found.admin);
-	$("#dns-new").hidden = !found.may.records;
-	$("#cf-part-dns .cf-part-bar").hidden = !found.may.records;
+	$("#dns-new").hidden = !found.may.records || !answers;
+	// Nothing to change, nothing to find among: no filter either
+	$("#cf-part-dns .cf-part-bar").hidden = !found.may.records || !answers;
 	if (found.may.records) {
 		drawDnsRecords();
 		// Its records' filter has the focus, as a domain in Cloudflare's (not on a phone, nor under a dialog)
-		if (matchMedia("(min-width: 801px)").matches && !document.querySelector("dialog[open]")) $("#dns-filter").focus({ preventScroll: true });
+		if (answers && matchMedia("(min-width: 801px)").matches && !document.querySelector("dialog[open]")) $("#dns-filter").focus({ preventScroll: true });
 	} else {
 		// Its records are not theirs: nothing of them shown, nor said
 		$("#dns-records").replaceChildren();
@@ -15750,7 +15770,8 @@ function registrarCards(found, after, only = "") {
 function nsMoveOption() {
 	const slot = el("div", { className: "ns-move", hidden: true });
 	const name = dnsZone ? simplyOf(dnsZone.name)?.ascii : simplyShown;
-	if (!name || !simplyMay("move")) return slot;
+	// Nothing to choose without Cloudflare (Simply.com alone)
+	if (!name || !simplyMay("move") || !currentUser.cloudflare) return slot;
 	const zone = dnsZone, shown = simplyShown;
 	const fill = (found) => {
 		if (dnsZone !== zone || simplyShown !== shown) return;
@@ -15769,6 +15790,13 @@ function nsMoveOption() {
 		api(`/api/dns/simply/domains/${encodeURIComponent(name)}`).then(fill).catch(() => { slot.hidden = true; });
 	}
 	return slot;
+}
+// Who answers for a domain, by a name server of it: Cloudflare, Simply.com, or the name server's own domain
+// (ns1.example.net: example.net)
+function nameServerKeeper(server) {
+	if (/\.ns\.cloudflare\.com\.?$/i.test(server)) return "Cloudflare";
+	if (/(^|\.)simply\.com\.?$/i.test(server)) return "Simply.com";
+	return server.replace(/\.$/, "").split(".").slice(-2).join(".");
 }
 // A Simply.com domain's name in its head, with whose it is beside it as a Cloudflare domain's (an administrator's)
 function drawSimplyName(name) {
@@ -16302,7 +16330,8 @@ function dnsRecordRow(record) {
 					drawDnsRecords();
 				})) }, svgIcon(record.locked ? "lock" : "unlock"))] : []),
 			locked ? el("span", { className: "dns-locked", title: "Locked by an administrator" }, svgIcon("lock"), "Locked")
-				: record.readonly ? el("span", { className: "dns-locked", title: `Kept by ${dnsKeeper()} itself` }, svgIcon(dnsZone ? "cloud" : "globe"), dnsKeeper())
+				: record.readonly ? el("span", { className: "dns-locked", title: record.keeper ? `As its registry has it: ${record.keeper} answers for it` : `Kept by ${dnsKeeper()} itself` },
+					svgIcon(record.keeper === "Cloudflare" || !record.keeper && dnsZone ? "cloud" : record.keeper && record.keeper !== "Simply.com" ? "server" : "globe"), record.keeper || dnsKeeper())
 				: el("button", { type: "button", textContent: "Edit…", onclick: () => editDnsRecord(record) })));
 }
 // New record, or one changed: its type (fixed once it is made) and the fields that type has, shown as it is chosen.
