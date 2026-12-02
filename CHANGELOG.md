@@ -2,6 +2,21 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.166] - Unreleased
+
+### Features
+
+- A site's card on the overview says whose it is beside its name, with the chip Cloudflare and Mail show whose a domain is with: the users it is given to, else whose its domain is (its binding's or name's, the nearest domain up) as noted in Cloudflare or Mail, so it need not be noted again. Its page says the same beside its name, smaller and quieter there. An administrator's, not who made it. The search at the top finds a site by it too: typing a user's or a customer's name.
+- A database on the SQL Server page says whose it is with one chip as a site's: the users it is given to by name and the user who made it, else whose the site it runs under is (its users, its customer, Own, from its domain); who made it in its title. Found by it in the search. It is not noted on the database: it follows its grant or its site. One given every database on a connection (*) is not each one's.
+- The owner chips say names alone, their icon saying what they are: no Users: or Customer: before them. A user's chip has the same green icon everywhere (a site's users and its maker as owner, a domain's users, a database's or login's owner), our own purple and a customer blue.
+- Mail says whose each domain is as Cloudflare does, from the same register: noted once, shown in both. On a line under its name in the list, found by it, and beside its name in its head, where a click notes it. A domain given to a user by its DNS or its mail is theirs there and in Cloudflare alike; tømrerentreprisen.dk in Cloudflare and its punycode in mailcow are one. What Cloudflare noted before is moved in.
+
+### Fixes
+
+- A domain given to a user is theirs: its owner beside its name is only shown, and noting another is refused. What was noted before shows again once it is not given to anyone.
+- Whose a domain is is changed from its chip beside its name alone: the Owner… button beside Remove… did the same, and is gone.
+- No filter by owner above the lists of domains any more: a search finds a domain by whose it is.
+
 ## [1.0.165] - 2026-12-02
 
 ### Features

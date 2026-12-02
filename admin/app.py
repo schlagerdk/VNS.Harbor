@@ -1265,6 +1265,9 @@ def api_mail_domains():
             found = [item for item in _mailcow.domains(mailcow) if access.mail_domain(user, item["domain"])]
             for item in found:
                 item["limit"] = access.mail_limit(user, item["domain"])
+                # Whose it is, for an administrator: the same register as Cloudflare's
+                if access.is_admin(user):
+                    item.update(domain_owner(item["domain"]))
             # The alias domains, for an administrator: a Cloudflare domain that is one is in mailcow already
             aliases = [item["domain"] for item in _mailcow.alias_domains(mailcow)] if is_admin() else []
             # The server in Servers it runs on: its Relay (and update) shown only then
@@ -1743,31 +1746,82 @@ def api_dns_zones():
     zones = [item for item in found if access.dns_zone(user, item["name"])]
     # An administrator sees whose each is: the users it is given to, else what was noted (our own, or a customer's)
     if access.is_admin(user):
-        owners = cfg.get("dns_owners") or {}
-        zones = [{**item, "given_to": given_to(lambda person, name=item["name"]: access.dns_zone(person, name)),
-                  "owner": owners.get(item["name"].lower())} for item in zones]
+        zones = [{**item, **domain_owner(item["name"])} for item in zones]
     return jsonify(zones=zones)
 
 
-@app.route("/api/dns/zones/<zone>/owner", methods=["PUT"])
-def api_dns_zone_owner(zone):
-    """Whose a domain is, noted by an administrator until it is given to a user: our own, or a customer's by name
-    ({"kind": "own"|"customer"|"", "customer": name}; "" forgets it)"""
+# Whose a domain is, one register for Cloudflare and Mail alike (noted once, shown in both): the users it is given to
+# (its DNS or its mail), else what an administrator noted, our own or a customer's by name. By the domain's name as DNS
+# has it (punycode), so tømrerentreprisen.dk in Cloudflare and xn--… in mailcow are the same
+def domain_key(name):
+    try:
+        return str(name or "").strip().rstrip(".").lower().encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        return str(name or "").strip().lower()
+
+
+def domain_owners():
+    """The register, {key: {kind, customer}}: what Cloudflare noted on its own before (1.0.164, dns_owners) moved in"""
+    with CONFIG_LOCK:
+        if "dns_owners" in cfg:
+            owners = cfg.setdefault("domain_owners", {})
+            for name, item in (cfg.pop("dns_owners") or {}).items():
+                owners.setdefault(domain_key(name), item)
+            save_config()
+        return cfg.get("domain_owners") or {}
+
+
+def domain_given_to(name):
+    """The users a domain is given to, by its DNS or its mail"""
+    key = domain_key(name)
+    mine = lambda names: any(domain_key(item) == key for item in names)  # noqa: E731
+    return given_to(lambda person: (access.has_dns(person) and mine(person.get("dns_domains") or []))
+                    or (access.has_mail(person) and mine(person.get("mail_domains") or {})))
+
+
+def domain_owner(name):
+    """{given_to, owner} of a domain, for an administrator's list"""
+    return {"given_to": domain_given_to(name), "owner": domain_owners().get(domain_key(name))}
+
+
+@app.route("/api/domains/owners")
+def api_domain_owners():
+    """Whose each domain is that something is known of (an administrator's): {domain: {given_to, owner}}, by its
+    punycode. A site whose binding is in one of them shows it (app.js siteDomainOwner)"""
     require_admin()
-    found = dns_zone_of(dns_account(), zone)
+    names = set(domain_owners())
+    for person in cfg.get("users", []):
+        if isinstance(person, dict):
+            names.update(domain_key(name) for name in [*(person.get("dns_domains") or []), *(person.get("mail_domains") or {})])
+    found = {name: domain_owner(name) for name in sorted(names)}
+    return jsonify(domains={name: item for name, item in found.items() if item["given_to"] or item["owner"]})
+
+
+@app.route("/api/domains/<name>/owner", methods=["PUT"])
+def api_domain_owner(name):
+    """Whose a domain is, noted by an administrator until it is given to a user: our own, or a customer's by name
+    ({"kind": "own"|"customer"|"", "customer": name}; "" forgets it). Cloudflare and Mail both show it"""
+    require_admin()
+    if not access.domain_name(name):
+        return error("Not a domain name")
     data = request.get_json(silent=True) or {}
     kind, customer = data.get("kind", ""), " ".join(str(data.get("customer", "")).split())
     if kind not in ("own", "customer", "") or (kind == "customer" and not customer) or len(customer) > 80:
         return error("Choose our own, or a customer by name (80 characters at most)")
+    # Given to a user: whose it is follows them, and is not noted here
+    users = domain_given_to(name)
+    if users:
+        return error(f"{name} is given to {', '.join(users)}: whose it is follows them")
+    owners = domain_owners()
     with CONFIG_LOCK:
-        owners = cfg.setdefault("dns_owners", {})
+        owners = cfg.setdefault("domain_owners", owners)
         if kind:
-            owners[found["name"].lower()] = {"kind": kind, **({"customer": customer} if kind == "customer" else {})}
+            owners[domain_key(name)] = {"kind": kind, **({"customer": customer} if kind == "customer" else {})}
         else:
-            owners.pop(found["name"].lower(), None)
+            owners.pop(domain_key(name), None)
         save_config()
-    audit(f"Cloudflare: {found['name']} is " + ("our own" if kind == "own" else f"{customer}'s" if kind else "no one's noted"))
-    return jsonify(owner=owners.get(found["name"].lower()))
+    audit(f"Domains: {name} is " + ("our own" if kind == "own" else f"{customer}'s" if kind else "no one's noted"))
+    return jsonify(owner=owners.get(domain_key(name)))
 
 
 # The Cloudflare accounts a domain may be added to (Settings, DNS, Accounts…): {"allowed": [ids]}; none kept, every one
@@ -1852,11 +1906,8 @@ def api_dns_zone_remove(zone):
     except (ValueError, _cloudflare.CloudflareError) as exc:
         return error(f"Cloudflare did not remove it: {exc}", 502)
     audit(f"Cloudflare: removed the domain {found['name']}")
-    # No user keeps it any more: their cards and menus no longer show it; whose it was is forgotten with it
+    # No user keeps it any more: their cards and menus no longer show it. Whose it is stays: Mail may have it too
     grants_forgotten("dns_domains", found["name"])
-    with CONFIG_LOCK:
-        if (cfg.get("dns_owners") or {}).pop(found["name"].lower(), None) is not None:
-            save_config()
     return jsonify(ok=True)
 
 
@@ -5159,7 +5210,15 @@ def api_sql_status(connection_id):
         # An administrator sees who made each database
         made = {item["name"]: maker("databases", item["name"], connection_id) for item in databases if item.get("id", 5) > 4} if is_admin() else {}
         # Who owns each, and those users made, to be kept apart
+        # The users each is given to by name (an administrator's): its owner chip shows them. One given every database on
+        # the connection (*) is not each one's
+        def named(person, name):
+            grant = (person.get("connections") or {}).get(connection_id)
+            return bool(person.get("sql")) and isinstance(grant, dict) and name in (grant.get("databases") or [])
+        given = {item["name"]: given_to(lambda person, name=item["name"]: named(person, name))
+                 for item in databases if item.get("id", 5) > 4} if is_admin() else {}
         return jsonify(databases=databases, backups=backups, made_by={name: who["name"] for name, who in made.items() if who},
+                       given_to={name: users for name, users in given.items() if users},
                        user_made=sorted(name for name, who in made.items() if who and who["user"]),
                        local_backup_access=_sql_module.local_backup_access(settings),
                        backup_file_access=_sql_module.backup_file_access(settings))

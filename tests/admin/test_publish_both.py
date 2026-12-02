@@ -115,6 +115,7 @@ let allSites = [], sitesLoaded = true, confirmed = false, tasks = [], prompts = 
 const buttonScripts = new Set(["publish_local.sh", "publish.sh", "publish_prod.sh"]);
 const currentUser = {admin: true};
 const whoChips = () => null;
+const siteOwnerChip = () => null;
 const hasProd = site => site.prod;
 const isTarget = env => env.key !== "main";
 const isMissingEnv = () => false;

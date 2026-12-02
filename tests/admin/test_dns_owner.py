@@ -17,15 +17,19 @@ APP = ROOT_DIR / "admin/app.py"
 
 class DnsOwnerTests(unittest.TestCase):
 	def setUp(self):
-		self.cfg = {"user": "martin", "name": "Martin", "users": [{"id": "u1", "name": "Jens", "role": "user", "dns": True, "dns_domains": ["jens.dk"]}]}
+		self.cfg = {"user": "martin", "name": "Martin", "users": [
+			{"id": "u1", "name": "Jens", "role": "user", "dns": True, "dns_domains": ["jens.dk"]},
+			{"id": "u2", "name": "Lise", "role": "user", "mail": True, "mail_domains": {"xn--tmrer-vua.dk": {}}}],
+			# What Cloudflare noted on its own before 1.0.166: moved into the one register
+			"dns_owners": {"Shop.dk": {"kind": "own"}}}
 		self.saved = []
 		self.app = Flask(__name__)
-		zones = [{"id": "z1", "name": "shop.dk"}, {"id": "z2", "name": "jens.dk"}]
-		names = ("api_dns_zones", "api_dns_zone_owner", "given_to")
+		zones = [{"id": "z1", "name": "shop.dk"}, {"id": "z2", "name": "jens.dk"}, {"id": "z3", "name": "tømrer.dk"}]
+		names = ("api_dns_zones", "api_domain_owner", "given_to", "domain_key", "domain_owners", "domain_given_to", "domain_owner")
 		nodes = [node for node in ast.parse(APP.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
 		self.ns = {"app": self.app, "cfg": self.cfg, "CONFIG_LOCK": threading.RLock(), "save_config": lambda: self.saved.append(True), "audit": lambda text: None,
 				   "error": lambda text, code=400: (jsonify(error=text), code), "require_admin": lambda: None, "dns_account": lambda: {},
-				   "cloudflare_zones": lambda settings, fresh=False: zones, "dns_zone_of": lambda settings, zone: next(item for item in zones if item["id"] == zone),
+				   "cloudflare_zones": lambda settings, fresh=False: zones,
 				   "me": lambda: {"id": access.ROOT, "role": "admin"}, "access": access, "request": request, "jsonify": jsonify,
 				   "_cloudflare": type("C", (), {"CloudflareError": Exception})}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), "dns owner", "exec"), self.ns)
@@ -34,40 +38,93 @@ class DnsOwnerTests(unittest.TestCase):
 		with self.app.test_request_context():
 			return {item["name"]: (item["given_to"], item["owner"]) for item in self.ns["api_dns_zones"]().get_json()["zones"]}
 
-	def note(self, zone, **body):
+	def note(self, name, **body):
 		with self.app.test_request_context(json=body):
-			answer = self.ns["api_dns_zone_owner"](zone)
+			answer = self.ns["api_domain_owner"](name)
 		return answer if isinstance(answer, tuple) else (answer, 200)
 
 	def test_a_user_it_is_given_to_else_what_is_noted(self):
-		self.assertEqual(self.zones(), {"shop.dk": ([], None), "jens.dk": (["Jens"], None)})
-		self.assertEqual(self.note("z1", kind="customer", customer="  Ballerup   Super Arena ")[1], 200)
+		self.assertEqual(self.zones(), {"shop.dk": ([], {"kind": "own"}), "jens.dk": (["Jens"], None), "tømrer.dk": (["Lise"], None)},
+						 "Cloudflare's own note moved in; tømrer.dk given to Lise by its mail, as mailcow names it")
+		self.assertNotIn("dns_owners", self.cfg)
+		self.assertEqual(self.note("shop.dk", kind="customer", customer="  Ballerup   Super Arena ")[1], 200)
 		self.assertEqual(self.zones()["shop.dk"], ([], {"kind": "customer", "customer": "Ballerup Super Arena"}))
-		self.note("z1", kind="own")
-		self.assertEqual(self.zones()["shop.dk"], ([], {"kind": "own"}))
-		self.note("z1", kind="")
+		self.note("SHOP.dk", kind="")
 		self.assertEqual(self.zones()["shop.dk"], ([], None))
-		self.assertEqual(len(self.saved), 3)
+
+	def test_one_given_to_a_user_is_theirs(self):
+		"""Whose it is follows the users it is given to, by its DNS or its mail: not noted over them"""
+		for name, user in (("jens.dk", "Jens"), ("tømrer.dk", "Lise"), ("xn--tmrer-vua.dk", "Lise")):
+			with self.subTest(name=name):
+				answer, code = self.note(name, kind="own")
+				self.assertEqual(code, 400)
+				self.assertIn(f"is given to {user}", answer.get_json()["error"])
 
 	def test_a_customer_needs_a_name(self):
+		self.zones()
+		saved = len(self.saved)
 		for body in ({"kind": "customer", "customer": " "}, {"kind": "someone"}, {"kind": "customer", "customer": "x" * 81}):
 			with self.subTest(body=body):
-				self.assertEqual(self.note("z1", **body)[1], 400)
-		self.assertEqual(self.saved, [])
+				self.assertEqual(self.note("shop.dk", **body)[1], 400)
+		self.assertEqual(self.note("not a domain", kind="own")[1], 400)
+		self.assertEqual(len(self.saved), saved)
 
 
 @unittest.skipUnless(__import__("shutil").which("node"), "Needs node")
-class OwnerFilterTests(unittest.TestCase):
-	def test_own_customers_and_not_noted(self):
-		"""Customers: given to a user, or noted as a customer's; a user it is given to goes before what is noted"""
+class SiteDomainOwnerTests(unittest.TestCase):
+	def test_a_site_has_its_domains_owner(self):
+		"""A site whose binding is in a domain noted in Cloudflare or Mail shows whose it is, the nearest domain up"""
 		import subprocess
 		source = (ROOT_DIR / "admin/static/app.js").read_text()
-		code = source[source.index("function dnsOwnerOf("):source.index("function drawDnsZones(")]
-		code = code[:code.index("function drawDnsOwnerFilter(")]
+		code = source[source.index("function siteDomainOwner("):source.index("// Whose a site is, beside its name")]
 		harness = """
-const zones = [{ given_to: ["Jens"], owner: { kind: "own" } }, { owner: { kind: "own" } }, { owner: { kind: "customer", customer: "Arena" } }, {}];
-const got = zones.map(dnsOwnerGroup).join(",");
-if (got !== "customers,own,customers,none") throw new Error(got);
+const dnsAscii = (name) => new URL("http://" + name).hostname;
+let domainOwners = { "example.com": { owner: { kind: "own" } }, "xn--tmrer-vua.dk": { given_to: ["Lise"] } };
+const check = (site, wanted) => { const got = JSON.stringify(siteDomainOwner(site)); if (got !== JSON.stringify(wanted)) throw new Error(got); };
+check({ name: "shop.example.com", environments: [] }, { owner: { kind: "own" } });
+check({ name: "folder", environments: [{ binding: "www.tømrer.dk" }] }, { given_to: ["Lise"] });
+check({ name: "other.dk", environments: [{ binding: "*.other.dk", aliases: ["x.other.dk"] }] }, null);
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_the_search_finds_a_site_by_whose_it_is(self):
+		"""Typing test at the top found nothing, though linux-01.vns.dk's card said test"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		code = "".join(source[source.index(start):source.index(end)] for start, end in (
+			("function dnsOwnerOf(", "// Its name, and whose it is on a line under it"), ("function siteDomainOwner(", "// Whose a site is, beside its name"),
+			("function siteOwnerText(", "function matchesQuery(")))
+		harness = """
+const dnsAscii = (name) => new URL("http://" + name).hostname;
+const currentUser = { admin: true };
+let domainOwners = { "example.com": { owner: { kind: "customer", customer: "Arena" } } };
+const check = (site, wanted) => { const got = siteOwnerText(site); if (got !== wanted) throw new Error(got); };
+check({ name: "a.dk", given_to: ["test"], environments: [] }, "test");
+check({ name: "shop.example.com", environments: [] }, "Arena");
+check({ name: "other.dk", environments: [] }, "");
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+
+	def test_a_database_has_its_users_else_its_sites_owner(self):
+		"""Given by name or made by a user: theirs; else whose the site it runs under is; an administrator's own: nothing"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		code = "".join(source[source.index(start):source.index(end)] for start, end in (
+			("function dnsOwnerOf(", "// Its name, and whose it is on a line under it"), ("function siteDomainOwner(", "// Whose a site is, beside its name"),
+			("function sqlOwner(", "function sqlOwnerChip(")))
+		harness = """
+const dnsAscii = (name) => new URL("http://" + name).hostname;
+let domainOwners = { "example.com": { owner: { kind: "customer", customer: "Arena" } } };
+const allSites = [{ name: "shop.example.com", environments: [] }];
+const data = { given_to: { given: ["Jens"] }, made_by: { made: "Lise", mine: "Martin" }, user_made: ["made"] };
+const usage = { shop_db: [{ site: "shop.example.com" }], mine: [{ site: "other.dk" }] };
+const text = (name) => sqlOwner({ name }, data, usage)?.text || "";
+for (const [name, wanted] of [["given", "Jens"], ["made", "Lise"], ["shop_db", "Arena"], ["mine", ""]]) {
+	if (text(name) !== wanted) throw new Error(name + ": " + text(name));
+}
 """
 		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)

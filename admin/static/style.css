@@ -209,6 +209,12 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .site-head { display: flex; align-items: center; gap: 12px; }
 .site-identity { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
 .site-identity .badge { font-size: 10px; padding: 2px 7px; }
+/* Who a site is given to, beside its name (an administrator's): the chip Cloudflare and Mail show whose a domain is
+   with (dns-owner-chip); the name keeps its room, the chip gives way */
+.site-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.site-title-row .site-title { min-width: 0; }
+.site-given { flex: 0 1 auto; max-width: 50%; flex-wrap: nowrap; }
+.site-given .who-chip { max-width: 100%; }
 .site-emblem { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border: 1px solid rgba(163, 113, 247, .25); border-radius: 12px; background: linear-gradient(135deg, rgba(88, 166, 255, .15), rgba(163, 113, 247, .18)); color: #b9d8ff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
 .site-emblem .ico { width: 23px; height: 23px; }
 .site-head > .dot { margin-left: auto; }
@@ -3730,15 +3736,9 @@ button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-ac
 .dns-zone-status { margin-left: auto; color: #e3b341; font-size: 11px; }
 .dns-zones-none { padding: 8px 10px; margin: 0; }
 #dns-zones { overflow-x: hidden; }
-/* Whose domains are shown: two by two across the list's width, each its word whole and how many beside it */
-.dns-owner-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; box-sizing: border-box; }
-/* Three shown (a group had none): All across the top, the two under it */
-.dns-owner-filter:has(> :nth-child(3):last-child) > :first-child { grid-column: 1 / -1; }
-.dns-owner-filter[hidden] { display: none; }
-.dns-owner-filter .cf-segment { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 7px 12px; white-space: nowrap; }
-/* Whose a domain is, beside its name in its head: as the list says it, a click to change it. Centred on the name
-   (the head is a flex row), and quiet: muted like the other who-chips, its kind's colour only on its icon */
-#dns-zone-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+/* Whose a domain is, beside its name in its head (Cloudflare's and Mail's): as the list says it, a click to change it.
+   Centred on the name (the head is a flex row), and quiet: muted like the other who-chips, its kind's colour only on its icon */
+#dns-zone-name, .mail-title h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 /* Its own size: in the domain's h2 it would take the heading's (who-chip's font gives way there) */
 .dns-owner-chip { cursor: pointer; font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.5; letter-spacing: 0;
 	color: var(--muted); border-color: var(--line); background: transparent; }
@@ -3746,9 +3746,14 @@ button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-ac
 .dns-owner-chip.own .ico { color: #d2a8ff; }
 .dns-owner-chip.customer .ico { color: #79c0ff; }
 .dns-owner-chip.none { border-style: dashed; }
-.dns-owner-chip:hover:not(:where(:disabled, .disabled, .off)) { color: var(--text); border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .04); }
-.dns-owner-count { color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.dns-owner-filter .cf-segment.active .dns-owner-count { color: inherit; opacity: .8; }
+/* Given to a user: only shown, not a button */
+.dns-owner-chip.fixed { cursor: default; }
+/* On a site's page, beside its name: smaller and quieter than in a heading of their own (Made by, its users, its
+   domain's owner) */
+.detail-title .who-chips { gap: 5px; }
+.detail-title .who-chip, .detail-title .who-chip.dns-owner-chip { padding: 1px 7px; font-size: 10.5px; line-height: 1.5; opacity: .85; }
+.detail-title .who-chip .ico { width: 10px; height: 10px; }
+.dns-owner-chip:not(.fixed):hover:not(:where(:disabled, .disabled, .off)) { color: var(--text); border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .04); }
 .dns-title { display: grid; gap: 2px; min-width: 0; }
 .dns-panel .sql-databases-actions { flex-wrap: nowrap; align-items: center; }
 .dns-panel .sql-databases-actions .targets-search-box { flex: 0 1 300px; min-width: 160px; margin-left: 0; }

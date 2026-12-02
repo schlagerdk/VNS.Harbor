@@ -784,7 +784,7 @@ const takesNoSites = (server) => server ? [...(currentUser?.members_no_web || []
 const namesServers = () => Boolean(currentUser?.admin) || (currentUser?.create_on || []).length > 1;
 // Cloudflare's own (/api/dns/…) is the master's; a name's DNS checked for a site (/api/dns?name=) is the server's own
 // /api/attention: the master's own, beside each member's (asked of it by its via path), as the server picker shows them
-const MASTER_PATHS = ["/api/me", "/api/attention", "/api/master/", "/api/via/", "/api/users", "/api/user-templates", "/api/dns/", "/api/profile", "/api/preferences",
+const MASTER_PATHS = ["/api/me", "/api/attention", "/api/domains", "/api/master/", "/api/via/", "/api/users", "/api/user-templates", "/api/dns/", "/api/profile", "/api/preferences",
 	"/api/sign-in", "/api/your-address", "/api/windows-sites", "/api/windows-fs/", "/api/mail/"];
 // The SQL connection and engine chosen, kept a server each: one of a member's is not this server's
 // A user's are one list, kept as one: their connections on every server are theirs alike
@@ -1462,13 +1462,52 @@ function monitorUpdateCheck(state) {
 	}
 }
 
+// Whose each domain is, by its punycode ({given_to, owner}), as Cloudflare and Mail note it (an administrator's).
+// Read with the sites, or by SQL when it is opened before them
+let domainOwners = {};
+let domainOwnersRead = false;
+async function readDomainOwners() {
+	if (!currentUser?.admin) return;
+	const found = await api("/api/domains/owners").catch(() => null);
+	if (found) {
+		domainOwners = found.domains || {};
+		domainOwnersRead = true;
+	}
+}
+// Whose the domain a site is in is: by its name and its bindings, the nearest domain up from each (shop.example.com is
+// in example.com) that something is known of. null when nothing is
+function siteDomainOwner(site) {
+	const hosts = [site.name, ...(site.environments || []).flatMap((env) => [env.binding, ...(env.aliases || [])])].filter(Boolean);
+	for (const host of hosts) {
+		const labels = dnsAscii(String(host).toLowerCase().replace(/^\*\./, "")).split(".");
+		for (let at = 0; at < labels.length - 1; at++) {
+			const found = domainOwners[labels.slice(at).join(".")];
+			if (found) return found;
+		}
+	}
+	return null;
+}
+// Whose a site is, beside its name (an administrator's): the users it is given to, else whose its domain is (its
+// users, our own, a customer's), as Cloudflare and Mail show it. Only shown here: it is changed on the domain or the user
+function siteOwnerChip(site) {
+	if (!currentUser.admin) return null;
+	const owner = site.given_to?.length ? dnsOwnerOf({ given_to: site.given_to }) : (() => { const found = siteDomainOwner(site); return found ? dnsOwnerOf(found) : null; })();
+	if (!owner) return null;
+	const icon = owner.tone === "user" ? "users" : owner.tone === "own" ? "flag" : "user";
+	// By its name alone (its users', its customer's): the icon says which
+	const words = owner.tone === "own" ? ["Own"] : [owner.text];
+	return el("span", { className: "who-chips site-given" }, el("span", { className: "who-chip dns-owner-chip fixed " + owner.tone,
+		title: site.given_to?.length ? owner.title : `${owner.title}: its domain's, as Cloudflare and Mail say it` },
+		svgIcon(icon), ...words.map((text, index) => el("span", { className: index < words.length - 1 ? "who-label" : "", textContent: text }))));
+}
 async function loadSites() {
 	// What the user may do can have changed since the page opened: it is fetched again with the sites
 	try { currentUser = await api("/api/me"); accessSnapshot = JSON.stringify(currentUser); applyAccess(); } catch (error) { /* the page goes on with what it had */ }
 	// A user's sites are those given on this server and on each member, in one list: each knows where it is
 	const userMembers = joinedMembers();
 	if (userMembers.length) serverContext = "";
-	const data = await api("/api/sites");
+	// Whose each domain is (an administrator's, the master's register): a site in one of them shows it
+	const [data] = await Promise.all([api("/api/sites"), readDomainOwners()]);
 	// Built aside and put in place whole: the members answer slowly, and what reads the list meanwhile (Export Site's
 	// databases, Usage) must find the members' sites as they were, not this server's alone
 	let loaded = data.sites || [];
@@ -1684,9 +1723,16 @@ const attentionFilters = {
 };
 
 
+// What a site's owner chip says (an administrator's): its users, its domain's customer, Own; found by the search too
+function siteOwnerText(site) {
+	if (!currentUser?.admin) return "";
+	const owner = site.given_to?.length ? dnsOwnerOf({ given_to: site.given_to }) : (() => { const found = siteDomainOwner(site); return found ? dnsOwnerOf(found) : null; })();
+	return owner?.text || "";
+}
 function matchesQuery(site) {
 	const text = query.trim().toLowerCase();
-	const haystack = site.name + " " + siteLabel(site) + " " + site.environments.map((e) => e.binding + " " + bindingLabel(e) + " " + (e.host || "")).join(" ");
+	const haystack = site.name + " " + siteLabel(site) + " " + site.environments.map((e) => e.binding + " " + bindingLabel(e) + " " + (e.host || "")).join(" ")
+		+ " " + siteOwnerText(site);
 	return !text || haystack.toLowerCase().includes(text);
 }
 
@@ -2496,6 +2542,8 @@ function siteCard(site) {
 
 	const badges = kindBadges(site);
 	badges.append(siteActivity(site));
+	// Whose it is (an administrator's): beside its name, the chip Cloudflare and Mail show whose a domain is with
+	const given = siteOwnerChip(site);
 	const updateStatus = el("span", { className: "card-update-check", hidden: true, role: "status" });
 	updateStatus.dataset.site = site.name;
 	badges.append(updateStatus);
@@ -2518,7 +2566,8 @@ function siteCard(site) {
 		...(selection ? [selection] : []),
 		el("div", { className: "site-head" },
 			el("span", { className: "site-emblem" }, svgIcon("globe")),
-			el("div", { className: "site-identity" }, el("h3", { className: "site-title", textContent: siteTitle(site), title: site.name }), badges),
+			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: siteTitle(site), title: site.name }),
+				...(given ? [given] : [])), badges),
 			el("span", { className: "dot " + state, title: state || "Static site" })),
 		actions);
 }
@@ -2849,6 +2898,9 @@ function renderSite(name) {
 	// An administrator sees who made the site and who it is given to
 	const who = currentUser.admin ? whoChips(site.made_by, site.given_to || []) : null;
 	if (who) title.append(who);
+	// Not given to anyone: whose its domain is, as Cloudflare and Mail say it
+	const domainOwner = currentUser.admin && !site.given_to?.length ? siteOwnerChip(site) : null;
+	if (domainOwner) title.append(domainOwner);
 	// Set up site… and Move under main site: at the right of the site's card head, as Publish all
 	const headActions = [];
 	if (site.not_set_up && site.setup_kind !== "python") {
@@ -8517,6 +8569,26 @@ function saveSqlConnection(id) {
 // Who owns a database or a login (made it): one chip
 // The sites a database is the database of (their connection strings name it): a green chip, the first one's page a click
 // away, all of them in its title
+// Whose a database is (an administrator's), one chip as a site's: the users it is given to by name and the user who made
+// it, else whose the site it runs under is (its users, its customer, Own: from its domain). Never noted on the database
+// itself: it follows its grant or its site. Made by in its title
+function sqlOwner(database, data, usage) {
+	const name = database.name;
+	const users = [...new Set([...(data.given_to?.[name] || []), ...((data.user_made || []).includes(name) && data.made_by?.[name] ? [data.made_by[name]] : [])])];
+	if (users.length) return dnsOwnerOf({ given_to: users });
+	for (const item of usage[name.toLowerCase()] || []) {
+		const site = allSites.find((other) => other.name === item.site) || { name: item.site, environments: [] };
+		const owner = site.given_to?.length ? dnsOwnerOf({ given_to: site.given_to }) : (() => { const found = siteDomainOwner(site); return found ? dnsOwnerOf(found) : null; })();
+		if (owner) return { ...owner, title: `${owner.title}: the site ${item.site}'s` };
+	}
+	return null;
+}
+function sqlOwnerChip(owner, madeBy) {
+	if (!owner) return null;
+	const icon = owner.tone === "user" ? "users" : owner.tone === "own" ? "flag" : "user";
+	return el("span", { className: "who-chips" }, el("span", { className: "who-chip dns-owner-chip fixed " + owner.tone,
+		title: owner.title + (madeBy ? ` · made by ${madeBy}` : "") }, svgIcon(icon), el("span", { textContent: owner.text })));
+}
 function usedByChip(users) {
 	const first = users[0];
 	const title = `Used by ${users.map((item) => item.label).join(", ")}: it is not deleted while a site runs on it`;
@@ -8525,20 +8597,22 @@ function usedByChip(users) {
 		el("span", { textContent: first.unit + (users.length > 1 ? ` +${users.length - 1}` : "") })));
 }
 function ownerChip(name) {
-	return el("span", { className: "who-chips" }, el("span", { className: "who-chip who-owner", title: `Made by ${name}, who owns it` },
+	// A user's, in the users' tone everywhere (sites, Cloudflare, Mail): dns-owner-chip user
+	return el("span", { className: "who-chips" }, el("span", { className: "who-chip dns-owner-chip user fixed", title: `Made by ${name}, who owns it` },
 		svgIcon("user"), el("span", { className: "who-label", textContent: "Owner" }), el("span", { textContent: name })));
 }
 function whoChips(madeBy, givenTo = []) {
 	const chip = (className, icon, label, text, title) => el("span", { className: "who-chip " + className, title },
 		svgIcon(icon), el("span", { className: "who-label", textContent: label }), el("span", { textContent: text }));
 	if (madeBy && givenTo.length === 1 && givenTo[0] === madeBy) {
-		return el("span", { className: "who-chips" }, chip("who-owner", "user", "Owner", madeBy, `${madeBy} made it, and has it alone`));
+		return el("span", { className: "who-chips" }, chip("dns-owner-chip user fixed", "user", "Owner", madeBy, `${madeBy} made it, and has it alone`));
 	}
 	const chips = [];
 	if (madeBy) chips.push(chip("who-made", "user", "Made by", madeBy, `Made by ${madeBy}`));
 	if (givenTo.length) {
 		const shown = givenTo.slice(0, 3).join(", ") + (givenTo.length > 3 ? ` +${givenTo.length - 3}` : "");
-		chips.push(chip("who-given", "users", "Users", shown, `Given to ${givenTo.join(", ")}`));
+		// By their names alone, the icon saying they are the users it is given to
+		chips.push(el("span", { className: "who-chip dns-owner-chip user fixed", title: `Given to ${givenTo.join(", ")}` }, svgIcon("users"), el("span", { textContent: shown })));
 	}
 	return chips.length ? el("span", { className: "who-chips" }, ...chips) : null;
 }
@@ -8840,7 +8914,9 @@ async function refreshSql() {
 			// On a master, a member's connection: the sites of every member that run on its databases, not that member's alone
 			currentUser.admin ? api(currentUser.master && serverContext && joinedMembers().length > 1
 				? `/api/master/sql-usage?server=${encodeURIComponent(serverContext)}&connection=${encodeURIComponent(id)}`
-				: `/api/sql/usage?connection=${encodeURIComponent(id)}`).then((found) => found.usage || {}).catch(() => ({})) : {}]);
+				: `/api/sql/usage?connection=${encodeURIComponent(id)}`).then((found) => found.usage || {}).catch(() => ({})) : {},
+			// Whose each domain is, for whose the sites a database runs under are (read with the sites when they are)
+			domainOwnersRead ? null : readDomainOwners()]);
 		if (generation !== sqlLoadGeneration) return;
 		sqlSnapshot = { ...data, usage };
 		$("#sql-backups-panel").hidden = data.backups.length === 0;
@@ -8890,13 +8966,14 @@ async function refreshSql() {
 			const row = el("tr", { className: "sql-database-row", onclick: (event) => {
 				if (!event.target.closest("button, a, input, select") && !getSelection().toString()) toggle.click();
 			} });
-			// Found by its name and its owner
-			row.dataset.search = [database.name, data.made_by?.[database.name]].filter(Boolean).join(" ").toLowerCase();
+			// Found by its name, whose it is and who made it
+			const owner = currentUser.admin && database.id > 4 ? sqlOwner(database, data, usage) : null;
+			row.dataset.search = [database.name, owner?.text, data.made_by?.[database.name]].filter(Boolean).join(" ").toLowerCase();
 			row.append(sqlCell("Name", {}, el("div", { className: "sql-database-name" }, toggle,
 				el("span", { className: "sql-name-icon" + (database.id <= 4 ? " system" : "") }, svgIcon("database")), el("span", { className: "sql-database-label", textContent: database.name }),
 				// An Umbraco site's database (it has Umbraco's tables): Umbraco's badge, as its site has
 				...(database.umbraco ? [el("span", { className: "badge umbraco sql-database-kind", textContent: "Umbraco", title: "An Umbraco site's database" })] : []),
-				...(data.made_by?.[database.name] ? [ownerChip(data.made_by[database.name])] : []),
+				...(owner ? [sqlOwnerChip(owner, data.made_by?.[database.name])] : []),
 				...(usage[database.name.toLowerCase()] ? [usedByChip(usage[database.name.toLowerCase()])] : []))),
 				sqlCell("Size", { className: "num", textContent: formatSqlSize(database.size_mb) }), sqlCell("State", {
 					className: "sql-state-" + database.state.toLowerCase(),
@@ -13952,10 +14029,11 @@ async function openMail(domain = "") {
 }
 function drawMailDomains() {
 	const words = $("#mbox-domain-find").value.toLowerCase().split(/\s+/).filter(Boolean);
-	// Found by its name as it reads too: tømrer finds xn--tmrerentreprisen-lxb.dk
-	const shown = mailDomains.filter((item) => words.every((word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)));
+	// Found by its name as it reads too (tømrer finds xn--tmrerentreprisen-lxb.dk), or by whose it is
+	const shown = mailDomains.filter((item) => words.every((word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)
+		|| (dnsOwnerOf(item)?.text || "").toLowerCase().includes(word)));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
-		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), el("span", { textContent: item.name }),
+		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name),
 		...(item.relay ? [el("span", { className: "mail-relay-badge", textContent: mailRelayName(item.relay), title: MAIL_RELAYS.find(([value]) => value === item.relay)[2] })] : []),
 		...(item.relay === "all" ? [] : [el("small", { className: "mail-domain-count", textContent: `${item.mailboxes}/${item.limit ?? item.max_mailboxes}`, title: "Mailboxes, and how many it may have" })])))
 		: [el("p", { className: "muted dns-zones-none", textContent: mailDomains.length ? "No domain matches." : "No domains yet." })]));
@@ -14046,7 +14124,10 @@ function drawMailDomain() {
 	const full = mailboxes.length >= allowed;
 	const chip = (icon, text, title = "", tone = "") => el("span", { className: "dns-chip" + (tone ? " " + tone : ""), title }, svgIcon(icon), text);
 	const head = el("div", { className: "mail-head" },
-		el("div", { className: "mail-title" }, el("h2", { textContent: domain.name }),
+		el("div", { className: "mail-title" }, el("h2", {}, domain.name,
+			// Whose it is, an administrator's to see and note (the same register as Cloudflare's)
+			...(mailAdmin && mailDomains?.find((item) => item.domain === domain.domain) ? [ownerChip(mailDomains.find((item) => item.domain === domain.domain), domain.domain,
+				() => { drawMailDomains(); drawMailDomain(); })] : [])),
 			el("div", { className: "dns-title-chips" },
 				...(domain.relay ? [chip("send", mailRelayName(domain.relay), MAIL_RELAYS.find(([value]) => value === domain.relay)[2], "relay")] : []),
 				// Relay All keeps no mail here: no mailboxes, quota or aliases to count
@@ -15323,46 +15404,25 @@ function dnsOwnerOf(zone) {
 	if (zone.owner?.kind === "customer") return { tone: "customer", text: zone.owner.customer, title: `${zone.owner.customer}'s, noted until it is given to a user` };
 	return null;
 }
-// Whose to show, an administrator's choice above the list: all, our own, customers' (given to a user or noted as a
-// customer's), or those not noted. Kept while the page is open
-const DNS_OWNER_FILTERS = [["all", "All"], ["own", "Own"], ["customers", "Customers"], ["none", "Not noted"]];
-let dnsOwnerShown = "all";
-const dnsOwnerGroup = (zone) => ({ own: "own", user: "customers", customer: "customers" })[dnsOwnerOf(zone)?.tone] || "none";
-function drawDnsOwnerFilter() {
-	const box = $("#dns-owner-filter");
-	const count = (group) => group === "all" ? dnsZones.length : dnsZones.filter((zone) => dnsOwnerGroup(zone) === group).length;
-	// Only the groups that have a domain (All always); a group chosen that has none any more is All again. With one
-	// group alone there is nothing to filter: no choice shown
-	const groups = DNS_OWNER_FILTERS.filter(([group]) => group === "all" || count(group));
-	if (!groups.some(([group]) => group === dnsOwnerShown)) dnsOwnerShown = "all";
-	box.hidden = !currentUser.admin || !dnsZones?.length || groups.length < 3;
-	if (box.hidden) return;
-	box.replaceChildren(...groups.map(([group, label]) => el("button", { type: "button", className: "cf-segment" + (group === dnsOwnerShown ? " active" : ""),
-		ariaPressed: String(group === dnsOwnerShown), onclick: () => { dnsOwnerShown = group; drawDnsZones(); } },
-		el("span", { textContent: label }), el("small", { className: "dns-owner-count", textContent: String(count(group)) }))));
+// Its name, and whose it is on a line under it in its tone (a user's, our own, a customer's): read whole, never cut
+function domainRowText(item, name) {
+	const owner = dnsOwnerOf(item);
+	return el("span", { className: "dns-zone-text" }, el("span", { className: "dns-zone-name", textContent: name }),
+		...(owner ? [el("small", { className: "dns-zone-owner " + owner.tone, title: owner.title }, svgIcon(owner.tone === "own" ? "flag" : "user"), el("span", { textContent: owner.text }))] : []));
 }
 function drawDnsZones() {
 	// Not read yet: its own loading stays
 	if (!dnsZones) return;
-	drawDnsOwnerFilter();
 	const words = $("#dns-zone-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	// Found by its name, or by whose it is (a customer's name, a user's), among those of the owners chosen
-	const shown = dnsZones.filter((item) => (dnsOwnerShown === "all" || dnsOwnerGroup(item) === dnsOwnerShown)
-		&& words.every((word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
+	// Found by its name, or by whose it is (a customer's name, a user's)
+	const shown = dnsZones.filter((item) => words.every((word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.id === dnsZone?.id ? " active" : ""),
 		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"),
-		// Its name, and whose it is on a line under it in its tone (a user's, our own, a customer's): read whole, never cut
-		el("span", { className: "dns-zone-text" }, el("span", { className: "dns-zone-name", textContent: item.name }),
-			...(dnsOwnerOf(item) ? [el("small", { className: "dns-zone-owner " + dnsOwnerOf(item).tone, title: dnsOwnerOf(item).title },
-				svgIcon(dnsOwnerOf(item).tone === "own" ? "flag" : "user"), el("span", { textContent: dnsOwnerOf(item).text }))] : [])),
+		domainRowText(item, item.name),
 		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : [])))
 		: [el("p", { className: "muted dns-zones-none", textContent: "No domain matches." })]));
 }
-// A search looks through every domain, whatever filter was chosen: the filter goes back to All
-$("#dns-zone-filter").addEventListener("input", () => {
-	if ($("#dns-zone-filter").value.trim()) dnsOwnerShown = "all";
-	drawDnsZones();
-});
+$("#dns-zone-filter").addEventListener("input", drawDnsZones);
 // Enter opens the first domain found
 $("#dns-zone-filter").addEventListener("keydown", (event) => {
 	if (event.key !== "Enter") return;
@@ -15495,25 +15555,32 @@ async function showDnsZone(id, known = null) {
 		if (cfPart !== shown && cfPart !== "dns") await showCfPart(cfPart);
 	}
 }
-// A domain's name in its head, and whose it is beside it as the list says it (an administrator's): a click opens Owner…
+// Whose a domain is beside its name in its head, as its list says it (an administrator's): a click opens Whose is…;
+// given to a user, only shown. after: what is drawn again once it is changed
+function ownerChip(item, name, after) {
+	const owner = dnsOwnerOf(item);
+	// The users it is given to, or the customer, by their names alone: the icon says which
+	const [label, icon] = !owner ? ["No owner noted", "minus"] : owner.tone === "user" ? ["", "users"] : owner.tone === "own" ? ["Own", "flag"] : ["", "user"];
+	const given = owner?.tone === "user";
+	return el("span", { className: "who-chips dns-zone-owner-head" }, el(given ? "span" : "button", {
+		...(given ? {} : { type: "button", onclick: () => askDomainOwner(item, name, after) }),
+		className: "who-chip dns-owner-chip " + (owner ? owner.tone : "none") + (owner && owner.tone !== "own" ? "" : " who-made") + (given ? " fixed" : ""),
+		title: given ? `${owner.title}: whose it is follows the users it is given to` : owner ? `${owner.title}: click to change` : "Note whose it is" },
+		svgIcon(icon), ...(label ? [el("span", { className: "who-label", textContent: label })] : []), ...(owner && owner.tone !== "own" ? [el("span", { textContent: owner.text })] : [])));
+}
 function drawDnsZoneName(zone) {
 	const head = $("#dns-zone-name");
 	head.replaceChildren(zone.name || "");
-	if (!currentUser.admin || !zone.id) return;
-	const owner = dnsOwnerOf(zone);
-	const [label, icon] = !owner ? ["No owner noted", "minus"] : owner.tone === "user" ? ["Users", "users"] : owner.tone === "own" ? ["Own", "flag"] : ["Customer", "user"];
-	head.append(el("span", { className: "who-chips dns-zone-owner-head" }, el("button", { type: "button",
-		className: "who-chip dns-owner-chip " + (owner ? owner.tone : "none") + (owner && owner.tone !== "own" ? "" : " who-made"),
-		title: owner ? `${owner.title}: click to change` : "Note whose it is", onclick: () => askDnsOwner(zone) },
-		svgIcon(icon), el("span", { className: "who-label", textContent: label }), ...(owner && owner.tone !== "own" ? [el("span", { textContent: owner.text })] : []))));
+	if (currentUser.admin && zone.id) head.append(ownerChip(zone, zone.name, () => { drawDnsZones(); drawDnsZoneName(zone); }));
 }
 // Whose a domain is, noted by an administrator: our own, or a customer's by name until it is given to a user (then
-// its user shows, and what is noted here is kept for when it is not)
+// its user shows, and what is noted here is kept for when it is not). One register for Cloudflare and Mail: noted in
+// one, it shows in both
 const DNS_OWNER_CHOICES = [["own", "Own", "Ours, not a customer's", "flag", "purple"], ["customer", "A customer", "Theirs, by name", "user", "blue"],
 	["", "Not noted", "Nothing said of it", "minus", "grey"]];
-function askDnsOwner(zone) {
-	const noted = zone.owner?.kind || "";
-	const customer = el("input", { name: "customer", maxLength: 80, autocomplete: "off", value: zone.owner?.customer || "", placeholder: "The customer's name",
+function askDomainOwner(item, name, after) {
+	const noted = item.owner?.kind || "";
+	const customer = el("input", { name: "customer", maxLength: 80, autocomplete: "off", value: item.owner?.customer || "", placeholder: "The customer's name",
 		"data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other" });
 	const customerField = el("label", { className: "dns-field" }, "Customer", customer);
 	const show = () => {
@@ -15525,32 +15592,31 @@ function askDnsOwner(zone) {
 	const form = () => choices.closest("form") || choices;
 	const choices = el("div", { className: "mail-relay-cards root-file-cards", role: "radiogroup", ariaLabel: "Whose it is" },
 		...DNS_OWNER_CHOICES.map(([value, title, text, icon, tone]) => el("label", { className: "mail-relay-card tone-" + tone },
-			el("input", { type: "radio", name: "dns_owner", value, required: true, checked: !!zone.owner && value === noted, onchange: show }),
+			el("input", { type: "radio", name: "dns_owner", value, required: true, checked: !!item.owner && value === noted, onchange: show }),
 			el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
 			el("span", { className: "mail-relay-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
 			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")))));
 	customerField.hidden = noted !== "customer";
-	openFormDialog({ icon: "user", title: `Whose is ${zone.name}?`, ok: "Save",
-		text: zone.given_to?.length ? `Given to ${zone.given_to.join(", ")}: shown as theirs. What is noted here shows once it is not.`
-			: "Shown beside it in the list of domains, and found by it, until it is given to a user: then that user shows.",
+	openFormDialog({ icon: "user", title: `Whose is ${name}?`, ok: "Save",
+		text: "Shown beside it in Cloudflare's and Mail's lists of domains, and found by it, until it is given to a user: then that user shows.",
 		fields: [choices, customerField],
 		submit: async (form) => {
 			const kind = form.querySelector("input[name=dns_owner]:checked")?.value || "";
-			const found = await api(`/api/dns/zones/${zone.id}/owner`, { method: "PUT", json: { kind, customer: customer.value.trim() } });
-			zone.owner = found.owner || null;
-			const listed = (dnsZones || []).find((item) => item.id === zone.id);
-			if (listed) listed.owner = zone.owner;
-			if (dnsZone?.id === zone.id) drawDnsZoneName(dnsZone);
-			toast(kind === "own" ? `${zone.name} is noted as our own.` : kind ? `${zone.name} is noted as ${customer.value.trim()}'s.` : `Nothing is noted of ${zone.name}.`, "ok");
-			drawDnsZones();
+			const found = await api(`/api/domains/${encodeURIComponent(name)}/owner`, { method: "PUT", json: { kind, customer: customer.value.trim() } });
+			// The same domain in the other list too (Cloudflare names it as it reads, mailcow in punycode)
+			const key = dnsAscii(name.toLowerCase());
+			for (const other of [item, ...(dnsZones || []).filter((zone) => dnsAscii(zone.name.toLowerCase()) === key),
+				...(mailDomains || []).filter((domain) => dnsAscii(domain.domain.toLowerCase()) === key)]) other.owner = found.owner || null;
+			toast(kind === "own" ? `${name} is noted as our own.` : kind ? `${name} is noted as ${customer.value.trim()}'s.` : `Nothing is noted of ${name}.`, "ok");
+			after();
 		} });
 }
 // A domain's own actions (Remove…, an administrator's) and, while it waits for its name servers, the ones to set at its
 // registrar with Copy and Check now
 function drawDnsZoneState() {
 	const zone = dnsZone;
-	$("#dns-zone-actions").replaceChildren(...(currentUser.admin && zone?.id ? [tonedButton("Owner…", "user", "blue", () => askDnsOwner(zone)),
-		tonedButton("Remove…", "trash", "red", () => removeDnsZone(zone))] : []));
+	// Whose it is is changed from its chip beside the name (drawDnsZoneName), not a button of its own here
+	$("#dns-zone-actions").replaceChildren(...(currentUser.admin && zone?.id ? [tonedButton("Remove…", "trash", "red", () => removeDnsZone(zone))] : []));
 	drawDnsMailAction(zone);
 	const pending = zone?.status && zone.status !== "active";
 	const box = $("#dns-zone-pending");

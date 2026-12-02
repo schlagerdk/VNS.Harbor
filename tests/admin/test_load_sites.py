@@ -28,6 +28,7 @@ const api = (url) => {
 };
 const applyAccess = () => {}, userContext = () => {}, monitorUpdateCheck = () => {}, renderSites = () => {}, showWindowsMenu = () => {};
 const joinedMembers = () => ["test-01"], onMasterItself = () => false, refreshWindowsSites = () => {};
+const readDomainOwners = async () => {};
 const $ = () => ({});
 (async () => {
 	const loading = loadSites();
