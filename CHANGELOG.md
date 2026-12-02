@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.168] - Unreleased
+
+### Fixes
+
+- A site card's state dot stands at its top right, level with the name, not in the middle of the card's head beside the badges.
+
 ## [1.0.167] - 2026-12-02
 
 ### Fixes
