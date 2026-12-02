@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.163] - Unreleased
+
+### Fixes
+
+- A site waiting to be converted is the HTML site it was until Convert has run: its badge, buttons and lists say HTML, not Python or C# because of what lies in its folder.
+
 ## [1.0.162] - 2026-12-02
 
 ### Features

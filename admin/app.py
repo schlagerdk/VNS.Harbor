@@ -4475,7 +4475,11 @@ def site_info(name, states):
         port = match.group(1)
     aspnet = re.search(r"ASPNETCORE_ENVIRONMENT=(\S+)", service_text)
 
-    projects = [path for path in glob.glob(os.path.join(root, "*.csproj")) if os.path.isfile(path)]
+    # An HTML site whose folder now holds a Python app or a C# project or build: its card offers to convert it, its
+    # bindings and certificate kept (rather than Set up site, which would ask them again). Until it is converted it is
+    # the HTML site it was: not a Python or C# site because of what lies in its folder
+    convertible = site_convertible(name) if name != ADMIN_SITE and not service_text and os.path.exists(conf) else ""
+    projects = [] if convertible else [path for path in glob.glob(os.path.join(root, "*.csproj")) if os.path.isfile(path)]
     umbraco = ""
     packages = []
     package_errors = []
@@ -4484,10 +4488,10 @@ def site_info(name, states):
         packages, package_errors = package_references(projects)
         if kind == "umbraco":
             umbraco = umbraco_version(root, projects)
-    elif os.path.isfile(os.path.join(root, "app", "app.py")) or "/venv/bin/gunicorn " in service_text:
+    elif not convertible and (os.path.isfile(os.path.join(root, "app", "app.py")) or "/venv/bin/gunicorn " in service_text):
         kind = "python"
     else:
-        published = published_project_info(root, service_text)
+        published = None if convertible else published_project_info(root, service_text)
         kind = published["kind"] if published else "html"
         umbraco = published["umbraco_version"] if published else ""
 
@@ -4599,9 +4603,6 @@ def site_info(name, states):
         environment["display_aliases"] = [display_dns_name(alias) for alias in environment.get("aliases", [])]
     # A folder put in /var/www by hand: no Apache config and no service. Apache's own default site is not one.
     # A C# site with an Apache config but no service was only half set up (its build may have failed): Set up site finishes it.
-    # An HTML site whose folder now holds a Python app or a C# project or build: its card offers to convert it, its
-    # bindings and certificate kept (rather than Set up site, which would ask them again)
-    convertible = site_convertible(name) if name != ADMIN_SITE and not service_text and os.path.exists(conf) else ""
     not_set_up = name != ADMIN_SITE and not service_text and not convertible and (
         (not os.path.exists(conf) and not (name == "html" and os.path.exists(os.path.join(APACHE_SITES, "000-default.conf"))))
         or kind in ("csharp", "umbraco"))
@@ -11224,8 +11225,11 @@ def site_root_files(name):
 
 
 def site_kind(name):
-    """What a site is, as its card says: umbraco, csharp, python or html (from its project, else what it runs)"""
+    """What a site is, as its card says: umbraco, csharp, python or html (from its project, else what it runs). An HTML
+    site whose folder holds an app not converted yet is HTML still."""
     root = os.path.join(WEB_ROOT, name)
+    if site_convertible(name):
+        return "html"
     projects = [path for path in glob.glob(os.path.join(glob.escape(root), "*.csproj")) if os.path.isfile(path)]
     if projects:
         return "umbraco" if any("Umbraco.Cms" in read_text(path) for path in projects) else "csharp"
