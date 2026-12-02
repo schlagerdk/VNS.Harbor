@@ -361,6 +361,11 @@ def _windows(args, system):
         windows_import.take_over(system, args.site)
 
 
+def _dns(args, system):
+    from harbor.server import dns_move
+    dns_move.move(system, args.domain, args.to, args.account or "")
+
+
 def _servers(args, system):
     import json
     from harbor.server import servers
@@ -1403,6 +1408,14 @@ def parser():
     command = other.add_parser("leave", help="a member back to an ordinary server in Servers; nothing changes on it")
     command.add_argument("name")
     command.set_defaults(handler=_servers)
+
+    dns = groups.add_parser("dns", help="domains' DNS in Cloudflare and at Simply.com").add_subparsers(dest="command", required=True, metavar="<command>")
+    command = dns.add_parser("move", help="a domain registered at Simply.com moved to Cloudflare's name servers or back: its records made there "
+                                          "first, DNSSEC off, then its name servers set at the registry")
+    command.add_argument("domain")
+    command.add_argument("--to", required=True, choices=("cloudflare", "simply"))
+    command.add_argument("--account", default="", help="the Cloudflare account a domain not there yet is added to")
+    command.set_defaults(handler=_dns)
 
     master = groups.add_parser("master", help="a master Harbor over many servers: what it asks its members, and what they answer").add_subparsers(
         dest="command", required=True, metavar="<command>")

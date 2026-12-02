@@ -410,7 +410,59 @@ class DnsAccessTests(unittest.TestCase):
         self.assertTrue(access.cloudflare_part(parts, "cache"))
         self.assertFalse(access.cloudflare_part(parts, "ssl"))
         self.assertEqual(user["cloudflare_parts"], ["dns"])
+        # At Simply.com: their records unless more is chosen; moving it (name servers, DNSSEC) only when chosen
+        self.assertEqual(user["simply_parts"], ["records"])
+        moved = access.clean({"username": "d", "role": "user", "dns": True, "dns_domains": ["shop.dk"], "simply_parts": ["move", "nonsense"]})
+        self.assertEqual(moved["simply_parts"], ["move"])
+        self.assertTrue(access.simply_part(moved, "move"))
+        self.assertFalse(access.simply_part(moved, "records"))
+        # DNSSEC is a right of its own
+        self.assertFalse(access.simply_part(moved, "dnssec"))
+        signed = access.clean({"username": "e", "role": "user", "dns": True, "dns_domains": ["shop.dk"], "simply_parts": ["records", "dnssec"]})
+        self.assertEqual(signed["simply_parts"], ["records", "dnssec"])
+        # None chosen is none, not the default again (a user with Cloudflare's parts alone, or Simply.com's)
+        none = access.clean({"username": "f", "role": "user", "dns": True, "dns_domains": ["shop.dk"], "simply_parts": [], "cloudflare_parts": []})
+        self.assertEqual(none["simply_parts"], [])
+        self.assertEqual(none["cloudflare_parts"], [])
+        self.assertFalse(access.simply_part(none, "records"))
+        self.assertFalse(access.cloudflare_part(none, "dns"))
+        self.assertEqual(access.template_rules({"simply_parts": [], "cloudflare_parts": []})["simply_parts"], [])
         self.assertTrue(access.cloudflare_part({"role": "admin"}, "security"))
+
+
+class DnsAnalyticsTests(unittest.TestCase):
+    def test_dns_queries_a_day_and_most_asked_for(self):
+        import datetime
+        asked = []
+
+        def fake(request, timeout=None):
+            asked.append(json.loads(request.data))
+            zone = {"days": [{"count": 5, "dimensions": {"date": "2026-12-01"}}],
+                    "names": [{"count": 4, "dimensions": {"queryName": "www.shop.dk"}}],
+                    "types": [{"count": 5, "dimensions": {"queryType": "A"}}],
+                    "codes": [{"count": 4, "dimensions": {"responseCode": "NOERROR"}}, {"count": 1, "dimensions": {"responseCode": "NXDOMAIN"}}],
+                    "cached": [{"count": 3, "dimensions": {"responseCached": 1}}, {"count": 2, "dimensions": {"responseCached": 0}}]}
+            return Answer(json.dumps({"data": {"viewer": {"zones": [zone]}}, "errors": None}).encode())
+        found = cloudflare.dns_analytics({"token": "t" * 40}, ZONE, 7, today=datetime.date(2026, 12, 2), opener=fake)
+        self.assertIn("dnsAnalyticsAdaptiveGroups", asked[0]["query"])
+        self.assertEqual(asked[0]["variables"], {"zone": ZONE, "since": "2026-11-26", "until": "2026-12-02"})
+        # Every day of the period, a day with none as none
+        self.assertEqual(len(found["days"]), 7)
+        self.assertEqual(found["days"][5], {"date": "2026-12-01", "queries": 5})
+        self.assertEqual(found["days"][0]["queries"], 0)
+        self.assertEqual(found["names"], [{"name": "www.shop.dk", "queries": 4}])
+        self.assertEqual([row["name"] for row in found["codes"]], ["NOERROR", "NXDOMAIN"])
+        self.assertEqual(found["cached"], 3)
+
+
+class AddDomainButtonTests(unittest.TestCase):
+    def test_add_domain_is_shown_however_dns_is_opened(self):
+        # A reload opens DNS by a domain's link (#dns/<id>, #dns/simply/<name>): Add domain… was shown only without one
+        source = (ROOT_DIR / "admin/static/app.js").read_text()
+        start = source.index("async function openDns(")
+        body = source[start:source.index("\n}\n", start)]
+        self.assertIn('$("#dns-add-zone").hidden', body)
+        self.assertLess(body.index('$("#dns-add-zone").hidden'), body.index("return "))
 
 
 if __name__ == "__main__":

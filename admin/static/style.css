@@ -1012,7 +1012,7 @@ a.btn-link .ico { width: 13px; height: 13px; flex: none; }
 .sql-tables-toggle { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-left: -4px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; flex: none; }
 .sql-tables-toggle:focus-visible { background: rgba(255, 255, 255, .08); }
 /* Its row is the one hover (the whole row unfolds it): the chevron only lights up */
-.sql-tables-toggle:hover:not(:where(:disabled, .disabled, .off)), .sql-tables-toggle:focus-visible, tr:hover .sql-tables-toggle { color: var(--text, #e6edf3); }
+.sql-tables-toggle:hover:not(:where(:disabled, .disabled, .off)), .sql-tables-toggle:focus-visible, tr:hover:not(:where(:disabled, .disabled, .off)) .sql-tables-toggle:not(:disabled) { color: var(--text, #e6edf3); }
 .sql-tables-toggle svg { transition: transform .15s ease; }
 .sql-tables-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 #sql-databases-panel table tr.sql-tables-row > td { width: auto; padding: 0 0 12px 30px; border-top: 0; }
@@ -3948,10 +3948,14 @@ dialog .dns-proxy-row .switch:checked { border-color: #f0883e; background: #f088
 .cf-setting-text small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 .cf-segments { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .22); }
 .cf-segment { padding: 6px 12px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.cf-segment:hover:not(:where(:disabled, .disabled, .off)) { color: var(--text); background: rgba(255, 255, 255, .06); }
+.cf-segment:hover:not(:where(:disabled, .disabled, .off, .active)) { color: var(--text); background: rgba(255, 255, 255, .06); }
 .cf-segment.active { background: rgba(240, 136, 62, .18); color: #ffb37a; box-shadow: inset 0 0 0 1px rgba(240, 136, 62, .55); }
 .cf-segment.danger.active { background: rgba(248, 81, 73, .18); color: #ff8a82; box-shadow: inset 0 0 0 1px rgba(248, 81, 73, .6); }
 .cf-segment:disabled { opacity: .5; cursor: default; }
+/* The one chosen is clicked for nothing: no hand over it */
+.cf-segment.active { cursor: default; }
+/* The one clicked, while it waits: its spinner beside its word, not greyed as the rest of the row is held */
+.cf-segment.busy { display: inline-flex; align-items: center; gap: 6px; opacity: 1; color: var(--text); background: rgba(255, 255, 255, .06); }
 .cf-purge { grid-template-columns: minmax(0, 1fr); }
 .cf-purge-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
 .cf-purge-body textarea { resize: none; height: 84px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
@@ -4101,6 +4105,11 @@ dialog .cf-page-on .switch:checked { border-color: var(--green); background: var
 .cf-bar { flex: 1; display: grid; grid-template-rows: 1fr auto; gap: 6px; height: 100%; min-width: 0; text-align: center; }
 .cf-bar-total { position: relative; align-self: end; display: flex; align-items: flex-end; min-height: 2px; border-radius: 5px 5px 2px 2px; background: rgba(88, 166, 255, .55); overflow: hidden; }
 .cf-bar-cached { display: block; width: 100%; background: #f0883e; opacity: .9; }
+/* DNS analytics under the traffic: its own head with room above it, its bars in DNS's purple */
+.cf-dns-analytics { display: grid; gap: 12px; margin-top: 12px; }
+.cf-dns-head { padding-top: 12px; border-top: 1px solid var(--line); }
+.cf-bar-total.cf-bar-dns { background: rgba(163, 113, 247, .6); }
+.cf-line-name .cf-code-number { padding: 0 6px; margin-right: 6px; }
 .cf-bar small { color: var(--muted); font-size: 10.5px; white-space: nowrap; overflow: hidden; }
 .cf-bars:has(.cf-bar:nth-child(15)) .cf-bar small { visibility: hidden; }
 .cf-bars:has(.cf-bar:nth-child(15)) .cf-bar:nth-child(5n + 1) small { visibility: visible; }
@@ -4616,11 +4625,67 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .mail-dns-now + .dns-record { border-top: 1px solid rgba(255, 255, 255, .05); }
 /* A domain waiting for its name servers: the ones to set at its registrar, Copy and Check now at the right */
 #dns-zone-pending { margin: 0 0 14px; }
-.dns-pending { align-items: flex-start; cursor: default; }
-.dns-pending .sync-option-text { flex: 1; gap: 6px; }
-.dns-name-servers { margin-top: 2px; }
-.dns-name-servers code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.dns-pending-actions { display: flex; flex-wrap: wrap; gap: 8px; align-self: center; }
+/* A pending domain: what to do at its registrar as Cloudflare's own page says it, numbered steps in amber */
+.dns-pending-panel { padding: 16px; border: 1px solid rgba(210, 153, 34, .38); border-radius: 14px;
+	background: linear-gradient(135deg, rgba(210, 153, 34, .1), rgba(210, 153, 34, .03) 60%, transparent), var(--panel); }
+.dns-pending-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dns-pending-icon { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 11px; color: #e3b341; background: rgba(210, 153, 34, .16); }
+.dns-pending-icon .ico { width: 18px; height: 18px; margin: 0; }
+.dns-pending-text { display: grid; flex: 1 1 260px; gap: 2px; min-width: 0; }
+.dns-pending-text strong { font-size: 15px; overflow-wrap: anywhere; }
+.dns-pending-text small { color: var(--muted); font-size: 12.5px; }
+.dns-pending-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dns-pending-steps[hidden] { display: none; }
+.dns-pending-steps { display: grid; gap: 12px; margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid rgba(210, 153, 34, .2); list-style: none; }
+.dns-pending-step { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.dns-pending-number { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgba(210, 153, 34, .16);
+	color: #e3b341; font-size: 12px; font-weight: 700; }
+.dns-pending-step-body { display: grid; gap: 6px; min-width: 0; padding-top: 2px; }
+.dns-pending-step-body strong { font-size: 13.5px; }
+.dns-pending-step-body small { color: var(--muted); font-size: 12.5px; }
+.dns-ns-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.dns-ns-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dns-ns-row code { padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: rgba(0, 0, 0, .18);
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.dns-ns-mark { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; }
+.dns-ns-mark .ico { width: 12px; height: 12px; margin: 0; }
+.dns-ns-row.add .dns-ns-mark { color: #3fb950; background: rgba(63, 185, 80, .15); }
+.dns-ns-row.remove .dns-ns-mark { color: #ff7b72; background: rgba(248, 81, 73, .15); }
+/* A pending domain whose DNS is at Simply.com: Harbor moves it, offered over the steps done by hand */
+.dns-simply { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 12px 14px; border: 1px solid rgba(57, 197, 207, .35);
+	border-radius: 11px; background: rgba(57, 197, 207, .08); }
+.dns-simply[hidden] { display: none; }
+.dns-simply-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: #39c5cf; background: rgba(57, 197, 207, .15); }
+.dns-simply-icon .ico { width: 16px; height: 16px; margin: 0; }
+.dns-simply-text { display: grid; flex: 1 1 240px; gap: 2px; min-width: 0; }
+.dns-simply-text strong { font-size: 13.5px; }
+.dns-simply-text small { color: var(--muted); font-size: 12.5px; }
+/* Where a domain given is, on its chip in the user window (both accounts set up) */
+.grant-chip-where { margin-left: 2px; color: var(--muted); font-size: 10.5px; }
+/* A domain where none of the user's parts are (Cloudflare's or Simply.com's): not offered */
+#dlg-user .grant-chip.off-host { display: none; }
+#user-cf-parts-box[hidden], #user-simply-parts-box[hidden] { display: none; }
+#user-cf-parts-box, #user-simply-parts-box { display: grid; gap: 8px; }
+/* A domain at Simply.com alone in DNS's list, and its panel: where its DNS is, then the records Simply.com keeps */
+.dns-chip.simply { background: rgba(57, 197, 207, .14); color: #7ee2e8; }
+.dns-chip.simply .ico { color: #39c5cf; }
+#simply-domain { display: grid; gap: 12px; margin: 0 0 18px; }
+#simply-domain[hidden] { display: none; }
+.registrar-servers { margin-top: 4px; }
+/* Under a domain's NS records: where its name servers are, as a row of the group, not a card of its own */
+.ns-move[hidden] { display: none; }
+.ns-move { border-top: 1px solid var(--line); }
+.ns-move .cf-setting { border: 0; border-radius: 0; background: none; }
+/* DNSSEC on a Cloudflare domain: the DS record and its parts, each with Copy */
+.cf-dnssec { align-items: flex-start; }
+.cf-ds { display: grid; gap: 6px; margin-top: 8px; min-width: 0; }
+.cf-ds-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; }
+.cf-ds-label { color: var(--muted); font-size: 12px; }
+.cf-ds-row code { padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: rgba(0, 0, 0, .18); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .cf-ds-row { grid-template-columns: minmax(0, 1fr) auto; } .cf-ds-label { grid-column: 1 / -1; } }
+.registrar-servers code.dns-chip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.dns-ns-row.remove code { color: #ffa198; border-color: rgba(248, 81, 73, .35); text-decoration: line-through; text-decoration-color: rgba(248, 81, 73, .6); }
 .dns-panel-head .mail-head-actions:empty { display: none; }
 /* In the domains' panel its gap keeps them apart: no margin of their own on top of it (Rspamd and New domain closer) */
 .dns-zones-panel .mail-new-domain { margin-top: 0; }

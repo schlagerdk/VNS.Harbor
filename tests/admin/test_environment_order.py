@@ -271,7 +271,7 @@ console.log(JSON.stringify([first, firstNone, none.hidden]));
         source = (APP / "static/app.js").read_text()
         self.assertLess(source.index("let startView"), source.index("async function route()"))
         self.assertIn('} else if (!view && startView === "sql") {', source)
-        self.assertIn('actions.prepend(el("button", { textContent: "Query", className: "desktop-only", onclick: () => openSqlQuery(database) }));', source)
+        self.assertIn('actions.append(el("button", { textContent: "Query", className: "desktop-only", onclick: () => openSqlQuery(database) }));', source)
         page = (APP / "templates/index.html").read_text()
         self.assertIn('<meta name="start-view" content="{{ start_view }}">', page)
         # Sites | SQL Server is a switch in the header; start page and keep-alive are Preferences

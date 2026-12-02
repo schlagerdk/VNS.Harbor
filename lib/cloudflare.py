@@ -174,6 +174,28 @@ def activation_check(settings, zone, opener=None):
     call(settings, "PUT", f"/zones/{zone}/activation_check", opener=opener)
 
 
+def dnssec(settings, zone, opener=None):
+    """The zone's DNSSEC in Cloudflare: {status, ds}: ds the DS record to put at its registrar ("key_tag algorithm
+    digest_type digest"), once Cloudflare has made its key"""
+    if not ZONE_ID.fullmatch(zone or ""):
+        raise ValueError("Unknown zone")
+    item = call(settings, "GET", f"/zones/{zone}/dnssec", opener=opener)["result"] or {}
+    parts = [item.get("key_tag"), item.get("algorithm"), item.get("digest_type"), item.get("digest")]
+    ds = " ".join(str(part) for part in parts) if all(part not in (None, "") for part in parts) else ""
+    # Its parts too, as a registrar's form asks for them (some want the public key, DNSKEY, instead)
+    return {"status": item.get("status", "disabled"), "ds": ds, "key_tag": item.get("key_tag"), "algorithm": item.get("algorithm"),
+            "digest_type": item.get("digest_type"), "digest": item.get("digest") or "", "public_key": item.get("public_key") or "",
+            "flags": item.get("flags")}
+
+
+def set_dnssec(settings, zone, on, opener=None):
+    """DNSSEC turned on (Cloudflare signs the zone and makes its key) or off in Cloudflare"""
+    if not ZONE_ID.fullmatch(zone or ""):
+        raise ValueError("Unknown zone")
+    call(settings, "PATCH", f"/zones/{zone}/dnssec", {"status": "active" if on else "disabled"}, opener=opener)
+    return dnssec(settings, zone, opener=opener)
+
+
 def _account_of(settings):
     """Which account the settings log in to, without the key or token: the domains kept are of that one only"""
     import hashlib
@@ -332,8 +354,8 @@ def purge(settings, zone, opener=None):
 # A part and what a user given it may do there. SSL/TLS and Security change how every visitor reaches the site: an
 # administrator's, unless given
 # In the order of the domain's tabs: what it is doing first
-PARTS = ("dns", "analytics", "cache", "speed", "rules", "ssl", "security")
-PART_NAMES = {"dns": "DNS", "analytics": "Analytics", "cache": "Cache", "speed": "Speed", "ssl": "SSL/TLS", "rules": "Rules", "security": "Security"}
+PARTS = ("dns", "analytics", "cache", "speed", "rules", "ssl", "security", "dnssec")
+PART_NAMES = {"dns": "DNS", "analytics": "Analytics", "cache": "Cache", "speed": "Speed", "ssl": "SSL/TLS", "rules": "Rules", "security": "Security", "dnssec": "DNSSEC"}
 # The zone settings each part shows and changes, with the values Cloudflare takes
 SETTINGS_OF = {
     "cache": {"development_mode": ("on", "off"), "cache_level": ("basic", "simplified", "aggressive"),
@@ -909,6 +931,12 @@ BREAKDOWN_MAPS = {
 
 
 def _graphql(settings, query, variables, opener=None):
+    zone = _graphql_zone(settings, query, variables, opener)
+    return zone.get("httpRequests1dGroups") or []
+
+
+def _graphql_zone(settings, query, variables, opener=None):
+    """The zone's part of a GraphQL answer ({} when it has none), or a CloudflareError with what it said"""
     headers = {"Content-Type": "application/json", "User-Agent": "Harbor"}
     if settings.get("token"):
         headers["Authorization"] = f"Bearer {settings['token']}"
@@ -925,7 +953,33 @@ def _graphql(settings, query, variables, opener=None):
     if answer.get("errors"):
         raise CloudflareError("; ".join(item.get("message", "") for item in answer["errors"] if isinstance(item, dict)) or "Cloudflare refused it.")
     zones = (((answer.get("data") or {}).get("viewer") or {}).get("zones") or [{}])
-    return zones[0].get("httpRequests1dGroups") or [] if zones else []
+    return (zones[0] if zones else {}) or {}
+
+
+# The DNS queries Cloudflare answered for the zone (DNS analytics): a day at a time, and the names, types and answers
+# most asked, in one query. Kept 31 days on the Free plan, 30 at most at a time
+DNS_ANALYTICS_QUERY = """query ($zone: String!, $since: Date!, $until: Date!) { viewer { zones(filter: {zoneTag: $zone}) {
+  days: dnsAnalyticsAdaptiveGroups(limit: 31, filter: {date_geq: $since, date_leq: $until}, orderBy: [date_ASC]) { count dimensions { date } }
+  names: dnsAnalyticsAdaptiveGroups(limit: 10, filter: {date_geq: $since, date_leq: $until}, orderBy: [count_DESC]) { count dimensions { queryName } }
+  types: dnsAnalyticsAdaptiveGroups(limit: 10, filter: {date_geq: $since, date_leq: $until}, orderBy: [count_DESC]) { count dimensions { queryType } }
+  codes: dnsAnalyticsAdaptiveGroups(limit: 10, filter: {date_geq: $since, date_leq: $until}, orderBy: [count_DESC]) { count dimensions { responseCode } }
+  cached: dnsAnalyticsAdaptiveGroups(limit: 2, filter: {date_geq: $since, date_leq: $until}) { count dimensions { responseCached } }
+} } }"""
+
+
+def dns_analytics(settings, zone, days=7, today=None, opener=None):
+    """The zone's DNS queries over the period: {days: [{date, queries}], names, types, codes: [{name, queries}] (most
+    first), cached: how many were answered from Cloudflare's cache}"""
+    import datetime
+    since, until = _period(zone, days, today)
+    found = _graphql_zone(settings, DNS_ANALYTICS_QUERY, {"zone": zone, "since": since.isoformat(), "until": until.isoformat()}, opener)
+    per_day = {(item.get("dimensions") or {}).get("date", ""): int(item.get("count") or 0) for item in found.get("days") or []}
+    rows = lambda key, field: [{"name": str((item.get("dimensions") or {}).get(field) or "Unknown"), "queries": int(item.get("count") or 0)}
+                               for item in found.get(key) or []]
+    return {"days": [{"date": (since + datetime.timedelta(days=at)).isoformat(), "queries": per_day.get((since + datetime.timedelta(days=at)).isoformat(), 0)}
+                     for at in range(days)],
+            "names": rows("names", "queryName"), "types": rows("types", "queryType"), "codes": rows("codes", "responseCode"),
+            "cached": sum(int(item.get("count") or 0) for item in found.get("cached") or [] if (item.get("dimensions") or {}).get("responseCached") in (1, True, "1", "true"))}
 
 
 def _period(zone, days, today):

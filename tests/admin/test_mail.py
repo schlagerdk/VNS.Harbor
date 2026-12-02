@@ -171,7 +171,7 @@ class MailFixTests(unittest.TestCase):
 		import threading
 		from unittest import mock
 		app = ROOT_DIR / "admin/app.py"
-		nodes = [node for node in ast.parse(app.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("mail_dns", "mail_fix", "mail_dns_made", "mail_record_body", "mail_dns_undo", "mail_dns_kind")
+		nodes = [node for node in ast.parse(app.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("mail_dns", "mail_fix", "mail_dns_made", "mail_record_body", "mail_dns_undo", "mail_dns_kind", "dns_keeper")
 		         or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("MAIL_DNS_KEPT", "MAIL_DNS_MAILBOXES_ONLY")]
 		current = [{"id": "a1", "type": "A", "name": "autodiscover.shop.dk", "content": "192.0.2.1"}]
 		cloudflare = mock.Mock(records=lambda settings, zone: current, create=mock.Mock(side_effect=lambda s, z, body: {"id": "new-" + body["name"]}),
@@ -227,7 +227,7 @@ class DkimConvertTests(unittest.TestCase):
 		import threading
 		from unittest import mock
 		app = ROOT_DIR / "admin/app.py"
-		nodes = [node for node in ast.parse(app.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("mail_dkim_convert", "mail_dns_made", "mail_record_body", "mail_dns_undo")]
+		nodes = [node for node in ast.parse(app.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("mail_dkim_convert", "mail_dns_made", "mail_record_body", "mail_dns_undo", "dns_keeper")]
 		self.folder = tempfile.TemporaryDirectory()
 		self.addCleanup(self.folder.cleanup)
 		self.order = []

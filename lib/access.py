@@ -297,7 +297,7 @@ def forget_made(user, kind, name, connection=None):
 # A user template: rules under a name to start new users from. Which sites and SQL connections a user gets is chosen
 # for each user; the template says what they may do on each one they are given (1.0.77). A name, password, lock or
 # what they made is never in it.
-TEMPLATE_KEYS = ("web", "create_sites", "sftp", "sql", "manage_connections", "connection_engines", "limits", "site_rules", "sql_rules", "dns", "cloudflare_parts", "servers")
+TEMPLATE_KEYS = ("web", "create_sites", "sftp", "sql", "manage_connections", "connection_engines", "limits", "site_rules", "sql_rules", "dns", "cloudflare_parts", "simply_parts", "servers")
 # The SQL Servers a connection can be to: Microsoft SQL Server and PostgreSQL
 ENGINES = ("mssql", "postgres")
 
@@ -320,14 +320,33 @@ def has_web(user):
 DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+")
 
 
-CLOUDFLARE_PARTS = ("dns", "analytics", "cache", "speed", "rules", "ssl", "security")
+CLOUDFLARE_PARTS = ("dns", "analytics", "cache", "speed", "rules", "ssl", "security", "dnssec")
 
 
 def cloudflare_part(user, part):
     """Whether the user may use a part of Cloudflare (on the domains given them): every part for an administrator"""
     if is_admin(user):
         return True
-    return has_dns(user) and part in (user.get("cloudflare_parts") or ["dns"])
+    parts = user.get("cloudflare_parts")
+    return has_dns(user) and part in (parts if isinstance(parts, list) else ["dns"])
+
+
+# What a user may do with a domain given them that is at Simply.com: see and change its records there, move its DNS
+# between Simply.com and Cloudflare (its name servers), and turn its DNSSEC on or off
+SIMPLY_PARTS = ("records", "move", "dnssec")
+
+
+def simply_part(user, part):
+    """Whether the user may do a part of Simply.com's (on the domains given them): all of it for an administrator"""
+    if is_admin(user):
+        return True
+    parts = user.get("simply_parts")
+    return has_dns(user) and part in (parts if isinstance(parts, list) else ["records"])
+
+
+def chosen_parts(parts, known, default):
+    """The parts chosen, in their order; none chosen is none. Only one never given a choice (no list) has the default"""
+    return [part for part in known if part in parts] if isinstance(parts, list) else [default]
 
 
 def domain_name(name):
@@ -347,7 +366,7 @@ def has_dns(user):
 
 
 def dns_zone(user, name):
-    """Whether the user may keep a zone (a domain) of the Cloudflare account"""
+    """Whether the user may keep a domain (a zone of the Cloudflare account, or one at Simply.com)"""
     if is_admin(user):
         return True
     return has_dns(user) and str(name or "").lower() in (user.get("dns_domains") or [])
@@ -475,7 +494,9 @@ def template_rules(given):
                "limits": next((grant["limits"] for grant in grants if isinstance(grant.get("limits"), dict)), None)}
     rules = {key: bool(given.get(key, key == "web")) for key in ("web", "create_sites", "sftp", "sql", "manage_connections", "dns")}
     parts = given.get("cloudflare_parts")
-    rules["cloudflare_parts"] = [part for part in CLOUDFLARE_PARTS if isinstance(parts, list) and part in parts] or ["dns"]
+    rules["cloudflare_parts"] = chosen_parts(parts, CLOUDFLARE_PARTS, "dns")
+    parts = given.get("simply_parts")
+    rules["simply_parts"] = chosen_parts(parts, SIMPLY_PARTS, "records")
     rules["connection_engines"] = clean_engines(given.get("connection_engines"))
     rules["limits"] = clean_limits(given.get("limits"))
     rules["site_rules"] = {"actions": site_actions(site.get("actions") or []), "new_envs": bool(site.get("new_envs", True))}
@@ -616,7 +637,7 @@ def clean(data, existing=None, sites=None, connections=None):
             # A connection the user made stays theirs to change
             if ((existing.get("connections") or {}).get(connection) or {}).get("owned"):
                 user["connections"][connection]["owned"] = True
-    # DNS (phase 14): the domains in the Cloudflare account they may keep, by name
+    # DNS (phase 14): the domains they may keep, by name: in the Cloudflare account, at Simply.com, or both
     user["dns"] = bool(data.get("dns", existing.get("dns", False)))
     domains = data.get("dns_domains", existing.get("dns_domains", [])) or []
     if not isinstance(domains, list):
@@ -651,7 +672,10 @@ def clean(data, existing=None, sites=None, connections=None):
         user["mail"] = False
     # Which parts of Cloudflare they may use on those domains (DNS only for one given before there was a choice)
     parts = data.get("cloudflare_parts", existing.get("cloudflare_parts", ["dns"]))
-    user["cloudflare_parts"] = [part for part in CLOUDFLARE_PARTS if isinstance(parts, list) and part in parts] or ["dns"]
+    user["cloudflare_parts"] = chosen_parts(parts, CLOUDFLARE_PARTS, "dns")
+    # And of Simply.com's, on those that are there (their records for one given before there was a choice)
+    parts = data.get("simply_parts", existing.get("simply_parts", ["records"]))
+    user["simply_parts"] = chosen_parts(parts, SIMPLY_PARTS, "records")
     # A part with nothing in it is turned off as it is saved: SQL Server without a connection or a SQL Server they may add
     # one to, the Web Server without a site or the right to make one. On with nothing in it would be no access.
     if user["sql"] and not user["connections"] and not (user["manage_connections"] and user["connection_engines"]):

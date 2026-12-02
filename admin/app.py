@@ -85,6 +85,9 @@ _keep_alive_spec.loader.exec_module(_keep_alive_module)
 _cloudflare_spec = importlib.util.spec_from_file_location("vns_cloudflare", os.path.join(LIB_DIR, "cloudflare.py"))
 _cloudflare = importlib.util.module_from_spec(_cloudflare_spec)
 _cloudflare_spec.loader.exec_module(_cloudflare)
+_simply_spec = importlib.util.spec_from_file_location("vns_simply", os.path.join(LIB_DIR, "simply.py"))
+_simply = importlib.util.module_from_spec(_simply_spec)
+_simply_spec.loader.exec_module(_simply)
 _mailcow_spec = importlib.util.spec_from_file_location("vns_mailcow", os.path.join(LIB_DIR, "mailcow.py"))
 _mailcow = importlib.util.module_from_spec(_mailcow_spec)
 _mailcow_spec.loader.exec_module(_mailcow)
@@ -946,18 +949,103 @@ def api_mail_rspamd_clear():
 
 
 def mail_zone(name):
-    """The Cloudflare zone a mail domain's records go in ({id, name}), or None (no account, or not in it)"""
+    """Where a mail domain's records go: (settings, zone {id, name}) of its Cloudflare zone, or of its domain at Simply.com
+    when its DNS is kept there (the zone marked simply, the settings Simply.com's with the domain's name: dns_keeper
+    writes them as Cloudflare's are written), or (settings, None): no account, or not in one. Cloudflare's active zone
+    comes first; one still pending there is used only when Simply.com does not keep its DNS"""
     settings = _cloudflare.load()
-    if not settings:
-        return None, None
-    try:
-        zones = cloudflare_zones(settings)
-    except _cloudflare.CloudflareError:
-        return settings, None
     # Cloudflare names a zone with æ, ø and å as they read, mailcow in punycode: compared as DNS does
     name = _mailcow.ascii_host(name)
-    found = [zone for zone in zones if name == _mailcow.ascii_host(zone["name"]) or name.endswith("." + _mailcow.ascii_host(zone["name"]))]
-    return settings, max(found, key=lambda zone: len(zone["name"])) if found else None
+    zone = None
+    if settings:
+        try:
+            zones = cloudflare_zones(settings)
+            found = [item for item in zones if name == _mailcow.ascii_host(item["name"]) or name.endswith("." + _mailcow.ascii_host(item["name"]))]
+            zone = max(found, key=lambda item: len(item["name"])) if found else None
+        except _cloudflare.CloudflareError:
+            zone = None
+    if zone and zone.get("status", "active") == "active":
+        return settings, zone
+    simply = _simply.load()
+    if simply:
+        try:
+            products = simply_products(simply)
+        except _simply.SimplyError:
+            products = []
+        found = [item for item in products if name == item["name"] or name.endswith("." + item["name"])]
+        product = max(found, key=lambda item: len(item["name"])) if found else None
+        if product and _simply.keeps_dns(product["name_servers"]):
+            return {**simply, "zone": product["name"]}, {"id": product["object"], "name": product["name"], "simply": True}
+    return settings, zone
+
+
+# The Simply.com account's domains, kept a minute: every mail domain's DNS asks where it is kept
+SIMPLY_PRODUCTS = {"until": 0, "key": None, "products": []}
+
+
+def simply_products(simply):
+    if SIMPLY_PRODUCTS["until"] < time.time() or SIMPLY_PRODUCTS["key"] != simply.get("key"):
+        SIMPLY_PRODUCTS.update(products=_simply.products(simply), until=time.time() + 60, key=simply.get("key"))
+    return SIMPLY_PRODUCTS["products"]
+
+
+class SimplyKeeper:
+    """A domain's records at Simply.com read and written as lib/cloudflare.py's are (records, create, update, delete,
+    with Cloudflare's bodies), so Mail makes its DNS wherever the domain's DNS is kept. settings carries the domain's
+    name (mail_zone); Simply.com's errors are said as Cloudflare's, which the callers catch"""
+    CloudflareError = _cloudflare.CloudflareError
+
+    @staticmethod
+    def _do(work):
+        try:
+            return work()
+        except _simply.SimplyError as exc:
+            raise _cloudflare.CloudflareError(str(exc)) from None
+
+    @staticmethod
+    def records(settings, zone):
+        SimplyKeeper.domains[zone] = settings["zone"]
+        return SimplyKeeper._do(lambda: [_simply.shown_record(item, settings["zone"]) for item in _simply.records(settings, zone)])
+
+    @staticmethod
+    def _body(settings, zone, body):
+        there = _simply.records(settings, zone)
+        made = _simply.simply_body(body, settings["zone"], _simply.writes_full_names(there, settings["zone"]))
+        if made is None:
+            raise ValueError("Simply.com keeps the domain's own name servers itself.")
+        return made
+
+    @staticmethod
+    def create(settings, zone, body):
+        def work():
+            answer = _simply.create_record(settings, zone, SimplyKeeper._body(settings, zone, body)) or {}
+            return {"id": str((answer.get("record") or {}).get("id", ""))}
+        return SimplyKeeper._do(work)
+
+    @staticmethod
+    def update(settings, zone, record, body):
+        return SimplyKeeper._do(lambda: (_simply.update_record(settings, zone, record, SimplyKeeper._body(settings, zone, body)), {"id": str(record)})[1])
+
+    @staticmethod
+    def delete(settings, zone, record):
+        SimplyKeeper._do(lambda: _simply.delete_record(settings, zone, record))
+
+    @staticmethod
+    def is_locked(_locks, zone, record):
+        # Simply.com's own locks, not the Cloudflare ones the caller read
+        return _simply.is_locked(_simply.load_locks(SIMPLY_LOCKS), SimplyKeeper.domains.get(zone, ""), record.get("id"))
+
+    # The domain of a product, as records() was asked for it (a product is named by its object)
+    domains = {}
+
+    @staticmethod
+    def keep_open(*_args):
+        pass
+
+
+def dns_keeper(zone):
+    """Who keeps a zone's records, as mail_zone found it: lib/cloudflare.py, or Simply.com through SimplyKeeper"""
+    return SimplyKeeper if zone and zone.get("simply") else _cloudflare
 
 
 def mail_dns(mailcow, name, relay=None):
@@ -977,7 +1065,7 @@ def mail_dns(mailcow, name, relay=None):
                     "selector": selector, "pending": bool(pending)}
         return {"zone": None, "relay": relay, "public": True, "records": _mailcow.check_records(wanted, public, _mailcow.Resolver()),
                 "selector": selector, "pending": bool(pending)}
-    return {"zone": zone, "relay": relay, "records": _mailcow.check_records(wanted, _cloudflare.records(cloudflare, zone["id"]), _mailcow.Resolver()),
+    return {"zone": zone, "relay": relay, "records": _mailcow.check_records(wanted, dns_keeper(zone).records(cloudflare, zone["id"]), _mailcow.Resolver()),
             "settings": cloudflare, "selector": selector, "pending": bool(pending)}
 
 
@@ -991,17 +1079,18 @@ def mail_dkim_convert(mailcow, name):
         raise ValueError(f"{name}'s DKIM key has the selector {selector} already.")
     cloudflare, zone = mail_zone(name)
     if not zone:
-        raise ValueError(f"{name} is not in the Cloudflare account: its DKIM key is changed where Harbor keeps its DNS.")
+        raise ValueError(f"{name} is neither in Cloudflare nor kept at Simply.com: its DKIM key is changed where Harbor keeps its DNS.")
+    keeper = dns_keeper(zone)
     private, public = _mailcow.new_dkim_key()
     item = {"kind": "dkim", "type": "TXT", "name": f"{selector}._domainkey.{name}", "content": _mailcow.dkim_txt(public)}
-    records = _cloudflare.records(cloudflare, zone["id"])
+    records = keeper.records(cloudflare, zone["id"])
     # One by that name already (made by hand): changed to the new key, and what it was kept
     there = next((record for record in records if _mailcow.ascii_host(record["name"]) == _mailcow.ascii_host(item["name"]) and record["type"] == "TXT"), None)
     if there:
-        made = _cloudflare.update(cloudflare, zone["id"], there["id"], _mailcow.record_body(item))
+        made = keeper.update(cloudflare, zone["id"], there["id"], _mailcow.record_body(item))
         entry = {"id": made["id"], "kind": "dkim", "before": mail_record_body(there)}
     else:
-        made = _cloudflare.create(cloudflare, zone["id"], _mailcow.record_body(item))
+        made = keeper.create(cloudflare, zone["id"], _mailcow.record_body(item))
         entry = {"id": made["id"], "kind": "dkim", "before": None}
     try:
         _mailcow.import_dkim(mailcow, name, private)
@@ -1025,7 +1114,7 @@ def mail_dkim_convert(mailcow, name):
                     mail_dns_undo(cloudflare, zone, [saved])
                     steps.append(f"Put TXT {record['name']} back as it was")
                 else:
-                    _cloudflare.delete(cloudflare, zone["id"], record["id"])
+                    keeper.delete(cloudflare, zone["id"], record["id"])
                     steps.append(f"Took out TXT {record['name']} with the old key")
                 mail_dns_made(name, drop=[record["id"]])
             except (_cloudflare.CloudflareError, ValueError) as exc:
@@ -1095,19 +1184,20 @@ def mail_dns_kind(entry):
 
 def mail_dns_undo(cloudflare, zone, entries):
     """What Harbor did to a domain's DNS undone: what it made taken out, what it changed put back: (out, back, ids)"""
+    keeper = dns_keeper(zone)
     out = back = 0
     undone = []
     for entry in entries:
         try:
             if entry.get("before") is None:
-                _cloudflare.delete(cloudflare, zone["id"], entry["id"])
+                keeper.delete(cloudflare, zone["id"], entry["id"])
                 out += 1
             elif entry.get("replaced"):
-                _cloudflare.delete(cloudflare, zone["id"], entry["id"])
-                _cloudflare.create(cloudflare, zone["id"], entry["before"])
+                keeper.delete(cloudflare, zone["id"], entry["id"])
+                keeper.create(cloudflare, zone["id"], entry["before"])
                 back += 1
             else:
-                _cloudflare.update(cloudflare, zone["id"], entry["id"], entry["before"])
+                keeper.update(cloudflare, zone["id"], entry["id"], entry["before"])
                 back += 1
             undone.append(entry["id"])
         except (_cloudflare.CloudflareError, ValueError):
@@ -1171,10 +1261,10 @@ def mail_dns_access(name):
     user = me()
     if access.is_admin(user):
         return True
-    if not access.cloudflare_part(user, "dns"):
-        return False
     _settings, zone = mail_zone(name)
-    return bool(zone) and access.dns_zone(user, zone["name"])
+    if not zone or not access.dns_zone(user, zone["name"]):
+        return False
+    return access.simply_part(user, "records") if zone.get("simply") else access.cloudflare_part(user, "dns")
 
 
 def mail_fix(mailcow, name, kinds=None, replace=False, relay=None):
@@ -1183,8 +1273,9 @@ def mail_fix(mailcow, name, kinds=None, replace=False, relay=None):
     changed one was is kept, to be put back when the domain is deleted"""
     checked = mail_dns(mailcow, name, relay)
     if not checked["zone"]:
-        raise ValueError(f"{name} is not in the Cloudflare account: make its records where its DNS is kept.")
+        raise ValueError(f"{name} is neither in Cloudflare nor kept at Simply.com: make its records where its DNS is kept.")
     settings, zone_id = checked["settings"], checked["zone"]["id"]
+    keeper = dns_keeper(checked["zone"])
     done, kept = [], []
     full = None
     admin = is_admin()
@@ -1196,23 +1287,23 @@ def mail_fix(mailcow, name, kinds=None, replace=False, relay=None):
         if item["state"] == "differs" and current:
             # What it is now, whole, to put it back later
             if full is None:
-                full = {record["id"]: record for record in _cloudflare.records(settings, zone_id)}
+                full = {record["id"]: record for record in keeper.records(settings, zone_id)}
             # One an administrator locked is theirs to change, as on Cloudflare's page
-            if not admin and current["id"] in full and _cloudflare.is_locked(locks, zone_id, full[current["id"]]):
+            if not admin and current["id"] in full and keeper.is_locked(locks, zone_id, full[current["id"]]):
                 done.append(f"Left {item['type']} {item['name']}: it is locked, an administrator changes it")
                 continue
             before = mail_record_body(full[current["id"]]) if current["id"] in full else None
             # A CNAME takes the name alone: an address record there (A or AAAA) is changed into it, never put beside it
             if current["type"] != item["type"]:
-                _cloudflare.delete(settings, zone_id, current["id"])
-                result = _cloudflare.create(settings, zone_id, _mailcow.record_body(item))
+                keeper.delete(settings, zone_id, current["id"])
+                result = keeper.create(settings, zone_id, _mailcow.record_body(item))
                 entry = {"kind": item["kind"], "before": before, "replaced": True}
             else:
-                result = _cloudflare.update(settings, zone_id, current["id"], _mailcow.record_body(item, current))
+                result = keeper.update(settings, zone_id, current["id"], _mailcow.record_body(item, current))
                 entry = {"kind": item["kind"], "before": before}
             done.append(f"Changed {item['type']} {item['name']}")
         else:
-            result = _cloudflare.create(settings, zone_id, _mailcow.record_body(item))
+            result = keeper.create(settings, zone_id, _mailcow.record_body(item))
             entry = {"kind": item["kind"], "before": None}
             done.append(f"Made {item['type']} {item['name']}")
         # Kept: one it made (taken out with the domain), and one it changed whose old form was read (put back); one it
@@ -1222,7 +1313,7 @@ def mail_fix(mailcow, name, kinds=None, replace=False, relay=None):
             kept.append({"id": result["id"], **entry})
         # Made or changed by a user: open to them, as their own records on Cloudflare's page
         if isinstance(result, dict) and result.get("id"):
-            _cloudflare.keep_open(CLOUDFLARE_LOCKS, zone_id, result["id"], admin)
+            keeper.keep_open(CLOUDFLARE_LOCKS, zone_id, result["id"], admin)
     if kept:
         mail_dns_made(name, kept)
     if done:
@@ -1236,17 +1327,18 @@ def mail_spf_name(mailcow, name, relay=None):
     kept with the domain's DNS. [what was done]"""
     checked = mail_dns(mailcow, name, relay)
     if not checked["zone"]:
-        raise ValueError(f"{name} is not in the Cloudflare account: its SPF is changed where its DNS is kept.")
+        raise ValueError(f"{name} is neither in Cloudflare nor kept at Simply.com: its SPF is changed where its DNS is kept.")
     item = next((item for item in checked["records"] if item["kind"] == "spf" and item.get("by_address")), None)
     if not item:
         return [f"The SPF of {name} names no address of the server: nothing to change"]
     settings, zone_id = checked["settings"], checked["zone"]["id"]
-    record = next((record for record in _cloudflare.records(settings, zone_id) if record["id"] == item["by_address_id"]), None)
+    keeper = dns_keeper(checked["zone"])
+    record = next((record for record in keeper.records(settings, zone_id) if record["id"] == item["by_address_id"]), None)
     if not record:
         raise ValueError("Its SPF record was not found: check its DNS again.")
     before = mail_record_body(record)
     content = _mailcow.spf_named(record["content"], item["by_address"], item["allow"])
-    result = _cloudflare.update(settings, zone_id, record["id"], {**before, "content": f'"{content}"'})
+    result = keeper.update(settings, zone_id, record["id"], {**before, "content": f'"{content}"'})
     if isinstance(result, dict) and result.get("id"):
         mail_dns_made(name, [{"id": result["id"], "kind": "spf", "before": before}])
     done = f"Changed TXT {item['name']}: {', '.join(item['by_address'])} is {item['allow']} now"
@@ -1694,6 +1786,8 @@ def api_dns_settings():
 
 
 CLOUDFLARE_LOCKS = os.path.join(DATA, "cloudflare-locks.json")
+# Records at Simply.com locked for users, by domain and record id
+SIMPLY_LOCKS = os.path.join(DATA, "simply-locks.json")
 # The account's domains, kept until refreshed under Settings, DNS: every call needs them, and they seldom change
 CLOUDFLARE_ZONES = os.path.join(DATA, "cloudflare-zones.json")
 
@@ -1711,6 +1805,18 @@ def dns_zone_names():
         return [item["name"] for item in cloudflare_zones(settings)]
     except _cloudflare.CloudflareError:
         app.logger.exception("Could not read the Cloudflare zones")
+        return []
+
+
+def simply_zone_names():
+    """The domains at Simply.com, by name (punycode), for the user dialog; None without an account"""
+    simply = _simply.load()
+    if not simply:
+        return None
+    try:
+        return [item["name"] for item in _simply.products(simply)]
+    except _simply.SimplyError:
+        app.logger.exception("Could not read the Simply.com domains")
         return []
 
 
@@ -1743,6 +1849,9 @@ def api_dns_zones():
     except _cloudflare.CloudflareError as exc:
         return error(str(exc), 502)
     user = me()
+    # None of Cloudflare's parts given: none of its domains either
+    if not any(access.cloudflare_part(user, part) for part in access.CLOUDFLARE_PARTS):
+        return jsonify(zones=[])
     zones = [item for item in found if access.dns_zone(user, item["name"])]
     # An administrator sees whose each is: the users it is given to, else what was noted (our own, or a customer's)
     if access.is_admin(user):
@@ -1873,23 +1982,34 @@ def api_dns_zone_add():
         return error("No Cloudflare account is set up.", 404)
     data = request.get_json(silent=True) or {}
     try:
-        account = data.get("account") or ""
-        allowed = cloudflare_allowed()
-        if not account:
-            found = [item for item in _cloudflare.accounts(settings) if allowed is None or item["id"] in allowed]
-            if len(found) != 1:
-                return error("Choose the Cloudflare account to add it to.")
-            account = found[0]["id"]
-        if allowed is not None and account not in allowed:
-            return error("Domains are not added to that account (Settings, DNS, Accounts…).")
-        zone = _cloudflare.add_zone(settings, data.get("name"), account, data.get("jump_start", True) is not False)
-        _cloudflare.kept_zones(settings, CLOUDFLARE_ZONES, fresh=True)
+        zone = dns_add_zone(settings, data.get("name"), data.get("account") or "", data.get("jump_start", True) is not False)
     except ValueError as exc:
         return error(str(exc))
     except _cloudflare.CloudflareError as exc:
         return error(f"Cloudflare did not add it: {exc}", 502)
-    audit(f"Cloudflare: added the domain {zone['name']}")
     return jsonify(zone=zone)
+
+
+def dns_new_account(settings, account):
+    """The Cloudflare account a new domain goes in: the one chosen where new domains may go in it, or the only one"""
+    allowed = cloudflare_allowed()
+    if not account:
+        found = [item for item in _cloudflare.accounts(settings) if allowed is None or item["id"] in allowed]
+        if len(found) != 1:
+            raise ValueError("Choose the Cloudflare account to add it to.")
+        account = found[0]["id"]
+    if allowed is not None and account not in allowed:
+        raise ValueError("Domains are not added to that account (Settings, DNS, Accounts…).")
+    return account
+
+
+def dns_add_zone(settings, name, account, jump_start=True):
+    """A domain added to the Cloudflare account, in the account chosen (or the only one new domains may go in)"""
+    account = dns_new_account(settings, account)
+    zone = _cloudflare.add_zone(settings, name, account, jump_start)
+    _cloudflare.kept_zones(settings, CLOUDFLARE_ZONES, fresh=True)
+    audit(f"Cloudflare: added the domain {zone['name']}")
+    return zone
 
 
 @app.route("/api/dns/zones/<zone>", methods=["DELETE"])
@@ -1907,7 +2027,13 @@ def api_dns_zone_remove(zone):
         return error(f"Cloudflare did not remove it: {exc}", 502)
     audit(f"Cloudflare: removed the domain {found['name']}")
     # No user keeps it any more: their cards and menus no longer show it. Whose it is stays: Mail may have it too
-    grants_forgotten("dns_domains", found["name"])
+    # (one at Simply.com too stays given: it is still in their DNS list)
+    try:
+        at_simply = bool(_simply.load() and _simply.product_of(_simply.load(), found["name"]))
+    except _simply.SimplyError:
+        at_simply = True
+    if not at_simply:
+        grants_forgotten("dns_domains", found["name"])
     return jsonify(ok=True)
 
 
@@ -1923,6 +2049,399 @@ def api_dns_zone_activation(zone):
     except (ValueError, _cloudflare.CloudflareError) as exc:
         return error(f"Cloudflare: {exc}", 502)
     return jsonify(zone=found)
+
+
+@app.route("/api/dns/zones/<zone>/dnssec", methods=["GET", "PUT"])
+def api_dns_zone_dnssec(zone):
+    """A Cloudflare zone's DNSSEC (its DNSSEC tab, for one given it): its state and the DS record to give its registrar;
+    PUT {on} turns Cloudflare's signing on or off. One registered at Simply.com is turned on and off through Simply.com
+    instead, which puts the DS record at the registry as well: its state is read here for one whose DNSSEC it is there"""
+    settings = dns_account()
+    if not access.cloudflare_part(me(), "dnssec"):
+        # One registered at Simply.com, its DNSSEC theirs there: its state seen, turned on and off through Simply.com
+        found = dns_zone_of(settings, zone)
+        simply = _simply.load()
+        try:
+            registered = bool(simply and _simply.product_of(simply, found["name"]))
+        except _simply.SimplyError:
+            registered = False
+        if request.method != "GET" or not registered or not access.simply_part(me(), "dnssec"):
+            abort(403, "DNSSEC is not yours.")
+    dns_zone_of(settings, zone)
+    try:
+        if request.method == "PUT":
+            found = _cloudflare.set_dnssec(settings, zone, (request.get_json(silent=True) or {}).get("on") is True)
+            audit(f"Cloudflare: DNSSEC of zone {zone} turned {'on' if found['status'] != 'disabled' else 'off'}")
+            return jsonify(found)
+        return jsonify(_cloudflare.dnssec(settings, zone))
+    except ValueError as exc:
+        return error(str(exc))
+    except _cloudflare.CloudflareError as exc:
+        return error(f"Cloudflare: {exc}", 502)
+
+
+@app.route("/api/dns/simply", methods=["GET", "PUT", "DELETE"])
+def api_dns_simply():
+    """The Simply.com account (the registrar Danish domains are bought through): whether there is one, never its key,
+    tried before it is kept"""
+    require_admin()
+    current = _simply.load()
+    if request.method == "DELETE":
+        _simply.remove()
+        audit("Removed the Simply.com account")
+        return jsonify(_simply.shown({}))
+    if request.method == "PUT":
+        try:
+            settings = _simply.validate(request.get_json(silent=True), current)
+            count = _simply.verify(settings)
+        except ValueError as exc:
+            return error(str(exc))
+        except _simply.SimplyError as exc:
+            return error(f"Simply.com did not take it: {exc}")
+        _simply.save(settings)
+        audit("Set the Simply.com account")
+        return jsonify(**_simply.shown(settings), domains=count)
+    return jsonify(_simply.shown(current))
+
+
+@app.route("/api/dns/zones/<zone>/simply", methods=["GET", "POST"])
+def api_dns_zone_simply(zone):
+    """A pending domain whose DNS is at Simply.com: GET says whether it can be moved from there (and what a move makes
+    in Cloudflare); POST moves it: its records made in Cloudflare, DNSSEC off and its name servers Cloudflare's at
+    the registry, then Cloudflare asked to look at once"""
+    simply_may("move")
+    settings = dns_account()
+    found = dns_zone_of(settings, zone)
+    simply = _simply.load()
+    if not simply:
+        return jsonify(available=False, reason="No Simply.com account is set up.")
+    try:
+        product = _simply.product_of(simply, found["name"])
+        if not product:
+            return jsonify(available=False, reason=f"{found['name']} is not in the Simply.com account.")
+        if request.method == "GET":
+            servers = _simply.name_servers(simply, product["object"])
+            # Its name servers set to Cloudflare's at the registry already (moved): nothing to do but wait for Cloudflare
+            if servers and sorted(servers) == sorted(item.lower() for item in found.get("name_servers") or []):
+                return jsonify(available=True, set=True, name_servers=servers)
+            make, there, left = _simply.plan(_simply.records(simply, product["object"]), _cloudflare.records(settings, zone), found["name"])
+            return jsonify(available=True, make=len(make), there=len(there), left=[f"{item.get('type')} {item.get('name') or '@'}" for item in left],
+                           name_servers=servers, dnssec=bool(_simply.dnssec_keys(simply, product["object"])))
+        return jsonify(available=True, **simply_move(simply, settings, found))
+    except ValueError as exc:
+        return error(str(exc))
+    except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
+        return error(str(exc), 502)
+
+
+def simply_move(simply, settings, zone):
+    """A Cloudflare zone's DNS moved from Simply.com (lib/simply.py), then Cloudflare asked to look at once: the registry
+    may take a little while, so it is not an error that it is still pending. {zone, steps, left}"""
+    steps = []
+    done = _simply.move_to_cloudflare(simply, _cloudflare, settings, zone, step=steps.append)
+    audit(f"Simply.com: moved the DNS of {zone['name']} to Cloudflare ({done['made']} records made, name servers {', '.join(done['servers'])})")
+    try:
+        _cloudflare.activation_check(settings, zone["id"])
+    except (ValueError, _cloudflare.CloudflareError):
+        pass
+    try:
+        zone = next((item for item in _cloudflare.kept_zones(settings, CLOUDFLARE_ZONES, fresh=True)["zones"] if item["id"] == zone["id"]), zone)
+    except _cloudflare.CloudflareError:
+        pass
+    return {"zone": zone, "steps": steps, "left": done["left"]}
+
+
+@app.route("/api/dns/simply/domains")
+def api_dns_simply_domains():
+    """The Simply.com account's domains, each with where its DNS is: at Simply.com, or the Cloudflare zone it is (and
+    whether that is active). A user's: those given them, where something at Simply.com is theirs"""
+    if not access.has_dns(me()):
+        abort(403, "DNS is not yours.")
+    if not any(access.simply_part(me(), part) for part in access.SIMPLY_PARTS):
+        return jsonify(domains=[])
+    settings = _cloudflare.load()
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    try:
+        products = _simply.products(simply)
+        zones = {}
+        for item in cloudflare_zones(settings) if settings else []:
+            # Cloudflare names a domain in punycode, Simply.com in either: both kept
+            zones[item["name"].lower()] = item
+            try:
+                zones[item["name"].encode("ascii").decode("idna").lower()] = item
+            except UnicodeError:
+                pass
+    except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
+        return error(str(exc), 502)
+    domains = []
+    for item in products:
+        if not (access.dns_zone(me(), item["name"]) or item["name_idn"] and access.dns_zone(me(), item["name_idn"])):
+            continue
+        zone = zones.get(item["name"]) or zones.get(item["name_idn"])
+        domains.append({"name": item["name_idn"] or item["name"], "ascii": item["name"], "name_servers": item["name_servers"],
+                        "at_simply": _simply.keeps_dns(item["name_servers"]), "managed": item["managed"],
+                        "zone": {"id": zone["id"], "status": zone["status"]} if zone else None,
+                        # Whose it is, for an administrator, as Cloudflare's domains have it (one register for both)
+                        **(domain_owner(item["name"]) if access.is_admin(me()) else {})})
+    return jsonify(domains=sorted(domains, key=lambda item: item["name"]))
+
+
+def simply_may(part):
+    """A part of Simply.com's the user may do (records, move), or a 403"""
+    if not access.simply_part(me(), part):
+        abort(403, "That is not yours at Simply.com.")
+
+
+def simply_domain(simply, name):
+    """The Simply.com product of a domain, by its name, where the user may keep it, or a 404"""
+    try:
+        product = _simply.product_of(simply, name)
+    except UnicodeError:
+        product = None
+    if product and not (access.dns_zone(me(), product["name"]) or product["name_idn"] and access.dns_zone(me(), product["name_idn"])):
+        product = None
+    if not product:
+        abort(404, f"{name} is not in the Simply.com account.")
+    return product
+
+
+def cloudflare_zone_named(settings, name, fresh=False):
+    """The Cloudflare zone of a domain, by its name (punycode or as it reads), or None"""
+    if not settings:
+        return None
+    try:
+        ascii_name = _cloudflare.zone_name(name)
+    except ValueError:
+        return None
+    return next((item for item in cloudflare_zones(settings, fresh=fresh) if item["name"].lower() in (ascii_name, name.lower())), None)
+
+
+@app.route("/api/dns/simply/domains/<name>")
+def api_dns_simply_domain(name):
+    """A domain at Simply.com: where its DNS is (the name servers its registry has), DNSSEC, the records Simply.com
+    keeps for it (for one who may see them), and its Cloudflare zone if it has one"""
+    if not access.has_dns(me()) or not any(access.simply_part(me(), part) for part in access.SIMPLY_PARTS):
+        abort(403, "DNS is not yours.")
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    try:
+        servers = _simply.name_servers(simply, product["object"])
+        keys = _simply.dnssec_keys(simply, product["object"])
+        records = _simply.records(simply, product["object"]) if access.simply_part(me(), "records") else []
+        zone = cloudflare_zone_named(_cloudflare.load(), product["name"])
+    except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
+        return error(str(exc), 502)
+    # What the user may do with it, for its buttons
+    may = {part: access.simply_part(me(), part) for part in access.SIMPLY_PARTS}
+    locks = _simply.load_locks(SIMPLY_LOCKS)
+    served = "simply" if _simply.keeps_dns(servers) else "cloudflare" if servers and all(item.endswith(".ns.cloudflare.com") for item in servers) else "elsewhere"
+    # Its name servers only for one who may move it, its DNSSEC for one who may turn it on or off
+    if not may["move"]:
+        servers = []
+    if not may["dnssec"]:
+        keys = []
+    return jsonify(name=product["name_idn"] or product["name"], ascii=product["name"], name_servers=servers, served=served, may=may,
+                   dnssec=[item.get("type", "") for item in keys],
+                   records=sorted((dict(shown, locked=_simply.is_locked(locks, product["name"], shown["id"])) for shown in (_simply.shown_record(item, product["name"]) for item in records)),
+                                  key=lambda item: (item["type"], item["name"])), admin=is_admin(),
+                   zone={"id": zone["id"], "status": zone["status"], "name_servers": zone["name_servers"]} if zone else None)
+
+
+@app.route("/api/dns/simply/domains/<name>/records", methods=["POST"])
+@app.route("/api/dns/simply/domains/<name>/records/<record_id>", methods=["PUT", "DELETE"])
+def api_dns_simply_record(name, record_id=None):
+    """A record of a domain kept at Simply.com made, changed or deleted, from the same dialog as Cloudflare's: checked as
+    Cloudflare's are, then written as Simply.com takes it (TTL Auto is an hour there)"""
+    simply_may("records")
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    if record_id is not None and not str(record_id).isdigit():
+        return error("Unknown record", 404)
+    try:
+        there = _simply.records(simply, product["object"])
+        current = next((item for item in there if str(item.get("record_id")) == str(record_id)), None) if record_id else None
+        if record_id and not current:
+            return error("No such record.", 404)
+        if record_id and not is_admin() and _simply.is_locked(_simply.load_locks(SIMPLY_LOCKS), product["name"], record_id):
+            return error("An administrator has locked it.", 403)
+        if request.method == "DELETE":
+            _simply.delete_record(simply, product["object"], record_id)
+            _simply.set_lock(SIMPLY_LOCKS, product["name"], record_id, None)
+            audit(f"Simply.com: deleted {current.get('type')} {current.get('name') or '@'} in {product['name']}")
+            return jsonify(ok=True)
+        data = request.get_json(silent=True) or {}
+        if current:
+            data["type"] = str(current.get("type") or "").upper()
+        if str(data.get("type") or "").upper() not in _simply.EDITABLE:
+            raise ValueError("Choose the record's type.")
+        checked = _cloudflare.record_body(data, product["name"], True)
+        body = _simply.simply_body(checked, product["name"], _simply.writes_full_names(there, product["name"]))
+        if body is None:
+            raise ValueError("Simply.com keeps the domain's own name servers itself.")
+        if request.method == "PUT":
+            _simply.update_record(simply, product["object"], record_id, body)
+            made = {"id": str(record_id)}
+        else:
+            made = {"id": str(((_simply.create_record(simply, product["object"], body) or {}).get("record") or {}).get("id", ""))}
+    except ValueError as exc:
+        return error(str(exc))
+    except _simply.SimplyError as exc:
+        return error(str(exc), 502)
+    audit(f"Simply.com: {'changed' if record_id else 'made'} {body['type']} {body['name']} in {product['name']}")
+    return jsonify(made)
+
+
+@app.route("/api/dns/simply/domains/<name>/dnssec", methods=["POST"])
+def api_dns_simply_dnssec(name):
+    """DNSSEC of a domain registered at Simply.com, turned on or off at its registry. With its name servers Cloudflare's,
+    on is Cloudflare signing the zone and its DS record put at the registry; off takes the DS record away first, then
+    Cloudflare stops signing. With them Simply.com's, it is turned off here; on, in Simply.com's control panel (its API
+    does not sign the zone)"""
+    simply_may("dnssec")
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    on = (request.get_json(silent=True) or {}).get("on") is True
+    steps = []
+    try:
+        servers = _simply.name_servers(simply, product["object"])
+        at_cloudflare = bool(servers) and all(item.endswith(".ns.cloudflare.com") for item in servers)
+        settings = _cloudflare.load()
+        zone = cloudflare_zone_named(settings, product["name"]) if at_cloudflare else None
+        if on:
+            if not zone:
+                return error("Turn DNSSEC on in Simply.com's control panel: its API does not sign the domain's zone.")
+            signed = _cloudflare.set_dnssec(settings, zone["id"], True)
+            steps.append("Cloudflare signs the zone")
+            if not signed["ds"]:
+                return error("Cloudflare has not made the key yet: try again in a minute.", 409)
+            _simply.add_ds(simply, product["object"], signed["ds"])
+            steps.append("Its DS record is put at the registry")
+        else:
+            if _simply.dnssec_keys(simply, product["object"]):
+                _simply.remove_dnssec(simply, product["object"])
+                steps.append("DNSSEC taken off at the registry")
+            if zone:
+                _cloudflare.set_dnssec(settings, zone["id"], False)
+                steps.append("Cloudflare stops signing the zone")
+    except ValueError as exc:
+        return error(str(exc))
+    except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
+        return error(str(exc), 502)
+    audit(f"Simply.com: DNSSEC of {product['name']} turned {'on' if on else 'off'} ({'; '.join(steps) or 'nothing to do'})")
+    return jsonify(steps=steps)
+
+
+@app.route("/api/dns/simply/domains/<name>/records/<record_id>/lock", methods=["PUT"])
+def api_dns_simply_record_lock(name, record_id):
+    """A record at Simply.com locked or opened for users: an administrator's choice, kept by Harbor"""
+    require_admin()
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    locked = (request.get_json(silent=True) or {}).get("locked")
+    if not isinstance(locked, bool):
+        return error("Locked is true or false.")
+    try:
+        current = next((item for item in _simply.records(simply, product["object"]) if str(item.get("record_id")) == str(record_id)), None)
+        if not current:
+            return error("No such record.", 404)
+        _simply.set_lock(SIMPLY_LOCKS, product["name"], record_id, locked)
+    except ValueError as exc:
+        return error(str(exc))
+    except _simply.SimplyError as exc:
+        return error(str(exc), 502)
+    audit(f"DNS: {'locked' if locked else 'opened'} {current.get('type')} {current.get('name') or '@'} in {product['name']} at Simply.com for users")
+    return jsonify(locked=locked)
+
+
+def dns_zones_reread():
+    try:
+        settings = _cloudflare.load()
+        if settings:
+            _cloudflare.kept_zones(settings, CLOUDFLARE_ZONES, fresh=True)
+    except _cloudflare.CloudflareError:
+        app.logger.exception("Could not read the Cloudflare zones after a move")
+
+
+def dns_move_command(data):
+    """A domain's DNS moved to Cloudflare or back to Simply.com, as a task with its steps (harbor dns move): checked here,
+    the Cloudflare account a domain not there yet goes in chosen here"""
+    name, to = data.get("domain"), data.get("to")
+    if not isinstance(name, str) or not access.domain_name(name.strip().lower()) or to not in ("cloudflare", "simply"):
+        abort(400, "Choose the domain and where it goes")
+    simply, settings = _simply.load(), _cloudflare.load()
+    if not simply or not settings:
+        abort(404, "Moving a domain needs both a Simply.com and a Cloudflare account (Settings, DNS).")
+    product = simply_domain(simply, name.strip().lower())
+    extra = []
+    if to == "cloudflare" and not cloudflare_zone_named(settings, product["name"], fresh=True):
+        try:
+            extra = ["--account", dns_new_account(settings, str(data.get("account") or ""))]
+        except ValueError as exc:
+            abort(400, str(exc))
+        except _cloudflare.CloudflareError as exc:
+            abort(502, str(exc))
+    audit(f"DNS: moving {product['name']} to {'Cloudflare' if to == 'cloudflare' else 'Simply.com'}")
+    return (f"Move {product['name']} to {'Cloudflare' if to == 'cloudflare' else 'Simply.com'}",
+            ["/usr/bin/python3", HARBOR_COMMAND, "dns", "move", product["name"], "--to", to, *extra], "/")
+
+
+@app.route("/api/dns/simply/domains/<name>/back", methods=["POST"])
+def api_dns_simply_back(name):
+    """A domain whose DNS is in Cloudflare moved back to Simply.com's: Cloudflare's records made there, its DNSSEC off and
+    Simply.com's name servers set at the registry. Its Cloudflare zone is left, to be removed once that is seen to work"""
+    simply_may("move")
+    settings = dns_account()
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    zone = cloudflare_zone_named(settings, product["name"])
+    if not zone:
+        return error(f"{product['name']} is not in Cloudflare.")
+    try:
+        steps = []
+        done = _simply.move_to_simply(simply, _cloudflare, settings, zone, step=steps.append)
+    except ValueError as exc:
+        return error(str(exc))
+    except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
+        return error(str(exc), 502)
+    audit(f"Simply.com: moved the DNS of {zone['name']} back from Cloudflare ({done['made']} records made, name servers {', '.join(done['servers'])})")
+    return jsonify(steps=steps, left=done["left"])
+
+
+@app.route("/api/dns/simply/domains/<name>/move", methods=["POST"])
+def api_dns_simply_move(name):
+    """A Simply.com domain moved to Cloudflare in one go: added there (its records read), the records Simply.com has made
+    in it, DNSSEC off and its name servers set to Cloudflare's at the registry"""
+    simply_may("move")
+    settings = dns_account()
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    data = request.get_json(silent=True) or {}
+    simply_domain(simply, name)
+    try:
+        ascii_name = _cloudflare.zone_name(name)
+        zone = cloudflare_zone_named(settings, name, fresh=True)
+        if zone and zone["status"] == "active":
+            return error(f"{zone['name']} is in Cloudflare already, and active.")
+        if not zone:
+            zone = dns_add_zone(settings, ascii_name, data.get("account") or "", True)
+        return jsonify(**simply_move(simply, settings, zone))
+    except ValueError as exc:
+        return error(str(exc))
+    except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
+        return error(str(exc), 502)
 
 
 @app.route("/api/dns/zones/refresh", methods=["POST"])
@@ -2073,7 +2592,12 @@ def api_cloudflare_analytics(zone):
             parts, why = _cloudflare.breakdown(settings, zone, days), ""
         except _cloudflare.CloudflareError as exc:
             parts, why = None, str(exc)
-        return jsonify(days=found, breakdown=parts, breakdown_error=why)
+        # Its DNS queries too (Cloudflare's DNS analytics): left out, with why, where it is not given
+        try:
+            queries, dns_why = _cloudflare.dns_analytics(settings, zone, days), ""
+        except _cloudflare.CloudflareError as exc:
+            queries, dns_why = None, str(exc)
+        return jsonify(days=found, breakdown=parts, breakdown_error=why, dns=queries, dns_error=dns_why)
     except ValueError as exc:
         return error(str(exc))
     except _cloudflare.CloudflareError as exc:
@@ -3443,7 +3967,8 @@ def top_menu(user):
     return {"sites": bool(menu["web"]), "sql": bool(menu["sql"]),
             # DNS: where a Cloudflare account is set up, for a user given domains, and for an administrator unless it
             # is taken out of the menu (Settings, Top menu)
-            "dns": bool(_cloudflare.load()) and access.has_dns(user) and not (admin and cfg.get("dns_menu") == "hide"),
+            # (or Simply.com alone)
+            "dns": (bool(_cloudflare.load()) or bool(_simply.load())) and access.has_dns(user) and not (admin and cfg.get("dns_menu") == "hide"),
             # Mail: where a mailcow server is set up, for a user given domains, and for an administrator unless it is
             # taken out of the menu (Settings, Top menu), as DNS
             "mail": bool(_mailcow.load()) and access.has_mail(user) and not (admin and cfg.get("mail_menu") == "hide"),
@@ -8094,6 +8619,11 @@ def api_me():
                    # Harbor's own mail server (Settings, Notifications): a mailbox's setup can be mailed with it
                    can_mail=can_mail(),
                    dns_account=admin and bool(_cloudflare.load()),
+                   # Simply.com (Settings, DNS): a pending domain whose DNS is there is moved by Harbor
+                   simply=bool(_simply.load()) and access.has_dns(user),
+                   # Cloudflare set up (DNS may be Simply.com's alone): its domains read, and moves to it offered
+                   cloudflare=bool(_cloudflare.load()) and access.has_dns(user),
+                   simply_parts=list(access.SIMPLY_PARTS) if admin else user.get("simply_parts", ["records"]),
                    dns_domains=[] if admin else user.get("dns_domains", []),
                    cloudflare_parts=list(_cloudflare.PARTS) if admin else user.get("cloudflare_parts", ["dns"]))
 
@@ -8365,7 +8895,7 @@ def api_users():
         listed = [dict(user, linux=names.get(user.get("id"), ""), last_login=logins.get(user.get("id"))) for user in access.visible_users(cfg, me())]
         return jsonify(users=listed, sites=sites, connections=sql_connections_public(),
                        site_actions=access.SITE_ACTIONS, sql_actions=access.SQL_ACTIONS, templates=access.templates(cfg),
-                       dns_zones=dns_zone_names(), **mail_domains_for_users(), can_mail=can_mail(),
+                       dns_zones=dns_zone_names(), simply_zones=simply_zone_names(), **mail_domains_for_users(), can_mail=can_mail(),
                        # On a master: the members a user can be given access on, in the user window
                        members=member_names() if has_members() and not member_of() else [])
     users_from_master()
@@ -8993,6 +9523,8 @@ def build_command(data):
     """Validate a terminal request and return (title, argv, cwd). User input is never shell code."""
     kind = data.get("kind")
     bash = "/bin/bash"
+    if kind == "dns_move":
+        return dns_move_command(data)
     # Updating a Python site's packages: what pip said was outdated is asked again afterwards
     if kind == "script" and data.get("script") == "update_packages.sh":
         PIP_OUTDATED.pop(data.get("site"), None)
@@ -9959,6 +10491,12 @@ def authorize_task(data):
             # One of theirs gone: it no longer counts against how many they may make
             return lambda status: status == 0 and grant(uid, lambda target: access.forget_made(target, "databases", database, identifier))
         return None
+    if kind == "dns_move":
+        # Moving a domain given them, where moving its DNS is theirs (Simply.com's Move to Cloudflare and back)
+        name = str(data.get("domain") or "").strip().lower()
+        if not (access.simply_part(user, "move") and access.dns_zone(user, name)):
+            deny()
+        return None
     if not (user.get("web")):
         deny()
     if kind == "shell":
@@ -10094,7 +10632,9 @@ def api_term():
     payload = request.get_json(silent=True) or {}
     given, noted = authorize_task(payload), remember_maker(payload)
     # What the user made becomes theirs, and who made it is kept: both when it has ended
-    after = (lambda status: [callback(status) for callback in (given, noted) if callback]) if (given or noted) else None
+    # A domain moved between Simply.com and Cloudflare: Cloudflare's domains read again as it ends (one may have been added)
+    moved = (lambda status: dns_zones_reread()) if payload.get("kind") == "dns_move" else None
+    after = (lambda status: [callback(status) for callback in (given, noted, moved) if callback]) if (given or noted or moved) else None
     title, argv, cwd = build_command(payload)
     extra_env = production_setup_env(payload, payload.get("site", "")) if payload.get("kind") == "create_prod" else None
     if payload.get("kind") == "server_tool":

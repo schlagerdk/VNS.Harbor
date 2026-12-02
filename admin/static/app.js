@@ -907,6 +907,7 @@ async function api(url, options = {}) {
 				// The member's own: it is a member (Servers there makes no members)
 				member_of: there.member_of,
 				header: mine.header, dns: mine.dns, dns_account: mine.dns_account, dns_domains: mine.dns_domains, cloudflare_parts: mine.cloudflare_parts,
+				simply: mine.simply, simply_parts: mine.simply_parts, cloudflare: mine.cloudflare,
 				mail: mine.mail, mail_server: mine.mail_server };
 		}
 		return mine.admin ? mine : userEverywhere(mine);
@@ -13872,7 +13873,7 @@ async function openDnsSettings() {
 	dnsSettings = await api("/api/dns/settings");
 	const configured = dnsSettings.configured;
 	// The domains read again from Cloudflare, with a spinner until it has answered
-	const refresh = tonedButton("Refresh domains", "sync", "purple", () => busyClick(refresh, async () => {
+	const refresh = tonedButton("Refresh domains", "sync", "amber", () => busyClick(refresh, async () => {
 		const read = await api("/api/dns/zones/refresh", { method: "POST" });
 		toast(`Cloudflare has ${read.zones} domain${read.zones === 1 ? "" : "s"}.`, "ok");
 		await openDnsSettings();
@@ -13880,13 +13881,49 @@ async function openDnsSettings() {
 	const card = toolCard({ icon: "cloud", tone: "amber", title: "Cloudflare",
 		detail: configured ? (dnsSettings.auth === "token" ? "Logs in with an API token" : `Logs in with the Global API Key of ${dnsSettings.email}`) : "Not set up",
 		state: configured ? "Connected" : "Not set up", stateClass: configured ? "ok" : "",
-		text: configured ? `Its domains are under Cloudflare in the top menu${dnsSettings.zones != null ? `: ${dnsSettings.zones} domain${dnsSettings.zones === 1 ? "" : "s"}, read ${dnsSettings.zones_read ? syncAgo(dnsSettings.zones_read * 1000) : "before"}. Kept until refreshed, as they seldom change` : ""}. The key or token is kept for root only, and never shown again.`
-			: "Connect the Cloudflare account, and its domains are kept under Cloudflare in the top menu: DNS, cache, SSL/TLS, rules and security, by administrators and the users given a domain.",
+		text: configured ? `Its domains are under DNS in the top menu${dnsSettings.zones != null ? `: ${dnsSettings.zones} domain${dnsSettings.zones === 1 ? "" : "s"}, read ${dnsSettings.zones_read ? syncAgo(dnsSettings.zones_read * 1000) : "before"}. Kept until refreshed, as they seldom change` : ""}. The key or token is kept for root only, and never shown again.`
+			: "Connect the Cloudflare account, and its domains are kept under DNS in the top menu: DNS, cache, SSL/TLS, rules and security, by administrators and the users given a domain.",
 		actions: [tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "cloud", configured ? "blue" : "green", askDnsAccount),
-			...(configured ? [refresh, tonedButton("Accounts…", "users", "purple", () => run(askDnsAccounts)), tonedButton("Open Cloudflare", "cloud", "teal", () => go("#dns")),
+			...(configured ? [refresh, tonedButton("Accounts…", "users", "purple", () => run(askDnsAccounts)), tonedButton("Open", "external", "teal", () => go("#dns")),
 				tonedButton("Remove…", "trash", "red", () => run(removeDnsAccount))] : [])] });
 	card.classList.add("tool-card-wide", "actions-below");
-	$("#server-dns-list").replaceChildren(card);
+	$("#server-dns-list").replaceChildren(card, ...(configured ? [await simplyCard()] : []));
+}
+// Simply.com, the registrar Danish domains are bought through: with its API key, a new domain's DNS is moved from there
+// to Cloudflare by Harbor (records, DNSSEC off, name servers), nothing left to do at Simply.com
+let simplySettings = {};
+async function simplyCard() {
+	simplySettings = await api("/api/dns/simply");
+	const configured = simplySettings.configured;
+	const card = toolCard({ icon: "globe", tone: "teal", title: "Simply.com",
+		detail: configured ? "Logs in with an API key" : "Not set up", state: configured ? "Connected" : "Not set up", stateClass: configured ? "ok" : "",
+		text: configured ? "Its domains are under DNS in the top menu with Cloudflare's: each says where its DNS is, and moves between Simply.com and Cloudflare (records, DNSSEC and name servers). The key is kept for root only, and never shown again."
+			: "Connect the Simply.com account the domains are bought through: its domains are listed under DNS in the top menu, and moved to Cloudflare and back by Harbor, nothing to do at Simply.com.",
+		actions: [tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "globe", configured ? "blue" : "green", askSimplyAccount),
+			...(configured ? [tonedButton("Remove…", "trash", "red", () => run(removeSimplyAccount))] : [])] });
+	card.classList.add("tool-card-wide", "actions-below");
+	return card;
+}
+function askSimplyAccount() {
+	const kept = simplySettings.configured;
+	const key = el("input", { name: "simply_api_key", type: "password", autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true",
+		"data-form-type": "other", required: !kept, placeholder: kept ? "Kept: leave empty to keep it" : "Paste the API key" });
+	openFormDialog({ icon: "globe", title: kept ? "Simply.com account" : "Connect Simply.com", ok: kept ? "Save" : "Connect",
+		text: "Harbor tries it against Simply.com before it is kept. The key is kept for root only, and never shown again.",
+		fields: [el("label", {}, "API key", key), el("p", { className: "hint", textContent: "Simply.com's control panel, Account, API keys." })],
+		submit: async () => {
+			const saved = await api("/api/dns/simply", { method: "PUT", json: { key: key.value } });
+			toast(`Simply.com reached: ${saved.domains} domain${saved.domains === 1 ? "" : "s"}.`, "ok");
+			await refreshDnsMenu();
+			await openDnsSettings();
+		} });
+}
+async function removeSimplyAccount() {
+	if (!await ask({ title: "Remove the Simply.com account?", message: "Harbor no longer moves domains from Simply.com. The domains there are not touched.",
+		input: false, danger: true, ok: "Remove" })) return;
+	await api("/api/dns/simply", { method: "DELETE" });
+	await refreshDnsMenu();
+	await openDnsSettings();
 }
 // The account, in a dialog as the mail server is: how Harbor logs in, and its key or token
 function askDnsAccount() {
@@ -13969,7 +14006,7 @@ async function openMailSettings() {
 	const card = toolCard({ icon: "mail", tone: "blue", title: "mailcow",
 		detail: configured ? mailSettings.host : "Not set up", state: configured ? "Connected" : "Not set up", stateClass: configured ? "ok" : "",
 		text: configured ? "Its domains are under Mail in the top menu. The API key is kept for root only, and never shown again."
-			: "Connect the mailcow server, and its domains, mailboxes and aliases are kept under Mail in the top menu, by administrators and the users given a domain. A new domain gets its DNS records in Cloudflare.",
+			: "Connect the mailcow server, and its domains, mailboxes and aliases are kept under Mail in the top menu, by administrators and the users given a domain. A new domain gets its DNS records in Cloudflare, or at Simply.com where its DNS is kept there.",
 		actions: [tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "mail", configured ? "blue" : "green", askMailServer),
 			...(configured ? [tonedButton("Open Mail", "mail", "teal", () => go("#mail")), tonedButton("Remove…", "trash", "red", () => run(removeMailServer))] : [])] });
 	card.classList.add("tool-card-wide", "actions-below");
@@ -14132,7 +14169,7 @@ function drawMailWelcome() {
 		el("div", { className: "sites-empty-icon cf-welcome-icon", ariaHidden: "true" }, svgIcon("mail")),
 		el("h2", { textContent: mailDomains.length ? "Mail" : "No mail domains yet" }),
 		el("p", { textContent: mailDomains.length ? `Find a domain on the left, or start typing, for its mailboxes, aliases${mailAdmin ? " and DNS" : ""}.`
-			: mailAdmin ? "A new domain gets its limits, its DKIM key and its DNS records in Cloudflare in one go." : "An administrator gives you the domains you keep." }),
+			: mailAdmin ? "A new domain gets its limits, its DKIM key and its DNS records (in Cloudflare or at Simply.com) in one go." : "An administrator gives you the domains you keep." }),
 		...(mailDomains.length ? [el("div", { className: "cf-welcome-stats" },
 			el("span", { className: "dns-chip" }, svgIcon("globe"), `${mailDomains.length} domain${mailDomains.length === 1 ? "" : "s"}`),
 			el("span", { className: "dns-chip on" }, svgIcon("mail"), `${boxes} mailbox${boxes === 1 ? "" : "es"}`),
@@ -14260,7 +14297,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 	const states = { ok: ["Right", "ok"], missing: ["Missing", "missing"], differs: ["Differs", "differs"], unknown: ["Not checked", "unknown"] };
 	const missing = found.records.filter((item) => item.state === "missing");
 	// Each missing one has Add on its row; all of them at once where there are more than one. Where Harbor cannot make
-	// them (not in the Cloudflare account), Copy: what to make, to send on
+	// them (neither in Cloudflare nor kept at Simply.com), Copy: what to make, to send on
 	const todo = found.records.filter((item) => item.state === "missing" || item.state === "differs");
 	const action = found.zone ? (missing.length > 1 ? busyButton(`Add ${missing.length} missing`, "plus", "green", () => fixMailDns(box, { kinds: missing.map((item) => item.kind) })) : null)
 		: todo.length > 1 ? Object.assign(tonedButton(`Copy all ${todo.length}`, "copy", "purple", () => copyMailDns(todo, `${todo.length} records`)), { title: "Every record to add or change, as text to send on" }) : null;
@@ -14283,7 +14320,7 @@ async function drawMailDns(box, after = null, quiet = false) {
 			el("div", { className: "dns-record-actions" }, ...(!found.zone && (item.state === "missing" || item.state === "differs")
 				? [Object.assign(tonedButton("Copy", "copy", "purple", () => copyMailDns([item], `${item.type} ${short}`)), { title: "What to add or change, as text to send on" })] : []),
 				...(found.zone && item.state === "missing" ? [Object.assign(busyButton("Add", "plus", "green", () => fixMailDns(box, { kinds: [item.kind] })),
-				{ title: `Make ${item.type} ${short} in ${found.zone.name} in Cloudflare` })] : []), ...(found.zone && item.state === "differs" ? [busyButton("Fix…", "sync", "amber", async () => {
+				{ title: `Make ${item.type} ${short} in ${found.zone.name} in ${found.zone.simply ? "Simply.com" : "Cloudflare"}` })] : []), ...(found.zone && item.state === "differs" ? [busyButton("Fix…", "sync", "amber", async () => {
 				if (!await ask({ title: `Change ${item.type} ${short}?`, input: false, ok: "Change",
 					message: `It is now ${item.current.map((record) => record.content).join(", ")}. It becomes ${item.kind === "spf" ? `the same, with ${item.allow} added so this server may send` : item.content}.` })) return;
 				await fixMailDns(box, { kinds: [item.kind], replace: true });
@@ -14303,8 +14340,8 @@ async function drawMailDns(box, after = null, quiet = false) {
 				{ title: "Forget the new key: mailcow goes on signing with the old one" })] : []))), ...now];
 	});
 	box.replaceChildren(el("section", { className: "dns-group mail-group" },
-		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("cloud")), el("strong", { textContent: box.dataset.dnsTitle || "DNS" }),
-			el("small", { textContent: (found.zone ? `As mailcow wants it, in ${found.zone.name} in Cloudflare`
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon(found.zone?.simply ? "globe" : "cloud")), el("strong", { textContent: box.dataset.dnsTitle || "DNS" }),
+			el("small", { textContent: (found.zone ? `As mailcow wants it, in ${found.zone.name} in ${found.zone.simply ? "Simply.com" : "Cloudflare"}`
 				: found.public ? "Checked in public DNS as it answers now: make or change these where its DNS is kept (a change shows here once it has spread)"
 				: "Make these where its DNS is kept") + (found.relay ? ". A relay domain's MX stays with its own mail server" : "") }),
 			// Its buttons together at the right: Check again, then Copy all (or Add missing) last. Check again only while
@@ -14983,29 +15020,37 @@ const mailLimitsOf = (form) => form.querySelector(".mail-limits")?.read() || {};
 // A domain's name filled in (Add to mail… on DNS), and what is done once it is made there in place of opening it in Mail
 function newMailDomain(domain = "", made = null) {
 	const name = el("input", { name: "domain", required: true, placeholder: "example.com", autocomplete: "off", spellcheck: false, autocapitalize: "off", value: domain });
-	// Its DNS made in Cloudflare only where the domain (or the one it is under) is in the account, read once and checked
-	// as it is typed; elsewhere, the records it needs are listed under the domain, to be made where its DNS is kept
-	const cloudflare = Boolean(currentUser.dns_account);
+	// Its DNS made where the domain (or the one it is under) is kept, as the server finds it (mail_zone): an active zone
+	// in Cloudflare first, then a domain whose DNS Simply.com keeps, then one still pending in Cloudflare. Read once and
+	// checked as it is typed; kept elsewhere, the records it needs are listed under the domain, to be made there
+	const cloudflare = Boolean(currentUser.cloudflare || currentUser.dns_account);
+	const simply = Boolean(currentUser.simply);
+	const keepers = cloudflare || simply;
+	// [{name, where: "Cloudflare" | "Simply.com", rank}], lower rank first
 	let zones = [];
 	let relay = "";
 	const zoneOf = () => {
 		// As DNS compares it: tømrerentreprisen.dk typed or its punycode, the zone found either way
 		const typed = dnsAscii(name.value.trim().toLowerCase().replace(/\.$/, ""));
-		return zones.filter((zone) => typed === zone || typed.endsWith("." + zone)).sort((a, b) => b.length - a.length)[0] || "";
+		return zones.filter((zone) => typed === zone.name || typed.endsWith("." + zone.name)).sort((a, b) => b.name.length - a.name.length || a.rank - b.rank)[0] || null;
 	};
-	const dnsText = () => `${relay ? "SPF, DKIM and DMARC (its MX stays with its own mail server)" : "MX, autodiscover, SPF, DKIM and DMARC"} in ${zoneOf()}. Records there now are not changed`;
-	const dns = cloudflare ? checkOption("make_dns", "Make its DNS records in Cloudflare", "", true, "cloud", "orange") : null;
+	const dnsText = () => `${relay ? "SPF, DKIM and DMARC (its MX stays with its own mail server)" : "MX, autodiscover, SPF, DKIM and DMARC"} in ${zoneOf()?.name}. Records there now are not changed`;
+	const dns = keepers ? checkOption("make_dns", "Make its DNS records", "", true, "cloud", "orange") : null;
 	const elsewhere = el("p", { className: "hint", hidden: true });
 	const showDns = () => {
 		const zone = zoneOf();
 		if (dns) {
 			dns.hidden = !zone;
 			dns.querySelector("input").disabled = !zone;
+			dns.querySelector(".sync-option-title").textContent = `Make its DNS records in ${zone?.where || "Cloudflare"}`;
+			dns.querySelector(".sync-option-icon").replaceChildren(svgIcon(zone?.where === "Simply.com" ? "globe" : "cloud"));
+			dns.classList.toggle("tone-orange", zone?.where !== "Simply.com");
+			dns.classList.toggle("tone-teal", zone?.where === "Simply.com");
 			dns.querySelector(".sync-option-sub").textContent = dnsText();
 		}
 		const typed = name.value.trim();
 		elsewhere.hidden = Boolean(zone) || !typed.includes(".");
-		elsewhere.textContent = cloudflare ? `${typed} is not in the Cloudflare account: the records it needs are listed under it, to be made where its DNS is kept.`
+		elsewhere.textContent = keepers ? `${typed} is neither in Cloudflare nor kept at Simply.com: the records it needs are listed under it, to be made where its DNS is kept.`
 			: "The records it needs are listed under it, to be made where its DNS is kept.";
 	};
 	name.addEventListener("input", showDns);
@@ -15017,9 +15062,12 @@ function newMailDomain(domain = "", made = null) {
 		showMailLimits(limits, value);
 	});
 	showDns();
-	if (cloudflare) api("/api/dns/zones").then((found) => { zones = (found.zones || []).map((zone) => dnsAscii(zone.name.toLowerCase())); showDns(); }).catch(() => {});
+	Promise.all([
+		cloudflare ? api("/api/dns/zones").then((found) => (found.zones || []).map((zone) => ({ name: dnsAscii(zone.name.toLowerCase()), where: "Cloudflare", rank: zone.status === "active" ? 0 : 2 }))).catch(() => []) : [],
+		simply ? api("/api/dns/simply/domains").then((found) => (found.domains || []).filter((item) => item.at_simply).map((item) => ({ name: dnsAscii(item.ascii), where: "Simply.com", rank: 1 }))).catch(() => []) : [],
+	]).then(([inCloudflare, atSimply]) => { zones = [...inCloudflare, ...atSimply]; showDns(); });
 	openFormDialog({ icon: "mail", title: "New mail domain", ok: "Make domain",
-		text: cloudflare ? "Made in mailcow with its DKIM key; its DNS made in Cloudflare where the domain is in the account." : "Made in mailcow with its DKIM key. The DNS records it needs are listed under it.",
+		text: keepers ? "Made in mailcow with its DKIM key; its DNS made where the domain is kept, in Cloudflare or at Simply.com." : "Made in mailcow with its DKIM key. The DNS records it needs are listed under it.",
 		fields: [el("label", {}, "Domain", name), el("div", { className: "ns-section", textContent: "How it takes mail" }), relays, limits, ...(dns ? [dns] : []), elsewhere],
 		submit: async (form) => {
 			const answer = await api("/api/mail/domains", { method: "POST", json: { domain: name.value.trim(), relay: mailRelayOf(form), ...mailLimitsOf(form),
@@ -15336,9 +15384,24 @@ async function openDns(zone = "") {
 		cfPart = "dns";
 		try { localStorage.setItem("vns-cf-part", "dns"); } catch (error) { /* none */ }
 	}
+	// Add domain… (into Cloudflare) however DNS is opened, also by a domain's link as a reload does
+	$("#dns-add-zone").hidden = !(currentUser.admin && currentUser.cloudflare);
 	// Never the empty frame of a domain while the domains are read, nor when they cannot be: a state of its own each
 	$("#dns-zones").replaceChildren(loadingState("Reading the domains…"));
-	const reading = api("/api/dns/zones");
+	// Without a Cloudflare account (Simply.com alone), none of its domains
+	const reading = currentUser.cloudflare ? api("/api/dns/zones") : Promise.resolve({ zones: [] });
+	readSimplyDomains();
+	// A domain at Simply.com asked for (its link): opened once Cloudflare's domains are read, to say whether it is there
+	if (zone.startsWith("simply/")) {
+		$("#dns-zone-filter").value = "";
+		try {
+			({ zones: dnsZones } = await reading);
+		} catch (error) {
+			dnsZones = [];
+		}
+		drawDnsZones();
+		return showSimplyDomain(decodeURIComponent(zone.slice(7)));
+	}
 	// A domain asked for (its link): opened at once, by its id and the name it had last, while the list is read beside it
 	if (zone && /^[0-9a-f]{32}$/.test(zone)) {
 		dnsZones = null;
@@ -15378,7 +15441,6 @@ async function openDns(zone = "") {
 		return cfNoAnswer(error, zone);
 	}
 	$("#dns-zones-count").textContent = dnsZones.length ? String(dnsZones.length) : "";
-	$("#dns-add-zone").hidden = !currentUser.admin;
 	// Only one asked for (its link): else none, and the domain is found first
 	const chosen = dnsZones.find((item) => item.id === zone);
 	dnsZone = chosen || null;
@@ -15391,6 +15453,7 @@ async function openDns(zone = "") {
 // The domains could not be read: said in the panel with why, and Try again
 function cfNoAnswer(error, zone) {
 	$("#dns-zone-pending").hidden = true;
+	$("#simply-domain").hidden = true;
 	dnsZones = [];
 	$("#dns-zones").replaceChildren();
 	$("#dns-zones-count").textContent = "";
@@ -15404,36 +15467,71 @@ function cfNoAnswer(error, zone) {
 		el("p", { textContent: error.message || "The domains could not be read." }),
 		el("div", { className: "cf-welcome-stats" }, tonedButton("Try again", "sync", "blue", () => run(() => openDns(zone))))));
 }
+// What a user may do with a domain at Simply.com (lib/access.py SIMPLY_PARTS)
+const SIMPLY_PARTS = [["records", "DNS"], ["move", "Move to Cloudflare and back"], ["dnssec", "DNSSEC"]];
 // The parts of a domain, as tabs; each shown to one who may use it
 const CF_PARTS = [["dns", "DNS", "cloud"], ["analytics", "Analytics", "activity"], ["cache", "Cache", "archive"], ["speed", "Speed", "play"],
-	["rules", "Rules", "corner"], ["ssl", "SSL/TLS", "lock"], ["security", "Security", "shield"]];
+	["rules", "Rules", "corner"], ["ssl", "SSL/TLS", "lock"], ["security", "Security", "shield"], ["dnssec", "DNSSEC", "key"]];
 let cfPart = "dns";
 let cfParts = ["dns"];
 // The tab last used; at first the first one the user has (DNS)
 try { cfPart = localStorage.getItem("vns-cf-part") || ""; } catch (error) { /* none */ }
+// The open domain's tabs. In Cloudflare: the parts the user has, DNSSEC also where it is registered at Simply.com and
+// its DNSSEC is theirs there. At Simply.com: DNS (its records) and DNSSEC, each as it is theirs. Where its name servers
+// are (Simply.com or Cloudflare) is chosen under its NS records (nsMoveOption)
+const simplyMay = (part) => (currentUser.simply_parts || []).includes(part);
+function dnsTabs() {
+	if (!dnsZone && simplyShown) {
+		const may = simplyFound?.may || {};
+		return [...(may.records ? [["dns", "DNS", "globe"]] : []), ...(may.dnssec ? [["dnssec", "DNSSEC", "key"]] : [])];
+	}
+	const atSimply = dnsZone && simplyOf(dnsZone.name);
+	return CF_PARTS.filter(([part]) => cfParts.includes(part) || part === "dnssec" && atSimply && simplyMay("dnssec"));
+}
 function drawCfTabs() {
-	const tabs = CF_PARTS.filter(([part]) => cfParts.includes(part));
-	if (!cfParts.includes(cfPart)) cfPart = tabs[0]?.[0] || "dns";
+	const tabs = dnsTabs();
+	if (!tabs.some(([part]) => part === cfPart)) cfPart = tabs[0]?.[0] || "dns";
 	$("#cf-tabs").hidden = tabs.length < 2;
 	$("#cf-tabs").replaceChildren(...tabs.map(([part, label, icon]) => el("button", { type: "button", role: "tab", className: "sql-tab" + (part === cfPart ? " active" : ""),
 		ariaSelected: String(part === cfPart), onclick: () => part !== cfPart && run(() => showCfPart(part)) }, svgIcon(icon), label)));
 	for (const [part] of CF_PARTS) $("#cf-part-" + part).hidden = part !== cfPart;
+	// None to show (a domain at Simply.com with nothing of it theirs): none of the parts
+	if (!tabs.length) $("#cf-part-dns").hidden = true;
 }
 async function showCfPart(part) {
 	cfPart = part;
 	try { localStorage.setItem("vns-cf-part", part); } catch (error) { /* none */ }
 	drawCfTabs();
 	if (part === "dns") return;
-	$("#cf-part-" + part).replaceChildren(loadingState(`Reading ${dnsZone.name}…`));
+	$("#cf-part-" + part).replaceChildren(loadingState(`Reading ${dnsOpenName()}…`));
 	await fillCfPart(part);
 }
-// A part of the domain read and drawn in its box, shown or not yet
+// Another domain opened: what the parts showed of the one before goes at once, never seen with the new one's name
+function clearCfParts() {
+	for (const [part] of CF_PARTS) if (part !== "dns") $("#cf-part-" + part).replaceChildren();
+}
+// A part of the domain read and drawn in its box, shown or not yet. What it read is drawn only while the same opening of
+// the domain is shown (dnsOpening): one read for the domain before is left
 async function fillCfPart(part) {
+	const opening = dnsOpening;
 	const box = $("#cf-part-" + part);
+	// Name servers, and DNSSEC where it is registered at Simply.com and that is theirs: from Simply.com, which puts a
+	// DS record at the registry itself
+	const atSimply = dnsZone ? simplyOf(dnsZone.name)?.ascii : simplyShown;
+	if (part === "dnssec" && atSimply && simplyMay("dnssec")) {
+		const zone = dnsZone, shown = simplyShown;
+		const found = await api(`/api/dns/simply/domains/${encodeURIComponent(atSimply)}`);
+		if (dnsZone !== zone || simplyShown !== shown || opening !== dnsOpening) return;
+		// Answered from Cloudflare: Cloudflare's card, its DS record shown, put at Simply.com's registry by Harbor
+		if (zone && found.served === "cloudflare") return drawCfDnssec(zone, box, atSimply, opening);
+		box.replaceChildren(...registrarCards(found, () => fillCfPart(part), "dnssec"));
+		return;
+	}
+	if (part === "dnssec") return drawCfDnssec(dnsZone, box, "", opening);
 	if (part === "rules") return drawCfRules(box);
 	if (part === "analytics") return drawCfAnalytics(box);
 	const data = await api(`/api/dns/zones/${dnsZone.id}/settings/${part}`);
-	drawCfSettings(box, part, data.settings);
+	if (opening === dnsOpening) drawCfSettings(box, part, data.settings);
 }
 // Whose a domain is, for an administrator: the users it is given to, else what was noted (our own, or a customer's
 // by name until it is given to a user)
@@ -15449,17 +15547,221 @@ function domainRowText(item, name) {
 	return el("span", { className: "dns-zone-text" }, el("span", { className: "dns-zone-name", textContent: name }),
 		...(owner ? [el("small", { className: "dns-zone-owner " + owner.tone, title: owner.title }, svgIcon(owner.tone === "own" ? "flag" : "user"), el("span", { textContent: owner.text }))] : []));
 }
+// The domains at Simply.com (an administrator's, with its account set up): read beside Cloudflare's, and listed with them
+let simplyDomains = [];
+let simplyShown = null;
+async function readSimplyDomains() {
+	if (!currentUser.simply) return (simplyDomains = []);
+	try {
+		simplyDomains = (await api("/api/dns/simply/domains")).domains;
+	} catch (error) {
+		simplyDomains = [];
+		toast(`Simply.com did not answer: ${error.message}`, "error");
+	}
+	drawDnsZones();
+	if (dnsZone) {
+		drawDnsZoneState();
+		drawCfTabs();
+	} else if (simplyShown) drawSimplyName(simplyShown);
+	// The welcome counts them too
+	else if (!simplyShown && $("#dns-records .cf-welcome-stats")) drawCfWelcome();
+}
+// A domain's Simply.com entry, by its name as Cloudflare or Simply.com writes it
+const simplyOf = (name) => simplyDomains.find((item) => dnsAscii(item.ascii) === dnsAscii(String(name || "").toLowerCase()) || item.name === name);
+// Every domain, Cloudflare's and Simply.com's, as one list: a domain in both is one row (Cloudflare's, opened there), one at
+// Simply.com alone is marked so
 function drawDnsZones() {
 	// Not read yet: its own loading stays
 	if (!dnsZones) return;
 	const words = searchWords($("#dns-zone-filter").value);
+	const known = new Set(dnsZones.map((item) => dnsAscii(item.name.toLowerCase())));
+	const all = [...dnsZones.map((item) => ({ name: item.name, zone: item, simply: simplyOf(item.name) })),
+		...simplyDomains.filter((item) => !known.has(dnsAscii(item.ascii))).map((item) => ({ name: item.name, zone: null, simply: item }))];
 	// Found by its name, or by whose it is (a customer's name, a user's)
-	const shown = dnsZones.filter((item) => matchesWords(words, (word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
-	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.id === dnsZone?.id ? " active" : ""),
-		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"),
-		domainRowText(item, item.name),
-		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : [])))
-		: [el("p", { className: "muted dns-zones-none", textContent: "No domain matches." })]));
+	const shown = all.filter((item) => matchesWords(words, (word) => `${item.name} ${item.zone ? dnsOwnerOf(item.zone)?.text || "" : ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
+	$("#dns-zones-count").textContent = all.length ? String(all.length) : "";
+	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => {
+		const active = item.zone ? item.zone.id === dnsZone?.id : !dnsZone && simplyShown === item.simply.ascii;
+		return el("button", { type: "button", className: "dns-zone" + (active ? " active" : "") + (item.zone ? "" : " at-simply"),
+			ariaCurrent: active ? "true" : "false", onclick: () => run(() => item.zone ? showDnsZone(item.zone.id) : showSimplyDomain(item.simply.ascii)) }, svgIcon("globe"),
+			domainRowText(item.zone || item.simply, item.name),
+			...(item.zone ? (item.zone.status && item.zone.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.zone.status })] : [])
+				// Where it is is said on its page, not here
+				: []));
+	}) : [el("p", { className: "muted dns-zones-none", textContent: all.length ? "No domain matches." : "No domains." })]));
+}
+// A domain at Simply.com (not in Cloudflare): where its DNS is, Move to Cloudflare, and the records Simply.com keeps
+async function showSimplyDomain(name) {
+	const opening = ++dnsOpening;
+	clearCfParts();
+	dnsZone = null;
+	simplyShown = name;
+	if (location.hash !== "#dns/simply/" + encodeURIComponent(name)) history.replaceState(null, "", "#dns/simply/" + encodeURIComponent(name));
+	drawDnsZones();
+	$("#dns-zone-pending").hidden = true;
+	$("#cf-tabs").hidden = true;
+	for (const [part] of CF_PARTS) $("#cf-part-" + part).hidden = part !== "dns";
+	$("#cf-part-dns .cf-part-bar").hidden = true;
+	$("#dns-records").replaceChildren();
+	$(".dns-panel-head").hidden = false;
+	drawSimplyName(name);
+	$("#dns-zone-actions").replaceChildren();
+	const box = $("#simply-domain");
+	box.hidden = false;
+	box.replaceChildren(loadingState(`Reading ${name} at Simply.com…`));
+	let found;
+	try {
+		found = await api(`/api/dns/simply/domains/${encodeURIComponent(name)}`);
+	} catch (error) {
+		if (opening === dnsOpening) box.replaceChildren(el("p", { className: "muted", textContent: error.message }));
+		return;
+	}
+	if (opening !== dnsOpening) return;
+	drawSimplyDomain(found);
+}
+let simplyFound = null;
+function drawSimplyDomain(found) {
+	simplyFound = found;
+	const box = $("#simply-domain");
+	const actions = [];
+	if (found.zone) actions.push(tonedButton("Open in Cloudflare", "cloud", "orange", () => run(() => showDnsZone(found.zone.id))));
+	$("#dns-zone-actions").replaceChildren(...actions);
+	// Mail where Simply.com keeps its DNS: Add to mail… makes its records there, as in Cloudflare
+	if (found.served === "simply" && found.may.records) drawDnsMailAction({ name: found.ascii }, simplyShown);
+	// Its parts as tabs, as a domain in Cloudflare has them: DNS, DNSSEC, Name servers
+	box.replaceChildren();
+	box.hidden = true;
+	// Its records as Cloudflare's are shown and changed: the same list, filter, New record and dialog
+	dnsRecords = found.records;
+	// An administrator locks and opens them for users, as in Cloudflare
+	dnsAdmin = Boolean(found.admin);
+	$("#dns-new").hidden = !found.may.records;
+	$("#cf-part-dns .cf-part-bar").hidden = !found.may.records;
+	if (found.may.records) {
+		drawDnsRecords();
+		// Its records' filter has the focus, as a domain in Cloudflare's (not on a phone, nor under a dialog)
+		if (matchMedia("(min-width: 801px)").matches && !document.querySelector("dialog[open]")) $("#dns-filter").focus({ preventScroll: true });
+	} else {
+		// Its records are not theirs: nothing of them shown, nor said
+		$("#dns-records").replaceChildren();
+	}
+	drawCfTabs();
+	if (cfPart !== "dns") fillCfPart(cfPart).catch((error) => $("#cf-part-" + cfPart).replaceChildren(el("p", { className: "muted", textContent: error.message })));
+}
+// DNSSEC of a domain in Cloudflare, its DNSSEC tab: Off | On, and once on, the DS record to give its registrar (each
+// part with Copy, as registrars' forms ask for them). One registered at Simply.com has it from Simply.com instead,
+// where the DS record is put at the registry too
+// simply: its name at Simply.com, where it is registered there: turned on and off through Simply.com, which puts the
+// DS record at the registry itself; the same card, the record shown for what it is
+async function drawCfDnssec(zone, box, simply = "", opening = dnsOpening) {
+	const found = await api(`/api/dns/zones/${zone.id}/dnssec`);
+	if (dnsZone !== zone || opening !== dnsOpening) return;
+	const on = found.status !== "disabled" && found.status !== "";
+	const turn = async (wanted) => {
+		if (!wanted && !await ask({ title: `Turn DNSSEC off for ${zone.name}?`, input: false, ok: "Turn off",
+			message: simply ? "Its DS record is taken away at Simply.com's registry first, then Cloudflare stops signing the zone."
+				: "Take its DS record away at its registrar first: with the record there and Cloudflare no longer signing, the domain fails for resolvers that check DNSSEC." })) return;
+		if (simply) {
+			const done = await api(`/api/dns/simply/domains/${encodeURIComponent(simply)}/dnssec`, { method: "POST", json: { on: wanted } });
+			toast(`DNSSEC of ${zone.name} is ${wanted ? "on" : "off"}` + (done.steps.length ? `: ${done.steps.join(", ")}.` : "."), "ok");
+		} else {
+			await api(`/api/dns/zones/${zone.id}/dnssec`, { method: "PUT", json: { on: wanted } });
+			toast(wanted ? `Cloudflare signs ${zone.name}: put its DS record at its registrar.` : `DNSSEC of ${zone.name} is off in Cloudflare.`, "ok");
+		}
+		await drawCfDnssec(zone, box, simply, dnsOpening);
+	};
+	const copyRow = (label, value) => {
+		const button = el("button", { type: "button", className: "dns-copy", title: "Copy " + label, ariaLabel: "Copy " + label }, svgIcon("copy"));
+		button.onclick = () => run(async () => {
+			await copyText(String(value), box);
+			button.classList.add("copied");
+			setTimeout(() => button.classList.remove("copied"), 1200);
+		});
+		return el("div", { className: "cf-ds-row" }, el("span", { className: "cf-ds-label", textContent: label }), el("code", { textContent: String(value) }), button);
+	};
+	const state = found.status === "active" ? (simply ? "Active: its DS record is at Simply.com's registry, put there by Harbor" : "Active: its registrar has the DS record")
+		: found.status === "pending" ? (simply ? "Waiting for Cloudflare to see the DS record Harbor put at Simply.com's registry" : "Waiting for the DS record at its registrar")
+		: found.status === "pending-disabled" ? "Turning off" : found.status;
+	const segments = el("div", { className: "cf-segments", role: "radiogroup", ariaLabel: "DNSSEC" },
+		...[["Off", false], ["On", true]].map(([label, value]) => el("button", { type: "button", role: "radio", ariaChecked: String(on === value),
+			className: "cf-segment" + (on === value ? " active" : ""), textContent: label, onclick: (event) => on !== value && run(() => segmentBusy(event.currentTarget, () => turn(value))) })));
+	box.replaceChildren(el("section", { className: "cf-setting cf-dnssec" },
+		el("div", { className: "cf-setting-text" }, el("strong", { textContent: "DNSSEC" }),
+			el("small", { textContent: on ? state : simply ? "Cloudflare signs the zone, and Harbor puts its DS record at Simply.com's registry: answers can be checked to be the domain's own."
+				: "Cloudflare signs the zone, and its DS record is given to the registrar: answers can be checked to be the domain's own." }),
+			...(on && found.ds ? [el("div", { className: "cf-ds" }, copyRow("DS record", found.ds), copyRow("Key tag", found.key_tag), copyRow("Algorithm", found.algorithm),
+				copyRow("Digest type", found.digest_type), copyRow("Digest", found.digest), ...(found.public_key ? [copyRow("Public key", found.public_key)] : []))] : [])),
+		segments));
+}
+// A domain registered at Simply.com, wherever its DNS is: where that is, and what is done at its registry: its name
+// servers (Simply.com's or Cloudflare's: choosing the other moves it, records and all) and DNSSEC. Shown on its page
+// at Simply.com, and on its Simply.com tab in Cloudflare. after: drawn again once something is changed
+function registrarCards(found, after, only = "") {
+	// Its name servers are theirs who may move it (Move to Cloudflare and back), its DNSSEC theirs who may turn it on or
+	// off: others see neither
+	const may = found.may.move;
+	const dnssecOn = found.dnssec.length > 0;
+	const segments = (title, choices) => el("div", { className: "cf-segments", role: "radiogroup", ariaLabel: title },
+		...choices.map(([label, active, work, why]) => el("button", { type: "button", role: "radio", ariaChecked: String(active), className: "cf-segment" + (active ? " active" : ""),
+			// The one chosen looks chosen, never greyed: only another that cannot be chosen is
+			disabled: !active && !work, title: why || "", textContent: label, onclick: (event) => !active && work && run(() => segmentBusy(event.currentTarget, work)) })));
+	const card = (title, text, control, ...more) => el("section", { className: "cf-setting" },
+		el("div", { className: "cf-setting-text" }, el("strong", { textContent: title }), el("small", { textContent: text }), ...more), control);
+	const toCloudflare = may && currentUser.cloudflare ? async () => {
+		if (!await ask({ title: `Move ${found.name} to Cloudflare?`, ok: "Move", match: found.name,
+			message: `It is added to Cloudflare if it is not there, every record Simply.com has is made there (DNS only), DNSSEC is taken off (Simply.com's key does not fit Cloudflare's signing) and its name servers become Cloudflare's. It stays registered at Simply.com. Once Cloudflare has it, DNSSEC is turned on again here, with Cloudflare's key. Type ${found.name} to confirm.` })) return;
+		await moveDnsTask(found.ascii, "cloudflare");
+	} : null;
+	const toSimply = may && found.zone ? () => moveToSimply({ name: found.name }, found) : null;
+	const dnssec = async (on) => {
+		if (!on && !await ask({ title: `Turn DNSSEC off for ${found.name}?`, input: false, ok: "Turn off",
+			message: "Its DS record is taken away at the registry" + (found.served === "cloudflare" ? ", then Cloudflare stops signing the zone." : ".") })) return;
+		const done = await api(`/api/dns/simply/domains/${encodeURIComponent(found.ascii)}/dnssec`, { method: "POST", json: { on } });
+		toast(`DNSSEC of ${found.name} is ${on ? "on" : "off"}` + (done.steps.length ? `: ${done.steps.join(", ")}.` : "."), "ok");
+		await after();
+	};
+	// The name servers as its registry has them, under the choice: the box over it would say the same again
+	const servers = el("span", { className: "dns-title-chips registrar-servers" }, ...found.name_servers.map((server) => el("code", { className: "dns-chip", textContent: server })));
+	return [...(!may || only === "dnssec" ? [] : [
+		card("Name servers", found.served === "elsewhere" ? "Neither Simply.com's nor Cloudflare's now." + (may ? " Choosing one moves it there, every record made there first." : "")
+			: may ? "Where its DNS is answered from: choosing the other moves it, every record made there first. The domain stays registered at Simply.com."
+			: "Where its DNS is answered from. The domain is registered at Simply.com.",
+			segments("Name servers", [["Simply.com", found.served === "simply", found.served !== "simply" ? toSimply : null, !may || found.zone ? "" : "Only a domain in Cloudflare is moved back"],
+				["Cloudflare", found.served === "cloudflare", found.served !== "cloudflare" ? toCloudflare : null, !may || currentUser.cloudflare ? "" : "No Cloudflare account is set up"]]), ...(only === "ns" ? [] : [servers]))]),
+		...(!found.may.dnssec || only === "servers" || only === "ns" ? [] : [
+		card("DNSSEC", found.served === "cloudflare" ? "Signed by Cloudflare, its key put at the registry: answers can be checked to be the domain's own."
+			: dnssecOn ? "Signed by Simply.com: answers can be checked to be the domain's own." : "Turned on in Simply.com's control panel, which signs the zone: its API cannot.",
+			segments("DNSSEC", [["Off", !dnssecOn, dnssecOn ? () => dnssec(false) : null], ["On", dnssecOn, !dnssecOn && found.served === "cloudflare" ? () => dnssec(true) : null,
+				found.served === "cloudflare" ? "" : "Turned on in Simply.com's control panel"]]))])];
+}
+// Under a domain's NS records, where it is registered at Simply.com and moving it is theirs: where its name servers are,
+// Simply.com or Cloudflare, chosen (the other moves it, records and all). Read for a domain in Cloudflare, known for one
+// at Simply.com
+function nsMoveOption() {
+	const slot = el("div", { className: "ns-move", hidden: true });
+	const name = dnsZone ? simplyOf(dnsZone.name)?.ascii : simplyShown;
+	if (!name || !simplyMay("move")) return slot;
+	const zone = dnsZone, shown = simplyShown;
+	const fill = (found) => {
+		if (dnsZone !== zone || simplyShown !== shown || !found.may.move) return;
+		slot.replaceChildren(...registrarCards(found, () => dnsReload(), "ns"));
+		slot.hidden = false;
+	};
+	if (!dnsZone && simplyFound?.ascii === name) fill(simplyFound);
+	else api(`/api/dns/simply/domains/${encodeURIComponent(name)}`).then(fill).catch(() => {});
+	return slot;
+}
+// A Simply.com domain's name in its head, with whose it is beside it as a Cloudflare domain's (an administrator's)
+function drawSimplyName(name) {
+	const item = simplyOf(name);
+	const head = $("#dns-zone-name");
+	head.replaceChildren(item?.name || name);
+	if (currentUser.admin && item) head.append(ownerChip(item, item.name, () => { drawDnsZones(); if (simplyShown === name) drawSimplyName(name); }));
+}
+// The Cloudflare account a domain moved there goes in: the one used last, where it may still be used (the server says
+// which, or that one must be chosen)
+function simplyAccount() {
+	try { return localStorage.getItem("vns-cf-account") || ""; } catch (error) { return ""; }
 }
 $("#dns-zone-filter").addEventListener("input", drawDnsZones);
 // Enter opens the first domain found
@@ -15486,6 +15788,8 @@ function cfPartsWords() {
 }
 function drawCfWelcome() {
 	$("#dns-zone-pending").hidden = true;
+	$("#simply-domain").hidden = true;
+	simplyShown = null;
 	$("#cf-tabs").hidden = true;
 	for (const part of CF_PARTS) $("#cf-part-" + part[0]).hidden = true;
 	$(".dns-panel-head").hidden = true;
@@ -15493,17 +15797,20 @@ function drawCfWelcome() {
 	try { recent = JSON.parse(localStorage.getItem("vns-cf-recent") || "[]"); } catch (error) { /* none */ }
 	const shown = recent.map((id) => dnsZones.find((item) => item.id === id)).filter(Boolean).slice(0, 6);
 	const pending = dnsZones.filter((item) => item.status && item.status !== "active").length;
+	const atSimply = simplyDomains.filter((item) => item.at_simply && !item.zone).length;
 	const card = (zone) => el("button", { type: "button", className: "cf-recent", onclick: () => run(() => showDnsZone(zone.id)) },
 		el("span", { className: "cf-recent-icon", ariaHidden: "true" }, svgIcon("globe")), el("span", { className: "cf-recent-name", textContent: zone.name }), svgIcon("chevron"));
 	const welcome = el("div", { className: "cf-welcome" },
 		el("div", { className: "sites-empty-icon cf-welcome-icon", ariaHidden: "true" }, svgIcon("cloud")),
-		el("h2", { textContent: dnsZones.length ? "Cloudflare" : "No domains" }),
-		el("p", { textContent: !dnsZones.length ? (currentUser.admin ? "The Cloudflare account has no domains yet." : "No domain is given to you yet: ask an administrator.")
+		el("h2", { textContent: dnsZones.length || simplyDomains.length ? "DNS" : "No domains" }),
+		el("p", { textContent: !dnsZones.length && !simplyDomains.length ? (currentUser.admin ? "Neither Cloudflare nor Simply.com has domains yet." : "No domain is given to you yet: ask an administrator.")
+			: simplyDomains.length ? "Every domain, in Cloudflare and at Simply.com: open one to see where its DNS is, work with it there, or move it."
 			: `Find a domain on the left, or start typing, for ${cfPartsWords()}.` }),
-		...(dnsZones.length ? [el("div", { className: "cf-welcome-stats" },
+		...(dnsZones.length || simplyDomains.length ? [el("div", { className: "cf-welcome-stats" },
 			el("span", { className: "dns-chip" }, svgIcon("globe"), `${dnsZones.length} domain${dnsZones.length === 1 ? "" : "s"}`),
 			el("span", { className: "dns-chip on" }, svgIcon("check"), `${dnsZones.length - pending} active`),
-			...(pending ? [el("span", { className: "dns-chip proxied" }, svgIcon("clock"), `${pending} pending`)] : []))] : []),
+			...(pending ? [el("span", { className: "dns-chip proxied" }, svgIcon("clock"), `${pending} pending`)] : []),
+			...(atSimply ? [el("span", { className: "dns-chip simply" }, svgIcon("globe"), `${atSimply} at Simply.com`)] : []))] : []),
 		...(shown.length ? [el("div", { className: "cf-recent-head", textContent: "Opened last" }), el("div", { className: "cf-recent-list" }, ...shown.map(card))] : []));
 	$("#dns-records").replaceChildren(welcome);
 	$("#cf-part-dns").hidden = false;
@@ -15535,8 +15842,10 @@ function mailDomainNames(fresh = false) {
 }
 // A domain not in mailcow: Add to mail… beside Remove…, the New mail domain dialog with its name filled in, here on DNS
 // so one domain after another can be gone through
-async function drawDnsMailAction(zone) {
+// A domain at Simply.com (simply: its name) has it too, where Simply.com keeps its DNS
+async function drawDnsMailAction(zone, simply = "") {
 	if (!currentUser.mail_server || !zone?.name || (zone.status && zone.status !== "active")) return;
+	const shown = () => simply ? !dnsZone && simplyShown === simply : dnsZone === zone;
 	let names;
 	try {
 		names = await mailDomainNames();
@@ -15544,17 +15853,19 @@ async function drawDnsMailAction(zone) {
 		return;
 	}
 	// Cloudflare names it with æ, ø and å as they read, mailcow in punycode: compared as DNS does
-	if (dnsZone !== zone || names.has(dnsAscii(zone.name.toLowerCase()))) return;
+	if (!shown() || names.has(dnsAscii(zone.name.toLowerCase()))) return;
 	const button = Object.assign(tonedButton("Add to mail…", "mail", "purple", () => newMailDomain(zone.name, async () => {
 		// Its new records (MX, SPF, DKIM, …) shown, and the button gone
 		await mailDomainNames(true);
-		if (dnsZone === zone) await showDnsZone(zone.id);
+		if (shown()) await dnsReload();
 	})), { title: `Make ${zone.name} a mail domain in mailcow` });
 	$("#dns-zone-actions").prepend(button);
 }
 async function showDnsZone(id, known = null) {
 	const opening = ++dnsOpening;
 	dnsZone = (dnsZones || []).find((item) => item.id === id) || known;
+	simplyShown = null;
+	$("#simply-domain").hidden = true;
 	if (dnsZone.name) cfKeepName(dnsZone);
 	// The domains opened last, for the welcome
 	try {
@@ -15571,13 +15882,17 @@ async function showDnsZone(id, known = null) {
 	const reading = `Reading ${dnsZone.name || "the domain"}…`;
 	$("#dns-records").replaceChildren(loadingState(reading));
 	cfParts = currentUser.cloudflare_parts || ["dns"];
+	clearCfParts();
 	drawCfTabs();
 	if (cfPart !== "dns") $("#cf-part-" + cfPart).replaceChildren(loadingState(reading));
 	const shown = cfPart;
 	const [data] = await Promise.all([api(`/api/dns/zones/${id}/records`),
 		shown !== "dns" ? fillCfPart(shown).catch((error) => opening === dnsOpening && $("#cf-part-" + shown).replaceChildren(el("p", { className: "muted", textContent: error.message }))) : null]);
 	if (opening !== dnsOpening) return;
-	dnsRecords = data.records;
+	// The domain's own name servers, which Cloudflare keeps itself and its API does not list: shown with the rest, not
+	// changed (they are the ones its registrar is given)
+	dnsRecords = [...data.records, ...(dnsZone.name_servers || []).filter((server) => !data.records.some((record) => record.type === "NS" && record.name === dnsZone.name && record.content === server))
+		.map((server, index) => ({ id: `cf-ns-${index}`, type: "NS", name: dnsZone.name, content: server, ttl: 86400, proxied: false, proxiable: false, readonly: true }))];
 	dnsAdmin = data.admin;
 	// The parts as the server says them, should they have changed since the page was opened
 	const parts = data.parts || ["dns"];
@@ -15645,13 +15960,15 @@ function askDomainOwner(item, name, after) {
 			// The same domain in the other list too (Cloudflare names it as it reads, mailcow in punycode)
 			const key = dnsAscii(name.toLowerCase());
 			for (const other of [item, ...(dnsZones || []).filter((zone) => dnsAscii(zone.name.toLowerCase()) === key),
+				...simplyDomains.filter((domain) => dnsAscii(domain.ascii) === key),
 				...(mailDomains || []).filter((domain) => dnsAscii(domain.domain.toLowerCase()) === key)]) other.owner = found.owner || null;
 			toast(kind === "own" ? `${name} is noted as our own.` : kind ? `${name} is noted as ${customer.value.trim()}'s.` : `Nothing is noted of ${name}.`, "ok");
 			after();
 		} });
 }
-// A domain's own actions (Remove…, an administrator's) and, while it waits for its name servers, the ones to set at its
-// registrar with Copy and Check now
+// A domain's own actions (Remove…, an administrator's) and, while it waits for its name servers, what to do at its
+// registrar as Cloudflare says it: the name servers Cloudflare gave it to put in (each with Copy), the ones it has now
+// to take out, DNSSEC off, and Check now
 function drawDnsZoneState() {
 	const zone = dnsZone;
 	// Whose it is is changed from its chip beside the name (drawDnsZoneName), not a button of its own here
@@ -15661,27 +15978,107 @@ function drawDnsZoneState() {
 	const box = $("#dns-zone-pending");
 	box.hidden = !pending;
 	if (!pending) return box.replaceChildren();
+	box.replaceChildren(dnsPendingPanel(zone, () => {
+		drawDnsZones();
+		drawDnsZoneState();
+	}));
+}
+// The steps of a pending domain, as Cloudflare's own page says them. after: what is drawn again once Check now has read it
+function dnsPendingPanel(zone, after) {
 	const servers = zone.name_servers || [];
+	const old = (zone.original_name_servers || []).filter((server) => !servers.includes(server));
+	const copyRow = (server) => {
+		const button = el("button", { type: "button", className: "dns-copy", title: "Copy " + server, ariaLabel: "Copy " + server }, svgIcon("copy"));
+		button.onclick = () => run(async () => {
+			await copyText(server, button.closest(".dns-pending-panel") || document.body);
+			button.classList.add("copied");
+			setTimeout(() => button.classList.remove("copied"), 1200);
+		});
+		return el("li", { className: "dns-ns-row add" }, el("span", { className: "dns-ns-mark", ariaHidden: "true" }, svgIcon("plus")), el("code", { textContent: server }), button);
+	};
+	const step = (number, title, ...body) => el("li", { className: "dns-pending-step" },
+		el("span", { className: "dns-pending-number", ariaHidden: "true", textContent: String(number) }),
+		el("div", { className: "dns-pending-step-body" }, el("strong", { textContent: title }), ...body));
+	const steps = [
+		step(1, "Log in where the domain is registered", el("small", { textContent: "Its registrar, or the reseller or DNS provider it was bought through." })),
+		step(2, "Put in Cloudflare's name servers",
+			servers.length ? el("ul", { className: "dns-ns-list" }, ...servers.map(copyRow))
+				: el("small", { textContent: "Cloudflare has not said them yet: Check now reads them again." })),
+		...(old.length ? [step(3, "Take out the ones it has now", el("ul", { className: "dns-ns-list" }, ...old.map((server) =>
+			el("li", { className: "dns-ns-row remove" }, el("span", { className: "dns-ns-mark", ariaHidden: "true" }, svgIcon("x")), el("code", { textContent: server })))))] : []),
+		step(old.length ? 4 : 3, "Turn DNSSEC off there, if it is on", el("small", { textContent: "It can be turned on again in Cloudflare once the domain is active." }))];
 	const check = currentUser.admin ? busyButton("Check now", "sync", "blue", async () => {
 		const found = await api(`/api/dns/zones/${zone.id}/activation`, { method: "POST" });
 		if (found.zone) Object.assign(zone, found.zone);
 		toast(zone.status === "active" ? `${zone.name} is active in Cloudflare.` : "Cloudflare looks again: its name servers are not moved yet, or it takes a little while.", zone.status === "active" ? "ok" : "info");
-		drawDnsZones();
-		drawDnsZoneState();
+		after();
 	}) : null;
-	box.replaceChildren(el("div", { className: "sync-option action-option prompt-option-note off tone-amber dns-pending" },
-		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("clock")),
-		el("span", { className: "sync-option-text" },
-			el("span", { className: "sync-option-title", textContent: `Waiting for its name servers (${zone.status})` }),
-			el("span", { className: "sync-option-sub", textContent: servers.length ? "Set these at the domain's registrar, in place of the ones it has now. Cloudflare takes over once they are moved." : "Cloudflare has not said its name servers yet." }),
-			...(servers.length ? [el("span", { className: "dns-title-chips dns-name-servers" }, ...servers.map((server) => el("code", { className: "dns-chip", textContent: server })))] : []),
-			...((zone.original_name_servers || []).length ? [el("small", { className: "muted", textContent: `Now: ${zone.original_name_servers.join(", ")}` })] : [])),
-		el("span", { className: "dns-pending-actions" },
-			...(servers.length ? [Object.assign(tonedButton("Copy", "copy", "purple", async () => {
-				await copyText(servers.join("\n") + "\n", box);
-				toast("The name servers are copied.", "ok");
-			}), { title: "The name servers, a line each, to send on" })] : []),
-			...(check ? [check] : []))));
+	const copyAll = servers.length ? Object.assign(tonedButton(servers.length === 2 ? "Copy both" : "Copy all", "copy", "purple", async () => {
+		await copyText(servers.join("\n") + "\n", copyAll.closest(".dns-pending-panel") || document.body);
+		toast("The name servers are copied.", "ok");
+	}), { title: "Cloudflare's name servers, a line each, to send on" }) : null;
+	const simply = el("div", { className: "dns-simply", hidden: true });
+	if ((currentUser.simply_parts || []).includes("move") && currentUser.simply && (!(zone.original_name_servers || []).length || zone.original_name_servers.every((server) => /(^|\.)simply\.com$/i.test(server)))) {
+		api(`/api/dns/zones/${zone.id}/simply`).then((found) => {
+			if (dnsZone !== zone || !found.available) return;
+			simply.hidden = false;
+			// Set at Simply.com's registry already: none of the steps by hand, only Cloudflare to wait for
+			if (found.set) {
+				const manual = simply.parentElement?.querySelector(".dns-pending-steps");
+				if (manual) manual.hidden = true;
+				return simply.replaceChildren(el("span", { className: "dns-simply-icon", ariaHidden: "true" }, svgIcon("check")),
+					el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Its name servers are set at Simply.com's registry" }),
+						el("small", { textContent: `${found.name_servers.join(", ")}: Cloudflare takes over once it sees them. Check now asks it at once.` })));
+			}
+			simply.replaceChildren(
+				el("span", { className: "dns-simply-icon", ariaHidden: "true" }, svgIcon("globe")),
+				el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Its DNS is at Simply.com: Harbor can do it all" }),
+					el("small", { textContent: [found.make ? `${found.make} record${found.make === 1 ? "" : "s"} made in Cloudflare` : "Cloudflare has its records already",
+						...(found.dnssec ? ["DNSSEC off"] : []), "the name servers set at the registry"].join(", ") + "." })),
+				busyButton("Move from Simply.com…", "send", "green", () => moveFromSimply(zone, found, after)));
+		}).catch(() => {});
+	}
+	return el("section", { className: "dns-pending-panel" },
+		el("div", { className: "dns-pending-head" },
+			el("span", { className: "dns-pending-icon", ariaHidden: "true" }, svgIcon("clock")),
+			el("span", { className: "dns-pending-text" },
+				el("strong", { textContent: `Waiting for ${zone.name}'s name servers to move to Cloudflare` }),
+				el("small", { textContent: `Cloudflare (${zone.status}) checks by itself: it usually takes an hour or two after the change, at most a day.` })),
+			el("span", { className: "dns-pending-actions" }, ...[copyAll, check].filter(Boolean))),
+		simply,
+		el("ol", { className: "dns-pending-steps" }, ...steps));
+}
+// A domain's DNS moved from Cloudflare back to Simply.com: said first, then done; its zone in Cloudflare is left, to be
+// removed once the move is seen to work
+async function moveToSimply(zone, simply) {
+	if (!await ask({ title: `Move ${zone.name} to Simply.com?`, ok: "Move", match: zone.name,
+		message: `Every record Cloudflare has is made at Simply.com (one through Cloudflare's proxy points at its server directly), Cloudflare's DNSSEC is taken off and its name servers become Simply.com's. Cache, rules and the rest of Cloudflare's stop for it. Its zone in Cloudflare is left: remove it once the move is seen to work. Type ${zone.name} to confirm.` })) return;
+	await moveDnsTask(simply.ascii, "simply");
+}
+// A domain's DNS moved as a task (harbor dns move): its steps in the task window as they are taken; when it has gone
+// well, the domain opened again where it now is (Cloudflare's domains read again), and DNS's list drawn anew
+async function moveDnsTask(name, to) {
+	const t = await openTask({ kind: "dns_move", domain: name, to, ...(to === "cloudflare" ? { account: simplyAccount() } : {}) });
+	if (!t) return;
+	t.afterTask = () => {
+		if (t.taskState === "failed") return;
+		run(async () => {
+			await readSimplyDomains();
+			const { zones } = currentUser.cloudflare ? await api("/api/dns/zones") : { zones: [] };
+			const zone = zones.find((item) => dnsAscii(item.name.toLowerCase()) === dnsAscii(name));
+			// Where its DNS is answered from now: Cloudflare's page for one moved there, Simply.com's for one moved back
+			await openDns(to === "cloudflare" && zone ? zone.id : "simply/" + encodeURIComponent(name));
+		});
+	};
+}
+// A pending domain's DNS moved from Simply.com: what is done said first, then done by Harbor, and Cloudflare asked to look
+async function moveFromSimply(zone, found, after) {
+	const parts = [found.make ? `${found.make} record${found.make === 1 ? "" : "s"} Simply.com has are made in Cloudflare (DNS only)` : "Cloudflare has every record Simply.com has",
+		...(found.dnssec ? ["DNSSEC is taken off at the registry"] : []), `its name servers become ${(zone.name_servers || []).join(" and ")}`];
+	const left = found.left?.length ? ` Not copied, as Cloudflare has no place for them: ${found.left.join(", ")}.` : "";
+	if (!await ask({ title: `Move ${zone.name} from Simply.com?`, ok: "Move", match: zone.name,
+		message: `${parts.join(", ")}. Its sites and mail keep working: Cloudflare answers with the same records.${left} Type ${zone.name} to confirm.` })) return;
+	await moveDnsTask(simplyOf(zone.name)?.ascii || dnsAscii(zone.name.toLowerCase()), "cloudflare");
 }
 // A domain added to the Cloudflare account: its records read from its DNS now (so nothing stops working), then its
 // name servers moved at its registrar
@@ -15723,7 +16120,7 @@ async function removeDnsZone(zone) {
 	const answer = await ask({ title: `Remove ${zone.name} from Cloudflare?`, danger: true, ok: "Remove", match: zone.name,
 		...(mail ? { checkbox: { title: "Also delete it in mailcow", sub: mail.relay === "all" ? "It relays all its mail: it has no mailboxes there"
 			: `With its ${boxes} and their mail, its aliases and its DKIM key`, icon: "mail", tone: "red" } } : {}),
-		message: `It goes from the Cloudflare account with all its ${dnsRecords.length} records, its rules and settings. If its name servers are Cloudflare's, its sites and mail stop being found until its DNS is kept elsewhere. It cannot be undone. Type ${zone.name} to confirm.` });
+		message: `It goes from the Cloudflare account with all its ${dnsRecords.filter((record) => !record.readonly).length} records, its rules and settings. If its name servers are Cloudflare's, its sites and mail stop being found until its DNS is kept elsewhere. It cannot be undone. Type ${zone.name} to confirm.` });
 	if (!answer) return;
 	const steps = [];
 	if (mail && answer.checked) {
@@ -15747,13 +16144,13 @@ function drawDnsRecords() {
 		el("span", { className: "dns-chip", textContent: `${dnsRecords.length} record${dnsRecords.length === 1 ? "" : "s"}` }),
 		...(proxiedCount ? [el("span", { className: "dns-chip proxied" }, svgIcon("cloud"), `${proxiedCount} proxied`)] : []));
 	// The filter stays while the domain is the same (its records drawn again after a change); another domain, none
-	if (dnsFilterZone !== dnsZone.id) {
+	if (dnsFilterZone !== dnsBase()) {
 		$("#dns-filter").value = "";
-		dnsFilterZone = dnsZone.id;
+		dnsFilterZone = dnsBase();
 	}
 	if (!dnsRecords.length) {
 		$("#dns-filter").value = "";
-		const first = addFirstCard("Add your first record", `An address, an alias or mail for ${dnsZone.name}`, () => editDnsRecord());
+		const first = addFirstCard("Add your first record", `An address, an alias or mail for ${dnsOpenName()}`, () => editDnsRecord());
 		first.classList.add("cf-first");
 		return $("#dns-records").replaceChildren(first);
 	}
@@ -15765,7 +16162,7 @@ function drawDnsRecords() {
 		return el("section", { className: "dns-group dns-group-" + type.toLowerCase(), "data-type": type },
 			el("div", { className: "dns-group-head" }, el("span", { className: "badge dns-type dns-type-" + type.toLowerCase(), textContent: type }),
 				el("strong", { textContent: title }), el("small", { textContent: text }), el("span", { className: "dns-group-count", textContent: String(records.length) })),
-			el("div", { className: "dns-group-rows" }, ...records.map(dnsRecordRow)));
+			el("div", { className: "dns-group-rows" }, ...records.map(dnsRecordRow)), ...(type === "NS" ? [nsMoveOption()] : []));
 	}));
 	decorateDns();
 	// The filter as it was, kept to; when nothing it finds is left (the last of them deleted), all of them again
@@ -15780,9 +16177,35 @@ function drawDnsRecords() {
 // The domain the filter was typed for
 let dnsFilterZone = null;
 // A record's name without the domain (@ for the domain itself), as it is typed
-const dnsShortName = (name) => name === dnsZone.name ? "@" : name.endsWith("." + dnsZone.name) ? name.slice(0, -dnsZone.name.length - 1) : name;
+const dnsShortName = (name) => name === dnsOpenName() ? "@" : name.endsWith("." + dnsOpenName()) ? name.slice(0, -dnsOpenName().length - 1) : name;
+// The domain open in DNS, in Cloudflare or at Simply.com: its name, where its records are asked for, and who keeps them
+const dnsOpenName = () => dnsZone?.name || simplyShown || "";
+const dnsBase = () => dnsZone ? `/api/dns/zones/${dnsZone.id}` : `/api/dns/simply/domains/${encodeURIComponent(simplyShown)}`;
+const dnsKeeper = () => dnsZone ? "Cloudflare" : "Simply.com";
+const dnsReload = () => dnsZone ? showDnsZone(dnsZone.id) : showSimplyDomain(simplyShown);
 // A click that waits for Cloudflare: the button's icon a spinner and the button still until it has answered, so the
 // click is seen; as it was again when it fails
+// A segment clicked that waits for Cloudflare or Simply.com: a spinner in it and the whole row still until it has
+// answered, so the click is seen; as it was again when it fails or is not confirmed
+async function segmentBusy(button, work) {
+	const row = button.closest(".cf-segments");
+	const buttons = [...(row?.querySelectorAll("button") || [button])];
+	if (row?.getAttribute("aria-busy") === "true") return;
+	const was = buttons.map((item) => item.disabled);
+	const spinner = el("span", { className: "btn-spinner", ariaHidden: "true" });
+	button.prepend(spinner);
+	button.classList.add("busy");
+	row?.setAttribute("aria-busy", "true");
+	for (const item of buttons) item.disabled = true;
+	try {
+		await work();
+	} finally {
+		spinner.remove();
+		button.classList.remove("busy");
+		row?.removeAttribute("aria-busy");
+		buttons.forEach((item, index) => { item.disabled = was[index]; });
+	}
+}
 async function busyClick(button, work) {
 	if (button.disabled) return;
 	const icon = button.querySelector(".ico");
@@ -15819,7 +16242,7 @@ function dnsRecordRow(record) {
 				? el("button", { type: "button", className: "dns-chip dns-proxy-toggle" + (record.proxied ? " proxied" : ""),
 					title: record.proxied ? "Through Cloudflare's proxy: click for DNS only" : "DNS only: click to send it through Cloudflare's proxy",
 					ariaLabel: record.proxied ? "Make it DNS only" : "Proxy it through Cloudflare", ariaPressed: String(Boolean(record.proxied)), onclick: (event) => run(() => busyClick(event.currentTarget, async () => {
-						await api(`/api/dns/zones/${dnsZone.id}/records/${record.id}`, { method: "PUT",
+						await api(`${dnsBase()}/records/${record.id}`, { method: "PUT",
 							json: { type: record.type, name: record.name, content: record.content, ttl: record.ttl, proxied: !record.proxied } });
 						record.proxied = !record.proxied;
 						toast(`${record.type} ${dnsShortName(record.name)} is ${record.proxied ? "proxied" : "DNS only"}.`, "ok");
@@ -15828,15 +16251,17 @@ function dnsRecordRow(record) {
 				: el("span", { className: "dns-chip" + (record.proxied ? " proxied" : ""), title: record.proxied ? "Through Cloudflare's proxy" : "DNS only" }, svgIcon("cloud"), record.proxied ? "Proxied" : "DNS only")] : [])),
 		el("div", { className: "dns-record-actions" },
 			// An administrator locks and opens it for users with a click; a user sees whether it is theirs to change
-			...(dnsAdmin ? [el("button", { type: "button", className: "dns-lock-toggle" + (record.locked ? " locked" : ""),
+			// Not on one no one changes (the domain's own name servers): nothing to lock
+			...(dnsAdmin && !record.readonly ? [el("button", { type: "button", className: "dns-lock-toggle" + (record.locked ? " locked" : ""),
 				title: record.locked ? "Locked for users: click to let them change it" : "Users may change it: click to lock it for them",
 				ariaLabel: record.locked ? "Open it for users" : "Lock it for users", onclick: (event) => run(() => busyClick(event.currentTarget, async () => {
-					await api(`/api/dns/zones/${dnsZone.id}/records/${record.id}/lock`, { method: "PUT", json: { locked: !record.locked } });
+					await api(`${dnsBase()}/records/${record.id}/lock`, { method: "PUT", json: { locked: !record.locked } });
 					record.locked = !record.locked;
 					toast(`${record.type} ${dnsShortName(record.name)} is ${record.locked ? "locked for users" : "open to users"}.`, "ok");
 					drawDnsRecords();
 				})) }, svgIcon(record.locked ? "lock" : "unlock"))] : []),
 			locked ? el("span", { className: "dns-locked", title: "Locked by an administrator" }, svgIcon("lock"), "Locked")
+				: record.readonly ? el("span", { className: "dns-locked", title: `Kept by ${dnsKeeper()} itself` }, svgIcon(dnsZone ? "cloud" : "globe"), dnsKeeper())
 				: el("button", { type: "button", textContent: "Edit…", onclick: () => editDnsRecord(record) })));
 }
 // New record, or one changed: its type (fixed once it is made) and the fields that type has, shown as it is chosen.
@@ -15845,7 +16270,7 @@ function editDnsRecord(record = null) {
 	const type0 = record?.type || "A";
 	// The types as a list on the left, as Settings' menu: a new record chooses one, a record changed has its own alone
 	const types = el("div", { className: "dns-type-list", role: "radiogroup", ariaLabel: "Type" },
-		...DNS_TYPES.filter(([value]) => !record || value === record.type).map(([value, title]) => el("label", { className: "dns-type-item" },
+		...DNS_TYPES.filter(([value]) => (!record || value === record.type) && (dnsZone || value !== "PTR")).map(([value, title]) => el("label", { className: "dns-type-item" },
 			el("input", { type: "radio", name: "dns_type", value, checked: value === type0 }),
 			el("span", { className: "badge dns-type dns-type-" + value.toLowerCase(), textContent: value }), el("span", { className: "dns-type-title", textContent: title }))));
 	const typeHead = el("div", { className: "dns-type-head" });
@@ -15856,7 +16281,7 @@ function editDnsRecord(record = null) {
 	// The name, with the domain after it
 	// Not a name the browser fills in (Safari offered a contact on "name")
 	const name = text("dns_host", { required: true, value: record ? dnsShortName(record.name) : "", "data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other", autocapitalize: "off" });
-	const nameField = el("label", { className: "dns-field" }, "Name", el("span", { className: "dns-name-input" }, name, el("span", { className: "dns-name-suffix", textContent: "." + dnsZone.name })),
+	const nameField = el("label", { className: "dns-field" }, "Name", el("span", { className: "dns-name-input" }, name, el("span", { className: "dns-name-suffix", textContent: "." + dnsOpenName() })),
 		el("small", { className: "hint dns-name-hint" }));
 	const ttlPick = premiumSelect({ label: "TTL", className: "dns-ttl-select", value: record?.ttl ?? 1, options: DNS_TTLS.map(([value, label]) => ({ value, label })) });
 	const unquote = (value) => value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
@@ -15903,7 +16328,7 @@ function editDnsRecord(record = null) {
 		typeFields.replaceChildren(...partsOf(kind));
 		for (const input of typeFields.querySelectorAll("input:not([type=search]), textarea")) input.required = !["dns_mx_priority", "dns_caa_flags"].includes(input.name);
 		nameField.querySelector(".dns-name-hint").textContent = nameHints[kind] || "@ for the domain itself, * for every name under it";
-		proxyRow.hidden = !["A", "AAAA", "CNAME"].includes(kind);
+		proxyRow.hidden = !dnsZone || !["A", "AAAA", "CNAME"].includes(kind);
 	};
 	for (const input of types.querySelectorAll("input")) input.onchange = show;
 	show();
@@ -15911,19 +16336,19 @@ function editDnsRecord(record = null) {
 	if (record) ({ A: address, AAAA: address, TXT: txt, SRV: srvTarget, CAA: caaValue }[record.type] || target).dataset.focus = "";
 	// A record changed is one type: a dialog of normal width, its type said in the head (SRV's four fields want room)
 	const [, typeTitle, typeAbout] = DNS_TYPES.find(([value]) => value === type0) || [type0, type0, ""];
-	openFormDialog({ icon: "cloud", title: record ? `${record.type} ${dnsShortName(record.name)}` : `New record in ${dnsZone.name}`, ok: record ? "Save" : "Create record",
+	openFormDialog({ icon: dnsZone ? "cloud" : "globe", title: record ? `${record.type} ${dnsShortName(record.name)}` : `New record in ${dnsOpenName()}`, ok: record ? "Save" : "Create record",
 		wide: !record || record.type === "SRV",
-		text: record ? `${typeTitle} in ${dnsZone.name}: ${typeAbout.charAt(0).toLowerCase() + typeAbout.slice(1)}. Delete it and make a new one to change its type.` : "Changed in Cloudflare at once. It may take its TTL before it is seen everywhere.",
+		text: record ? `${typeTitle} in ${dnsOpenName()}: ${typeAbout.charAt(0).toLowerCase() + typeAbout.slice(1)}. Delete it and make a new one to change its type.` : `Changed in ${dnsKeeper()} at once. It may take its TTL before it is seen everywhere.`,
 		fields: [el("div", { className: "dns-dialog" + (record ? " one-type" : "") }, types,
 			el("div", { className: "dns-dialog-main" }, typeHead,
 				el("div", { className: "ns-grid dns-name-row" }, nameField, el("label", { className: "dns-field" }, "TTL", ttlPick)), typeFields,
 				el("div", { className: "cf-options" }, proxyRow, lockRow)))],
 		extra: record ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
 			formDialog.close();
-			if (!await ask({ title: `Delete ${record.type} ${dnsShortName(record.name)}?`, message: `${record.name} → ${record.content}. It is deleted in Cloudflare at once.`, input: false, danger: true, ok: "Delete" })) return;
-			await api(`/api/dns/zones/${dnsZone.id}/records/${record.id}`, { method: "DELETE" });
+			if (!await ask({ title: `Delete ${record.type} ${dnsShortName(record.name)}?`, message: `${record.name} → ${record.content}. It is deleted in ${dnsKeeper()} at once.`, input: false, danger: true, ok: "Delete" })) return;
+			await api(`${dnsBase()}/records/${record.id}`, { method: "DELETE" });
 			toast(`${record.type} ${dnsShortName(record.name)} deleted.`, "ok");
-			await showDnsZone(dnsZone.id);
+			await dnsReload();
 		}))] : [],
 		submit: async () => {
 			const kind = types.querySelector("input:checked").value;
@@ -15934,13 +16359,13 @@ function editDnsRecord(record = null) {
 			else if (kind === "SRV") Object.assign(body, { priority: srvPriority.value, weight: srvWeight.value, port: srvPort.value, target: srvTarget.value });
 			else if (kind === "CAA") Object.assign(body, { tag: caaTag.value, value: caaValue.value, flags: caaFlags.value });
 			else body.content = target.value;
-			const saved = await api(`/api/dns/zones/${dnsZone.id}/records${record ? "/" + record.id : ""}`, { method: record ? "PUT" : "POST", json: body });
+			const saved = await api(`${dnsBase()}/records${record ? "/" + record.id : ""}`, { method: record ? "PUT" : "POST", json: body });
 			// The lock as chosen, where an administrator changed it
 			const lock = lockRow.querySelector("input").checked;
 			const id = record?.id || saved.id;
-			if (dnsAdmin && id && lock !== Boolean(record?.locked ?? false)) await api(`/api/dns/zones/${dnsZone.id}/records/${id}/lock`, { method: "PUT", json: { locked: lock } });
+			if (dnsAdmin && id && lock !== Boolean(record?.locked ?? false)) await api(`${dnsBase()}/records/${id}/lock`, { method: "PUT", json: { locked: lock } });
 			toast(record ? `${kind} ${body.name || "@"} saved.` : `${kind} ${body.name || "@"} made.`, "ok");
-			await showDnsZone(dnsZone.id);
+			await dnsReload();
 		} });
 }
 // The zone settings of a part (Cache, SSL/TLS, Security): each a card with what it does and its choices as segments,
@@ -15976,13 +16401,13 @@ function drawCfSettings(box, part, current) {
 		const segments = el("div", { className: "cf-segments", role: "radiogroup", ariaLabel: title },
 			...choicesShown.map(([choice, label]) => el("button", { type: "button", role: "radio", ariaChecked: String(String(choice) === String(value)),
 				className: "cf-segment" + (String(choice) === String(value) ? " active" : "") + (id === "security_level" && choice === "under_attack" ? " danger" : ""),
-				disabled: !current[id].editable, textContent: label, onclick: () => String(choice) !== String(value) && run(async () => {
+				disabled: !current[id].editable, textContent: label, onclick: (event) => String(choice) !== String(value) && run(() => segmentBusy(event.currentTarget, async () => {
 					if (id === "security_level" && choice === "under_attack" && !await ask({ title: `Under attack mode on ${dnsZone.name}?`,
 						message: "Every visitor is checked by Cloudflare for a few seconds before the site opens. Turn it off again when the attack is over.", input: false, danger: true, ok: "Turn on" })) return;
 					const saved = await api(`/api/dns/zones/${dnsZone.id}/settings/${part}`, { method: "PATCH", json: { setting: id, value: choice } });
 					toast(`${title}: ${label}.`, "ok");
 					drawCfSettings(box, part, saved.settings);
-				}) })));
+				})) })));
 		return el("section", { className: "cf-setting" }, el("div", { className: "cf-setting-text" }, el("strong", { textContent: title }), el("small", { textContent: text })), segments);
 	});
 	const parts = [];
@@ -16014,7 +16439,10 @@ function cfPurgeCard() {
 // day of requests, the part from Cloudflare's cache in its own colour
 let cfAnalyticsDays = 7;
 async function drawCfAnalytics(box) {
-	const { days, breakdown, breakdown_error: breakdownError } = await api(`/api/dns/zones/${dnsZone.id}/analytics?days=${cfAnalyticsDays}`);
+	const opening = dnsOpening;
+	const { days, breakdown, breakdown_error: breakdownError, dns, dns_error: dnsError } = await api(`/api/dns/zones/${dnsZone.id}/analytics?days=${cfAnalyticsDays}`);
+	// Another domain opened meanwhile: this one's numbers are not drawn under its name
+	if (opening !== dnsOpening) return;
 	const sum = (key) => days.reduce((total, day) => total + (day[key] || 0), 0);
 	const requests = sum("requests"), cached = sum("cached"), bytes = sum("bytes"), cachedBytes = sum("cached_bytes");
 	const count = (value) => value >= 1e6 ? `${(value / 1e6).toFixed(1)} M` : value >= 1e3 ? `${(value / 1e3).toFixed(1)} k` : String(value);
@@ -16046,7 +16474,42 @@ async function drawCfAnalytics(box) {
 			tile("HTTPS", breakdown ? percent(breakdown.encrypted, requests) : "—", breakdown ? `${count(breakdown.encrypted)} of ${count(requests)} requests` : "Not given", "#3fb950")),
 		el("section", { className: "cf-setting cf-chart" }, el("div", { className: "cf-setting-text" }, el("strong", { textContent: "Requests a day" }),
 			el("small", {}, el("span", { className: "cf-key total" }), "All ", el("span", { className: "cf-key cached" }), "From Cloudflare's cache")), bars),
-		cfBreakdown(breakdown, breakdownError, requests, { count, size, percent }));
+		cfBreakdown(breakdown, breakdownError, requests, { count, size, percent }),
+		cfDnsAnalytics(dns, dnsError, { count, percent }));
+}
+// DNS analytics: the queries Cloudflare's name servers answered for the domain, over the same period. A bar a day, then
+// the names most asked for, the record types and the answers, as the traffic's cards are
+const CF_DNS_CODES = { NOERROR: ["Answered", "#3fb950"], NXDOMAIN: ["No such name", "#d29922"], SERVFAIL: ["Server failure", "#f85149"],
+	REFUSED: ["Refused", "#f85149"], FORMERR: ["Malformed question", "#f85149"], NOTIMP: ["Not supported", "#8b949e"] };
+function cfDnsAnalytics(found, why, { count, percent }) {
+	const head = el("div", { className: "cf-part-bar cf-dns-head" }, el("div", { className: "cf-setting-text" }, el("strong", { textContent: "DNS queries" }),
+		el("small", { textContent: "What Cloudflare's name servers answered for the domain, over the same period" })));
+	if (!found) return el("div", { className: "cf-dns-analytics" }, head, el("section", { className: "cf-setting cf-breakdown-none" }, el("div", { className: "cf-setting-text" },
+		el("strong", { textContent: "DNS queries" }), el("small", { textContent: `Cloudflare did not give them${why ? `: ${why}` : "."}` }))));
+	const total = found.days.reduce((all, day) => all + day.queries, 0);
+	const most = Math.max(1, ...found.days.map((day) => day.queries));
+	const bars = el("div", { className: "cf-bars", role: "img", ariaLabel: `DNS queries a day: ${found.days.map((day) => `${day.date} ${day.queries}`).join(", ")}` },
+		...found.days.map((day) => el("div", { className: "cf-bar", title: `${day.date}: ${count(day.queries)} queries` },
+			el("span", { className: "cf-bar-total cf-bar-dns", style: `height:${day.queries / most * 100}%` }),
+			el("small", { textContent: day.date.slice(5).replace("-", "/") }))));
+	const lines = (rows, label, tone) => {
+		const top = Math.max(1, ...rows.map((row) => row.queries));
+		return rows.length ? el("div", { className: "cf-lines" }, ...rows.map((row) => el("div", { className: "cf-line", title: `${count(row.queries)} queries` },
+			el("span", { className: "cf-line-name" }, ...label(row)),
+			el("span", { className: "cf-line-track" }, el("span", { className: "cf-line-fill", style: `width:${Math.max(row.queries / top * 100, 1.5)}%;background:${typeof tone === "function" ? tone(row) : tone}` })),
+			el("span", { className: "cf-line-detail", textContent: percent(row.queries, total) }), el("span", { className: "cf-line-value", textContent: count(row.queries) }))))
+			: el("p", { className: "muted cf-lines-none", textContent: "Nothing in the period." });
+	};
+	const card = (title, about, body) => el("section", { className: "cf-setting cf-breakdown-card" },
+		el("div", { className: "cf-setting-text" }, el("strong", { textContent: title }), el("small", { textContent: about })), body);
+	return el("div", { className: "cf-dns-analytics" }, head,
+		el("section", { className: "cf-setting cf-chart" }, el("div", { className: "cf-setting-text" }, el("strong", { textContent: "Queries a day" }),
+			el("small", { textContent: `${count(total)} in all, ${percent(found.cached, total)} answered from Cloudflare's cache` })), bars),
+		el("div", { className: "cf-breakdown" },
+			card("Names", "The names asked for most", lines(found.names, (row) => [el("span", { textContent: row.name })], "#a371f7")),
+			card("Record types", "What was asked for", lines(found.types, (row) => [el("span", { className: "badge dns-type dns-type-" + row.name.toLowerCase(), textContent: row.name })], "#58a6ff")),
+			card("Answers", "What the name servers answered", lines(found.codes, (row) => [el("span", { className: "cf-code-number", style: `color:${(CF_DNS_CODES[row.name] || [])[1] || "#8b949e"};border-color:${(CF_DNS_CODES[row.name] || [])[1] || "#8b949e"}55`, textContent: row.name }),
+				el("span", { textContent: (CF_DNS_CODES[row.name] || [""])[0] })], (row) => (CF_DNS_CODES[row.name] || [])[1] || "#8b949e"))));
 }
 // What the traffic was made of: where it came from, what it was answered, what was sent and with what. A card each, a
 // line a name with its share as a bar in the card's one colour; the answers by kind, as status colours with their names
@@ -16619,7 +17082,7 @@ function userSummary(user) {
 	const parts = [];
 	if (user.web) parts.push(`${Object.keys(user.sites || {}).length} site${Object.keys(user.sites || {}).length === 1 ? "" : "s"}${user.create_sites ? " · creates sites" : ""}`);
 	if (user.sql) parts.push(`${Object.keys(user.connections || {}).length} SQL connection${Object.keys(user.connections || {}).length === 1 ? "" : "s"}`);
-	if (user.dns) parts.push(`${(user.dns_domains || []).length} Cloudflare domain${(user.dns_domains || []).length === 1 ? "" : "s"}`);
+	if (user.dns) parts.push(`${(user.dns_domains || []).length} DNS domain${(user.dns_domains || []).length === 1 ? "" : "s"}`);
 	if (user.mail) parts.push(`${Object.keys(user.mail_domains || {}).length} mail domain${Object.keys(user.mail_domains || {}).length === 1 ? "" : "s"}`);
 	return parts.join(" · ") || "No access yet";
 }
@@ -16643,8 +17106,8 @@ function userCard(user) {
 	const rows = admin ? [toolRow("Access", "Everything on this server", { on: true })] : [
 		...(user.web ? [toolRow("Web Server", `${sites} site${sites === 1 ? "" : "s"}` + (user.create_sites ? " · creates sites" : ""), { on: Boolean(sites || user.create_sites) })] : []),
 		...(user.sql ? [toolRow("SQL Server", `${connections} connection${connections === 1 ? "" : "s"}`, { on: Boolean(connections) })] : []),
-		// Cloudflare: their domains, by name while they are few
-		...(user.dns ? [toolRow("Cloudflare", (user.dns_domains || []).length > 2 ? `${user.dns_domains.length} domains` : (user.dns_domains || []).join(", ") || "No domain yet",
+		// DNS: their domains, by name while they are few
+		...(user.dns ? [toolRow("DNS", (user.dns_domains || []).length > 2 ? `${user.dns_domains.length} domains` : (user.dns_domains || []).join(", ") || "No domain yet",
 			{ on: Boolean(user.dns_domains?.length) })] : []),
 		...(user.mail ? [toolRow("Mail", Object.keys(user.mail_domains || {}).length > 2 ? `${Object.keys(user.mail_domains).length} domains` : Object.keys(user.mail_domains || {}).join(", ") || "No domain yet",
 			{ on: Boolean(Object.keys(user.mail_domains || {}).length) })] : []),
@@ -16705,6 +17168,7 @@ function userChips(user) {
 		el("b", { className: "user-chip-part", textContent: part }), text);
 	const mailDomains = Object.entries(user.mail_domains || {});
 	const cfParts = (user.cloudflare_parts || ["dns"]).map((part) => (CF_PARTS.find(([key]) => key === part) || [part, part])[1]);
+	const simplyParts = (user.simply_parts || ["records"]).map((part) => (SIMPLY_PARTS.find(([key]) => key === part) || [part, part])[1]);
 	// On a member: which parts they have there
 	const partsOn = (access) => [access?.web && "Web", access?.sql && "SQL"].filter(Boolean).join(", ") || "Nothing yet";
 	const chips = [
@@ -16713,7 +17177,7 @@ function userChips(user) {
 		...(user.sql ? [chip("database", "purple", "SQL", plural(count(user.connections), "connection"),
 			`SQL Server: ${plural(count(user.connections), "connection")}${user.manage_connections ? "; may add connections" : ""}`)] : []),
 		...(user.dns ? [chip("cloud", "orange", "DNS", plural((user.dns_domains || []).length, "domain"),
-			`Cloudflare (${cfParts.join(", ")}): ${(user.dns_domains || []).join(", ")}`)] : []),
+			`DNS (Cloudflare: ${cfParts.join(", ")}${usersData?.simply_zones ? `; Simply.com: ${simplyParts.join(", ")}` : ""}): ${(user.dns_domains || []).join(", ")}`)] : []),
 		...(user.mail ? [chip("mail", "sky", "Mail", plural(mailDomains.length, "domain"),
 			`Mail: ${mailDomains.map(([name, grant]) => `${name} (${grant?.mailboxes === undefined ? "any number of" : grant.mailboxes} mailbox${grant?.mailboxes === 1 ? "" : "es"}${grant?.settings ? ", its settings" : ""})`).join(", ")}`)] : []),
 		...Object.entries(user.servers || {}).map(([name, access]) => toneServer(chip("server", "teal", name, partsOn(access), `On ${name}: ${partsOn(access)}`), name)),
@@ -16848,7 +17312,8 @@ function grantSearch(list, placeholder, itemSelector = ".grant-site, .grant-chip
 		let shown = 0;
 		for (const item of items()) {
 			item.hidden = !matchesWords(words, (word) => (item.dataset.search || item.textContent).toLowerCase().includes(word));
-			if (!item.hidden) shown += 1;
+			// One not offered (a domain where none of the user's parts are) is not counted as found
+			if (!item.hidden && !item.classList.contains("off-host")) shown += 1;
 		}
 		empty.hidden = box.hidden || shown > 0 || !words.length;
 	};
@@ -17241,7 +17706,12 @@ function openUserEditor(user = null, template = null, editTemplate = undefined) 
 	// The parts of Cloudflare they may use: DNS for one given before there was a choice
 	const parts = user?.cloudflare_parts || ["dns"];
 	$("#user-cf-parts").replaceChildren(...CF_PARTS.map(([part, label, icon]) => el("label", { className: "grant-chip" },
-		el("input", { type: "checkbox", name: "cf_part", value: part, checked: parts.includes(part) }), el("span", {}, label))));
+		el("input", { type: "checkbox", name: "cf_part", value: part, checked: parts.includes(part), onchange: followDnsParts }), el("span", {}, label))));
+	// And at Simply.com, on those that are there: its records (seen and changed), and moving them to Cloudflare and back
+	const simplyParts = user?.simply_parts || ["records"];
+	$("#user-simply-parts").replaceChildren(...SIMPLY_PARTS.map(([part, label]) => el("label", { className: "grant-chip" },
+		el("input", { type: "checkbox", name: "simply_part", value: part, checked: simplyParts.includes(part), onchange: followDnsParts }), el("span", {}, label))));
+	followDnsParts();
 	fillUserAccess(user, user, asTemplate);
 	$("#template-site-rules").replaceChildren(...(asTemplate ? [templateSiteRules(user.site_rules || {})] : []));
 	$("#template-sql-rules").replaceChildren(...(asTemplate ? [templateSqlRules(user.sql_rules || {})] : []));
@@ -17420,6 +17890,7 @@ function templateAccess() {
 	const { create_envs: _envs, ...here } = { ...templateServerParts(), ...pickParts(userDrafts[""] || {}) };
 	const servers = Object.fromEntries(Object.entries(userDrafts).filter(([name]) => name).map(([name, parts]) => [name, pickParts(parts)]));
 	return { ...here, dns: userForm.dns.checked, cloudflare_parts: [...userForm.querySelectorAll("input[name=cf_part]:checked")].map((box) => box.value),
+		simply_parts: [...userForm.querySelectorAll("input[name=simply_part]:checked")].map((box) => box.value),
 		site_rules: $("#template-site-rules").firstChild.read(), sql_rules: $("#template-sql-rules").firstChild.read(), servers };
 }
 const TEMPLATE_PARTS = ["web", "create_sites", "create_envs", "sftp", "sql", "manage_connections", "connection_engines", "limits"];
@@ -17431,7 +17902,10 @@ function showUserScope() {
 	$("#user-sql").hidden = !userForm.sql.checked;
 	// A template has DNS on or off; the domains are each user's own, chosen when they are made from it
 	const asTemplate = userForm.dataset.mode === "template";
-	$("#user-dns-part").hidden = !usersData?.dns_zones;
+	$("#user-dns-part").hidden = !usersData?.dns_zones && !usersData?.simply_zones;
+	// Each one's parts where its account is set up
+	$("#user-cf-parts-box").hidden = !usersData?.dns_zones;
+	$("#user-simply-parts-box").hidden = !usersData?.simply_zones;
 	$("#user-dns").hidden = !userForm.dns.checked;
 	// Mail where a mailcow server is set up; not a template's (its domains are each user's own)
 	$("#user-mail-part").hidden = !usersData?.mail_domains || asTemplate;
@@ -17439,7 +17913,7 @@ function showUserScope() {
 	$("#user-dns-domains").hidden = asTemplate;
 	if (asTemplate) userDnsSearch.reset(false);
 	$("#user-dns-hint").textContent = asTemplate ? "A user made from it has DNS on: their domains are chosen in their own window."
-		: "They see and change the records of these domains only. Records that go through Cloudflare's proxy stay an administrator's.";
+		: "They see these domains only, and only the parts chosen where each one is. Records that go through Cloudflare's proxy stay an administrator's.";
 	$("#user-connection-engines").hidden = !userForm.manage_connections.checked;
 	// A template has no password or keys: they are each user's own
 	$("#user-sftp").hidden = !userForm.sftp.checked || userForm.dataset.mode === "template";
@@ -17540,12 +18014,42 @@ function userMailDomains() {
 }
 // The domains of the Cloudflare account as chips, those given ticked; a filter where there are many
 function fillUserDns(given) {
-	const zones = usersData?.dns_zones || [];
-	const chosen = new Set(given);
-	$("#user-dns-domains").replaceChildren(...(zones.length ? [...zones].sort(byName).map((name) => el("label", { className: "grant-chip", "data-search": name },
-		el("input", { type: "checkbox", name: "dns_domain", value: name, checked: chosen.has(name) }), el("span", { textContent: name })))
-		: [el("p", { className: "muted", textContent: "The Cloudflare account has no domains." })]));
+	const cloudflare = new Set((usersData?.dns_zones || []).map((name) => dnsAscii(name.toLowerCase())));
+	const simply = new Set((usersData?.simply_zones || []).map((name) => dnsAscii(name.toLowerCase())));
+	const zones = [...new Set([...cloudflare, ...simply])];
+	const chosen = new Set(given.map((name) => dnsAscii(name.toLowerCase())));
+	// Where each is, when both accounts are set up
+	const where = (name) => usersData?.dns_zones && usersData?.simply_zones ? [el("small", { className: "grant-chip-where",
+		textContent: [cloudflare.has(name) && "Cloudflare", simply.has(name) && "Simply.com"].filter(Boolean).join(" · ") })] : [];
+	$("#user-dns-domains").replaceChildren(...(zones.length ? zones.sort(byName).map((name) => el("label", { className: "grant-chip", "data-search": name },
+		el("input", { type: "checkbox", name: "dns_domain", value: name, checked: chosen.has(name), onchange: (event) => !event.target.checked && dropDnsParts() }), el("span", { textContent: name }), ...where(name)))
+		: [el("p", { className: "muted", textContent: "Neither account has domains." })]));
 	userDnsSearch.reset(true);
+}
+// The domains follow the parts ticked: a domain is offered where it is (Cloudflare, Simply.com) only while something there
+// is theirs; one offered nowhere is hidden and unticked. A domain in both stays while either has a part ticked
+function followDnsParts() {
+	const cloudflare = new Set((usersData?.dns_zones || []).map((name) => dnsAscii(name.toLowerCase())));
+	const simply = new Set((usersData?.simply_zones || []).map((name) => dnsAscii(name.toLowerCase())));
+	const on = (field) => [...userForm.querySelectorAll(`input[name=${field}]`)].some((box) => box.checked);
+	const cloudflareOn = on("cf_part"), simplyOn = on("simply_part");
+	for (const box of userForm.querySelectorAll("input[name=dns_domain]")) {
+		const offered = cloudflareOn && cloudflare.has(box.value) || simplyOn && simply.has(box.value);
+		box.closest(".grant-chip").classList.toggle("off-host", !offered);
+		if (!offered) box.checked = false;
+	}
+}
+// The last of a host's domains unticked: its parts too (Cloudflare's or Simply.com's), and with them its domains go
+// from the list until a part there is ticked again
+function dropDnsParts() {
+	const cloudflare = new Set((usersData?.dns_zones || []).map((name) => dnsAscii(name.toLowerCase())));
+	const simply = new Set((usersData?.simply_zones || []).map((name) => dnsAscii(name.toLowerCase())));
+	const given = [...userForm.querySelectorAll("input[name=dns_domain]:checked")].map((box) => box.value);
+	for (const [names, field] of [[cloudflare, "cf_part"], [simply, "simply_part"]]) {
+		if (given.some((name) => names.has(name))) continue;
+		for (const box of userForm.querySelectorAll(`input[name=${field}]`)) box.checked = false;
+	}
+	followDnsParts();
 }
 // The SQL Servers ticked under May add SQL connections
 const connectionEngines = () => [...userForm.querySelectorAll("input[name=connection_engine]:checked")].map((box) => box.value);
@@ -17567,7 +18071,8 @@ function userAccess() {
 		manage_connections: userForm.manage_connections.checked, connection_engines: connectionEngines(), sites, connections, sftp: userForm.sftp.checked, limits: userLimits(),
 		dns: userForm.dns.checked, dns_domains: [...userForm.querySelectorAll("input[name=dns_domain]:checked")].map((box) => box.value),
 		mail: userForm.mail.checked, mail_domains: userMailDomains(),
-		cloudflare_parts: [...userForm.querySelectorAll("input[name=cf_part]:checked")].map((box) => box.value) };
+		cloudflare_parts: [...userForm.querySelectorAll("input[name=cf_part]:checked")].map((box) => box.value),
+		simply_parts: [...userForm.querySelectorAll("input[name=simply_part]:checked")].map((box) => box.value) };
 }
 // A new user starts from a template: a chip each above the fields, the one used lit; templates are made under Users
 function showUserTemplates(chosen) {

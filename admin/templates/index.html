@@ -41,7 +41,7 @@
   <nav class="view-switch" aria-label="Section"{% if not menu or menu.values()|select|list|length < 2 %} hidden{% endif %}>
     <button type="button" id="switch-sites" data-view="sites" title="Web Server" aria-label="Web Server"{% if not menu or not menu.sites %} hidden{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Web<span class="desktop-only"> Server</span></span></button>
     <button type="button" id="switch-sql" data-view="sql" title="SQL Server" aria-label="SQL Server"{% if not menu or not menu.sql %} hidden{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>SQL<span class="desktop-only"> Server</span></span></button>
-    <button type="button" id="switch-dns" data-view="dns" title="Cloudflare" aria-label="Cloudflare"{% if not menu or not menu.dns %} hidden{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H8a5 5 0 1 1 .9-9.92A6 6 0 0 1 20 11.5a3.75 3.75 0 0 1-2.5 7.5z"/></svg><span>Cloudflare</span></button>
+    <button type="button" id="switch-dns" data-view="dns" title="DNS" aria-label="DNS"{% if not menu or not menu.dns %} hidden{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H8a5 5 0 1 1 .9-9.92A6 6 0 0 1 20 11.5a3.75 3.75 0 0 1-2.5 7.5z"/></svg><span>DNS</span></button>
     <button type="button" id="switch-mail" data-view="mail" title="Mail" aria-label="Mail"{% if not menu or not menu.mail %} hidden{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6"/></svg><span>Mail</span></button>
     <button type="button" id="switch-server" data-view="server" title="Settings" aria-label="Settings"{% if not menu or not menu.server %} hidden{% endif %}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="settings-word">Settings</span></button>
   </nav>
@@ -196,7 +196,7 @@
           <div id="server-menu-list" class="server-tools"></div>
         </div>
         <div id="server-pane-dns" class="server-pane" role="tabpanel" aria-labelledby="server-tab-dns" hidden>
-          <div class="server-pane-head"><div><h3>DNS</h3><p>Where the domains' DNS is kept: the Cloudflare account whose domains are under Cloudflare in the top menu (DNS, cache, SSL/TLS, rules and security), by administrators and the users given a domain</p></div></div>
+          <div class="server-pane-head"><div><h3>DNS</h3><p>Where the domains' DNS is kept: the Cloudflare account (DNS, cache, SSL/TLS, rules and security, by administrators and the users given a domain) and Simply.com, where they are bought. Their domains are under DNS in the top menu</p></div></div>
           <div id="server-dns-list" class="server-tools"></div>
         </div>
         <div id="server-pane-mail" class="server-pane" role="tabpanel" aria-labelledby="server-tab-mail" hidden>
@@ -238,6 +238,8 @@
         </div>
         <!-- A domain waiting for its name servers: the ones to set at its registrar, and Check now -->
         <div id="dns-zone-pending" hidden></div>
+        <!-- A domain at Simply.com: where its DNS is, moving it, and the records Simply.com keeps -->
+        <div id="simply-domain" hidden></div>
         <!-- The parts of a domain, as the SQL page's tabs: each one the user may use -->
         <nav id="cf-tabs" class="sql-tabs cf-tabs" role="tablist" aria-label="Cloudflare" hidden></nav>
         <div id="cf-part-dns" class="cf-part">
@@ -255,6 +257,8 @@
         <div id="cf-part-ssl" class="cf-part" hidden></div>
         <div id="cf-part-rules" class="cf-part" hidden></div>
         <div id="cf-part-security" class="cf-part" hidden></div>
+        <!-- DNSSEC: Cloudflare signing it, or Simply.com's at the registry where it is registered there -->
+        <div id="cf-part-dnssec" class="cf-part" hidden></div>
       </div>
     </div>
   </section>
@@ -1204,11 +1208,17 @@
       </section>
       <section id="user-dns-part" class="user-part tone-dns" hidden>
       <label class="grant-card"><span class="grant-card-icon dns" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H8a5 5 0 1 1 .9-9.92A6 6 0 0 1 20 11.5a3.75 3.75 0 0 1-2.5 7.5z"/></svg></span>
-        <span class="grant-card-text"><strong>Cloudflare</strong><small>The domains given, in the Cloudflare account: DNS, cache, SSL/TLS, rules and security</small></span>
-        <input name="dns" type="checkbox" class="switch" aria-label="Cloudflare"></label>
+        <span class="grant-card-text"><strong>DNS</strong><small>The domains given, in Cloudflare and at Simply.com: what they may do with them where each one is</small></span>
+        <input name="dns" type="checkbox" class="switch" aria-label="DNS"></label>
       <div id="user-dns" class="grant-area">
-        <div class="grant-label">May use</div>
-        <div id="user-cf-parts" class="grant-chips cf-part-chips"></div>
+        <div id="user-cf-parts-box">
+          <div class="grant-label">May use in Cloudflare</div>
+          <div id="user-cf-parts" class="grant-chips cf-part-chips"></div>
+        </div>
+        <div id="user-simply-parts-box" hidden>
+          <div class="grant-label">May use at Simply.com</div>
+          <div id="user-simply-parts" class="grant-chips cf-part-chips"></div>
+        </div>
         <div class="grant-label">Domains</div>
         <div id="user-dns-domains" class="grant-chips dns-domain-chips"></div>
         <p id="user-dns-hint" class="hint">They see these domains only, and only the parts chosen. Records that go through Cloudflare's proxy stay an administrator's.</p>

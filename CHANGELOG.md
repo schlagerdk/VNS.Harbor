@@ -2,6 +2,23 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.178] - 2026-12-02
+
+### Changes
+
+- Cloudflare: a domain waiting for its name servers shows what to do at its registrar as Cloudflare's own page says it, in numbered steps: Cloudflare's name servers to put in (each with its own Copy), the ones it has now to take out, and DNSSEC to turn off; Copy both and Check now beside the title.
+- Simply.com, where Danish domains are bought, as an alternative to Cloudflare (its API key under Settings, DNS): one, the other or both. DNS in the top menu (was Cloudflare) lists every domain of both. A domain kept at Simply.com has its records shown and changed as Cloudflare's (the same list and dialog, an administrator locking one for users), and its mail records are made there (Add to mail…, New mail domain and a mail domain's Add find where its DNS is kept). A domain registered at Simply.com shows its registry's name servers and DNSSEC, also on a Simply.com tab when its DNS is in Cloudflare: choosing Cloudflare or Simply.com moves its name servers (its name typed to confirm; a task, harbor dns move, its steps shown in a window), every record made on the other side first (never moved while one is missing), and DNSSEC is turned on with Cloudflare's key put at the registry, or off. A pending domain whose DNS is at Simply.com offers the move too.
+- DNSSEC is a tab of its own, in Cloudflare and at Simply.com alike (and a part users can be given in both): Off | On, with the DS record and its parts to copy for the registrar, or put at the registry by Harbor where the domain is registered at Simply.com. A domain registered there chooses under its NS records whether its name servers are Simply.com's or Cloudflare's, and one at Simply.com alone has its DNS and DNSSEC as tabs, as Cloudflare's. A domain's own name servers are listed with its records, kept by Cloudflare (or Simply.com) and not changed.
+- Cloudflare's Analytics has the domain's DNS queries under its traffic, over the same period: a bar a day (and how many came from Cloudflare's cache), the names most asked for, the record types and the answers (NOERROR, NXDOMAIN, …).
+- Users: Cloudflare is DNS, its domains those of both accounts (each saying where it is), with what they may use in Cloudflare and at Simply.com (DNS; moving it to Cloudflare and back; DNSSEC).
+- Settings, DNS: the Cloudflare card's Open (was Open Cloudflare) and Refresh domains in a colour of its own, so its buttons stand on one line.
+
+### Fixes
+
+- A database's tables toggle no longer lights up on its row's hover when it is disabled.
+- A user's DNS parts in Cloudflare or at Simply.com, all unticked, are saved as none (DNS came back ticked).
+- Add domain… stays under DNS's domains after a reload (opened by a domain's link, it was hidden).
+
 ## [1.0.177] - 2026-12-02
 
 ### Changes
