@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.181] - 2026-12-02
+
+### Fixes
+
+- DNS: while a domain waits for its name servers, Cloudflare's domains are read again after 2 minutes (not 15), so one that has turned active is seen so without Check now.
+
 ## [1.0.180] - 2026-12-02
 
 ### Fixes

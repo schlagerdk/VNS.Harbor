@@ -203,8 +203,10 @@ def _account_of(settings):
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
-# How long the kept domains are used before they are read again: another Harbor (a master, say) may have added one
+# How long the kept domains are used before they are read again: another Harbor (a master, say) may have added one.
+# While one of them waits for its name servers, sooner: it turns active by itself, and is seen so within minutes
 KEPT_FOR = 15 * 60
+KEPT_FOR_PENDING = 2 * 60
 
 
 def kept_zones(settings, path, fresh=False, opener=None):
@@ -216,7 +218,9 @@ def kept_zones(settings, path, fresh=False, opener=None):
     if not fresh:
         try:
             kept = json.loads(Path(path).read_text(encoding="utf-8"))
-            if kept.get("account") == account and isinstance(kept.get("zones"), list) and time.time() - float(kept.get("read") or 0) < KEPT_FOR:
+            waiting = any(isinstance(item, dict) and item.get("status") not in ("active", None) for item in kept.get("zones") or [])
+            if kept.get("account") == account and isinstance(kept.get("zones"), list) and \
+                    time.time() - float(kept.get("read") or 0) < (KEPT_FOR_PENDING if waiting else KEPT_FOR):
                 return {"zones": kept["zones"], "read": kept.get("read")}
         except (OSError, ValueError):
             pass

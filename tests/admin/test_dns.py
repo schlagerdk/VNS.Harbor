@@ -329,6 +329,11 @@ class CloudflareTests(unittest.TestCase):
             path.write_text(json.dumps({**kept, "read": kept["read"] - cloudflare.KEPT_FOR - 1}))
             cloudflare.kept_zones({"auth": "token", "token": "u" * 40}, path, opener=fake)
             self.assertEqual(len(fake.asked), 4)
+            # One waiting for its name servers: read again sooner, as it turns active by itself
+            kept = json.loads(path.read_text())
+            path.write_text(json.dumps({**kept, "zones": [{**kept["zones"][0], "status": "pending"}], "read": kept["read"] - cloudflare.KEPT_FOR_PENDING - 1}))
+            cloudflare.kept_zones({"auth": "token", "token": "u" * 40}, path, opener=fake)
+            self.assertEqual(len(fake.asked), 5)
             cloudflare.forget_zones(path)
             self.assertFalse(path.exists())
 
