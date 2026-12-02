@@ -8615,8 +8615,7 @@ function usedByChip(users) {
 	const first = users[0];
 	const title = `Used by ${users.map((item) => item.label).join(", ")}: it is not deleted while a site runs on it`;
 	return el("span", { className: "who-chips" }, el("button", { type: "button", className: "who-chip who-used", title, onclick: () => go(siteLink(first.site)) },
-		svgIcon("globe"), el("span", { className: "who-label", textContent: "Used by" }),
-		el("span", { textContent: first.unit + (users.length > 1 ? ` +${users.length - 1}` : "") })));
+		svgIcon("globe"), el("span", { textContent: first.unit + (users.length > 1 ? ` +${users.length - 1}` : "") })));
 }
 function ownerChip(name) {
 	// A user's, in the users' tone everywhere (sites, Cloudflare, Mail): dns-owner-chip user

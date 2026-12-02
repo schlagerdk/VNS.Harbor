@@ -208,7 +208,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .site.is-admin { border-color: rgba(163, 113, 247, .5); }
 .site-head { display: flex; align-items: center; gap: 12px; }
 .site-identity { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
-.site-identity .badge { font-size: 10px; padding: 2px 7px; }
+.site-identity .badge { font-size: 9.5px; padding: 2px 6px; }
 /* Who a site is given to, beside its name (an administrator's): the chip Cloudflare and Mail show whose a domain is
    with (dns-owner-chip); the name keeps its room, the chip gives way */
 .site-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
@@ -238,7 +238,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 /* Who made something and who it is given to (an administrator's view): small muted chips, each with its icon */
 .who-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; vertical-align: middle; }
 .who-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px;
-	background: rgba(255, 255, 255, .03); color: var(--muted); font: 500 11.5px/1.5 var(--font, inherit); white-space: nowrap; }
+	background: rgba(255, 255, 255, .03); color: var(--muted); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
 .who-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .who-chip .ico { flex: none; width: 11px; height: 11px; margin: 0; }
 .who-chip .who-label { flex: none; opacity: .7; }
@@ -250,7 +250,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .who-chip.who-used { color: #7ee787; border-color: rgba(63, 185, 80, .35); background: rgba(63, 185, 80, .08); cursor: pointer; }
 .who-chip.who-used:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(63, 185, 80, .7); background: rgba(63, 185, 80, .14); }
 .sql-database-name .who-chips { margin-left: 10px; }
-.sql-database-name .sql-database-kind { flex: none; margin-left: 10px; font-size: 10px; padding: 2px 7px; }
+.sql-database-name .sql-database-kind { flex: none; margin-left: 10px; font-size: 9.5px; padding: 2px 6px; }
 .login-name-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .detail-title .who-chips { margin-left: 4px; }
 /* A connection's engine: Microsoft SQL Server in its red, PostgreSQL in its blue */

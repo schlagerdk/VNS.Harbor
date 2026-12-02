@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.176] - Unreleased
+
+### Fixes
+
+- A site's and a database's kind badges (Umbraco, HTML, C# and the rest) are a little smaller, and a database's green chip for the site that uses it is the size of its owner's chip, with only the site's name: it took the table's larger text.
+
 ## [1.0.175] - 2026-12-02
 
 ### Fixes
