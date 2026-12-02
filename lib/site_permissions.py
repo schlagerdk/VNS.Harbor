@@ -44,8 +44,8 @@ def content_folder(root, service, web_root=Path("/var/www")):
             raise ValueError("Service WorkingDirectory is outside the site")
         if admin_data(target):
             raise ValueError("Admin site permissions must remain root-owned")
-    elif (root / "app").is_dir():
-        raise ValueError("App folder found without a service; cannot safely select content")
+    # No service: an HTML site, its whole folder its content, also one holding an app it is not converted to yet
+    # (harbor site convert-kind): dl.502.dk could not be told, and showed Fix permissions with nothing to fix
     if not target.is_dir():
         raise ValueError("Content folder is not a directory")
     return target
@@ -190,6 +190,7 @@ if __name__ == "__main__":
             found = needs_fixing(*arguments)
             print(json.dumps({"needed": found is not None, "example": found or ""}))
         except (OSError, ValueError) as exc:
-            print(json.dumps({"needed": None, "error": str(exc)}))
+            # Told, not unknown: Fix permissions would refuse it the same (the admin site's own): no button
+            print(json.dumps({"needed": None, "error": str(exc), "refused": True}))
     else:
         repair(*arguments)

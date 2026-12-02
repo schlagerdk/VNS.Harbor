@@ -2071,7 +2071,8 @@ async function refreshWindowsSites(fresh = false, again = false) {
 function windowsSearched() {
 	if (!currentUser?.admin || !windowsSites.length) return [];
 	const words = $("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
-	const found = (server, site) => words.every((word) => [site.folder, site.binding, site.backend, server.name].join(" ").toLowerCase().includes(word));
+	// By its folder, binding and server, and by whose it is (its domain's owner, as on the other sites)
+	const found = (server, site) => words.every((word) => [site.folder, site.binding, site.backend, server.name, siteOwnerText(windowsAsSite(site))].join(" ").toLowerCase().includes(word));
 	return windowsSites.map((server) => ({ ...server, sites: server.sites.filter((site) => found(server, site)) }));
 }
 // A Windows site under the filter chosen: All, its kind, and its Umbraco version; the others are read of this server's
@@ -2096,6 +2097,8 @@ function windowsSiteGroups() {
 	}).filter(Boolean);
 }
 // A Windows site's card: its folder, Windows, where it is reached (as noted here), and its files a click away
+// A Windows site as a site of Harbor's for whose it is: its folder its name, its binding its environment's
+const windowsAsSite = (site) => ({ name: site.folder, environments: site.binding ? [{ binding: site.binding }] : [] });
 function windowsSiteCard(server, site) {
 	const files = () => run(() => openFiles("", `windows:${server.name}/${site.folder}`));
 	const links = el("div", { className: "site-environment-links" });
@@ -2115,8 +2118,9 @@ function windowsSiteCard(server, site) {
 	emblem.innerHTML = osLogos.windows;
 	return el("article", { className: "site winlist-site", onclick: files, title: `${site.folder}: its files` },
 		el("div", { className: "site-head" }, emblem,
-			el("div", { className: "site-identity" }, el("h3", { className: "site-title", textContent: site.folder, title: site.folder }),
-				windowsSiteBadges(site)),
+			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: site.folder, title: site.folder }),
+				// Whose it is, as the other sites' cards say it (an administrator's): from its domain
+				...[siteOwnerChip(windowsAsSite(site))].filter(Boolean)), windowsSiteBadges(site)),
 			// How it answered keep-alive at its binding (green, red), as an environment elsewhere: none noted, none asked
 			el("span", { className: "dot" + (site.keep_alive ? " " + site.keep_alive.state : ""),
 				title: !site.keep_alive ? (site.binding ? "Not asked by keep-alive yet" : "No binding noted: keep-alive does not ask it")
@@ -3415,8 +3419,9 @@ function showFixPermissions(site) {
 		permissionsChecked.set(id, ask);
 		ask.then((result) => {
 			if (!button.isConnected) return;
-			// Not told (another server not reached): shown, so it can still be used
-			button.hidden = result.needed === false;
+			// Not told (another server not reached): shown, so it can still be used. Told it would be refused (the admin
+			// site's own): not shown
+			button.hidden = result.needed === false || Boolean(result.refused);
 			if (result.example) button.title = `Not owned by www-data or not readable by it, such as ${result.example}`;
 			// A row left with nothing but its label is not shown
 			rowEmpty();

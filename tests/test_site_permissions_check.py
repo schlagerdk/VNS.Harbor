@@ -50,6 +50,14 @@ class NeedsFixingTests(unittest.TestCase):
         self.assertIsNone(self.check())
 
 
+    def test_an_html_site_holding_an_app_not_converted_yet_is_told(self):
+        """dl.502.dk (an app/ folder, no service) could not be told, and showed Fix permissions with nothing to fix"""
+        (self.site / "app").mkdir()
+        (self.site / "app/app.py").write_text("")
+        self.assertEqual(permissions.content_folder(self.site, self.service, self.web), self.site.resolve())
+        self.assertIsNone(self.check())
+
+
 class ProjectEntriesTests(unittest.TestCase):
     """A C# site's project is www-data's too (its .cs and .csproj were root's alone, and could not be changed over a
     Samba share as www-data): not its build output, Harbor's own files or its content folder, fixed as content"""

@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.167] - Unreleased
+
+### Fixes
+
+- A site's long name stays whole on its card: whose it is goes under it rather than squeeze it (test.bonuspoints.etuforsikring.dk broke as …d k, Nomeco was cut to Nom…).
+- A Windows server's sites on Web Server say whose they are as the other sites do, from their binding's domain, and are found by it in the search.
+- Fix permissions shows only where there is something to fix: an HTML site holding an app it is not converted to yet (an app/ folder, no service) is checked as the HTML site it is, its whole folder its content (dl.502.dk could not be told, and showed it with nothing to fix); and a site the check says it would refuse (the admin site's own) shows no button. One on a server not reached still shows it.
+
 ## [1.0.166] - 2026-12-02
 
 ### Features
