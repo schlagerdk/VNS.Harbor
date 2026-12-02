@@ -1869,8 +1869,13 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .sql-connection-pick[hidden] { display: none; }
 .pselect-option[aria-selected="true"] .ico { visibility: visible; }
 .pselect-option.active { background: rgba(163, 113, 247, .16); }
-/* What waits on an option (a server in the picker), right before its check */
+/* What waits on an option (a server in the picker): at the right edge, in one column down the list; the check of the
+   one chosen just before it, and not taking room in the others */
+.pselect-option:has(.pselect-badge) { gap: 10px; }
 .pselect-option .pselect-badge { margin-left: auto; }
+.pselect-option:not([aria-selected="true"]):has(.pselect-badge) > .ico { display: none; }
+.pselect-option[aria-selected="true"]:has(.pselect-badge) > .ico { margin-left: auto; }
+.pselect-option[aria-selected="true"] > .ico + .pselect-badge { margin-left: 0; }
 .confirm-field-label { color: var(--muted); font-size: 12.5px; }
 /* Usage under Settings: the alerts, then the sites and each connection's databases, each across the width */
 #server-usage-list > .tool-card { grid-column: 1 / -1; }

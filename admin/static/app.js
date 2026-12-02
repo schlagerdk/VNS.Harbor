@@ -112,7 +112,7 @@ function showServerPicker() {
 	if (box && box.dataset.value === pickedServer) return;
 	box?.remove();
 	const pick = premiumSelect({ label: "Server", value: pickedServer, className: "settings-server-select",
-		options: [{ value: "", label: "This server" }, ...members.map((name) => ({ value: name, label: name, sub: "Member" }))] });
+		options: [{ value: "", label: "Harbor Master", sub: "This server" }, ...members.map((name) => ({ value: name, label: name, sub: "Member" }))] });
 	// Where the page stands goes with it to the other server: Settings' tab, SQL Server, the sites; a site's own page is
 	// the sites there, as that site is this server's
 	pick.addEventListener("change", () => {
@@ -9044,12 +9044,12 @@ function premiumSelect({ options, value, label = "", className = "", search = fa
 	Object.defineProperty(box, "value", { get: () => current, set: (next) => { if (values.includes(next)) { current = next; shown.textContent = textOf(next); items.forEach((item, at) => item.setAttribute("aria-selected", String(values[at] === next))); } } });
 	// Closed with the dialog it is in
 	box.closeList = close;
-	// A mark on an option, before its check (such as what waits on a server), or none
+	// A mark on an option at its right edge (such as what waits on a server), after its check, or none
 	box.setBadge = (wanted, badge) => {
 		const item = items[values.indexOf(wanted)];
 		if (!item) return;
 		item.querySelector(".pselect-badge")?.remove();
-		if (badge) item.lastElementChild.before(Object.assign(badge, { className: badge.className + " pselect-badge" }));
+		if (badge) item.append(Object.assign(badge, { className: badge.className + " pselect-badge" }));
 	};
 	return box;
 }
