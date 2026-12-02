@@ -46,12 +46,15 @@ class DnsMoveTests(unittest.TestCase):
 
 	def test_to_cloudflare_adds_it_makes_its_records_and_sets_the_name_servers(self):
 		self.cloudflare.zones = lambda settings: []
-		self.simply.dnssec_keys = lambda settings, product: [{"type": "ds", "data": "1 13 2 AB"}]
+		# Its keys at the registry until DNSSEC is taken off, and one look more while the registry is at it
+		keys = [[{"type": "ds", "data": "1 13 2 AB"}], [{"type": "ds", "data": "1 13 2 AB"}], []]
+		self.simply.dnssec_keys = lambda settings, product: keys.pop(0) if len(keys) > 1 else keys[0]
 		dns_move.move(self.system, "example.dk", "cloudflare", "a" * 32)
 		self.system.finished()
 		self.cloudflare.add_zone.assert_called_once()
 		self.assertEqual([call.args[2]["type"] for call in self.cloudflare.create.call_args_list], ["A"])
 		self.simply.remove_dnssec.assert_called_once()
+		self.assertEqual(self.system.slept, [dns_move.WAIT])
 		self.simply.set_name_servers.assert_called_once_with({"key": "k" * 40}, "example.dk", ZONE["name_servers"])
 		self.assertEqual([event for event in self.system.events if event[0] == "skip"], [])
 
@@ -63,6 +66,21 @@ class DnsMoveTests(unittest.TestCase):
 		self.cloudflare.add_zone.assert_not_called()
 		self.simply.remove_dnssec.assert_not_called()
 		self.assertEqual([text for kind, text in self.system.events if kind == "skip"], ["Add example.dk to Cloudflare", "Take DNSSEC off at the registry"])
+
+	def test_dnssec_never_gone_at_the_registry_leaves_the_name_servers(self):
+		self.cloudflare.zones = lambda settings: [ZONE]
+		self.simply.dnssec_keys = lambda settings, product: [{"type": "ds", "data": "1 13 2 AB"}]
+		with self.assertRaisesRegex(Stop, "not taken DNSSEC off yet"):
+			dns_move.move(self.system, "example.dk", "cloudflare")
+		self.simply.set_name_servers.assert_not_called()
+
+	def test_a_busy_registry_is_asked_again(self):
+		self.cloudflare.zones = lambda settings: [ZONE]
+		self.simply.dnssec_keys = lambda settings, product: []
+		self.simply.set_name_servers = mock.Mock(side_effect=[self.simply.SimplyError("Simply.com answered 409: locked"), None])
+		dns_move.move(self.system, "example.dk", "cloudflare")
+		self.system.finished()
+		self.assertEqual(self.simply.set_name_servers.call_count, 2)
 
 	def test_the_name_servers_stay_while_a_record_is_missing(self):
 		self.cloudflare.zones = lambda settings: [ZONE]

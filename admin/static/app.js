@@ -16018,25 +16018,40 @@ function dnsPendingPanel(zone, after) {
 		toast("The name servers are copied.", "ok");
 	}), { title: "Cloudflare's name servers, a line each, to send on" }) : null;
 	const simply = el("div", { className: "dns-simply", hidden: true });
-	if ((currentUser.simply_parts || []).includes("move") && currentUser.simply && (!(zone.original_name_servers || []).length || zone.original_name_servers.every((server) => /(^|\.)simply\.com$/i.test(server)))) {
+	// The steps by hand: held back while Simply.com is asked whether Harbor does it (or has), shown when it does not
+	const manual = el("ol", { className: "dns-pending-steps" }, ...steps);
+	const askSimply = (currentUser.simply_parts || []).includes("move") && currentUser.simply
+		&& (!(zone.original_name_servers || []).length || zone.original_name_servers.every((server) => /(^|\.)simply\.com$/i.test(server)));
+	if (askSimply) {
+		manual.hidden = true;
+		simply.hidden = false;
+		simply.replaceChildren(el("span", { className: "dns-simply-icon", ariaHidden: "true" }, el("span", { className: "btn-spinner" })),
+			el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Asking Simply.com…" }), el("small", { textContent: "Whether its DNS is there, and its name servers at the registry" })));
 		api(`/api/dns/zones/${zone.id}/simply`).then((found) => {
-			if (dnsZone !== zone || !found.available) return;
-			simply.hidden = false;
+			if (dnsZone !== zone) return;
+			if (!found.available) {
+				simply.hidden = true;
+				manual.hidden = false;
+				return;
+			}
 			// Set at Simply.com's registry already: none of the steps by hand, only Cloudflare to wait for
 			if (found.set) {
-				const manual = simply.parentElement?.querySelector(".dns-pending-steps");
-				if (manual) manual.hidden = true;
 				return simply.replaceChildren(el("span", { className: "dns-simply-icon", ariaHidden: "true" }, svgIcon("check")),
 					el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Its name servers are set at Simply.com's registry" }),
 						el("small", { textContent: `${found.name_servers.join(", ")}: Cloudflare takes over once it sees them. Check now asks it at once.` })));
 			}
 			simply.replaceChildren(
 				el("span", { className: "dns-simply-icon", ariaHidden: "true" }, svgIcon("globe")),
-				el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Its DNS is at Simply.com: Harbor can do it all" }),
-					el("small", { textContent: [found.make ? `${found.make} record${found.make === 1 ? "" : "s"} made in Cloudflare` : "Cloudflare has its records already",
-						...(found.dnssec ? ["DNSSEC off"] : []), "the name servers set at the registry"].join(", ") + "." })),
+				el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Its DNS is still at Simply.com: Harbor can move it" }),
+					el("small", { textContent: "Move from Simply.com… " + [found.make ? `makes ${found.make} record${found.make === 1 ? "" : "s"} in Cloudflare` : "has nothing to copy (Cloudflare has its records)",
+						...(found.dnssec ? ["takes DNSSEC off"] : []), "and sets Cloudflare's name servers at the registry"].join(", ").replace(/, and/, " and") + "." })),
 				busyButton("Move from Simply.com…", "send", "green", () => moveFromSimply(zone, found, after)));
-		}).catch(() => {});
+			manual.hidden = false;
+		}).catch(() => {
+			if (dnsZone !== zone) return;
+			simply.hidden = true;
+			manual.hidden = false;
+		});
 	}
 	return el("section", { className: "dns-pending-panel" },
 		el("div", { className: "dns-pending-head" },
@@ -16046,7 +16061,7 @@ function dnsPendingPanel(zone, after) {
 				el("small", { textContent: `Cloudflare (${zone.status}) checks by itself: it usually takes an hour or two after the change, at most a day.` })),
 			el("span", { className: "dns-pending-actions" }, ...[copyAll, check].filter(Boolean))),
 		simply,
-		el("ol", { className: "dns-pending-steps" }, ...steps));
+		manual);
 }
 // A domain's DNS moved from Cloudflare back to Simply.com: said first, then done; its zone in Cloudflare is left, to be
 // removed once the move is seen to work

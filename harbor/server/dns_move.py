@@ -51,6 +51,35 @@ def move(system, name, to, account=""):
 		raise Stop(str(error)) from None
 
 
+# How long the registry is waited for: DNSSEC taken off, and its name servers taken while it is still busy with that
+WAITS, WAIT = 18, 10
+
+
+def _dnssec_off(system, simply, settings, product):
+	"""DNSSEC taken off at the registry, and waited for until the registry no longer has its keys: a .dk registry takes
+	a little while, and takes no new name servers before it is done"""
+	simply.remove_dnssec(settings, product["object"])
+	for _ in range(WAITS):
+		if not simply.dnssec_keys(settings, product["object"]):
+			return
+		system.say("The registry is still taking DNSSEC off: waiting")
+		system.sleep(WAIT)
+	raise Stop("The registry has not taken DNSSEC off yet, so the name servers are not moved: try again in a few minutes.")
+
+
+def _set_servers(system, simply, settings, product, servers):
+	"""The name servers set at the registry; one still busy (locked for a moment after DNSSEC went) asked again"""
+	for attempt in range(WAITS):
+		try:
+			simply.set_name_servers(settings, product["object"], servers)
+			return
+		except simply.SimplyError as error:
+			if " 409" not in str(error) or attempt == WAITS - 1:
+				raise
+			system.say(f"The registry is busy with the domain ({error}): asking again")
+			system.sleep(WAIT)
+
+
 def _made(system, made, there, left):
 	for body in there:
 		system.say(f"There already: {body['type']} {body['name']}")
@@ -86,14 +115,14 @@ def _to_cloudflare(system, simply, cloudflare, simply_settings, cloudflare_setti
 		raise Stop("Cloudflare did not take every record, so the name servers are not moved: " + "; ".join(failed))
 	if simply.dnssec_keys(simply_settings, product["object"]):
 		system.step(dnssec)
-		simply.remove_dnssec(simply_settings, product["object"])
+		_dnssec_off(system, simply, simply_settings, product)
 	else:
 		system.skip(dnssec)
 	names = zone.get("name_servers") or []
 	if len(names) < 2:
 		raise Stop("Cloudflare has not given the domain its name servers yet: try again in a minute.")
 	system.step(servers)
-	simply.set_name_servers(simply_settings, product["object"], names)
+	_set_servers(system, simply, simply_settings, product, names)
 	system.say("Name servers: " + ", ".join(names))
 	system.step(look)
 	try:
@@ -122,10 +151,10 @@ def _to_simply(system, simply, cloudflare, simply_settings, cloudflare_settings,
 		raise Stop("Simply.com did not take every record, so the name servers are not moved: " + "; ".join(failed))
 	if simply.dnssec_keys(simply_settings, product["object"]):
 		system.step(dnssec)
-		simply.remove_dnssec(simply_settings, product["object"])
+		_dnssec_off(system, simply, simply_settings, product)
 	else:
 		system.skip(dnssec)
 	system.step(servers)
-	simply.set_name_servers(simply_settings, product["object"], simply.SIMPLY_NAME_SERVERS)
+	_set_servers(system, simply, simply_settings, product, simply.SIMPLY_NAME_SERVERS)
 	system.say("Name servers: " + ", ".join(simply.SIMPLY_NAME_SERVERS))
 	system.say(f"Its zone in Cloudflare is left: remove {domain} there once the move is seen to work.")
