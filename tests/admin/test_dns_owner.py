@@ -56,5 +56,22 @@ class DnsOwnerTests(unittest.TestCase):
 		self.assertEqual(self.saved, [])
 
 
+@unittest.skipUnless(__import__("shutil").which("node"), "Needs node")
+class OwnerFilterTests(unittest.TestCase):
+	def test_own_customers_and_not_noted(self):
+		"""Customers: given to a user, or noted as a customer's; a user it is given to goes before what is noted"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		code = source[source.index("function dnsOwnerOf("):source.index("function drawDnsZones(")]
+		code = code[:code.index("function drawDnsOwnerFilter(")]
+		harness = """
+const zones = [{ given_to: ["Jens"], owner: { kind: "own" } }, { owner: { kind: "own" } }, { owner: { kind: "customer", customer: "Arena" } }, {}];
+const got = zones.map(dnsOwnerGroup).join(",");
+if (got !== "customers,own,customers,none") throw new Error(got);
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
 	unittest.main()

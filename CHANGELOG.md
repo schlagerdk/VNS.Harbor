@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.165] - Unreleased
+
+### Features
+
+- Cloudflare's list of domains is filtered by whose they are, above it, two by two: All, Own, Customers (given to a user or noted as a customer's) and Not noted, each with how many. A group with no domain is not shown, and with one group alone there is no filter; a search looks through every domain, the filter back on All.
+- A domain's head says whose it is beside its name, as the list does, in a quiet chip centred on the name (its kind's colour on its icon only); a click on it opens Owner….
+
+### Fixes
+
+- Whose a domain is stands on a line under its name in Cloudflare's list of domains, in its tone and whole, not as a pill beside it that pushed the row past the list and cut the names; the list never scrolls sideways.
+- The test of a dialog's button runs the dialog's own lines, the choice to make with them: it looked for the line as it was before 1.0.164, and failed on GitHub.
+- Purge these with no address typed marks its field red, with the focus in it, until something is typed: not an error message away from it.
+
 ## [1.0.164] - 2026-12-02
 
 ### Features

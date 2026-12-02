@@ -1,5 +1,6 @@
 """A window that asks for a name to be typed keeps its button off until the name is typed as it is, and shows the
-name as the other confirmations do: Delete database's and Delete user's were on at once and set the name apart (1.0.71)"""
+name as the other confirmations do: Delete database's and Delete user's were on at once and set the name apart (1.0.71).
+One with a choice to make keeps it off until one is chosen (1.0.164)."""
 from pathlib import Path
 import subprocess
 import unittest
@@ -19,18 +20,34 @@ class ConfirmFieldTests(unittest.TestCase):
         self.assertNotIn("button.disabled = false", dialog)
         field = source[source.index("function confirmField("):]
         self.assertIn("field.dataset.match = match", field[:field.index("\n}\n")])
+        # The dialog's own lines, run: off until the name is typed as it is, and until a required choice is made
+        lines = dialog[dialog.index("\tconst choiceOpen = "):dialog.index("\tif (confirm) confirm.addEventListener")]
         harness = r"""
 const assert = require("node:assert/strict");
-const confirm = { value: "", dataset: { match: "testtest" } };
 const ok = { disabled: false };
-const syncConfirm = () => { ok.disabled = Boolean(confirm) && confirm.value !== confirm.dataset.match; };
+const $ = () => ok;
+const CSS = { escape: (text) => text };
+let radios = [];
+const form = {
+	querySelectorAll: () => radios,
+	querySelector: (selector) => radios.find((radio) => radio.checked && selector.includes(`"${radio.name}"`)) || null,
+};
+let confirm = { value: "", dataset: { match: "testtest" } };
+""" + lines + r"""
 for (const [typed, off] of [["", true], ["testtes", true], ["testtest ", true], ["testtest", false]]) {
 	confirm.value = typed;
 	syncConfirm();
 	assert.equal(ok.disabled, off, typed);
 }
+// A choice to make, no name: off until one card is chosen
+confirm = null;
+radios = [{ name: "root_files", checked: false }, { name: "root_files", checked: false }];
+syncConfirm();
+assert.equal(ok.disabled, true, "nothing chosen");
+radios[1].checked = true;
+syncConfirm();
+assert.equal(ok.disabled, false, "chosen");
 """
-        self.assertIn("const syncConfirm = () => { $(\"#form-dialog-ok\").disabled = Boolean(confirm) && confirm.value !== confirm.dataset.match; };", dialog)
         result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 

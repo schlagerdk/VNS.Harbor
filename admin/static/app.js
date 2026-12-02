@@ -15243,7 +15243,7 @@ async function openDns(zone = "") {
 			return drawCfWelcome();
 		}
 		dnsZone = chosen;
-		$("#dns-zone-name").textContent = chosen.name;
+		drawDnsZoneName(chosen);
 		cfKeepName(chosen);
 		return opened;
 	}
@@ -15323,19 +15323,46 @@ function dnsOwnerOf(zone) {
 	if (zone.owner?.kind === "customer") return { tone: "customer", text: zone.owner.customer, title: `${zone.owner.customer}'s, noted until it is given to a user` };
 	return null;
 }
+// Whose to show, an administrator's choice above the list: all, our own, customers' (given to a user or noted as a
+// customer's), or those not noted. Kept while the page is open
+const DNS_OWNER_FILTERS = [["all", "All"], ["own", "Own"], ["customers", "Customers"], ["none", "Not noted"]];
+let dnsOwnerShown = "all";
+const dnsOwnerGroup = (zone) => ({ own: "own", user: "customers", customer: "customers" })[dnsOwnerOf(zone)?.tone] || "none";
+function drawDnsOwnerFilter() {
+	const box = $("#dns-owner-filter");
+	const count = (group) => group === "all" ? dnsZones.length : dnsZones.filter((zone) => dnsOwnerGroup(zone) === group).length;
+	// Only the groups that have a domain (All always); a group chosen that has none any more is All again. With one
+	// group alone there is nothing to filter: no choice shown
+	const groups = DNS_OWNER_FILTERS.filter(([group]) => group === "all" || count(group));
+	if (!groups.some(([group]) => group === dnsOwnerShown)) dnsOwnerShown = "all";
+	box.hidden = !currentUser.admin || !dnsZones?.length || groups.length < 3;
+	if (box.hidden) return;
+	box.replaceChildren(...groups.map(([group, label]) => el("button", { type: "button", className: "cf-segment" + (group === dnsOwnerShown ? " active" : ""),
+		ariaPressed: String(group === dnsOwnerShown), onclick: () => { dnsOwnerShown = group; drawDnsZones(); } },
+		el("span", { textContent: label }), el("small", { className: "dns-owner-count", textContent: String(count(group)) }))));
+}
 function drawDnsZones() {
 	// Not read yet: its own loading stays
 	if (!dnsZones) return;
+	drawDnsOwnerFilter();
 	const words = $("#dns-zone-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-	// Found by its name, or by whose it is (a customer's name, a user's)
-	const shown = dnsZones.filter((item) => words.every((word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
+	// Found by its name, or by whose it is (a customer's name, a user's), among those of the owners chosen
+	const shown = dnsZones.filter((item) => (dnsOwnerShown === "all" || dnsOwnerGroup(item) === dnsOwnerShown)
+		&& words.every((word) => `${item.name} ${dnsOwnerOf(item)?.text || ""}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.id === dnsZone?.id ? " active" : ""),
-		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"), el("span", { className: "dns-zone-name", textContent: item.name }),
-		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : []),
-		...(dnsOwnerOf(item) ? [el("small", { className: "dns-zone-owner " + dnsOwnerOf(item).tone, textContent: dnsOwnerOf(item).text, title: dnsOwnerOf(item).title })] : [])))
+		ariaCurrent: item.id === dnsZone?.id ? "true" : "false", onclick: () => run(() => showDnsZone(item.id)) }, svgIcon("globe"),
+		// Its name, and whose it is on a line under it in its tone (a user's, our own, a customer's): read whole, never cut
+		el("span", { className: "dns-zone-text" }, el("span", { className: "dns-zone-name", textContent: item.name }),
+			...(dnsOwnerOf(item) ? [el("small", { className: "dns-zone-owner " + dnsOwnerOf(item).tone, title: dnsOwnerOf(item).title },
+				svgIcon(dnsOwnerOf(item).tone === "own" ? "flag" : "user"), el("span", { textContent: dnsOwnerOf(item).text }))] : [])),
+		...(item.status && item.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.status })] : [])))
 		: [el("p", { className: "muted dns-zones-none", textContent: "No domain matches." })]));
 }
-$("#dns-zone-filter").addEventListener("input", drawDnsZones);
+// A search looks through every domain, whatever filter was chosen: the filter goes back to All
+$("#dns-zone-filter").addEventListener("input", () => {
+	if ($("#dns-zone-filter").value.trim()) dnsOwnerShown = "all";
+	drawDnsZones();
+});
 // Enter opens the first domain found
 $("#dns-zone-filter").addEventListener("keydown", (event) => {
 	if (event.key !== "Enter") return;
@@ -15438,7 +15465,7 @@ async function showDnsZone(id, known = null) {
 	if (location.hash !== "#dns/" + id) history.replaceState(null, "", "#dns/" + id);
 	drawDnsZones();
 	$(".dns-panel-head").hidden = false;
-	$("#dns-zone-name").textContent = dnsZone.name;
+	drawDnsZoneName(dnsZone);
 	drawDnsZoneState();
 	$("#dns-records-count").replaceChildren();
 	$("#cf-part-dns .cf-part-bar").hidden = true;
@@ -15467,6 +15494,18 @@ async function showDnsZone(id, known = null) {
 		drawCfTabs();
 		if (cfPart !== shown && cfPart !== "dns") await showCfPart(cfPart);
 	}
+}
+// A domain's name in its head, and whose it is beside it as the list says it (an administrator's): a click opens Owner…
+function drawDnsZoneName(zone) {
+	const head = $("#dns-zone-name");
+	head.replaceChildren(zone.name || "");
+	if (!currentUser.admin || !zone.id) return;
+	const owner = dnsOwnerOf(zone);
+	const [label, icon] = !owner ? ["No owner noted", "minus"] : owner.tone === "user" ? ["Users", "users"] : owner.tone === "own" ? ["Own", "flag"] : ["Customer", "user"];
+	head.append(el("span", { className: "who-chips dns-zone-owner-head" }, el("button", { type: "button",
+		className: "who-chip dns-owner-chip " + (owner ? owner.tone : "none") + (owner && owner.tone !== "own" ? "" : " who-made"),
+		title: owner ? `${owner.title}: click to change` : "Note whose it is", onclick: () => askDnsOwner(zone) },
+		svgIcon(icon), el("span", { className: "who-label", textContent: label }), ...(owner && owner.tone !== "own" ? [el("span", { textContent: owner.text })] : []))));
 }
 // Whose a domain is, noted by an administrator: our own, or a customer's by name until it is given to a user (then
 // its user shows, and what is noted here is kept for when it is not)
@@ -15501,6 +15540,7 @@ function askDnsOwner(zone) {
 			zone.owner = found.owner || null;
 			const listed = (dnsZones || []).find((item) => item.id === zone.id);
 			if (listed) listed.owner = zone.owner;
+			if (dnsZone?.id === zone.id) drawDnsZoneName(dnsZone);
 			toast(kind === "own" ? `${zone.name} is noted as our own.` : kind ? `${zone.name} is noted as ${customer.value.trim()}'s.` : `Nothing is noted of ${zone.name}.`, "ok");
 			drawDnsZones();
 		} });
@@ -15853,7 +15893,8 @@ function cfPurgeCard() {
 		el("div", { className: "cf-purge-body" }, urls, el("div", { className: "cf-purge-actions" },
 			tonedButton("Purge these", "eraser", "blue", () => run(async () => {
 				const files = urls.value.split(/\s+/).filter(Boolean);
-				if (!files.length) throw new Error("Type the addresses to purge, one a line.");
+				// Nothing typed: the field says so itself, red until something is typed in it
+				if (!files.length) return markMissing(urls);
 				await api(`/api/dns/zones/${dnsZone.id}/purge`, { method: "POST", json: { files } });
 				urls.value = "";
 				toast(`${files.length} address${files.length === 1 ? "" : "es"} purged.`, "ok");
@@ -17873,6 +17914,15 @@ async function openServerTools() {
 function loadingState(text, tag = "div") {
 	return el(tag, { className: "server-tools-loading loading-state", role: "status" },
 		el("span", { className: "loading-ring", ariaHidden: "true" }), el("span", { textContent: text }));
+}
+
+// A field that must be filled in before its button does anything: a red border and the focus, not a message away from
+// it; it goes as soon as something is typed
+function markMissing(field) {
+	field.classList.add("field-missing");
+	field.setAttribute("aria-invalid", "true");
+	field.addEventListener("input", () => { field.classList.remove("field-missing"); field.removeAttribute("aria-invalid"); }, { once: true });
+	field.focus();
 }
 
 function toolButton(text, onclick, className = "") {
