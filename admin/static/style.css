@@ -1569,7 +1569,7 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 	@media (max-width: 420px) { .cards.list > .site { padding: 16px; } }
 	/* A phone has no room for the columns: a site looks as its card, with its dot at the right. Each environment on
 	   two lines: its lock, badge and folder on the first; its state at the left of the second, its links at the right */
-	.cards.list > .site .site-head > .dot { order: 0; margin: 0 0 0 auto; }
+	.cards.list > .site .site-head > .dot { order: 0; margin: 7px 0 0 auto; align-self: flex-start; }
 	.cards.list .site-link-group.compact { grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 8px; }
 	.cards.list .site-link-group.compact > .site-environment-head { grid-column: 1; grid-row: 1; }
 	.cards.list .site-link-group.compact > .env-folder { grid-column: 2; grid-row: 1; align-self: center; justify-self: start; max-width: 100%; }

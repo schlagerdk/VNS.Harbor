@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.170] - Unreleased
+
+### Fixes
+
+- A site's state dot stands at its card's top right on a phone too, level with the name.
+
 ## [1.0.169] - 2026-12-02
 
 ### Fixes
