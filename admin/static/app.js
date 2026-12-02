@@ -1905,7 +1905,8 @@ for (const icon of document.querySelectorAll("[data-header-icon]")) {
 }
 
 function decorate(root) {
-	for (const button of root.querySelectorAll("button:not([data-tone])")) {
+	// A More menu's items have their icon and colour from the button they stand for
+	for (const button of root.querySelectorAll("button:not([data-tone], .card-menu-item)")) {
 		const label = button.textContent.trim();
 		const style = buttonStyles[label] || (label.startsWith("Delete") ? buttonStyles["Delete*"] : null);
 		if (!style) continue;
@@ -8828,7 +8829,7 @@ async function loadSqlConnections(selected = $("#sql-connection").value || saved
 	await refreshSql();
 }
 
-// What the page says of the connection's engine: PostgreSQL has no recovery model, keeps its dumps here, and its
+// What the page says of the connection's engine: PostgreSQL keeps its dumps here, and its
 // logins own, read and write
 const SQL_ENGINE_TEXTS = {
 	mssql: {
@@ -8970,16 +8971,31 @@ async function refreshSql() {
 		$("#sql-system-summary").textContent = `System databases (${systemCount})`;
 		for (const database of data.databases) {
 			const actions = el("div", { className: "actions" });
-			if (database.id > 4) {
-				// Copy opens on a copy, Move beside it in the same dialog for an administrator (it reaches both servers)
-				for (const [label, action, need] of [["Backup", "backup", "backup"], ["Copy", "copy", "copy"], ["Delete", "drop", "delete"]]) {
-					if (canSql(id, database.name, need)) actions.append(el("button", { textContent: label, onclick: () => run(() => sqlDatabaseAction(action, database)) }));
-				}
-			}
+			// How a site reaches it: its connection string, for anyone who sees the database; copied at a desk, not on a phone
+			if (database.id > 4) actions.append(el("button", { textContent: "Connect…", className: "desktop-only", title: "The connection string a site uses for this database", onclick: () => run(() => openConnectionString(database)) }));
 			// Queries and tables are worked with at a desk: a phone shows them, it does not change them
-			if (canSql(id, database.name, "query")) actions.prepend(el("button", { textContent: "Query", className: "desktop-only", onclick: () => openSqlQuery(database) }));
-			// How a site reaches it: its connection string, for anyone who sees the database
-			if (database.id > 4) actions.prepend(el("button", { textContent: "Connect…", title: "The connection string a site uses for this database", onclick: () => run(() => openConnectionString(database)) }));
+			if (canSql(id, database.name, "query")) actions.append(el("button", { textContent: "Query", className: "desktop-only", onclick: () => openSqlQuery(database) }));
+			if (database.id > 4) {
+				// Backup, Copy and Delete are seldom used: in More (the cards' menu), Delete last and apart, so the name and its
+				// badges keep the room. Copy opens on a copy, Move beside it in the same dialog for an administrator
+				const rare = [["Backup", "backup", "backup", "download", "blue"], ["Copy", "copy", "copy", "sync", "purple"], ["Delete", "drop", "delete", "trash", "red"]]
+					.filter(([, , need]) => canSql(id, database.name, need))
+					.map(([label, action, , icon, tone]) => {
+						const button = el("button", { type: "button", className: action === "drop" ? "tool-danger" : "", onclick: () => run(() => sqlDatabaseAction(action, database)) },
+							svgIcon(icon), el("span", { textContent: label }));
+						button.dataset.tone = tone;
+						return button;
+					});
+				if (rare.length > 1) {
+					// On a phone Backup stands beside More, its one everyday action there: the menu keeps it for the desk
+					const backup = rare.find((button) => button.textContent.trim() === "Backup");
+					if (backup) actions.append(el("button", { type: "button", className: "phone-only sql-backup-phone", "data-tone": "blue",
+						onclick: () => backup.click() }, svgIcon("download"), el("span", { textContent: "Backup" })));
+					const more = moreMenu(rare);
+					more.querySelectorAll(".card-menu-item").forEach((item) => { if (item.textContent.trim() === "Backup") item.classList.add("desktop-only"); });
+					actions.append(more);
+				} else actions.append(...rare);
+			}
 			const toggle = el("button", { type: "button", className: "sql-tables-toggle", title: "Show tables", ariaExpanded: "false",
 				ariaLabel: `Show the tables of ${database.name}`, innerHTML: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
 			toggle.onclick = () => toggleSqlTables(toggle, database);
@@ -9000,7 +9016,7 @@ async function refreshSql() {
 					className: "sql-state-" + database.state.toLowerCase(),
 					textContent: database.state,
 				}),
-				sqlCell("Recovery", { className: "sql-recovery", textContent: database.recovery }), sqlCell("Actions", {}, actions));
+				sqlCell("Actions", {}, actions));
 			// SQL Server's own apart, and those users made apart (an administrator's view), each folded
 			$(database.id <= 4 ? "#sql-system-rows" : (data.user_made || []).includes(database.name) ? "#sql-users-rows" : "#sql-databases").append(row);
 		}
@@ -9637,7 +9653,7 @@ function decorateSql() {
 		"Backup all": ["download", "blue"], "Copy": ["sync", "purple"],
 		"Restore": ["upload", "amber"], "Refresh": ["sync", "blue"], "Connect…": ["link", "teal"], "Query": ["terminal", "pink"],
 	};
-	for (const button of $("#view-sql").querySelectorAll("button:not([data-tone])")) {
+	for (const button of $("#view-sql").querySelectorAll("button:not([data-tone], .card-menu-item)")) {
 		const style = styles[button.textContent.trim()];
 		if (!style) continue;
 		button.dataset.tone = style[1];
@@ -12519,7 +12535,7 @@ async function toggleSqlTables(toggle, database) {
 	// Its tables on their way: a spinner, as the connection's box has while the databases come
 	const body = el("div", { className: "sql-tables muted" }, el("span", { className: "sql-loading sql-tables-loading", role: "status" },
 		el("span", { className: "sql-connection-spinner", ariaHidden: "true" }), "Reading its tables…"));
-	const detail = el("tr", { className: "sql-tables-row" }, el("td", { colSpan: 5 }, body));
+	const detail = el("tr", { className: "sql-tables-row" }, el("td", { colSpan: 4 }, body));
 	row.after(detail);
 	try {
 		const data = await api(`/api/sql/${encodeURIComponent($("#sql-connection").value)}/tables?database=${encodeURIComponent(database.name)}`);
@@ -19667,6 +19683,9 @@ function moreMenu(buttons) {
 	panel.place = () => {
 		menu.classList.remove("open-up");
 		const rect = trigger.getBoundingClientRect();
+		// Opened from its right edge, it is moved right as far as it must to stay on the screen (a narrow phone)
+		panel.style.right = "";
+		if (menu.classList.contains("open-end")) panel.style.right = `${-Math.max(0, 8 - (rect.right - panel.offsetWidth))}px`;
 		menu.classList.toggle("open-up", rect.bottom + 8 + panel.offsetHeight > window.innerHeight - 8 && rect.top - 8 - panel.offsetHeight >= 8);
 	};
 	trigger.onclick = (event) => {

@@ -289,8 +289,6 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 @media (max-width: 800px) { .sql-tabs-row .sql-filter-box { flex: 1 1 100%; margin-left: 0; } }
 /* Two ways on from an empty page, side by side */
 .sites-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-/* PostgreSQL has no recovery model: no column for it */
-#view-sql[data-engine=postgres] .sql-recovery { display: none; }
 #sql-connection-host:empty { display: none; }
 #sql-connection-host { display: inline-flex; align-items: center; gap: 8px; }
 /* Microsoft SQL Server | PostgreSQL on the SQL page: a tab each above its connections, in its own colour, with how many */
@@ -349,6 +347,8 @@ a.link:hover:not(:where(:disabled, .disabled, .off)) { text-decoration: underlin
 .sql-system-databases summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 6px 0; }
 .sql-system-databases table { margin-top: 8px; }
 .sql-table { margin-top: 16px; padding: 16px; overflow-x: auto; }
+/* A database's More menu reaches out of its panel while open */
+.sql-table:has(.script-menu-panel:not([hidden])) { overflow: visible; }
 .sql-table h3 { margin-top: 0; }
 .sql-databases-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .sql-databases-header h3 { margin: 0; }
@@ -778,6 +778,13 @@ dialog.files-dialog { padding: 18px; }
 	#view-sql .sql-database-name > span:not(.sql-name-icon, .badge, .who-chips) { justify-self: stretch; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
 	#view-sql .sql-database-name .who-chip { max-width: 100%; min-width: 0; }
 	#view-sql .actions { flex-wrap: wrap; justify-content: flex-start; min-width: 0; margin: 0; }
+	/* A database's card: its hover is the card's own, with its corners, and its content has room from the edge */
+	#sql-databases-panel tbody > tr.sql-database-row { padding: 12px 14px; border-radius: 10px; }
+	#sql-databases-panel tr.sql-database-row:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .035); }
+	#sql-databases-panel tr.sql-database-row:hover:not(:where(:disabled, .disabled, .off)) > td { background: transparent; }
+	/* A database's Backup and More at the card's right edge, as the cards' menus are */
+	#view-sql .actions > :is(.sql-backup-phone, .card-menu) { margin-left: auto; }
+	#view-sql .actions > .sql-backup-phone + .card-menu { margin-left: 0; }
 	/* An older backup is a card set in under the latest */
 	#view-sql tbody > tr.sql-backup-older { margin: 6px 0 0 16px; }
 	#view-sql tr.sql-backup-older > td:first-child { padding-left: 0; }
@@ -1003,13 +1010,16 @@ a.btn-link .ico { width: 13px; height: 13px; flex: none; }
 /* A database unfolds into its tables */
 .sql-database-name { display: flex; align-items: center; gap: 6px; }
 .sql-tables-toggle { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-left: -4px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; flex: none; }
-.sql-tables-toggle:hover:not(:where(:disabled, .disabled, .off)), .sql-tables-toggle:focus-visible { background: rgba(255, 255, 255, .08); color: var(--text, #e6edf3); }
+.sql-tables-toggle:focus-visible { background: rgba(255, 255, 255, .08); }
+/* Its row is the one hover (the whole row unfolds it): the chevron only lights up */
+.sql-tables-toggle:hover:not(:where(:disabled, .disabled, .off)), .sql-tables-toggle:focus-visible, tr:hover .sql-tables-toggle { color: var(--text, #e6edf3); }
 .sql-tables-toggle svg { transition: transform .15s ease; }
 .sql-tables-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 #sql-databases-panel table tr.sql-tables-row > td { width: auto; padding: 0 0 12px 30px; border-top: 0; }
-.sql-tables { padding: 4px 0 0; font-size: 13px; }
+/* Room under the database's line above it: the filter does not sit on it */
+.sql-tables { padding: 12px 0 0; font-size: 13px; }
 .sql-tables-count { margin: 0 0 6px; font-size: 12px; }
-.sql-tables ul { list-style: none; margin: 0; padding: 0 0 0 10px; border-left: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 16px; }
+.sql-tables ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 16px; }
 .sql-tables li button { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sql-tables li button:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(88, 166, 255, .08); }
 /* A table one may not query: the same line, not a button */
@@ -1240,7 +1250,14 @@ dialog label.type-card.needs-server:hover:not(:where(:disabled, .disabled, .off)
 	.env .actions[data-group]::before { position: static; flex-basis: 100%; height: auto; }
 }
 #sql-databases-panel tr.sql-database-row { cursor: pointer; }
-#sql-databases-panel tr.sql-database-row:hover:not(:where(:disabled, .disabled, .off)) > td { background: rgba(255, 255, 255, .025); }
+/* A database's row: room around its content; on the desk its hover is the table's plain band, on a phone the card's */
+@media (min-width: 801px) {
+	#sql-databases-panel tr.sql-database-row > td { padding-top: 12px; padding-bottom: 12px; }
+	#sql-databases-panel tr.sql-database-row > td:first-child { padding-left: 16px; }
+	#sql-databases-panel tr.sql-database-row > td:last-child { padding-right: 16px; }
+	#sql-databases-panel tr.sql-database-row:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; }
+	#sql-databases-panel tr.sql-database-row:hover:not(:where(:disabled, .disabled, .off)) > td { background: rgba(255, 255, 255, .035); }
+}
 #sql-databases-panel tr.sql-database-row .actions button { cursor: pointer; }
 
 /* Sync dialog: where from, and a card per destination */
@@ -2369,7 +2386,7 @@ button.primary.danger-primary:disabled { opacity: .5; }
 	.sql-tables li.sql-table-line button.sql-table-open { pointer-events: none; }
 	/* The tables in one column inside their card, without the desk's indent: name left, rows and size right */
 	#sql-databases-panel table tr.sql-tables-row > td { padding: 4px 6px 6px; }
-	.sql-tables ul, .sql-tables ul.sql-table-list, .sql-tables ul:has(> .sql-table-line) { grid-template-columns: minmax(0, 1fr); padding-left: 8px; }
+	.sql-tables ul, .sql-tables ul.sql-table-list, .sql-tables ul:has(> .sql-table-line) { grid-template-columns: minmax(0, 1fr); }
 	/* A login: its icon, name and state on the first line, its buttons on the line below */
 	.sql-login { flex-wrap: wrap; row-gap: 8px; }
 	.sql-login .access-line-text { flex: 1 1 0; }

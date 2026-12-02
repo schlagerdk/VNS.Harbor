@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.177] - Unreleased
+
+### Changes
+
+- SQL Server's databases: Backup, Copy and Delete are in a More menu (Delete last and apart), Connect… is not shown on a phone (where Backup stands beside More, at the card's right edge), and the Recovery column is gone, so the name and its badges have the room.
+
+### Fixes
+
+- A card's More menu stays on the screen on a narrow phone, the filter over a database's tables has room under the line above it, and a database's row has room around its content and one hover, rounded as its card on a phone (not its chevron's as well); its tables are listed without the line beside them.
+
 ## [1.0.176] - 2026-12-02
 
 ### Fixes
