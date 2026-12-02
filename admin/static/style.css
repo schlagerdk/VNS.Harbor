@@ -4676,6 +4676,7 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .ns-move[hidden] { display: none; }
 .ns-move { border-top: 1px solid var(--line); }
 .ns-move .cf-setting { border: 0; border-radius: 0; background: none; }
+.ns-move-loading { display: grid; place-items: center; width: 40px; height: 34px; color: var(--muted); }
 /* DNSSEC on a Cloudflare domain: the DS record and its parts, each with Copy */
 .cf-dnssec { align-items: flex-start; }
 .cf-ds { display: grid; gap: 6px; margin-top: 8px; min-width: 0; }

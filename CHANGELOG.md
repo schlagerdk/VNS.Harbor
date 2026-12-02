@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.179] - 2026-12-02
+
+### Fixes
+
+- DNS: the Simply.com | Cloudflare choice under a domain's NS records has its place with them at once, a spinner until Simply.com's registry has said where they are, never a guess first.
+
 ## [1.0.178] - 2026-12-02
 
 ### Changes

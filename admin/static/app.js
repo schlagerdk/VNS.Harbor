@@ -15562,6 +15562,8 @@ async function readSimplyDomains() {
 	if (dnsZone) {
 		drawDnsZoneState();
 		drawCfTabs();
+		// Its NS records' choice, now that it is known to be registered at Simply.com
+		if (simplyOf(dnsZone.name) && dnsRecords?.length && !$("#dns-records .ns-move:not([hidden])")) drawDnsRecords();
 	} else if (simplyShown) drawSimplyName(simplyShown);
 	// The welcome counts them too
 	else if (!simplyShown && $("#dns-records .cf-welcome-stats")) drawCfWelcome();
@@ -15743,12 +15745,21 @@ function nsMoveOption() {
 	if (!name || !simplyMay("move")) return slot;
 	const zone = dnsZone, shown = simplyShown;
 	const fill = (found) => {
-		if (dnsZone !== zone || simplyShown !== shown || !found.may.move) return;
+		if (dnsZone !== zone || simplyShown !== shown) return;
+		// Not theirs to move after all: its place goes, spinner and all
+		if (!found.may.move) return void (slot.hidden = true);
 		slot.replaceChildren(...registrarCards(found, () => dnsReload(), "ns"));
 		slot.hidden = false;
 	};
 	if (!dnsZone && simplyFound?.ascii === name) fill(simplyFound);
-	else api(`/api/dns/simply/domains/${encodeURIComponent(name)}`).then(fill).catch(() => {});
+	else {
+		// Its place at once, a spinner where the choice comes: what the registry says is shown, never a guess first
+		slot.hidden = false;
+		slot.replaceChildren(el("section", { className: "cf-setting" },
+			el("div", { className: "cf-setting-text" }, el("strong", { textContent: "Name servers" }), el("small", { textContent: "Asking Simply.com's registry where they are…" })),
+			el("span", { className: "ns-move-loading", ariaHidden: "true" }, el("span", { className: "btn-spinner" }))));
+		api(`/api/dns/simply/domains/${encodeURIComponent(name)}`).then(fill).catch(() => { slot.hidden = true; });
+	}
 	return slot;
 }
 // A Simply.com domain's name in its head, with whose it is beside it as a Cloudflare domain's (an administrator's)
