@@ -203,15 +203,20 @@ def _account_of(settings):
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
+# How long the kept domains are used before they are read again: another Harbor (a master, say) may have added one
+KEPT_FOR = 15 * 60
+
+
 def kept_zones(settings, path, fresh=False, opener=None):
     """The account's domains as kept (they seldom change): read from Cloudflare the first time, when the account is
-    another, or when asked fresh (Settings, Cloudflare, Refresh domains). {"zones": [...], "read": when}"""
+    another, when they are older than KEPT_FOR, or when asked fresh (Settings, Cloudflare, Refresh domains).
+    {"zones": [...], "read": when}"""
     import time
     account = _account_of(settings)
     if not fresh:
         try:
             kept = json.loads(Path(path).read_text(encoding="utf-8"))
-            if kept.get("account") == account and isinstance(kept.get("zones"), list):
+            if kept.get("account") == account and isinstance(kept.get("zones"), list) and time.time() - float(kept.get("read") or 0) < KEPT_FOR:
                 return {"zones": kept["zones"], "read": kept.get("read")}
         except (OSError, ValueError):
             pass

@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.180] - 2026-12-02
+
+### Fixes
+
+- DNS: a pending domain's Copy both is shown with the steps by hand only, not while Simply.com is asked or when Harbor has set its name servers.
+- DNS: a domain opened by its link (a reload) has its waiting panel and actions as it does from the list, Add to mail… once and only when it is active in Cloudflare.
+- DNS: Cloudflare's domains kept by a server are read again after 15 minutes, and at once where Simply.com's registry has a domain's name servers at Cloudflare and the server knows no zone of it: one another Harbor (a master) moved shows as Cloudflare's, not as Simply.com's alone.
+
 ## [1.0.179] - 2026-12-02
 
 ### Fixes

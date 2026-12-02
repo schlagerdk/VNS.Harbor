@@ -2233,6 +2233,10 @@ def api_dns_simply_domain(name):
         keys = _simply.dnssec_keys(simply, product["object"])
         records = _simply.records(simply, product["object"]) if access.simply_part(me(), "records") else []
         zone = cloudflare_zone_named(_cloudflare.load(), product["name"])
+        # Its name servers Cloudflare's at the registry, and no zone of it kept here: added since (by another Harbor,
+        # a master, say), so Cloudflare's domains are read again
+        if not zone and servers and all(item.endswith(".ns.cloudflare.com") for item in servers):
+            zone = cloudflare_zone_named(_cloudflare.load(), product["name"], fresh=True)
     except (_simply.SimplyError, _cloudflare.CloudflareError) as exc:
         return error(str(exc), 502)
     # What the user may do with it, for its buttons

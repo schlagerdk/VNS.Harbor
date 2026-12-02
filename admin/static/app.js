@@ -15427,6 +15427,8 @@ async function openDns(zone = "") {
 		}
 		dnsZone = chosen;
 		drawDnsZoneName(chosen);
+		// Opened by its id and name alone: its state (pending, its actions) drawn now that it is known whole
+		drawDnsZoneState();
 		cfKeepName(chosen);
 		return opened;
 	}
@@ -15623,6 +15625,12 @@ async function showSimplyDomain(name) {
 }
 let simplyFound = null;
 function drawSimplyDomain(found) {
+	// Its DNS answered from Cloudflare, its zone there: Cloudflare's page for it (the list read again, as another Harbor
+	// may have added it), where its NS records have Simply.com's choice under them
+	if (found.served === "cloudflare" && found.zone && currentUser.cloudflare && !(dnsZones || []).some((zone) => zone.id === found.zone.id)) {
+		return void run(() => openDns(found.zone.id));
+	}
+	if (found.served === "cloudflare" && found.zone && currentUser.cloudflare) return void run(() => showDnsZone(found.zone.id));
 	simplyFound = found;
 	const box = $("#simply-domain");
 	const actions = [];
@@ -15855,7 +15863,8 @@ function mailDomainNames(fresh = false) {
 // so one domain after another can be gone through
 // A domain at Simply.com (simply: its name) has it too, where Simply.com keeps its DNS
 async function drawDnsMailAction(zone, simply = "") {
-	if (!currentUser.mail_server || !zone?.name || (zone.status && zone.status !== "active")) return;
+	// A domain in Cloudflare once it is active there (one known by its name alone is not yet); at Simply.com, as it is
+	if (!currentUser.mail_server || !zone?.name || (!simply && zone.status !== "active")) return;
 	const shown = () => simply ? !dnsZone && simplyShown === simply : dnsZone === zone;
 	let names;
 	try {
@@ -15864,12 +15873,14 @@ async function drawDnsMailAction(zone, simply = "") {
 		return;
 	}
 	// Cloudflare names it with æ, ø and å as they read, mailcow in punycode: compared as DNS does
-	if (!shown() || names.has(dnsAscii(zone.name.toLowerCase()))) return;
+	// Drawn once: two drawings of the head at a time (the domain known whole after it opened) give one button
+	if (!shown() || names.has(dnsAscii(zone.name.toLowerCase())) || $("#dns-zone-actions .dns-mail-add")) return;
 	const button = Object.assign(tonedButton("Add to mail…", "mail", "purple", () => newMailDomain(zone.name, async () => {
 		// Its new records (MX, SPF, DKIM, …) shown, and the button gone
 		await mailDomainNames(true);
 		if (shown()) await dnsReload();
 	})), { title: `Make ${zone.name} a mail domain in mailcow` });
+	button.classList.add("dns-mail-add");
 	$("#dns-zone-actions").prepend(button);
 }
 async function showDnsZone(id, known = null) {
@@ -16033,8 +16044,13 @@ function dnsPendingPanel(zone, after) {
 	const manual = el("ol", { className: "dns-pending-steps" }, ...steps);
 	const askSimply = (currentUser.simply_parts || []).includes("move") && currentUser.simply
 		&& (!(zone.original_name_servers || []).length || zone.original_name_servers.every((server) => /(^|\.)simply\.com$/i.test(server)));
+	// Copy both goes with the steps by hand: there to send them on, not when Harbor does it
+	const showManual = (shown) => {
+		manual.hidden = !shown;
+		if (copyAll) copyAll.hidden = !shown;
+	};
 	if (askSimply) {
-		manual.hidden = true;
+		showManual(false);
 		simply.hidden = false;
 		simply.replaceChildren(el("span", { className: "dns-simply-icon", ariaHidden: "true" }, el("span", { className: "btn-spinner" })),
 			el("span", { className: "dns-simply-text" }, el("strong", { textContent: "Asking Simply.com…" }), el("small", { textContent: "Whether its DNS is there, and its name servers at the registry" })));
@@ -16042,8 +16058,7 @@ function dnsPendingPanel(zone, after) {
 			if (dnsZone !== zone) return;
 			if (!found.available) {
 				simply.hidden = true;
-				manual.hidden = false;
-				return;
+				return showManual(true);
 			}
 			// Set at Simply.com's registry already: none of the steps by hand, only Cloudflare to wait for
 			if (found.set) {
@@ -16057,11 +16072,11 @@ function dnsPendingPanel(zone, after) {
 					el("small", { textContent: "Move from Simply.com… " + [found.make ? `makes ${found.make} record${found.make === 1 ? "" : "s"} in Cloudflare` : "has nothing to copy (Cloudflare has its records)",
 						...(found.dnssec ? ["takes DNSSEC off"] : []), "and sets Cloudflare's name servers at the registry"].join(", ").replace(/, and/, " and") + "." })),
 				busyButton("Move from Simply.com…", "send", "green", () => moveFromSimply(zone, found, after)));
-			manual.hidden = false;
+			showManual(true);
 		}).catch(() => {
 			if (dnsZone !== zone) return;
 			simply.hidden = true;
-			manual.hidden = false;
+			showManual(true);
 		});
 	}
 	return el("section", { className: "dns-pending-panel" },

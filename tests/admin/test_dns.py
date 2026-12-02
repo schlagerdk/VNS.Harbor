@@ -324,6 +324,11 @@ class CloudflareTests(unittest.TestCase):
             cloudflare.kept_zones(account, path, fresh=True, opener=fake)
             cloudflare.kept_zones({"auth": "token", "token": "u" * 40}, path, opener=fake)
             self.assertEqual(len(fake.asked), 3)
+            # Older than KEPT_FOR: read again, as another Harbor (a master) may have added one meanwhile
+            kept = json.loads(path.read_text())
+            path.write_text(json.dumps({**kept, "read": kept["read"] - cloudflare.KEPT_FOR - 1}))
+            cloudflare.kept_zones({"auth": "token", "token": "u" * 40}, path, opener=fake)
+            self.assertEqual(len(fake.asked), 4)
             cloudflare.forget_zones(path)
             self.assertFalse(path.exists())
 
