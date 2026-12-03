@@ -3196,9 +3196,12 @@ function envPanel(site, env) {
 		const only = counted.only !== undefined;
 		const parts = only ? [] : [counted.continents && `${counted.continents} region${counted.continents === 1 ? "" : "s"}`, counted.countries && `${counted.countries} countr${counted.countries === 1 ? "y" : "ies"}`,
 			counted.block && `${counted.block} address${counted.block === 1 ? "" : "es"}`].filter(Boolean);
-		const text = only ? `Only ${counted.only} address${counted.only === 1 ? "" : "es"}` : `Blocks ${parts.join(" · ")}`;
+		// Let in past them: countries taken off again in a region kept out, and addresses always allowed
+		const except = only ? [] : [counted.exempt && `${counted.exempt} countr${counted.exempt === 1 ? "y" : "ies"}`,
+			counted.allow && `${counted.allow} address${counted.allow === 1 ? "" : "es"}`].filter(Boolean);
+		const text = only ? `Only ${counted.only} address${counted.only === 1 ? "" : "es"}` : `Blocks ${parts.join(" · ")}${except.length ? ` except ${except.join(" · ")}` : ""}`;
 		if (only || parts.length) heading.append(el("span", { className: "badge env-blocking", title: only ? "Reached from these addresses only"
-			: `Kept out: ${parts.join(", ")}${counted.allow ? `; ${counted.allow} always allowed` : ""}` }, svgIcon("shield"), text));
+			: `Kept out: ${parts.join(", ")}${except.length ? `; let in all the same: ${except.join(", ")}` : ""}` }, svgIcon("shield"), text));
 	}
 	if (missing) heading.append(el("span", { className: "badge env-missing", textContent: "Not found on server" }));
 	const pending = publishBadge(env);
@@ -17348,13 +17351,15 @@ const openSiteBlocking = (site, env) => run(async () => {
 	const onlyList = el("textarea", { name: "only", className: "mono site-blocking-list", spellcheck: false, placeholder: "e.g. 203.0.113.7\n10.0.0.0/8", value: (rules.only || []).join("\n") });
 	const onlyRow = el("label", {}, "An address or range a line", onlyList);
 	const addMine = (list) => {
+		// One's own address listed already, also written as a range of one (/32, /128)
+		const listed = () => lines(list.value).some((line) => line.replace(/\/(32|128)$/, "") === you.address);
 		const button = el("button", { type: "button", className: "small", onclick: () => {
-			if (!lines(list.value).includes(you.address)) list.value = [...lines(list.value), you.address].join("\n");
+			if (!listed()) list.value = [...lines(list.value), you.address].join("\n");
 			button.hidden = true;
 			list.focus();
 		} }, svgIcon("user"), `Add mine (${you.address})`);
-		button.hidden = !you.address || lines(list.value).includes(you.address);
-		list.addEventListener("input", () => { button.hidden = !you.address || lines(list.value).includes(you.address); });
+		button.hidden = !you.address || listed();
+		list.addEventListener("input", () => { button.hidden = !you.address || listed(); });
 		return el("div", { className: "site-blocking-mine" }, button);
 	};
 	const onlyPart = el("div", { className: "site-blocking-part" }, onlyRow, ...(you.address ? [addMine(onlyList)] : []));

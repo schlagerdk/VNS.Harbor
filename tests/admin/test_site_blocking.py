@@ -112,6 +112,13 @@ class SiteBlockingTests(unittest.TestCase):
 		answer, code = self.put(block=[{"address": "185.150.199.0/24"}])
 		self.assertEqual((code, answer.get_json()["field"]), (400, "block"))
 
+	def test_their_own_address_let_in_when_its_country_is_not_known_yet(self):
+		self.me = "93.184.216.34"
+		answer, code = self.put(continents=["EU"])
+		self.assertTrue(answer.get_json()["added_you"], "no database yet: once fetched, it may be in a region kept out")
+		self.assertEqual(self.saved()["allow"], ["93.184.216.34"])
+		self.assertFalse(self.put(block=[{"address": "198.51.100.7"}])[0].get_json()["added_you"], "no country kept out: not needed")
+
 	def test_an_environment_on_this_server_has_its_own(self):
 		self.assertEqual(self.put(env="test", countries=["RU"])[1], 404, "no Apache site of its own yet")
 		Path(self.folder, "test-shop.example.com.conf").write_text("")

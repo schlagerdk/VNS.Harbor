@@ -123,7 +123,7 @@ class AdminBlockingTests(unittest.TestCase):
 		answer, code = self.put(continents=["EU"])
 		self.assertEqual(code, 200)
 		self.assertTrue(answer.get_json()["added_you"])
-		self.assertEqual(self.ns["access_rules"]()["allow"], ["185.150.199.37/32"])
+		self.assertEqual(self.ns["access_rules"]()["allow"], ["185.150.199.37"], "as Add mine adds it, not as 185.150.199.37/32")
 
 	def test_these_addresses_only_in_the_admin_sites_config_with_your_own(self):
 		answer, code = self.put(mode="only", only=["203.0.113.7"], response="page")

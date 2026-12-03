@@ -3231,7 +3231,8 @@ def blocking_summary(site):
         return None
     if rules["mode"] == "only":
         return {"only": len(rules["only"])}
-    return {"countries": len(rules["countries"]), "continents": len(rules["continents"]), "block": len(rules["block"]), "allow": len(rules["allow"])}
+    return {"countries": len(rules["countries"]), "continents": len(rules["continents"]), "block": len(rules["block"]), "allow": len(rules["allow"]),
+            "exempt": len(rules.get("exempt") or [])}
 
 
 def blocking_target(site):
@@ -3328,7 +3329,9 @@ def parse_blocking(data, mine, names, single=False):
             added_you = True
         elif mode == "everywhere" and not inside(rules["allow"]):
             country, continent = _geoip.where(str(yours))
-            if (country and country in rules["countries"]) or (continent and continent in rules["continents"] and country not in rules["exempt"]):
+            # Not known yet (no database: it is fetched as these are saved) counts as kept out, as it will be once known
+            unknown = not country and (rules["countries"] or rules["continents"])
+            if unknown or (country and country in rules["countries"]) or (continent and continent in rules["continents"] and country not in rules["exempt"]):
                 rules["allow"].append(str(yours))
                 added_you = True
     return rules, added_you
@@ -3595,7 +3598,8 @@ def access_rules():
                 network = ipaddress.ip_network(str(item), strict=False)
             except ValueError:
                 continue
-            rules["allow"].append(str(network))
+            # One address as it is written (and as Add mine adds it), not as 203.0.113.7/32
+            rules["allow"].append(str(network.network_address) if network.num_addresses == 1 else str(network))
             rules["networks"].append(network)
         RULES_CACHE.update(mtime=mtime, value=rules)
     return RULES_CACHE["value"]

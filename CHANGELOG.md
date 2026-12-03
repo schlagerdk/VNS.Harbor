@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.186] - Unreleased
+
+### Fixes
+
+- Blocking…: one keeping countries or regions out before the server had its country database kept themselves out once it was fetched (their country not known yet, their address was not let in with the rules); now it is.
+- Blocking… on the admin site: an address always allowed shown as written (203.0.113.7, not 203.0.113.7/32), so Add mine no longer offers one's own address listed already.
+- A card's Blocking badge says what is let in all the same: Blocks 7 regions except 1 country · 1 address.
+
 ## [1.0.185] - 2026-12-03
 
 ### Changes
