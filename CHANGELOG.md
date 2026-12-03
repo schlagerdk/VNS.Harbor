@@ -9,6 +9,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 - Blocking…: one keeping countries or regions out before the server had its country database kept themselves out once it was fetched (their country not known yet, their address was not let in with the rules); now it is.
 - Blocking… on the admin site: an address always allowed shown as written (203.0.113.7, not 203.0.113.7/32), so Add mine no longer offers one's own address listed already.
 - A card's Blocking badge says what is let in all the same (Blocks 7 regions except 1 country · 1 address), and a site reached from some addresses only says Allows only 2 addresses.
+- Server health: security updates the server installs by itself (unattended-upgrades) are mailed only when they have waited two days, not each time one comes and again as fine hours later.
 - Server health and Job alerts: an alert not sent says why as the mail server said it (mhs@example.com: 554 5.7.1 … Access denied), and Send a test beside it mails the addresses saved at once: sent, the error is gone; not, it says why.
 - A site deleted while someone had its Files grant no longer stays listed in /var/lib/harbor/site-sticky.json (the sites whose sticky bit Harbor took off and sets again).
 

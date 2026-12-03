@@ -36,6 +36,9 @@ SETTINGS = Path("/etc/harbor/health-alerts.json")
 CRON = Path("/etc/cron.d/vns-health")
 AUTO_UPGRADES = Path("/etc/apt/apt.conf.d/20auto-upgrades")
 REBOOT = Path("/var/run/reboot-required")
+# Security updates the server installs by itself (unattended-upgrades, once a day) are told only when they have waited
+# this long: else each would be mailed when it comes, and as fine again hours later
+UNATTENDED_GRACE = 2 * 24 * 3600
 APT_CHECK = Path("/usr/lib/update-notifier/apt-check")
 KEEP = 7 * 86400
 UPDATES_EVERY = 3600
@@ -232,6 +235,12 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 		saved = read_json(Path(state) / "alerts.json", {})
 		opened = saved.get("open") if isinstance(saved.get("open"), dict) else {}
 		wrong = problems(current, found, settings, saved)
+		if "updates" in wrong and settings["updates"] == "security" and isinstance(found, dict) and found.get("unattended"):
+			saved["updates_since"] = saved.get("updates_since") or now
+			if now - saved["updates_since"] < UNATTENDED_GRACE and "updates" not in opened:
+				wrong.pop("updates")
+		elif "updates" not in wrong:
+			saved.pop("updates_since", None)
 		saved["memory_high"] = bool(settings["memory"] and current.get("memory", 0) >= settings["memory"])
 		started = {key: why for key, why in wrong.items() if key not in opened}
 		solved = {key: value for key, value in opened.items() if key not in wrong}

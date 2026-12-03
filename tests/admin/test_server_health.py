@@ -49,6 +49,18 @@ class ServerHealthTests(unittest.TestCase):
 		self.assertNotIn("mail_error", json.loads((self.state / "alerts.json").read_text()), "sent: the alerts can be mailed again")
 		self.assertIn("disk:/", json.loads((self.state / "alerts.json").read_text())["open"], "what is open is kept")
 
+	def test_security_updates_the_server_installs_itself_are_told_only_when_they_stay(self):
+		auto = {**UPDATES, "unattended": True}
+		self.run_at(1000, updates=auto)
+		self.run_at(5000, updates={**auto, "security": 0, "count": 0})
+		self.assertEqual(self.sent, [], "installed by itself within hours: neither waiting nor fine again mailed")
+		self.run_at(10000, updates=auto)
+		self.run_at(10000 + health.UNATTENDED_GRACE - 1, updates=auto)
+		self.assertEqual(self.sent, [])
+		self.run_at(10000 + health.UNATTENDED_GRACE, updates=auto)
+		self.assertEqual(len(self.sent), 1, "two days and still waiting: told")
+		self.assertIn("1 security update waiting", self.sent[0][2])
+
 	def test_memory_and_disk_from_the_kernel(self):
 		meminfo = self.state / "meminfo"
 		meminfo.write_text("MemTotal:  4000000 kB\nMemFree: 100000 kB\nMemAvailable: 1000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
