@@ -5036,8 +5036,12 @@ textarea.relay-file { width: 100%; height: 170px; resize: none; font-family: ui-
 .mail-row-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mail-row-line strong { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
 .mail-row-meta { color: var(--muted); font-size: 12px; }
+.mail-row-subject { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .mail-row-reason { margin: 2px 0 0; padding: 6px 10px; border-left: 2px solid #d29922; border-radius: 0 6px 6px 0; background: rgba(210, 153, 34, .07); color: #e6d3a3; font-size: 12.5px; line-height: 1.45; word-break: break-word; }
 .mail-row-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.mail-row.queued { flex-wrap: wrap; row-gap: 8px; }
+.mail-row.queued .mail-row-reason { flex: 0 0 100%; margin: 0; }
+.mail-row.queued .mail-row-reason + .mail-row-reason { margin-top: -4px; }
 .mail-log-kinds { margin: 0 0 10px; }
 .mail-log-filter { margin: 0 0 4px; }
 .mail-log-list { display: grid; max-height: 62vh; overflow-y: auto; }

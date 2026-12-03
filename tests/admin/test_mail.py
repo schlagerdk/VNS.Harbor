@@ -448,6 +448,36 @@ class MailServerTests(unittest.TestCase):
 		                  ("edit/mailq", {"items": [], "attr": {"action": "flush"}})])
 		with self.assertRaises(ValueError):
 			mailcow.queue_action(SETTINGS, "deliver", ["not ok!"], opener=opener({}))
+
+	def test_the_queue_says_each_mails_subject(self):
+		"""Read from each mail itself (postcat), as the queue's listing has none; decoded, and none where it cannot be read"""
+		listing = [{"queue_name": "deferred", "queue_id": "A31BEF5F61", "arrival_time": 1796141795, "message_size": 2740, "sender": "shop@example.com",
+		            "recipients": ["anna@example.org"]},
+		           {"queue_name": "deferred", "queue_id": "EB54AF5F87", "arrival_time": 1796141000, "message_size": 2740, "sender": "shop@example.com",
+		            "recipients": ["bo@example.org"]}]
+		postcat = ("*** ENVELOPE RECORDS deferred/A/A31BEF5F61 ***\nmessage_size: 2740\n*** MESSAGE CONTENTS deferred/A/A31BEF5F61 ***\n"
+		           "Received: from shop\nSubject: =?utf-8?B?VGFrIGZvciBkaW4gb3JkcmU=?=\n =?utf-8?B?IG5yLiAxMjM=?=\nFrom: shop@example.com\n\n"
+		           "Subject: not this, it is the body\n*** HEADER EXTRACTED deferred/A/A31BEF5F61 ***\n")
+
+		def call(request, timeout=None):
+			if request.full_url.endswith("/get/mailq/all"):
+				return Answer(json.dumps(listing).encode())
+			if request.full_url.endswith("/get/postcat/A31BEF5F61"):
+				return Answer(postcat.encode())
+			raise OSError("refused")
+		found = mailcow.queue(SETTINGS, opener=call)
+		self.assertEqual([item["subject"] for item in found], ["Tak for din ordre nr. 123", ""])
+
+	def test_the_queue_says_whom_each_goes_to_as_mailcow_gives_it(self):
+		"""Bug found by the user: mailcow's API gives each recipient as one text, "address (why it waits)", and the
+		queue showed none"""
+		answer = [{"queue_name": "deferred", "queue_id": "A31BEF5F61", "arrival_time": 1796141795, "message_size": 2740, "sender": "shop@example.com",
+		           "recipients": ["anna@example.org (host mx.example.org[192.0.2.9] said: 452 4.2.2 out of storage space (in reply to RCPT TO command))",
+		                          "bo@example.org"]}]
+		found = mailcow.queue(SETTINGS, opener=opener(answer))
+		self.assertEqual([rcpt["address"] for rcpt in found[0]["recipients"]], ["anna@example.org", "bo@example.org"])
+		self.assertEqual(found[0]["recipients"][0]["reason"], "host mx.example.org[192.0.2.9] said: 452 4.2.2 out of storage space (in reply to RCPT TO command)")
+		self.assertEqual(found[0]["recipients"][1]["reason"], "")
 		with self.assertRaises(ValueError):
 			mailcow.queue_action(SETTINGS, "super_delete", ["B98C6260CA1"], opener=opener({}))
 

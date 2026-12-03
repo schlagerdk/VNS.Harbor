@@ -14568,6 +14568,7 @@ async function mailPart(part, loading, draw) {
 const mailPanel = (part, ...children) => $("#mail-panel").replaceChildren(mailServerBar(part), ...children);
 
 // Queue: what waits to go out, and why; each sent now, held, let go or deleted, or all sent now
+let queueWords = "";
 async function showMailQueue(found = null) {
 	await mailPart("queue", "Reading the queue…", async () => {
 		found = found || await api("/api/mail/queue");
@@ -14579,26 +14580,50 @@ async function showMailQueue(found = null) {
 			const items = data.items;
 			const deferred = items.filter((item) => item.queue === "deferred").length;
 			const held = items.filter((item) => item.queue === "hold").length;
-			const head = mailPartHead("Queue", [mailChip("rows", `${items.length} waiting`), ...(deferred ? [mailChip("clock", `${deferred} deferred`, "warn")] : []),
+			const head = mailPartHead("Queue", [mailChip("rows", `${items.length} in the queue`), ...(deferred ? [mailChip("clock", `${deferred} deferred`, "warn")] : []),
 				...(held ? [mailChip("lock", `${held} held`)] : [])],
 				tonedButton("Read again", "sync", "teal", () => showMailQueue()),
 				...(items.length ? [tonedButton("Send all now", "send", "green", act("flush", [], "The queue is sent now"))] : []));
 			if (!items.length) return mailPanel("queue", head, mailEmpty("rows", "The queue is empty", "Every mail has gone out. One that cannot be delivered waits here with why, to be sent again or deleted."));
-			mailPanel("queue", head, mailGroup("rows", "Waiting to go out", "Newest first; why each waits under it",
-				...items.map((item) => el("div", { className: "mail-row" },
-					el("div", { className: "mail-row-main" },
-						el("div", { className: "mail-row-line" }, el("span", { className: "dns-chip mail-state " + (item.queue === "deferred" ? "warn" : item.queue === "hold" ? "grey" : "ok"), textContent: item.queue }),
-							el("strong", { textContent: `${item.sender || "(no sender)"} → ${item.recipients.map((rcpt) => rcpt.address).join(", ")}` })),
-						el("small", { className: "mail-row-meta", textContent: [mailWhen(item.arrived), bytesText(item.size), item.id].join(" · ") }),
-						...[...new Set(item.recipients.map((rcpt) => rcpt.reason).filter(Boolean))].map((reason) => el("p", { className: "mail-row-reason", textContent: reason }))),
-					el("div", { className: "mail-row-actions" },
-						tonedButton("Send now", "send", "green", act("deliver", [item.id], "Sent now")),
-						item.queue === "hold" ? tonedButton("Let go", "play", "blue", act("unhold", [item.id], "Let go")) : tonedButton("Hold", "stop", "amber", act("hold", [item.id], "Held")),
-						tonedButton("Delete", "trash", "red", async () => {
-							if (!await ask({ title: "Delete this mail?", message: `From ${item.sender || "no sender"} to ${item.recipients.map((rcpt) => rcpt.address).join(", ")}. It is not sent.`, input: false, ok: "Delete", danger: true })) return;
-							await act("delete", [item.id], "Deleted")();
-						}))))));
+			// Found by an address, the queue id or a word of why it waits, as the log is; the words kept when the queue is drawn again
+			const filter = el("input", { type: "search", className: "sql-filter", placeholder: "Find a subject, an address, a queue id, a word of why…", spellcheck: false,
+				"aria-label": "Find in the queue", value: queueWords });
+			const searchIcon = svgIcon("search");
+			searchIcon.classList.add("search-icon");
+			const none = el("p", { className: "muted relay-none", textContent: "Nothing matches.", hidden: true });
+			const rows = items.map((item) => {
+				const row = queueRow(item);
+				row.dataset.search = [item.subject, item.sender, item.id, item.queue, ...item.recipients.flatMap((rcpt) => [rcpt.address, rcpt.reason])].join(" ").toLowerCase();
+				return row;
+			});
+			const narrow = () => {
+				queueWords = filter.value;
+				const words = searchWords(filter.value);
+				let shown = 0;
+				for (const row of rows) { row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word)); shown += !row.hidden; }
+				none.hidden = shown > 0;
+			};
+			filter.addEventListener("input", narrow);
+			mailPanel("queue", head, el("div", { className: "targets-search-box sql-filter-box mail-log-filter" }, searchIcon, filter),
+				mailGroup("rows", "Waiting to go out", "Newest first; why each waits under it", ...rows, none));
+			narrow();
 		};
+		// Why each waits under the whole row, its buttons too: the server's answer is often long
+		const queueRow = (item) => el("div", { className: "mail-row queued" },
+			el("div", { className: "mail-row-main" },
+				el("div", { className: "mail-row-line" }, el("span", { className: "dns-chip mail-state " + (item.queue === "deferred" ? "warn" : item.queue === "hold" ? "grey" : "ok"), textContent: item.queue }),
+					el("strong", { textContent: `${item.sender || "(no sender)"} → ${item.recipients.map((rcpt) => rcpt.address).join(", ")}` })),
+				// What it is about, read from the mail itself (none when it could not be read)
+				...(item.subject ? [el("span", { className: "mail-row-subject", textContent: item.subject, title: item.subject })] : []),
+				el("small", { className: "mail-row-meta", textContent: [mailWhen(item.arrived), bytesText(item.size), item.id].join(" · ") })),
+			el("div", { className: "mail-row-actions" },
+				tonedButton("Send now", "send", "green", act("deliver", [item.id], "Sent now")),
+				item.queue === "hold" ? tonedButton("Let go", "play", "blue", act("unhold", [item.id], "Let go")) : tonedButton("Hold", "stop", "amber", act("hold", [item.id], "Held")),
+				tonedButton("Delete", "trash", "red", async () => {
+					if (!await ask({ title: "Delete this mail?", message: `From ${item.sender || "no sender"} to ${item.recipients.map((rcpt) => rcpt.address).join(", ")}. It is not sent.`, input: false, ok: "Delete", danger: true })) return;
+					await act("delete", [item.id], "Deleted")();
+				})),
+			...[...new Set(item.recipients.map((rcpt) => rcpt.reason).filter(Boolean))].map((reason) => el("p", { className: "mail-row-reason", textContent: reason })));
 		drawQueue(found);
 	});
 }
@@ -14696,12 +14721,13 @@ async function showMailSpam(domain = "") {
 		// a button only where there are any to show
 		const scoreLink = (icon, text, tone, title, action) => {
 			const count = kept[action] || 0;
-			if (!count) return el("span", { className: `dns-chip ${tone}`, title: `${title}. None of the messages Rspamd keeps now.` }, svgIcon(icon), `${text} · 0`);
+			// The score it starts at, then how many of the latest messages it was so for: "none lately" rather than a bare 0
+			if (!count) return el("span", { className: `dns-chip ${tone}`, title: `${title}. None of the latest messages Rspamd keeps.` }, svgIcon(icon), `${text} · none lately`);
 			return el("button", { type: "button", className: `dns-chip mail-chip-link ${tone}`, title: `${title}: show the ${count}`,
-				onclick: () => run(() => showRspamd(action)) }, svgIcon(icon), `${text} · ${count}`, svgIcon("arrow-right"));
+				onclick: () => run(() => showRspamd(action)) }, svgIcon(icon), `${text} · ${count} lately`, svgIcon("arrow-right"));
 		};
-		mailPanel("spam", mailPartHead("Spam filter", [...(score.low != null ? [scoreLink("alert", `Spam from ${score.low}`, "warn", "Marked as spam (moved to Junk) from this score", "add header"),
-			scoreLink("x", `Rejected from ${score.high}`, "bad", "Not taken at all from this score", "reject")] : [])], tonedButton("Read again", "sync", "teal", () => showMailSpam(domain))),
+		mailPanel("spam", mailPartHead("Spam filter", [...(score.low != null ? [scoreLink("alert", `To Junk from score ${score.low}`, "warn", `A message with a spam score of ${score.low} or more is marked as spam and moved to Junk`, "add header"),
+			scoreLink("x", `Rejected from score ${score.high}`, "bad", `A message with a spam score of ${score.high} or more is not taken at all`, "reject")] : [])], tonedButton("Read again", "sync", "teal", () => showMailSpam(domain))),
 			...(found.domains.length ? [el("label", { className: "mail-domain-pick" }, "Domain", pick),
 				...(domain ? [list("allow", "Always taken", "Senders (or patterns with *) never judged as spam for this domain", "check", "green"),
 					list("deny", "Never taken", "Senders (or patterns with *) always refused for this domain", "x", "red")]

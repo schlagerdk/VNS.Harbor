@@ -6,6 +6,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ### Changes
 
+- Mail, Queue: each mail's subject (read from the mail itself, the newest 50); found by its subject, an address, a queue id or a word of why it waits; why it waits under the whole row; the count says how many are in the queue.
 - Blocking… on every site, its environments on the same server and the admin site (for administrators, and those given the new site right Blocking): reached from everywhere or from some addresses only; from everywhere, countries and regions kept out (chosen as tiles and chips, the countries found by typing; a region chosen ticks its countries, and one taken off again is let in, so one country let in from everywhere is every region and one country unticked), addresses blocked with a reason, and addresses always let in. Those kept out get a No access page (in Danish or English, as their browser is), 403, 404, or are sent to another address. Rules that would keep out the one setting them let in their own address with them. The admin site's replaces Who can reach it… and Settings, Blocking, and Harbor keeps it itself; a site's is kept by Apache, which asks Harbor about each request (a RewriteMap program run as www-data, in a server-wide macro each site uses in one line, `harbor site gate`), believing Cloudflare's CF-Connecting-IP only from Cloudflare and X-Forwarded-For only from this server. A site without rules is not changed; the Allowed IPs snippet for an Apache config protects chosen paths only (the whole site is Blocking…); Let's Encrypt's checks are never kept out; a card shows what its site blocks. Countries are looked up on the server itself, in DB-IP's free country database (IP Geolocation by DB-IP), fetched when a country is first kept out and each month after (`harbor server geoip`).
 - Users: the addresses blocked after failed sign-ins listed under the users, with the names each tried, until opened again.
 - The search on the sites finds their badges too: Umbraco, v7.15.11, .NET 8, .NET Framework 4.5.2, Windows.
@@ -16,6 +17,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ### Fixes
 
+- Mail, Queue: whom each mail goes to and why it waits shown again (mailcow gives each as one text).
 - Users: environments added later can be given on their own, or with only some of those there now, not only with every one of them.
 - Security: a user who may publish could run a script of their own as root. A script whose name began with publish (or clear_logs) needed only that right: now only Harbor's own scripts are given by the right they stand for, and any other is Run custom scripts. The scripts a publish from a machine sends are made root's (and so run) only when an administrator publishes; a user's wait, not run, until an administrator has checked them and chosen Make them root's. A publish no longer makes the site's own scripts folder root's, which the site itself can write to.
 - Security: pip of a Python site ran as root (Update Python packages' check, and Convert to Python): the site can change its venv, so a site could have become root. It runs as the site's user (www-data).

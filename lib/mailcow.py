@@ -5,6 +5,9 @@ The server is kept as Harbor's other secrets (/etc/harbor/secrets/mailcow.json, 
 with read and write access (mailcow, Configuration, Access, API). Never sent to a page: the admin shows only the host.
 mailcow answers 200 to a write that failed too: its messages say which (type success, or danger with the reason).
 """
+from concurrent.futures import ThreadPoolExecutor
+from email.header import decode_header, make_header
+from email.parser import HeaderParser
 import json
 import os
 from pathlib import Path
@@ -148,9 +151,9 @@ def _open(settings, request, opener=None):
 	return pinned_answer(settings, request) or urllib.request.urlopen(request, timeout=30)
 
 
-def call(settings, method, endpoint, body=None, opener=None):
-	"""One call to mailcow's API: its answer, or a MailcowError with what it said (a write's messages are read: mailcow
-	answers 200 to one that failed)"""
+def call(settings, method, endpoint, body=None, opener=None, text=False):
+	"""One call to mailcow's API: its answer (text: as it came, for the few that answer plain text though they say
+	JSON), or a MailcowError with what it said (a write's messages are read: mailcow answers 200 to one that failed)"""
 	if not settings:
 		raise MailcowError("No mailcow server is set up (Settings, Mail).")
 	request = urllib.request.Request(f"https://{settings['host']}/api/v1/{endpoint}", method=method,
@@ -158,6 +161,8 @@ def call(settings, method, endpoint, body=None, opener=None):
 	                                 data=json.dumps(body).encode() if body is not None else None)
 	try:
 		with _open(settings, request, opener) as response:
+			if text:
+				return response.read().decode(errors="replace")
 			answer = json.loads(response.read().decode() or "{}")
 	except urllib.error.HTTPError as error:
 		try:
@@ -857,9 +862,55 @@ def queue(settings, opener=None):
 			continue
 		found.append({"id": str(item.get("queue_id") or ""), "queue": str(item.get("queue_name") or ""), "arrived": int(item.get("arrival_time") or 0),
 		              "size": int(item.get("message_size") or 0), "sender": str(item.get("sender") or ""),
-		              "recipients": [{"address": str(rcpt.get("address") or ""), "reason": str(rcpt.get("delay_reason") or "")}
-		                             for rcpt in item.get("recipients") or [] if isinstance(rcpt, dict)]})
-	return sorted(found, key=lambda item: item["arrived"], reverse=True)
+		              "recipients": [recipient for recipient in map(_queued_to, item.get("recipients") or []) if recipient], "subject": ""})
+	found.sort(key=lambda item: item["arrived"], reverse=True)
+	# The subject is not in the queue's listing: read from each mail itself (postcat), the newest QUEUE_SUBJECTS of them,
+	# a few at a time; one that cannot be read has none
+	def subject(item):
+		try:
+			return queued_subject(settings, item["id"], opener=opener)
+		except MailcowError:
+			return ""
+	ids = [item for item in found if QUEUE_ID.fullmatch(item["id"])][:QUEUE_SUBJECTS]
+	if ids:
+		with ThreadPoolExecutor(max_workers=6) as pool:
+			for item, text in zip(ids, pool.map(subject, ids)):
+				item["subject"] = text
+	return found
+
+
+QUEUE_ID = re.compile(r"[0-9A-Za-z]{5,32}")
+QUEUE_SUBJECTS = 50
+
+
+def queued_subject(settings, queue_id, opener=None):
+	"""A queued mail's subject, decoded (=?utf-8?B?...?=), from its headers as Postfix's postcat shows them"""
+	return subject_of(call(settings, "GET", f"get/postcat/{queue_id}", opener=opener, text=True))
+
+
+def subject_of(postcat):
+	"""The Subject header of postcat's output: the headers after its MESSAGE CONTENTS line, up to the first empty one"""
+	lines = postcat.splitlines()
+	start = next((index + 1 for index, line in enumerate(lines) if line.startswith("*** MESSAGE CONTENTS")), None)
+	if start is None:
+		return ""
+	end = next((index for index in range(start, len(lines)) if not lines[index].strip() or lines[index].startswith("***")), len(lines))
+	value = HeaderParser().parsestr("\n".join(lines[start:end]) + "\n\n").get("Subject") or ""
+	try:
+		return " ".join(str(make_header(decode_header(value))).split())[:300]
+	except (ValueError, LookupError):
+		return " ".join(value.split())[:300]
+
+
+def _queued_to(recipient):
+	"""One a queued mail goes to, {address, reason}: as Postfix gives it, or as mailcow's API does, one text
+	"address (why it waits)" (data/web/inc/functions.mailq.inc.php)"""
+	if isinstance(recipient, dict):
+		return {"address": str(recipient.get("address") or ""), "reason": str(recipient.get("delay_reason") or "")}
+	if not isinstance(recipient, str) or not recipient.strip():
+		return None
+	address, _, reason = recipient.strip().partition(" (")
+	return {"address": address, "reason": reason[:-1] if reason.endswith(")") else reason}
 
 
 def queue_action(settings, action, ids=None, opener=None):
