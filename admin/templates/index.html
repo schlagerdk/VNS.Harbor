@@ -212,8 +212,13 @@
         <div class="server-pane-head"><div><h3>Users <span id="users-count" class="server-pane-count"></span></h3><p id="users-text">Who can log in here, and what each of them may do</p></div>
           <div class="users-tools"><div id="people-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="people-filter" class="sql-filter" type="search" placeholder="Filter by name, domain, site…" autocomplete="off" spellcheck="false" aria-label="Filter the list" data-1p-ignore data-lpignore="true"><button type="button" id="people-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
           <div id="users-layout-toggle" class="layout-toggle" role="group" aria-label="User layout" hidden><button id="users-layout-grid" type="button" title="Grid" aria-label="Grid" aria-pressed="true"></button><button id="users-layout-list" type="button" title="List" aria-label="List" aria-pressed="false"></button></div></div></div>
-          <div id="users-two-factor" class="users-two-factor" hidden></div>
           <div id="users-list" class="server-tools users-list"></div>
+          <!-- Addresses blocked after failed sign-ins, each with the names it tried: opened again here (shown when there are any) -->
+          <div id="blocked-section" hidden>
+            <div class="server-pane-head blocked-head"><div><h3>Blocked IPs <span id="blocked-count" class="server-pane-count"></span></h3><p>An address that fails to sign in ten times within 15 minutes, or five times when it tries more than one name, is blocked: Harbor answers it nothing until it is opened again here.</p></div>
+              <div class="users-tools"><div id="blocked-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="blocked-filter" class="sql-filter" type="search" placeholder="Filter by address or name…" autocomplete="off" spellcheck="false" aria-label="Filter the blocked addresses" data-1p-ignore data-lpignore="true"><button type="button" id="blocked-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div></div></div>
+            <div id="blocked-list" class="server-tools users-list"></div>
+          </div>
         </div>
         <div id="server-pane-templates" class="server-pane" role="tabpanel" aria-labelledby="server-tab-templates" hidden>
           <div class="server-pane-head"><div><h3>Templates <span id="templates-count" class="server-pane-count"></span></h3><p>Rules for new users: what they may do on each site and SQL connection you give them. A new user starts from one with a click.</p></div></div>
@@ -247,7 +252,11 @@
             <div class="targets-search-box sql-filter-box"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="dns-filter" class="sql-filter" type="search" placeholder="Filter records…" autocomplete="off" spellcheck="false" aria-label="Filter records"></div>
             <!-- How many records, and how many proxied: DNS's own, beside its filter, so the domain's head is the same on every tab -->
             <div id="dns-records-count" class="dns-title-chips"></div>
-            <button id="dns-new" type="button" hidden>New record</button>
+            <div class="dns-bar-actions">
+              <button id="dns-export" type="button" hidden>Export</button>
+              <button id="dns-import" type="button" hidden>Import…</button>
+              <button id="dns-new" type="button" hidden>New record</button>
+            </div>
           </div>
           <div id="dns-records"></div>
         </div>
@@ -1056,42 +1065,6 @@
   </form>
 </dialog>
 
-<dialog id="dlg-admin-access" class="newsite" aria-labelledby="admin-access-title">
-  <form method="dialog" id="form-admin-access">
-    <header class="ns-head">
-      <span class="ns-icon" data-header-icon="shield" aria-hidden="true"></span>
-      <div><h2 id="admin-access-title">Who can reach the admin site</h2><p>It gives root access to this server: only your own addresses is strongly recommended.</p></div>
-    </header>
-    <fieldset class="server-editions">
-      <legend>Reached from</legend>
-      <label class="type-card"><input type="radio" name="access_mode" value="all"><span class="tc-title">Everywhere</span><span class="tc-sub">Anyone can reach the login</span></label>
-      <label class="type-card"><input type="radio" name="access_mode" value="some"><span class="tc-title">These addresses only</span><span class="tc-sub">Others are turned away</span></label>
-    </fieldset>
-    <div id="admin-access-list-row">
-      <label>IP addresses and ranges, one a line
-        <textarea id="admin-access-list" class="mono" rows="5" spellcheck="false" placeholder="203.0.113.7&#10;10.0.0.0/8"></textarea></label>
-      <div class="your-address">
-        <span class="your-address-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
-        <span class="your-address-text"><small>Your address now</small><strong id="admin-access-yours"></strong></span>
-        <span id="admin-access-mine-in" class="your-address-in" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>In the list</span>
-        <button type="button" id="admin-access-add-mine" class="small primary">+ Add it</button>
-      </div>
-      <fieldset class="admin-access-others">
-        <legend>Others get</legend>
-        <div class="samba-segments">
-          <label class="samba-segment"><input type="radio" name="admin_access_response" value="forbidden"><strong>403</strong><small>Forbidden</small></label>
-          <label class="samba-segment"><input type="radio" name="admin_access_response" value="notfound"><strong>404</strong><small>As if nothing were there</small></label>
-          <label class="samba-segment"><input type="radio" name="admin_access_response" value="redirect"><strong>Redirect</strong><small>Sent somewhere else</small></label>
-        </div>
-        <label id="admin-access-target-row">Redirect to
-          <input id="admin-access-target" type="url" placeholder="https://www.google.dk/" autocomplete="off" spellcheck="false"></label>
-      </fieldset>
-    </div>
-    <label class="admin-access-lockout" id="admin-access-lockout-row" hidden><input type="checkbox" id="admin-access-lockout">
-      <span><strong>Lock me out</strong><small>Your address is not in the list: you lose the admin site at once, and get it back only from an address in it, or with harbor admin access on the server.</small></span></label>
-    <menu><button type="button" id="admin-access-cancel" class="cancel-link">Cancel</button><button type="submit" class="primary">Save</button></menu>
-  </form>
-</dialog>
 
 <dialog id="dlg-package" class="newsite">
   <form method="dialog" id="form-package">
@@ -1143,9 +1116,15 @@
       <label class="type-card"><input type="radio" name="role" value="user" checked><span class="tc-title">User</span><span class="tc-sub">Only what you choose below. A terminal only in the sites you give it, never the server's.</span></label>
       <label class="type-card"><input type="radio" name="role" value="admin"><span class="tc-title">Administrator</span><span class="tc-sub">Everything, also users. Can do what you can.</span></label>
     </div>
-    <label class="option-row user-locked"><span class="option-icon lock" data-header-icon="lock" aria-hidden="true"></span>
-      <span class="option-text"><strong>Locked</strong><small>Cannot log in, and a session that is open ends at once</small></span>
-      <input name="disabled" type="checkbox" class="switch small danger" aria-label="Locked"></label>
+    <!-- How they sign in: locked out, and whether two-step sign-in is required of them, side by side -->
+    <div class="user-flags">
+    <label class="sync-option action-option tone-green user-two-step"><input name="require_two_factor" type="checkbox">
+      <span class="sync-option-icon" data-header-icon="shield" aria-hidden="true"></span>
+      <span class="sync-option-text"><span class="sync-option-title">Require two-step sign-in</span><span class="sync-option-sub">A passkey, or a code from an app or by mail after the password. Set up at their next sign-in</span></span></label>
+    <label class="sync-option action-option tone-red user-locked"><input name="disabled" type="checkbox">
+      <span class="sync-option-icon" data-header-icon="lock" aria-hidden="true"></span>
+      <span class="sync-option-text"><span class="sync-option-title">Locked</span><span class="sync-option-sub">Cannot log in, and a session that is open ends at once</span></span></label>
+    </div>
     </div>
     <!-- On a master: the server whose access is shown below, this one or a member -->
     <div id="user-servers" class="user-templates user-servers" hidden></div>

@@ -60,7 +60,7 @@ function canSql(connection, database, action) {
 const buttonPermission = {
 	"Publish": "publish", "Publish all": "publish", "Publish environments": "publish",
 	"Clear logs": "clear_logs", "Sync data…": "sync_data", "Sync settings…": "sync_settings", "Sync setup…": "sync_setup",
-	"Fix permissions": "files", "Change bindings": "bindings", "Issue certificate": "certificate", "Change environment": "environment",
+	"Fix permissions": "files", "Change bindings": "bindings", "Blocking…": "blocking", "Issue certificate": "certificate", "Change environment": "environment",
 	"Check service": "admin", "Edit service": "admin", "Edit config": "admin", "Edit web.config": "files", "Edit appsettings.json": "appsettings",
 	"Stop": "service", "Start": "service", "Restart": "service", "Logs": "logs", "Shell": "terminal", "Files": "files",
 	"Copy site": "copy_site", "Delete site": "delete", "Remove environment": "delete", "Delete everything": "delete_all",
@@ -1750,9 +1750,16 @@ function siteOwnerText(site) {
 	const owner = site.given_to?.length ? dnsOwnerOf({ given_to: site.given_to }) : (() => { const found = siteDomainOwner(site); return found ? dnsOwnerOf(found) : null; })();
 	return owner?.text || "";
 }
+// What a site's badges say (Umbraco, v13.5.1, .NET 8, .NET Framework 4.5.2, Windows…), so the search finds them too;
+// read once a site as it is listed
+const badgeTexts = new WeakMap();
+function badgeWords(site, make) {
+	if (!badgeTexts.has(site)) badgeTexts.set(site, [...make(site).children].map((badge) => badge.textContent).join(" "));
+	return badgeTexts.get(site);
+}
 function matchesQuery(site) {
 	const haystack = site.name + " " + siteLabel(site) + " " + site.environments.map((e) => e.binding + " " + bindingLabel(e) + " " + (e.host || "")).join(" ")
-		+ " " + siteOwnerText(site);
+		+ " " + siteOwnerText(site) + " " + badgeWords(site, kindBadges);
 	return matchesSearch(haystack, query);
 }
 
@@ -1851,10 +1858,10 @@ const buttonStyles = {
 	"Stop": ["stop", "red"], "Clear logs": ["eraser", "gray"], "Clear log": ["eraser", "amber"], "Run": ["play", "green"], "Logs": ["file", "gray"],
 	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
-	"Apache error logs": ["file", "teal"], "Who can reach it…": ["shield", "purple"],
+	"Apache error logs": ["file", "teal"],
 	"Copy site": ["file", "blue"],
 	"Publish from your machine…": ["upload", "green"],
-	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"],
+	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"], "Blocking…": ["shield", "red"],
 	"Check service": ["activity", "teal"], "Test Apache config": ["activity", "teal"], "Admin site": ["manage", "gray"],
 	"Remove environment": ["server", "amber"], "Edit service": ["pencil", "amber"], "Edit config": ["pencil", "amber"], "Edit web.config": ["pencil", "amber"], "Edit appsettings.json": ["pencil", "amber"], "Delete*": ["trash", "red"],
 };
@@ -2030,8 +2037,8 @@ function renderSites() {
 	// An administrator's sites on every server: a group a server, its name over its sites (a user sees none of that)
 	const servers = namesServers() ? joinedMembers() : [];
 	box.classList.toggle("grouped", servers.length > 0);
-	// Grouped, each server has its own choice beside its name: the overview's one is not shown
-	$("#site-layout-toggle").hidden = servers.length > 0;
+	// Grouped, each server has its own choice beside its name: the overview's one is not shown (nor without sites)
+	$("#site-layout-toggle").hidden = visible.length === 0 || servers.length > 0;
 	if (servers.length) {
 		box.classList.remove("list");
 		// A section a server: its name and its layout, then its own sites as cards or a list (the rows of one grid are
@@ -2092,8 +2099,9 @@ async function refreshWindowsSites(fresh = false, again = false) {
 function windowsSearched() {
 	if (!currentUser?.admin || !windowsSites.length) return [];
 	const words = searchWords($("#search").value);
-	// By its folder, binding and server, and by whose it is (its domain's owner, as on the other sites)
-	const found = (server, site) => matchesWords(words, (word) => [site.folder, site.binding, site.backend, server.name, siteOwnerText(windowsAsSite(site))].join(" ").toLowerCase().includes(word));
+	// By its folder, binding and server, by whose it is (its domain's owner, as on the other sites), and by its badges
+	const found = (server, site) => matchesWords(words, (word) => [site.folder, site.binding, site.backend, server.name, siteOwnerText(windowsAsSite(site)),
+		badgeWords(site, windowsSiteBadges)].join(" ").toLowerCase().includes(word));
 	return windowsSites.map((server) => ({ ...server, sites: server.sites.filter((site) => found(server, site)) }));
 }
 // A Windows site under the filter chosen: All, its kind, and its Umbraco version; the others are read of this server's
@@ -3182,8 +3190,16 @@ function envPanel(site, env) {
 	if (environment) heading.append(el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
 	heading.append(httpsLock(env.https));
 	if (isRemoteEnv(env)) heading.append(remoteIcon(env));
-	// The admin site: who can reach it, at the right of its card's head
-	if (site.admin && !isTarget(env) && currentUser.admin) heading.append(el("button", { type: "button", textContent: "Who can reach it…", className: "small env-head-action", onclick: () => openAdminAccess() }));
+	// Kept to its own Blocking rules: what they keep out (or the few addresses it is open to), at a glance
+	const counted = isTarget(env) ? env.blocking : site.blocking;
+	if (counted) {
+		const only = counted.only !== undefined;
+		const parts = only ? [] : [counted.continents && `${counted.continents} region${counted.continents === 1 ? "" : "s"}`, counted.countries && `${counted.countries} countr${counted.countries === 1 ? "y" : "ies"}`,
+			counted.block && `${counted.block} address${counted.block === 1 ? "" : "es"}`].filter(Boolean);
+		const text = only ? `Only ${counted.only} address${counted.only === 1 ? "" : "es"}` : `Blocks ${parts.join(" · ")}`;
+		if (only || parts.length) heading.append(el("span", { className: "badge env-blocking", title: only ? "Reached from these addresses only"
+			: `Kept out: ${parts.join(", ")}${counted.allow ? `; ${counted.allow} always allowed` : ""}` }, svgIcon("shield"), text));
+	}
 	if (missing) heading.append(el("span", { className: "badge env-missing", textContent: "Not found on server" }));
 	const pending = publishBadge(env);
 	if (pending && !missing) heading.append(el("div", { className: "publish-status" }, pending));
@@ -3251,10 +3267,18 @@ function envPanel(site, env) {
 	const manage = el("div", { className: "actions" });
 	manage.dataset.group = "Manage";
 	const addManage = (label, handler, className) => add(label, handler, className, manage);
+	// Who may reach it: its own Blocking, on this server's sites and their environments here (not the admin site, a
+	// Windows one or another server's environment), beside Stop and Restart
+	const blocking = (site.admin ? currentUser.admin && !isTarget(env) : (!isTarget(env) || env.mode === "local") && env.mode !== "windows") && !missing;
+	// After Stop and Restart a group of its own, set off by a thin line (group-start)
+	const addBlocking = () => add("Blocking…", () => openSiteBlocking(site, env), "desktop-only" + (env.unit || env.mode === "remote" ? " group-start" : ""));
 	if ((env.unit || env.mode === "remote") && !missing) {
 		if (env.unit !== site.name || !site.admin) add(env.state === "active" ? "Stop" : "Start", () => serviceAction(site, env, env.state === "active" ? "stop" : "start"));
 		add("Restart", () => serviceAction(site, env, "restart"));
+		if (blocking) addBlocking();
 		add("Logs", () => showLogs(site, env));
+	} else if (blocking) {
+		addBlocking();
 	}
 	if (missing) {
 		// Only Publish and Delete site are offered: there is nothing on the server to work with
@@ -3412,6 +3436,16 @@ function envPanel(site, env) {
 	for (const row of [quick, sync, extraTools, actions]) {
 		const first = row && [...row.children].find((node) => node.classList.contains("script-menu") || /^(Clear logs|Sync settings…|Sync data…|Edit .*|Logs|Shell|Files)$/.test(node.textContent));
 		if (first && first !== row.firstElementChild) first.classList.add("push-right");
+	}
+	// Kinds of work set apart in small groups by a thin line: reading the logs from Shell and Files, clearing them
+	// from the custom scripts, the names and certificate from the environment's kind
+	for (const row of [quick, settings, actions]) {
+		for (const node of row ? [...row.children] : []) {
+			const before = node.previousElementSibling?.textContent.trim();
+			const label = node.textContent.trim();
+			if ((before === "Logs" && /^(Shell|Files)$/.test(label)) || (before === "Clear logs" && (node.classList.contains("script-menu") || label === "New script…"))
+				|| (/^(Change bindings|Issue certificate)$/.test(before) && label === "Change environment")) node.classList.add("group-start");
+		}
 	}
 	// A phone keeps what is used on the go: publish, the syncs, start or stop, restart, logs, clearing them, checking the
 	// service, a certificate, the environment's kind and Remove environment. A site is not deleted from a phone. The rest
@@ -4893,11 +4927,11 @@ function drawTwoFactor(state) {
 	twoFactor = state;
 	currentUser.two_factor = state.on;
 	drawTwoFactorBadge(state.on);
-	$("#profile-two-factor-note").textContent = state.required ? "required here" : state.on ? "" : "optional";
+	$("#profile-two-factor-note").textContent = state.required ? "required for you" : state.on ? "" : "optional";
 	const canPasskey = state.passkeys_ready && window.harborPasskey?.supported();
 	const removeOne = (what, ok, done) => () => withPassword({ icon: "trash", title: `${ok} ${what}?`, ok, danger: true,
 		text: state.required && state.passkeys.length + state.totp + state.email === 1
-			? "Two-step sign-in is required here: this is your only way, so it cannot go." : `You no longer sign in with ${what}.` }, async (password) => {
+			? "Two-step sign-in is required for you: this is your only way, so it cannot go." : `You no longer sign in with ${what}.` }, async (password) => {
 		drawTwoFactor(await done(password));
 		toast(`${ok === "Remove" ? "Removed" : "Turned off"} ${what}`, "ok");
 	});
@@ -6860,20 +6894,24 @@ const pathPattern = (paths) => paths.map(regexEscape).join("|");
 // The fields a snippet asks for, the same for IIS and Apache
 const snippetFields = {
 	ignore: { description: "The rules after this one leave these paths alone.", fields: [
-		{ name: "paths", label: "Paths to leave alone", umbraco: "umbraco/api, umbraco/surface, umbraco/backoffice", placeholder: "api, webhooks", hint: "Separate them with spaces or commas." }] },
-	ips: { description: "Only these addresses reach the site, or the paths chosen. This server itself always does.", fields: [
+		// Umbraco: all of /umbraco (its backoffice, Management and Delivery APIs, forms' surface controllers), in every version
+		{ name: "paths", label: "Paths to leave alone", umbraco: "umbraco", placeholder: "api, webhooks", hint: "With or without a / in front, separated by spaces or commas, like admin, members/area.",
+			umbracoHint: "umbraco covers its backoffice, its APIs and forms in every version. Add the site's own API paths, if it has any." }] },
+	ips: { description: "Only these addresses reach the site, or the paths chosen. This server itself always does.",
+		// On Linux the whole site is kept to some addresses by Blocking… on its card: here only paths
+		apacheDescription: "Only these addresses reach the paths chosen. This server itself always does. For the whole site, use Blocking… on the site's card.", fields: [
 		{ name: "addresses", label: "Allowed IP addresses", placeholder: "192.0.2.10, 198.51.100.7", hint: "Separate them with spaces or commas.", yourAddress: true },
 		// Choices as segments: [value, title, line under it, only for this kind of config]
-		{ name: "scope", label: "Protect", options: [["paths", "Chosen paths", "Only the paths below"], ["site", "The whole site", "Certificate renewal still gets through"]] },
-		{ name: "paths", label: "Paths to protect", umbraco: "umbraco", placeholder: "admin, private", showIf: ["scope", "paths"],
+		{ name: "scope", label: "Protect", icons: { paths: "folder", site: "globe" }, options: [["paths", "Chosen paths", "Those below"], ["site", "The whole site", "But certificate renewal", "iis"]] },
+		{ name: "paths", label: "Paths to protect", umbraco: "umbraco", placeholder: "admin, private", showIf: ["scope", "paths"], hint: "With or without a / in front, separated by spaces or commas, like admin, members/area.",
 			umbracoHint: "Add app_plugins only if no package serves visitors files from it: Umbraco Forms does, and its forms would stop working." },
-		{ name: "response", label: "Others get", options: [["forbidden", "403", "Forbidden"], ["notfound", "404", "As if it was not there"], ["redirect", "Redirect", "Sent somewhere else"], ["abort", "Closed", "No answer at all", "iis"]] },
+		{ name: "response", label: "Others get", icons: { forbidden: "lock", notfound: "eye-off", redirect: "external", abort: "x" }, options: [["forbidden", "403", "Forbidden"], ["notfound", "404", "Not found"], ["redirect", "Redirect", "Sent elsewhere"], ["abort", "Closed", "No answer", "iis"]] },
 		{ name: "target", label: "Redirect to", value: "/", showIf: ["response", "redirect"], hint: "A path on the site, like /, or a whole address.",
 			// The whole site closed: a path on it is closed too, and would send the visitor round and round
 			wholeSite: { placeholder: "https://www.google.dk/", hint: "An address on another site: every path on this one is closed." } }] },
 	domain: { description: "Every other name the site answers on is sent to this one.", fields: [
 		{ name: "domain", label: "Domain", placeholder: "example.dk", hint: "Always to https://. A whole address, like https://example.dk, works too." },
-		{ name: "status", label: "Redirect", options: [["permanent", "Permanent", "301: browsers and search engines remember it"], ["temporary", "Temporary", "302: nothing is remembered"]] }] },
+		{ name: "status", label: "Redirect", icons: { permanent: "arrow-right", temporary: "clock" }, options: [["permanent", "Permanent", "301 · remembered"], ["temporary", "Temporary", "302 · not remembered"]] }] },
 	// Without fields: the header says what it does, and Insert puts it in
 	slash: { description: "Addresses without a / at the end are sent to the same address with one. Files, /umbraco and /media are left alone.", fields: [] },
 	www: { description: "Visitors on www.domain are sent to the domain without www, on https.", fields: [] },
@@ -7174,17 +7212,26 @@ function askSnippet(key, snippet, config) {
 	const form = $("#form-snippet");
 	const error = $("#snippet-error");
 	$("#snippet-title").textContent = snippet.label;
-	$("#snippet-description").textContent = spec.description || "Inserted as it is. Check it in the file before you save.";
 	const kind = snippetKind();
+	$("#snippet-description").textContent = spec[`${kind}Description`] || spec.description || "Inserted as it is. Check it in the file before you save.";
 	const rows = spec.fields.map((field) => {
 		if (field.options) {
 			// A choice is segments side by side, the first chosen; a choice for one kind of config only is left out elsewhere
 			const options = field.options.filter((option) => !option[3] || option[3] === kind);
-			const segments = el("div", { className: "samba-segments", role: "radiogroup", ariaLabel: field.label },
-				...options.map(([value, title, line], index) => el("label", { className: "samba-segment" },
+			// Only one left for this kind of config: nothing to choose, so it is not shown
+			if (options.length === 1) {
+				const row = el("input", { type: "hidden", name: field.name, value: options[0][0] });
+				row.dataset.field = field.name;
+				return [field, row];
+			}
+			// As tiles, as Blocking… has them: an icon, a name and a line under it, blue with a check when chosen
+			const count = ["", "", "two", "three", "four"][options.length] || "";
+			const segments = el("div", { className: `access-regions access-options snippet-options ${count}`, role: "radiogroup", ariaLabel: field.label },
+				...options.map(([value, title, line], index) => el("label", { className: "access-region choice" },
 					el("input", { type: "radio", name: field.name, value, checked: index === 0 }),
-					el("strong", { textContent: title }), ...(line ? [el("small", { textContent: line })] : []))));
-			segments.style.gridTemplateColumns = `repeat(${options.length}, minmax(0, 1fr))`;
+					el("span", { className: "access-region-icon" }, svgIcon(field.icons?.[value] || "check")),
+					el("span", { className: "access-region-text" }, el("strong", { textContent: title }), ...(line ? [el("small", { textContent: line })] : [])),
+					el("span", { className: "access-region-check" }, svgIcon("check")))));
 			const row = el("fieldset", { className: "snippet-choice" }, el("legend", { textContent: field.label }), segments);
 			row.dataset.field = field.name;
 			return [field, row];
@@ -7192,7 +7239,8 @@ function askSnippet(key, snippet, config) {
 		// Umbraco's own paths are filled in for an Umbraco site only; any other site gets an example to replace
 		const value = field.umbraco && openFileSite?.kind === "umbraco" ? field.umbraco : field.value || "";
 		const input = el("input", { name: field.name, value, placeholder: field.placeholder || "", autocomplete: "off", spellcheck: false });
-		const hint = (openFileSite?.kind === "umbraco" && field.umbracoHint) || field.hint;
+		// How to write it, and on an Umbraco site what to know of its own paths after it
+		const hint = [field.hint, openFileSite?.kind === "umbraco" ? field.umbracoHint : ""].filter(Boolean).join(" ");
 		const row = el("label", {}, field.label, input, ...(hint ? [el("small", { className: "hint", textContent: hint })] : []));
 		row.dataset.field = field.name;
 		return [field, row];
@@ -7217,7 +7265,17 @@ function askSnippet(key, snippet, config) {
 			for (const input of row.querySelectorAll("input, select")) input.disabled = !chosen;
 		}
 	};
-	form.onchange = showFields;
+	// A choice that brings a field (the address of a redirect, the paths to protect) puts the cursor in it, in view
+	form.onchange = (event) => {
+		showFields();
+		if (event.target.type !== "radio") return;
+		const shown = rows.find(([field]) => field.showIf?.[0] === event.target.name && field.showIf[1] === event.target.value);
+		const input = shown?.[1].querySelector("input");
+		if (!input) return;
+		input.focus({ preventScroll: true });
+		input.select();
+		shown[1].scrollIntoView({ block: "nearest", behavior: "smooth" });
+	};
 	showFields();
 	error.textContent = "";
 	return new Promise((resolve) => {
@@ -9683,7 +9741,7 @@ $("#switch-dns").onclick = fromTheTop(() => "#dns");
 $("#switch-mail").onclick = fromTheTop(() => "#mail");
 // The DNS page's buttons as the SQL page's: an icon and a colour each
 function decorateDns() {
-	const styles = { "New record": ["plus", "green"], "Purge cache…": ["eraser", "amber"], "Edit…": ["pencil", "blue"] };
+	const styles = { "New record": ["plus", "green"], "Export": ["download", "purple"], "Import…": ["upload", "blue"], "Purge cache…": ["eraser", "amber"], "Edit…": ["pencil", "blue"] };
 	for (const button of $("#view-dns").querySelectorAll("button:not([data-tone]):not(.pselect-trigger)")) {
 		const style = styles[button.textContent.trim()];
 		if (!style) continue;
@@ -13696,69 +13754,6 @@ function addressIn(address, item) {
 	const size = 2 ** (32 - Math.min(32, Math.max(0, Number(bits))));
 	return Math.floor(mine / size) === Math.floor(start / size);
 }
-// Who can reach the admin site: everywhere, or some addresses (its Apache config), from a button on its page.
-// Leaving out your own address locks you out at once, so that is said and must be ticked.
-const openAdminAccess = () => run(async () => {
-	const dialog = $("#dlg-admin-access");
-	const { addresses, yours, response = "forbidden", target = "" } = await api("/api/admin-access");
-	const list = $("#admin-access-list");
-	const mode = (value) => { for (const radio of dialog.querySelectorAll("[name=access_mode]")) radio.checked = radio.value === value; };
-	const lines = () => list.value.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
-	const update = () => {
-		const some = dialog.querySelector("[name=access_mode]:checked")?.value === "some";
-		$("#admin-access-list-row").hidden = !some;
-		list.required = some;
-		// The address to send others to, only when they are sent somewhere
-		const redirect = responseChoice() === "redirect";
-		$("#admin-access-target-row").hidden = !redirect;
-		$("#admin-access-target").required = some && redirect;
-		$("#admin-access-lockout-row").hidden = true;
-		$("#admin-access-lockout").checked = false;
-	};
-	list.value = addresses.join("\n");
-	// What others get: three segments, the redirect's address under them when it is chosen
-	const responses = [...dialog.querySelectorAll("[name=admin_access_response]")];
-	const responseChoice = () => responses.find((radio) => radio.checked)?.value || "forbidden";
-	for (const radio of responses) {
-		radio.checked = radio.value === response;
-		radio.onchange = () => { update(); if (radio.value === "redirect") $("#admin-access-target").focus(); };
-	}
-	$("#admin-access-target").value = target;
-	mode(addresses.length ? "some" : "all");
-	$("#admin-access-yours").textContent = yours;
-	// Whether your address is in the list, also within a range: Add it, or In the list
-	const showMine = () => {
-		const listed = lines().some((item) => addressIn(yours, item));
-		$("#admin-access-mine-in").hidden = !listed;
-		$("#admin-access-add-mine").hidden = listed;
-	};
-	$("#admin-access-add-mine").onclick = () => { if (!lines().includes(yours)) list.value = [...lines(), yours].join("\n"); showMine(); list.focus(); };
-	for (const radio of dialog.querySelectorAll("[name=access_mode]")) radio.onchange = update;
-	list.oninput = () => { $("#admin-access-lockout-row").hidden = true; showMine(); };
-	update();
-	showMine();
-	$("#admin-access-cancel").onclick = () => dialog.close();
-	$("#form-admin-access").onsubmit = (event) => {
-		event.preventDefault();
-		const some = dialog.querySelector("[name=access_mode]:checked")?.value === "some";
-		const answer = responseChoice();
-		const payload = { addresses: some ? lines() : [], response: answer, target: answer === "redirect" ? $("#admin-access-target").value.trim() : "",
-			confirm_lockout: $("#admin-access-lockout").checked };
-		run(async () => {
-			try {
-				await api("/api/admin-access", { json: payload });
-			} catch (error) {
-				// Not saved: the list leaves out your address. Saying so, and asking for the tick.
-				if (/locked out/.test(error.message)) { $("#admin-access-lockout-row").hidden = false; throw error; }
-				throw error;
-			}
-			dialog.close();
-			const others = { forbidden: "others get 403", notfound: "others get 404", redirect: `others are sent to ${payload.target}` }[answer];
-			toast(some ? `The admin site can be reached from ${payload.addresses.length} address${payload.addresses.length === 1 ? "" : "es"} only: ${others}.` : "The admin site can be reached from everywhere.", "ok");
-		});
-	};
-	dialog.showModal();
-});
 // Release notes are Markdown: headings, lists and paragraphs, built as text so nothing in them runs
 function markdownBlock(text) {
 	const box = el("div", { className: "release-notes" });
@@ -14160,7 +14155,7 @@ function mailServerBar(part) {
 			...mailServerParts().map(([name, label, icon, open]) => el("button", { type: "button", role: "tab", ariaSelected: String(name === part),
 				className: "cf-segment" + (name === part ? " active" : ""), onclick: () => name !== part && run(open) }, svgIcon(icon), label))),
 		// mailcow's own UI, a click away, for the rest
-		...(mailHost ? [el("a", { className: "button-link tool-open-admin", href: `https://${mailHost}/`, target: "_blank", rel: "noopener noreferrer",
+		...(mailHost ? [el("a", { className: "button-link tool-open-admin", href: `https://${mailHost}/admin`, target: "_blank", rel: "noopener noreferrer",
 			title: `mailcow's own UI at ${mailHost}, in a new tab` }, svgIcon("external"), "Open mailcow")] : []));
 }
 $("#mail-new-domain").prepend(svgIcon("plus"));
@@ -15674,6 +15669,7 @@ function drawSimplyDomain(found) {
 	// An administrator locks and opens them for users, as in Cloudflare
 	dnsAdmin = Boolean(found.admin);
 	$("#dns-new").hidden = !found.may.records || !answers;
+	$("#dns-export").hidden = $("#dns-import").hidden = $("#dns-new").hidden;
 	// Nothing to change, nothing to find among: no filter either
 	$("#cf-part-dns .cf-part-bar").hidden = !found.may.records || !answers;
 	if (found.may.records) {
@@ -15827,6 +15823,8 @@ $("#dns-zone-filter").addEventListener("keydown", (event) => {
 	$("#dns-zones .dns-zone")?.click();
 });
 $("#dns-new").onclick = () => editDnsRecord();
+$("#dns-export").onclick = (event) => run(() => busyClick(event.currentTarget, exportDnsZone));
+$("#dns-import").onclick = () => importDnsZone();
 $("#dns-filter").addEventListener("input", () => {
 	const words = searchWords($("#dns-filter").value);
 	for (const row of document.querySelectorAll("#dns-records .dns-record[data-search]")) row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word));
@@ -15958,6 +15956,7 @@ async function showDnsZone(id, known = null) {
 	const changed = parts.join() !== cfParts.join();
 	cfParts = parts;
 	$("#dns-new").hidden = !cfParts.includes("dns");
+	$("#dns-export").hidden = $("#dns-import").hidden = $("#dns-new").hidden;
 	$("#cf-part-dns .cf-part-bar").hidden = false;
 	drawDnsRecords();
 	// The domain opened: its records' filter has the focus, to type in at once (not on a phone, where it would bring
@@ -16395,7 +16394,7 @@ function editDnsRecord(record = null) {
 	// Proxied: an option card as Harbor's dialogs have them
 	const proxyRow = checkOption("dns_proxied", "Proxied", "Through Cloudflare: its cache and protection, the server's address hidden", Boolean(record?.proxied), "cloud", "amber");
 	const proxied = proxyRow.querySelector("input");
-	// An administrator: whether users may change it (a proxied record locked until opened)
+	// An administrator: whether users may change it (open unless locked here, proxied or not)
 	const lockRow = checkOption("dns_locked", "Locked for users", "They see it, and cannot change or delete it", record ? record.locked : false, "lock", "red");
 	lockRow.hidden = !dnsAdmin;
 	const nameHints = { SRV: "The service and protocol first, such as _sip._tcp (@ is not one)", CAA: "@ for the domain itself", MX: "@ for the domain's own mail" };
@@ -16446,6 +16445,65 @@ function editDnsRecord(record = null) {
 			const id = record?.id || saved.id;
 			if (dnsAdmin && id && lock !== Boolean(record?.locked ?? false)) await api(`${dnsBase()}/records/${id}/lock`, { method: "PUT", json: { locked: lock } });
 			toast(record ? `${kind} ${body.name || "@"} saved.` : `${kind} ${body.name || "@"} made.`, "ok");
+			await dnsReload();
+		} });
+}
+// Export: the domain's records as a zone file (BIND), downloaded, which Cloudflare, Simply.com and most DNS hosts import
+async function exportDnsZone() {
+	const file = await api(`${dnsBase()}/export`);
+	const link = el("a", { href: URL.createObjectURL(new Blob([file.text], { type: "text/plain" })), download: file.name });
+	document.body.append(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+	toast(`${file.name} is downloaded.`, "ok");
+}
+// Import: a zone file pasted or chosen, read first, then what it makes shown (what is there already and what is left
+// out said), and made only when that is confirmed. Nothing is changed or deleted: only records the domain has not
+const dnsImportLine = (record) => el("div", { className: "dns-import-row" },
+	el("span", { className: "badge dns-type dns-type-" + record.type.toLowerCase(), textContent: record.type }),
+	el("strong", { className: "dns-import-name", title: record.name, textContent: dnsShortName(record.name) }),
+	el("code", { className: "dns-import-content", title: record.content, textContent: record.content }),
+	el("span", { className: "dns-import-chips" }, el("span", { className: "dns-chip", title: "TTL" }, svgIcon("clock"), dnsTtl(record.ttl)),
+		...(record.proxied ? [el("span", { className: "dns-chip proxied" }, svgIcon("cloud"), "Proxied")] : [])));
+function importDnsZone(text = "") {
+	const area = el("textarea", { name: "zone_file", rows: 12, spellcheck: false, required: true, className: "dns-import-text", value: text,
+		placeholder: `$ORIGIN ${dnsOpenName()}.\n@\t3600\tIN\tA\t203.0.113.10\nwww\t3600\tIN\tCNAME\t${dnsOpenName()}.` });
+	const picker = el("input", { type: "file", accept: ".zone,.txt,.db,.bind,text/plain", hidden: true });
+	const chosen = el("small", { className: "hint", textContent: "A BIND zone file, as Cloudflare, Simply.com and most DNS hosts export it" });
+	picker.onchange = () => run(async () => {
+		const file = picker.files[0];
+		if (!file) return;
+		if (file.size > 1024 * 1024) throw new Error("The zone file is larger than 1 MB.");
+		area.value = await file.text();
+		chosen.textContent = file.name;
+	});
+	openFormDialog({ icon: "upload", title: `Import records into ${dnsOpenName()}`, ok: "Read records", wide: true,
+		text: `Records the file has and ${dnsOpenName()} has not are made in ${dnsKeeper()}; none is changed or deleted. You see what is made before it is.`,
+		fields: [el("label", { className: "dns-field" }, "Zone file", area, chosen), picker],
+		extra: [tonedButton("Choose file…", "folder", "blue", () => picker.click())],
+		submit: async () => {
+			const plan = await api(`${dnsBase()}/import`, { method: "POST", json: { text: area.value, dry: true } });
+			showDnsImport(area.value, plan);
+			return false;
+		} });
+}
+function showDnsImport(text, plan) {
+	const count = plan.make.length;
+	const said = [`${count} record${count === 1 ? "" : "s"} to make`, ...(plan.there ? [`${plan.there} there already`] : []), ...(plan.left.length ? [`${plan.left.length} left out`] : [])];
+	const left = plan.left.length ? [el("div", { className: "ns-section", textContent: "Left out" }),
+		el("div", { className: "dns-import-left" }, ...plan.left.map((item) => el("div", { className: "dns-import-row left" }, svgIcon("alert"),
+			el("code", { className: "dns-import-content", title: item.text, textContent: (item.line ? `${item.line}: ` : "") + item.text }),
+			el("small", { textContent: item.why }))))] : [];
+	openFormDialog({ icon: "upload", title: count ? `Import ${count} record${count === 1 ? "" : "s"} into ${dnsOpenName()}?` : `Nothing to import into ${dnsOpenName()}`,
+		ok: count ? `Import ${count} record${count === 1 ? "" : "s"}` : "", closeOnly: !count, wide: true,
+		text: said.join(", ") + (count ? `. They are made in ${dnsKeeper()} at once.` : "."),
+		fields: [...(count ? [el("div", { className: "dns-import-list" }, ...plan.make.map(dnsImportLine))] : []), ...left],
+		extra: [tonedButton("Back", "undo", "amber", () => importDnsZone(text))],
+		submit: async () => {
+			const done = await api(`${dnsBase()}/import`, { method: "POST", json: { text, dry: false } });
+			toast(`${done.made} record${done.made === 1 ? "" : "s"} imported into ${dnsOpenName()}` + (done.failed.length ? `; not taken: ${done.failed.join("; ")}` : "."),
+				done.failed.length ? "error" : "ok");
 			await dnsReload();
 		} });
 }
@@ -17157,6 +17215,224 @@ const defaultSqlActions = ["query", "backup"];
 async function openUsers() {
 	usersData = await api("/api/users");
 	renderUsers();
+	await openBlocked();
+}
+// Users: the addresses blocked after failed sign-ins, each with the names it tried, shown under the users when there
+// are any (those an administrator blocked are in the admin site's Blocking…)
+async function openBlocked() {
+	const list = await api("/api/security/blocked").catch(() => ({ blocked: [] }));
+	renderBlocked(list.blocked.filter((item) => !item.by));
+}
+// The regions and countries kept out, chosen as chips (ticked: kept out), the countries found by typing; a country in
+// a region ticked is taken off the countries while the region is ticked (rules: known_*)
+function countryPicker(rules, chosenCountries, chosenContinents, exempt = []) {
+	// Regions as tiles: each with its globe, its name and how many countries it holds, red with a check when kept out.
+	// A region chosen ticks each of its countries, and one taken off again is let in (an exception): one country let
+	// in from everywhere is every region and one country untick. Saved as regions, countries outside them and
+	// exceptions, so a country new to a region is kept out with it
+	const regionOf = Object.fromEntries(rules.known_countries.map((item) => [item.code, item.continent]));
+	const inRegion = (code) => rules.known_countries.filter((item) => item.continent === code).length;
+	const regionText = new Map();
+	const continents = el("div", { className: "access-regions" }, ...rules.known_continents.map((item) => {
+		const text = el("small");
+		regionText.set(item.code, text);
+		return el("label", { className: "access-region" },
+			el("input", { type: "checkbox", name: "continent", value: item.code, checked: chosenContinents.includes(item.code) }),
+			el("span", { className: "access-region-icon" }, svgIcon("globe")),
+			el("span", { className: "access-region-text" }, el("strong", { textContent: item.name, title: item.name }), text),
+			el("span", { className: "access-region-check" }, svgIcon("check")));
+	}));
+	const ticked = (code) => chosenCountries.includes(code) || chosenContinents.includes(regionOf[code]) && !exempt.includes(code);
+	const countries = el("div", { className: "access-chips choose access-countries" }, ...rules.known_countries.map((item) => el("label", { className: "grant-chip access-pick", "data-search": `${item.name} ${item.code}`.toLowerCase() },
+		el("input", { type: "checkbox", name: "country", value: item.code, checked: ticked(item.code) }), el("span", { textContent: item.name }))));
+	const search = grantSearch(countries, "Find a country…", ".access-pick");
+	search.classList.add("access-search");
+	search.reset();
+	// Two groups, those let in first (the few to find when most are kept out), then those kept out; a country moves
+	// as it is ticked. A group's heading shows only while some of it is in view
+	const letIn = el("div", { className: "access-group" }), keptOut = el("div", { className: "access-group" });
+	const headings = () => {
+		for (const [heading, ticked] of [[letIn, false], [keptOut, true]]) {
+			const own = [...countries.querySelectorAll(".access-pick")].filter((chip) => chip.querySelector("input").checked === ticked);
+			heading.textContent = `${ticked ? "Kept out" : "Let in"} · ${own.length}`;
+			heading.hidden = !own.some((chip) => !chip.hidden);
+		}
+	};
+	const regroup = () => {
+		const chips = [...countries.querySelectorAll(".access-pick")];
+		countries.replaceChildren(letIn, ...chips.filter((chip) => !chip.querySelector("input").checked),
+			keptOut, ...chips.filter((chip) => chip.querySelector("input").checked));
+		headings();
+	};
+	search.querySelector("input").addEventListener("input", headings);
+	search.querySelector(".search-clear").addEventListener("click", headings);
+	const regionBox = (code) => continents.querySelector(`input[value="${code}"]`);
+	const countriesOf = (code) => [...countries.querySelectorAll("input")].filter((input) => regionOf[input.value] === code);
+	// Each region's line: how many it holds, or how many of them are kept out when some are let in
+	const counts = () => {
+		for (const [code, text] of regionText) {
+			const all = inRegion(code), kept = countriesOf(code).filter((input) => input.checked).length;
+			text.textContent = regionBox(code).checked && kept < all ? `${kept} of ${all} kept out` : `${all} countr${all === 1 ? "y" : "ies"}`;
+		}
+	};
+	continents.addEventListener("change", (event) => {
+		for (const input of countriesOf(event.target.value)) input.checked = event.target.checked;
+		counts();
+		regroup();
+	});
+	// A region with none of its countries left is no longer chosen; one with all of them ticked is
+	countries.addEventListener("change", (event) => {
+		const code = regionOf[event.target.value], box = regionBox(code);
+		const own = countriesOf(code);
+		if (box && box.checked && own.every((input) => !input.checked)) box.checked = false;
+		else if (box && !box.checked && own.every((input) => input.checked)) box.checked = true;
+		counts();
+		regroup();
+	});
+	counts();
+	regroup();
+	const chosen = () => new Set([...continents.querySelectorAll("input:checked")].map((input) => input.value));
+	return {
+		fields: [el("div", { className: "ns-section", textContent: "Regions" }), continents,
+			el("div", { className: "ns-section", textContent: "Countries" }), search, search.empty, countries],
+		continents: () => [...chosen()],
+		countries: () => [...countries.querySelectorAll("input:checked")].map((input) => input.value).filter((code) => !chosen().has(regionOf[code])),
+		exempt: () => [...countries.querySelectorAll("input:not(:checked)")].map((input) => input.value).filter((code) => chosen().has(regionOf[code])),
+	};
+}
+// Who may reach a site (Blocking… on its card): from everywhere but the countries, regions and addresses kept out, or
+// from some addresses only; and what those kept out get. The admin site's the same, kept by Harbor itself. Apache asks
+// Harbor about each request to a site with rules; Let's Encrypt is never kept out
+const openSiteBlocking = (site, env) => run(async () => {
+	const url = `/api/sites/${encodeURIComponent(site.name)}/blocking${isTarget(env) ? `?target=${encodeURIComponent(env.target || "prod")}` : ""}`;
+	const where = isTarget(env) ? bindingLabel(env) || env.unit || siteLabel(site) : siteLabel(site);
+	const rules = await api(url);
+	const you = rules.you || {};
+	const youWhere = you.country ? rules.known_countries.find((item) => item.code === you.country)?.name || you.country : "";
+	const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+	// A choice as tiles, as the regions are (an icon, a name and a line under it), blue with a check when chosen
+	const tiles = (name, items, chosen, className = "") => el("div", { className: "access-regions access-options " + className }, ...items.map(([value, icon, title, text]) =>
+		el("label", { className: "access-region choice" }, el("input", { type: "radio", name, value, checked: chosen === value }),
+			el("span", { className: "access-region-icon" }, svgIcon(icon)),
+			el("span", { className: "access-region-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+			el("span", { className: "access-region-check" }, svgIcon("check")))));
+	const picked = (box) => box.querySelector("input:checked")?.value;
+	// Reached from: everywhere (but those kept out below), or these addresses only
+	const reach = tiles("reach", [["everywhere", "globe", "Everywhere", "But those kept out below"], ["only", "lock", "These addresses only", "Every other is kept out"]], rules.mode || "everywhere", "two");
+	const onlyList = el("textarea", { name: "only", className: "mono site-blocking-list", spellcheck: false, placeholder: "e.g. 203.0.113.7\n10.0.0.0/8", value: (rules.only || []).join("\n") });
+	const onlyRow = el("label", {}, "An address or range a line", onlyList);
+	const addMine = (list) => {
+		const button = el("button", { type: "button", className: "small", onclick: () => {
+			if (!lines(list.value).includes(you.address)) list.value = [...lines(list.value), you.address].join("\n");
+			button.hidden = true;
+			list.focus();
+		} }, svgIcon("user"), `Add mine (${you.address})`);
+		button.hidden = !you.address || lines(list.value).includes(you.address);
+		list.addEventListener("input", () => { button.hidden = !you.address || lines(list.value).includes(you.address); });
+		return el("div", { className: "site-blocking-mine" }, button);
+	};
+	const onlyPart = el("div", { className: "site-blocking-part" }, onlyRow, ...(you.address ? [addMine(onlyList)] : []));
+	// Everywhere: the countries, regions and addresses kept out, and those always let in
+	const picker = countryPicker(rules, rules.countries, rules.continents, rules.exempt || []);
+	const blocked = el("textarea", { name: "block", className: "mono site-blocking-list", spellcheck: false, placeholder: "e.g. 203.0.113.7 Scans the site\n198.51.100.0/24",
+		value: rules.block.map((item) => item.reason ? `${item.address} ${item.reason}` : item.address).join("\n") });
+	const allowed = el("textarea", { name: "allow", className: "mono site-blocking-list", spellcheck: false, placeholder: "e.g. 203.0.113.7\n10.0.0.0/8", value: rules.allow.join("\n") });
+	const everywherePart = el("div", { className: "site-blocking-part" }, ...picker.fields,
+		el("div", { className: "ns-section", textContent: "Addresses" }),
+		el("div", { className: "site-blocking-lists" },
+			el("label", {}, site.admin ? "Blocked (one address a line, a reason after it)" : "Blocked (a reason after it)", blocked),
+			el("label", {}, "Always allowed", allowed)),
+		...(you.address ? [addMine(allowed)] : []));
+	// What those kept out get: the No access page, 403, 404, or sent to another address
+	const responses = tiles("kept_out", [["page", "shield", "No access", "A page that says so"], ["forbidden", "lock", "403", "Forbidden"],
+		["notfound", "eye-off", "404", "Not found"], ["redirect", "external", "Redirect", "To another address"]], rules.response || "page", "four");
+	const target = el("input", { type: "url", name: "target", placeholder: "https://www.example.com/", autocomplete: "off", spellcheck: false, value: rules.target || "" });
+	const targetRow = el("label", { className: "site-blocking-target" }, "Redirect to", target);
+	const update = () => {
+		const only = picked(reach) === "only";
+		onlyPart.hidden = !only;
+		everywherePart.hidden = only;
+		onlyList.required = only;
+		targetRow.hidden = picked(responses) !== "redirect";
+		target.required = !targetRow.hidden;
+	};
+	// The field shown is brought into view whole, not left under the dialog's buttons
+	const show = (field, row) => { field.focus({ preventScroll: true }); row.scrollIntoView({ block: "center", behavior: "smooth" }); };
+	reach.addEventListener("change", () => { update(); if (picked(reach) === "only") show(onlyList, onlyPart); });
+	responses.addEventListener("change", () => { update(); if (picked(responses) === "redirect") show(target, targetRow); });
+	update();
+	openFormDialog({ icon: "shield", title: `Who may reach ${where}`, ok: "Save",
+		text: site.admin ? "It gives root access to this server: only your own addresses is the safest. Harbor's own addresses are never kept out."
+			: "An address always allowed is let in whatever its country; Let's Encrypt is never kept out.",
+		fields: [
+			...(you.address ? [el("p", { className: "access-you" }, svgIcon("user"), `You are at ${you.address}${youWhere ? `, in ${youWhere}` : ""}: never kept out by what you save here.`)] : []),
+			el("div", { className: "ns-section", textContent: "Reached from" }), reach, onlyPart, everywherePart,
+			el("div", { className: "ns-section", textContent: "Those kept out get" }),
+			el("div", { className: "site-blocking-response" }, responses, targetRow),
+		],
+		submit: async (form) => {
+			clearFieldErrors(form);
+			const block = lines(blocked.value).map((line) => {
+				const [address, ...reason] = line.split(/\s+/);
+				return { address, reason: reason.join(" ") };
+			});
+			const only = picked(reach) === "only";
+			let answer;
+			try {
+				answer = await api(url, { method: "PUT", json: { mode: only ? "only" : "everywhere", only: lines(onlyList.value),
+					countries: picker.countries(), continents: picker.continents(), exempt: picker.exempt(), allow: lines(allowed.value), block,
+					response: picked(responses), target: picked(responses) === "redirect" ? target.value.trim() : "" } });
+			} catch (failure) {
+				const field = { only: onlyList, block: blocked, allow: allowed, target }[failure.data?.field];
+				if (field) {
+					fieldError(field, failure.message);
+					return false;
+				}
+				throw failure;
+			}
+			if (answer.added_you) toast(`Your address (${you.address}) is let in on ${where} with the rules, so you are not kept out yourself.`, "ok");
+			else toast(`Saved who may reach ${where}`, "ok");
+			await loadSites();
+		} });
+});
+// The blocked addresses last shown, filtered again as the filter is typed in (shown from five, as the users' is)
+let blockedShown = [];
+function renderBlocked(blocked = blockedShown) {
+	blockedShown = blocked;
+	$("#blocked-section").hidden = !blocked.length;
+	$("#blocked-count").textContent = blocked.length ? String(blocked.length) : "";
+	$("#blocked-filter-box").hidden = blocked.length <= 4;
+	if (blocked.length <= 4) $("#blocked-filter").value = "";
+	const words = searchWords($("#blocked-filter").value);
+	const text = (item) => [item.address, ...item.names.map((name) => name.username)].join(" ").toLowerCase();
+	const shown = blocked.filter((item) => matchesWords(words, (word) => text(item).includes(word)));
+	$("#blocked-list").replaceChildren(...(words.length && !shown.length ? [el("p", { className: "muted users-none", textContent: "No blocked address matches the filter." })] : []), ...shown.map((item) => {
+		// The users here first (one who forgot their password), then the names no user has (someone guessing), each the
+		// most tried first
+		const line = (name) => toolRow(name.username || "No name given", `${name.count} ${name.count === 1 ? "try" : "tries"} · last ${formatDate(name.last * 1000)}`, { on: name.known });
+		const group = (title, names, className) => names.length
+			? [el("li", { className: "blocked-group " + className, textContent: `${title} · ${names.length}` }), ...names.map((name) => {
+				const row = line(name);
+				row.classList.add(className);
+				return row;
+			})] : [];
+		const rows = [...group("Users here", item.names.filter((name) => name.known), "known"),
+			...group("Not a user here", item.names.filter((name) => !name.known), "unknown")];
+		const card = toolCard({ icon: "shield", tone: "red", title: item.address, detail: `Blocked ${formatDate(item.at * 1000)}`,
+			state: `${item.attempts} failed`, stateClass: "bad", rows,
+			actions: [openAgain(item)] });
+		card.classList.add("actions-below");
+		return card;
+	}));
+}
+function openAgain(item) {
+	return tonedButton("Open again", "unlock", "green", async () => {
+		if (!await ask({ title: `Open ${item.address} again?`, ok: "Open again", input: false,
+			message: `${item.address} can reach Harbor and sign in again. Its failed sign-ins start again from none.` })) return;
+		await api("/api/security/blocked", { method: "DELETE", json: { address: item.address } });
+		toast(`${item.address} is open again`, "ok");
+		await openBlocked();
+	});
 }
 function userSummary(user) {
 	if (user.role === "admin") return "Administrator · everything";
@@ -17200,7 +17476,8 @@ function userCard(user) {
 	rows.push(login);
 	// Two-step sign-in: on or off; on, an administrator may take it away for one who lost their phone and codes
 	// (not on a member: the master's users are changed there)
-	rows.push(toolRow("Two-step", user.two_factor ? "On" : currentUser.two_factor_required ? "Off · set up at the next sign-in" : "Off", {
+	const required = user.require_two_factor || user.role === "admin";
+	rows.push(toolRow("Two-step", user.two_factor ? (required ? "On · required" : "On") : required ? "Required · set up at the next sign-in" : "Off", {
 		on: Boolean(user.two_factor), action: user.two_factor && !currentUser.member_of ? tonedButton("Reset", "unlock", "red", () => resetTwoFactor(user)) : null }));
 	// A dot as the rows above have, so their names stand in a line
 	if (user.linux) rows.push(toolRow("Linux user", user.linux, { code: true, on: true }));
@@ -17233,6 +17510,8 @@ for (const layout of ["grid", "list"]) {
 	};
 }
 $("#people-filter").addEventListener("input", () => renderUsers());
+$("#blocked-filter").addEventListener("input", () => renderBlocked());
+$("#blocked-filter-clear").onclick = () => { $("#blocked-filter").value = ""; renderBlocked(); $("#blocked-filter").focus(); };
 $("#people-filter-clear").onclick = () => { $("#people-filter").value = ""; renderUsers(); $("#people-filter").focus(); };
 // What a user is found by: who they are, their role, their Linux user, and what they were given
 function userText(user) {
@@ -17291,7 +17570,7 @@ function memberUsersNote() {
 }
 function renderUsers() {
 	if (currentUser.member_of) {
-		const users = usersData.users;
+		const users = usersData.users.filter((user) => user.id !== currentUser.id);
 		$("#users-count").textContent = users.length ? String(users.length) : "";
 		$("#users-layout-toggle").hidden = $("#people-filter-box").hidden = true;
 		$("#users-list").classList.remove("as-list");
@@ -17304,8 +17583,8 @@ function renderUsers() {
 		$("#templates-list").replaceChildren(memberUsersNote());
 		return;
 	}
-	const users = usersData.users;
-	drawTwoFactorRequired();
+	// Not their own user: what they may change of it is under Profile, and the rest is another administrator's
+	const users = usersData.users.filter((user) => user.id !== currentUser.id);
 	$("#users-count").textContent = users.length ? String(users.length) : "";
 	$("#users-layout-toggle").hidden = users.length < 2;
 	$("#people-filter-box").hidden = users.length <= 4;
@@ -17327,28 +17606,6 @@ function renderUsers() {
 	$("#templates-count").textContent = templates.length ? String(templates.length) : "";
 	$("#templates-list").replaceChildren(...templates.map(templateCard),
 		addFirstCard(templates.length ? "Add a template" : "Add your first template", "What a new user may do on each site and SQL connection you give them", () => openTemplateEditor()));
-}
-// Two-step sign-in required of everyone who signs in here, as a card above the users: on, one without it sets it up
-// at their next sign-in, before they are in
-function drawTwoFactorRequired() {
-	const holder = $("#users-two-factor");
-	holder.hidden = !currentUser.admin;
-	const option = checkOption("require_two_factor", "Require two-step sign-in",
-		"Everyone signs in with a passkey, or a code from an app or by mail after the password. One without sets it up at their next sign-in.",
-		Boolean(currentUser.two_factor_required), "shield", "green");
-	const box = option.querySelector("input");
-	box.onchange = () => run(async () => {
-		try {
-			const result = await api("/api/two-factor/required", { method: "PUT", json: { required: box.checked } });
-			currentUser.two_factor_required = result.required;
-			toast(result.required ? "Two-step sign-in is required" : "Two-step sign-in is each user's choice", "ok");
-			renderUsers();
-		} catch (failure) {
-			box.checked = !box.checked;
-			throw failure;
-		}
-	});
-	holder.replaceChildren(option);
 }
 // A user's two-step sign-in taken away (they lost their phone and codes): they sign in with their password alone, or
 // set it up again at once when it is required
@@ -17493,30 +17750,36 @@ function siteGrantRow(name, envKeys, grant, user = null) {
 		box.dataset.env = key;
 		return [key, box, el("label", { className: "grant-chip" + (key === "main" ? " main" : "") }, box, el("span", { textContent: label(key) }))];
 	});
-	// Not given yet: as the template the user started from says, or the defaults
-	const newEnvs = el("input", { type: "checkbox", checked: grant ? Boolean(grant.new_envs) : grantRules?.site_rules?.new_envs ?? true });
+	// Environments added later: as given; a site not given yet has none, and gets them as the template the user started
+	// from says (or the default) once the whole site is chosen. Ticked on its own, it gives the site (those added later)
+	const laterDefault = grantRules?.site_rules?.new_envs ?? true;
+	const newEnvs = el("input", { type: "checkbox", checked: grant ? Boolean(grant.new_envs) : false });
 	const actionBoxes = siteActionChips(grant?.actions || grantRules?.site_rules?.actions || defaultSiteActions, site?.kind || "");
 	const sync = () => {
 		const count = envBoxes.filter(([, box]) => box.checked).length;
 		whole.checked = count === envBoxes.length;
 		whole.indeterminate = count > 0 && count < envBoxes.length;
-		row.classList.toggle("granted", count > 0);
+		row.classList.toggle("granted", count > 0 || newEnvs.checked);
+		// Not given: what they may do is only what they would get, shown dimmed and said so
+		mayHint.hidden = row.classList.contains("granted");
 	};
 	whole.onchange = () => {
 		for (const [, box] of envBoxes) box.checked = whole.checked;
-		newEnvs.checked = whole.checked;
+		newEnvs.checked = whole.checked && laterDefault;
 		body.hidden = !whole.checked;
 		sync();
 	};
 	for (const [, box] of envBoxes) box.onchange = sync;
+	newEnvs.onchange = sync;
 	const toggle = el("button", { type: "button", className: "grant-toggle", title: "Environments and actions", ariaLabel: "Environments and actions" }, svgIcon("chevron"));
 	toggle.onclick = () => { body.hidden = !body.hidden; toggle.setAttribute("aria-expanded", String(!body.hidden)); };
+	const mayHint = el("span", { className: "grant-may-hint", textContent: "Given when the site or one of its environments is chosen" });
 	body.append(
 		el("div", { className: "grant-label", textContent: "Environments" }),
 		el("div", { className: "grant-chips" }, ...envBoxes.map(([, , chip]) => chip),
-			...(envKeys.length > 1 ? [el("label", { className: "grant-chip later", title: "Environments added to the site later are given too" }, newEnvs, el("span", { textContent: "Environments added later" }))] : [])),
-		el("div", { className: "grant-label", textContent: "May" }),
-		el("div", { className: "grant-chips" }, ...actionBoxes));
+			el("label", { className: "grant-chip later", title: "Environments added to the site later are given too, whichever of those there now are given" }, newEnvs, el("span", { textContent: "Environments added later" }))),
+		el("div", { className: "grant-label" }, "May", mayHint),
+		el("div", { className: "grant-chips grant-may" }, ...actionBoxes));
 	// Its size: a site they made, bigger or smaller than every site's (empty, the default set above); a site they were
 	// given (an administrator's, lent them a while), only when one is set (empty, no limit): set, it is theirs in Usage
 	// until it is taken from them
@@ -17535,10 +17798,11 @@ function siteGrantRow(name, envKeys, grant, user = null) {
 	// What the filter matches: the site's name and what it is shown as, and its environments
 	row.dataset.search = [name, site ? siteLabel(site) : "", ...envKeys.map(label)].join(" ");
 	row.collect = () => {
+		// Those there now that are chosen, and those added later on their own: one of them, none, or all
 		const envs = envBoxes.filter(([, box]) => box.checked).map(([key]) => key);
-		if (!envs.length) return null;
+		if (!envs.length && !newEnvs.checked) return null;
 		const own = size?.read();
-		return { envs, new_envs: newEnvs.checked && envs.length === envKeys.length, actions: actionBoxes.map((chip) => chip.querySelector("input")).filter((box) => box.checked).map((box) => box.value),
+		return { envs, new_envs: newEnvs.checked, actions: actionBoxes.map((chip) => chip.querySelector("input")).filter((box) => box.checked).map((box) => box.value),
 			...(own != null ? { size_mb: own } : {}) };
 	};
 	row.sizeField = size;
@@ -17744,6 +18008,19 @@ function openTemplateEditor(template = null) {
 	const rules = template?.access || { web: false, sql: false, dns: false, site_rules: { actions: defaultSiteActions, new_envs: true }, sql_rules: { actions: defaultSqlActions } };
 	openUserEditor(rules, null, template || {});
 }
+// Two-step sign-in always required of an administrator: on and not to be changed while Administrator is chosen; a
+// user's as it was chosen, back when User is chosen again
+function syncTwoStepRequired() {
+	const box = userForm.require_two_factor;
+	const admin = userForm.querySelector("input[name=role]:checked")?.value === "admin";
+	box.checked = admin || box.dataset.chosen === "true";
+	box.disabled = admin;
+	box.closest(".sync-option").title = admin ? "An administrator always signs in with two steps" : "";
+	box.closest(".sync-option").querySelector(".sync-option-sub").textContent = admin ? "Always, for an administrator"
+		: "A passkey, or a code from an app or by mail after the password. Set up at their next sign-in";
+}
+userForm.require_two_factor.addEventListener("change", () => { userForm.require_two_factor.dataset.chosen = String(userForm.require_two_factor.checked); });
+for (const input of userForm.querySelectorAll("input[name=role]")) input.addEventListener("change", syncTwoStepRequired);
 function openUserEditor(user = null, template = null, editTemplate = undefined) {
 	// A user to change has an id; without one it is a new user, maybe from a template's rules
 	const asTemplate = editTemplate !== undefined;
@@ -17757,6 +18034,7 @@ function openUserEditor(user = null, template = null, editTemplate = undefined) 
 	$("#user-description").textContent = asTemplate ? "What a new user started from it may do on each site and SQL connection you give them. Users made from it keep what they have when it changes."
 		: editing ? "Change what they may do. It counts at once; a new password logs them out." : "They log in with this name and password.";
 	$("#user-error").textContent = "";
+	clearFieldErrors(userForm);
 	$("#user-identity").hidden = asTemplate;
 	$("#template-name-field").hidden = !asTemplate;
 	userForm.template_name.required = asTemplate;
@@ -17771,6 +18049,15 @@ function openUserEditor(user = null, template = null, editTemplate = undefined) 
 	showUserTemplates(editing || asTemplate ? null : template || undefined);
 	userForm.querySelector(`input[name=role][value=${asTemplate ? "user" : user?.role || "user"}]`).checked = true;
 	userForm.disabled.checked = Boolean(user?.disabled);
+	// Not on their own user: they would lock themselves out (the server refuses it too)
+	userForm.disabled.closest(".sync-option").hidden = editing && user.id === currentUser.id;
+	// Nor made a user from an administrator: they would take their own access away (the server refuses it too)
+	const userRole = userForm.querySelector("input[name=role][value=user]");
+	userRole.disabled = editing && user.id === currentUser.id;
+	userRole.closest(".type-card").classList.toggle("disabled", userRole.disabled);
+	userRole.closest(".type-card").title = userRole.disabled ? "Another administrator can change your role" : "";
+	userForm.require_two_factor.dataset.chosen = String(Boolean(user?.require_two_factor));
+	syncTwoStepRequired();
 	userForm.send_login.checked = false;
 	syncSendLogin();
 	// The servers it may have access on (a master's members), this one first; what it has on each is kept as it is chosen
@@ -17797,7 +18084,8 @@ function openUserEditor(user = null, template = null, editTemplate = undefined) 
 	$("#template-site-rules").replaceChildren(...(asTemplate ? [templateSiteRules(user.site_rules || {})] : []));
 	$("#template-sql-rules").replaceChildren(...(asTemplate ? [templateSqlRules(user.sql_rules || {})] : []));
 	$("#template-site-rules").hidden = $("#template-sql-rules").hidden = !asTemplate;
-	$("#user-danger").hidden = asTemplate ? !editTemplate.id : !editing;
+	// Not on their own user: an administrator is deleted by another one (the server refuses it too)
+	$("#user-danger").hidden = asTemplate ? !editTemplate.id : !editing || user.id === currentUser.id;
 	$("#user-danger-title").textContent = $("#user-delete-label").textContent = asTemplate ? "Delete template" : "Delete user";
 	$("#user-danger-text").textContent = asTemplate ? "The template goes. Users made from it keep what they have."
 		: "They can no longer log in. What they made can go with them or stay; you choose before anything is deleted.";
@@ -18184,18 +18472,26 @@ userForm.onsubmit = (event) => {
 	saveUserForm(true);
 };
 // The user window as it is seen: where it is scrolled, the sites filter, and which sites and connections are unfolded
+// Each row known by its site or connection, not its place: a site given moves up among those given when saved
+const grantRowKey = (row) => row.dataset.site ? `site:${row.dataset.site}` : row.dataset.connection ? `connection:${row.dataset.connection}` : "";
 function userView() {
 	const rows = [...$("#user-sites").children, ...$("#user-connections").children];
-	return { scroll: userDialog.scrollTop, open: rows.map((row) => row.querySelector(":scope > .grant-body")?.hidden === false) };
+	const open = {};
+	for (const row of rows) {
+		const body = row.querySelector(":scope > .grant-body");
+		if (body && grantRowKey(row)) open[grantRowKey(row)] = !body.hidden;
+	}
+	return { scroll: userDialog.scrollTop, open };
 }
 function restoreUserView(view) {
 	const rows = [...$("#user-sites").children, ...$("#user-connections").children];
-	rows.forEach((row, index) => {
+	for (const row of rows) {
 		const body = row.querySelector(":scope > .grant-body");
-		if (!body || view.open[index] === undefined) return;
-		body.hidden = !view.open[index];
-		row.querySelector(".grant-toggle")?.setAttribute("aria-expanded", String(view.open[index]));
-	});
+		const open = view.open[grantRowKey(row)];
+		if (!body || open === undefined) continue;
+		body.hidden = !open;
+		row.querySelector(".grant-toggle")?.setAttribute("aria-expanded", String(open));
+	}
 	// Again when it has been laid out, so the height it gets after drawing does not cut the scroll short
 	userDialog.scrollTop = view.scroll;
 	requestAnimationFrame(() => { userDialog.scrollTop = view.scroll; });
@@ -18214,7 +18510,8 @@ function saveUserForm(close) {
 		const noWeb = (name, access) => (currentUser.members_no_web || []).includes(name) ? { ...access, web: false, create_sites: false, create_envs: false, sftp: false, sites: {} }
 			: (currentUser.members_closed || []).includes(name) ? { ...access, create_sites: false, create_envs: false } : access;
 		const servers = Object.fromEntries(Object.entries(userDrafts).filter(([name]) => name).map(([name, access]) => [name, serverAccess(noWeb(name, access))]));
-		const body = { username: userForm.elements.handle.value.trim(), name: userForm.elements.name.value.trim(), email: userForm.email.value.trim(), disabled: userForm.disabled.checked, ...own,
+		const body = { username: userForm.elements.handle.value.trim(), name: userForm.elements.name.value.trim(), email: userForm.email.value.trim(), disabled: userForm.disabled.checked,
+			require_two_factor: userForm.require_two_factor.checked, ...own,
 			...((usersData.members || []).length ? { servers } : {}) };
 		if (userForm.elements.secret_new.value) body.password = userForm.elements.secret_new.value;
 		if (userForm.send_login.checked && !userForm.querySelector(".user-send-login").hidden) body.send_login = true;
@@ -18227,7 +18524,7 @@ function saveUserForm(close) {
 			// The SFTP password and keys belong to their Linux user: set after it is there
 			if (Object.keys(sftp).length) await api(`/api/users/${encodeURIComponent(saved.user.id)}/sftp`, { json: sftp });
 		} catch (error) {
-			$("#user-error").textContent = error.message;
+			userSaveError(error);
 			if (saved && !id) userForm.dataset.id = saved.user.id;
 			return;
 		}
@@ -18265,7 +18562,7 @@ function saveTemplateForm(close) {
 		try {
 			saved = await api("/api/user-templates", { json: { ...(userForm.dataset.template ? { id: userForm.dataset.template } : {}), name: userForm.template_name.value, access: templateAccess() } });
 		} catch (error) {
-			$("#user-error").textContent = error.message;
+			userSaveError(error);
 			return;
 		}
 		usersData.templates = saved.templates;
@@ -18614,6 +18911,31 @@ function markMissing(field) {
 	field.setAttribute("aria-invalid", "true");
 	field.addEventListener("input", () => { field.classList.remove("field-missing"); field.removeAttribute("aria-invalid"); }, { once: true });
 	field.focus();
+}
+
+// What is wrong with a field said under it, the field red and focused, not in a line away from it; gone as soon as
+// something is typed in it
+function fieldError(field, message) {
+	const label = field.closest("label") || field.parentElement;
+	label.querySelector(":scope > .field-error")?.remove();
+	const said = el("small", { className: "field-error", role: "alert", textContent: message });
+	label.append(said);
+	markMissing(field);
+	field.addEventListener("input", () => said.remove(), { once: true });
+}
+function clearFieldErrors(form) {
+	for (const said of form.querySelectorAll(".field-error")) said.remove();
+	for (const field of form.querySelectorAll(".field-missing")) { field.classList.remove("field-missing"); field.removeAttribute("aria-invalid"); }
+}
+// The fields of the user window, by the name the server gives one that is wrong
+const USER_FIELDS = { username: "handle", password: "secret_new", name: "name", email: "email", template_name: "template_name" };
+function userSaveError(error) {
+	const field = userForm.elements[USER_FIELDS[error.data?.field]];
+	if (field) {
+		$("#user-error").textContent = "";
+		return fieldError(field, error.message);
+	}
+	$("#user-error").textContent = error.message;
 }
 
 function toolButton(text, onclick, className = "") {
@@ -20038,7 +20360,7 @@ function serverCard(item, release) {
 		})));
 	} else if (item.reachable && harbor && current && !currentUser.member_of) {
 		// Only a server that is no one's member makes members
-		actions.push(tonedButton("Make member", "users", "pink", () => runServers({ action: "join", name: item.name })));
+		actions.push(tonedButton("Make member", "users", "pink", () => run(() => askJoin(item))));
 	}
 	// Its VM or container in Proxmox: its health, and Migrate to another node
 	if (proxmoxReached() && !pickedServer && item.host) actions.push(proxmoxButton(item));
@@ -20881,6 +21203,92 @@ async function membersChanged() {
 }
 
 // Whether a member hosts sites, as cards: on, keeping the sites it has and taking no new one, or none (a SQL Server's)
+// Make member: a server with users of its own is asked what becomes of each. Imported, they are the master's (deleted
+// there, so they sign in here); locked or deleted, they no longer sign in there. One with a name a user here has, or
+// one locked there, is chosen for on its own; For all sets the rest at once. Its sites are not touched
+async function askJoin(item) {
+	const users = (await api(`/api/servers/${encodeURIComponent(item.name)}/own-users`)).users;
+	if (!users.length) return runServers({ action: "join", name: item.name });
+	const plural = (count) => count === 1 ? "user" : "users";
+	// An administrator there is chosen for on their own too: imported as one, they are an administrator of every server
+	const own = (user) => user.taken || user.disabled || user.role === "admin";
+	// Those For all sets first, under it; those to choose for on their own last, each by name
+	const sorted = [...users].sort((one, two) => Number(own(one)) - Number(own(two)) || one.username.localeCompare(two.username));
+	const role = (name) => name === "admin" ? "an administrator" : "a user";
+	const IMPORT = ["import", "Import", "download", "green", "Imported here, with their password, two-step sign-in and access there"];
+	const LOCK = ["lock", "Lock", "lock", "amber", `Kept on ${item.name}, and cannot sign in there`];
+	const LEAVE = ["leave", "Leave", "minus", "muted", `Kept on ${item.name} as it is`];
+	const DELETE = ["delete", "Delete", "trash", "red", `Deleted on ${item.name}, with their Linux user`];
+	// What can become of each: one of a name here merged into that user (an administrator there and a user here: made
+	// an administrator here, or kept a user, given nothing there yet), one locked there imported (open here) or left
+	const picks = (user) => {
+		if (user.taken && user.role === "admin" && user.here_role !== "admin") {
+			return [["admin", "Make admin", "shield", "green", `The ${user.username} here made an administrator, as on ${item.name}`],
+				["merge", "Keep user", "user", "amber", `The ${user.username} here stays a user, given nothing on ${item.name} yet`],
+				[...LEAVE.slice(0, 4), `Kept on ${item.name}: the ${user.username} here is not made there`], DELETE];
+		}
+		if (user.taken) {
+			return [["merge", "Merge", "users", "green", user.here_role === "admin" ? `The ${user.username} here is an administrator, with access everywhere already`
+				: `Given their access on ${item.name} as the ${user.username} here`], [...LEAVE.slice(0, 4), `Kept on ${item.name}: the ${user.username} here is not made there`], DELETE];
+		}
+		if (user.role === "admin") {
+			return [["admin", "Import admin", "shield", "green", `Imported an administrator here: of every server, ${item.name} too`],
+				["import", "Import user", "user", "amber", `Imported a user, given nothing on ${item.name} yet`],
+				user.disabled ? LEAVE : LOCK, DELETE];
+		}
+		return user.disabled ? [IMPORT, LEAVE, DELETE] : [IMPORT, LOCK, DELETE];
+	};
+	const segment = (name, [value, label, icon, tone, hint]) => el("label", { className: `cf-segment tone-${tone}`, title: hint },
+		el("input", { type: "radio", name, value, required: true }), svgIcon(icon), label);
+	const row = (user) => {
+		const where = [el("strong", { textContent: role(user.role) }), ` on ${item.name}`,
+			...(user.taken ? [", ", el("strong", { textContent: role(user.here_role) }), " here"] : []), ...(user.disabled ? [", locked there"] : [])];
+		return el("div", { className: "join-each" + (own(user) ? " own" : "") },
+			el("div", { className: "join-who" },
+				el("span", { className: "join-user" + (user.disabled ? " locked" : "") }, svgIcon(user.role === "admin" ? "shield" : "user"),
+					el("strong", { textContent: user.username }), ...(user.name ? [el("small", { textContent: user.name })] : []),
+					...(user.taken ? [el("span", { className: "join-user-tag", textContent: "here too" })] : []),
+					...(user.disabled ? [el("span", { className: "join-user-tag locked", textContent: "locked" })] : [])),
+				el("span", { className: "join-roles" }, ...where)),
+			el("div", { className: "cf-segments join-segments", role: "radiogroup", ariaLabel: `What becomes of ${user.username}` },
+				...picks(user).map((pick) => segment(`own_user_${user.id}`, pick))));
+	};
+	// For all: the same choices, set on every user without one of their own; shown as chosen while all have it
+	const bulk = sorted.filter((user) => !own(user));
+	const all = bulk.length > 1 ? el("div", { className: "join-all" }, el("span", { className: "join-all-label", textContent: "For all" }),
+		el("div", { className: "cf-segments join-segments", role: "group", ariaLabel: "For all" }, ...[IMPORT, LOCK, DELETE].map(([value, label, icon, tone, hint]) =>
+			el("button", { type: "button", className: `cf-segment tone-${tone}`, title: hint, "data-value": value, onclick: (event) => {
+				for (const user of bulk) {
+					const input = formDialog.querySelector(`input[name="own_user_${user.id}"][value="${value}"]`);
+					if (input) input.checked = true;
+				}
+				// The form's own change (the button on once all are chosen), and this bar
+				event.currentTarget.form.dispatchEvent(new Event("change"));
+				syncAll();
+			} }, svgIcon(icon), label)))) : null;
+	const syncAll = () => {
+		if (!all) return;
+		const chosen = new Set(bulk.map((user) => formDialog.querySelector(`input[name="own_user_${user.id}"]:checked`)?.value));
+		for (const button of all.querySelectorAll("button")) button.classList.toggle("on", chosen.size === 1 && chosen.has(button.dataset.value));
+	};
+	const fields = [el("div", { className: "join-head" }, el("div", { className: "ns-section", textContent: `Its ${plural(users.length)}` }), ...(all ? [all] : [])),
+		el("div", { className: "join-each-list", onchange: () => syncAll() }, ...sorted.flatMap((user, index) => own(user) && !own(sorted[index - 1] || {}) && index > 0
+			? [el("p", { className: "hint join-hint", textContent: "Chosen for on their own: an administrator there, a name a user here has, or locked there." }), row(user)] : [row(user)]))];
+	openFormDialog({ icon: "users", title: `Make ${item.name} a member`, ok: "Make member",
+		text: `${item.name} has ${users.length} ${plural(users.length)} of its own. As a member, its users are made here: choose what becomes of each. Its sites keep running.`,
+		fields,
+		submit: async (form) => {
+			const each = Object.fromEntries(users.map((user) => [user.id, form.querySelector(`input[name="own_user_${user.id}"]:checked`).value]));
+			const deleted = users.filter((user) => each[user.id] === "delete");
+			if (deleted.length) {
+				formDialog.close();
+				if (!await ask({ title: `Delete ${deleted.length === 1 ? deleted[0].username : `${deleted.length} users`} on ${item.name}?`, danger: true, ok: "Delete", match: item.name,
+					message: `${deleted.map((user) => user.username).join(", ")} ${deleted.length === 1 ? "is" : "are"} deleted on ${item.name}, with their Linux ${plural(deleted.length)}. It cannot be undone. Type ${item.name} to confirm.` })) return;
+			}
+			await runServers({ action: "join", name: item.name, own_user_choices: each });
+		} });
+	document.activeElement?.blur();
+}
 function askWebState(item) {
 	const now = item.no_web ? "off" : item.closed ? "closed" : "on";
 	let state = now;

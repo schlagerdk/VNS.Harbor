@@ -32,7 +32,15 @@ class PythonOutdatedTests(unittest.TestCase):
         nodes = [node for node in ast.parse(APP.read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name in names
                  or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("PIP_OUTDATED", "PIP_OUTDATED_FOR")]
-        self.ns = dict(os=os, re=re, json=json, time=time, subprocess=subprocess, WEB_ROOT=str(self.root),
+        # pip run as the site's user: the command is checked, and run here without sudo
+        self.argv = []
+
+        def run(argv, **options):
+            self.argv.append(argv)
+            prefix = ["sudo", "-u", "www-data", "-H", "--"]
+            return subprocess.run(argv[len(prefix):] if argv[:len(prefix)] == prefix else argv, **options)
+        fake = SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError)
+        self.ns = dict(os=os, re=re, json=json, time=time, subprocess=fake, WEB_ROOT=str(self.root),
                        read_text=lambda path: Path(path).read_text() if Path(path).is_file() else "",
                        app=SimpleNamespace(logger=SimpleNamespace(warning=lambda *args: None)))
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "python outdated", "exec"), self.ns)
@@ -46,6 +54,10 @@ class PythonOutdatedTests(unittest.TestCase):
         self.ns["python_outdated"]("py.example")
         self.assertEqual(self.calls.read_text().count("x"), 2, "after Update Python packages")
         self.assertEqual(self.ns["python_outdated"]("nowhere.example"), [], "no venv: nothing")
+
+    def test_pip_runs_as_the_sites_user_never_as_root(self):
+        self.ns["python_outdated"]("py.example")
+        self.assertEqual(self.argv[0][:5], ["sudo", "-u", "www-data", "-H", "--"], "the site can change its venv, pip too")
 
 
 if __name__ == "__main__":

@@ -30,11 +30,20 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
+class FieldError(ValueError):
+    """A value that is wrong, with the field it was typed in (username, name, email, password, template_name), so the
+    page says it there"""
+
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
 def clean_email(value):
     """A user's email, for a forgotten password: optional"""
     value = str(value or "").strip()
     if value and (len(value) > 254 or not EMAIL_RE.fullmatch(value)):
-        raise ValueError("Enter a valid email address, or none.")
+        raise FieldError("email", "Enter a valid email address, or none.")
     return value
 
 
@@ -83,6 +92,7 @@ SITE_ACTIONS = [
     # Its setup
     ("bindings", "Change bindings"),
     ("certificate", "Issue certificate"),
+    ("blocking", "Blocking"),
     ("environment", "Change environment"),
     ("create_env", "Add environments"),
     ("delete", "Delete"),
@@ -115,7 +125,7 @@ def clean_name(value):
     """A user's name as others see it (the sync history, the menu): optional, one line, at most 80 characters"""
     name = " ".join(str(value or "").split())
     if len(name) > 80 or any(ord(char) < 32 for char in name):
-        raise ValueError("The name may be at most 80 characters.")
+        raise FieldError("name", "The name may be at most 80 characters.")
     return name
 
 
@@ -529,7 +539,7 @@ def clean_template(data, existing=None):
         raise ValueError("Expected a template.")
     name = " ".join(str(data.get("name", "")).split())
     if not name or len(name) > 60:
-        raise ValueError("Give the template a name of at most 60 characters.")
+        raise FieldError("template_name", "Give the template a name of at most 60 characters.")
     return {"id": (existing or {}).get("id") or "t_" + secrets.token_hex(6), "name": name, "access": template_rules(data.get("access"))}
 
 
@@ -566,7 +576,7 @@ def clean(data, existing=None, sites=None, connections=None):
     user = {"id": existing.get("id") or "u_" + secrets.token_hex(6), "version": existing.get("version", 1)}
     username = str(data.get("username", existing.get("username", ""))).strip()
     if not USERNAME_RE.match(username):
-        raise ValueError("Use letters, numbers and . _ @ - for the username (max 64).")
+        raise FieldError("username", "Use letters, numbers and . _ @ - for the username (max 64).")
     user["username"] = username
     user["name"] = clean_name(data.get("name", existing.get("name", "")))
     user["email"] = clean_email(data.get("email", existing.get("email", "")))
@@ -575,6 +585,9 @@ def clean(data, existing=None, sites=None, connections=None):
         raise ValueError("The role must be admin or user.")
     user["role"] = role
     user["disabled"] = bool(data.get("disabled", existing.get("disabled", False)))
+    # Two-step sign-in required of them (chosen on each user, always of an administrator): one without sets it up at
+    # their next sign-in
+    user["require_two_factor"] = role == "admin" or bool(data.get("require_two_factor", existing.get("require_two_factor", False)))
     user["password_hash"] = existing.get("password_hash", "")
     # Their two-step sign-in is theirs (Profile): never set by what the admin sends, and kept as it is
     user["two_factor"] = existing.get("two_factor") or {}
@@ -596,7 +609,8 @@ def clean(data, existing=None, sites=None, connections=None):
         envs = [env for env in grant.get("envs", []) if isinstance(env, str) and ENV_RE.match(env)
                 and (sites is None or env in sites[site])]
         actions = site_actions(grant.get("actions", []))
-        if envs:
+        # Some of those there now, or none of them and only those added later
+        if envs or grant.get("new_envs"):
             entry = {"envs": envs, "new_envs": bool(grant.get("new_envs")), "actions": actions}
             # A site can have its own size limit: one they made in place of the one their limits give every site, one
             # they were given (an administrator's) as theirs in Usage while they have it

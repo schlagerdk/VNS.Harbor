@@ -338,17 +338,31 @@ class CloudflareTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
     def test_a_record_locked_for_users_as_chosen(self):
-        """A proxied record is locked until an administrator opens it; any record can be locked; a deleted one forgotten"""
+        """A record is open until an administrator locks it, proxied or not; any record can be locked; a deleted one forgotten"""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "locks.json"
             locks = cloudflare.load_locks(path)
-            self.assertTrue(cloudflare.is_locked(locks, ZONE, {"id": RECORD, "proxied": True}))
+            self.assertFalse(cloudflare.is_locked(locks, ZONE, {"id": RECORD, "proxied": True}), "proxied alone does not lock it")
             self.assertFalse(cloudflare.is_locked(locks, ZONE, {"id": RECORD, "proxied": False}))
             cloudflare.set_lock(path, ZONE, RECORD, False)
             self.assertFalse(cloudflare.is_locked(cloudflare.load_locks(path), ZONE, {"id": RECORD, "proxied": True}))
             cloudflare.set_lock(path, ZONE, RECORD, True)
             self.assertTrue(cloudflare.is_locked(cloudflare.load_locks(path), ZONE, {"id": RECORD, "proxied": False}))
             cloudflare.set_lock(path, ZONE, RECORD, None)
+            self.assertEqual(cloudflare.load_locks(path), {})
+
+    def test_locks_go_with_their_zone_and_account(self):
+        """A domain removed takes its locks with it, the account removed every one: set up again, nothing is locked"""
+        other = "2" * 32
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "locks.json"
+            cloudflare.set_lock(path, ZONE, RECORD, True)
+            cloudflare.set_lock(path, other, RECORD, True)
+            cloudflare.forget_locks(path, ZONE)
+            self.assertFalse(cloudflare.is_locked(cloudflare.load_locks(path), ZONE, {"id": RECORD}))
+            self.assertTrue(cloudflare.is_locked(cloudflare.load_locks(path), other, {"id": RECORD}))
+            cloudflare.forget_locks(path)
+            cloudflare.forget_locks(path)
             self.assertEqual(cloudflare.load_locks(path), {})
 
     def test_a_user_who_proxies_a_record_is_not_locked_out(self):

@@ -329,6 +329,31 @@ class MasterTests(unittest.TestCase):
             self.assertNotEqual(main(["servers", "join", "two"], self.system()), 0)
         self.assertNotIn("member", json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"])
 
+    def test_a_server_joins_with_its_own_users_handled_as_chosen(self):
+        """Make member with its own users imported (or locked, or deleted): the admin here is asked to do it, after the
+        server is a member; and when it cannot, the server is a member and it says so"""
+        self.servers({"two": {"host": "10.0.0.2", "user": "root", "port": "22"}})
+        system = self.system(ssh=json.dumps({"status": 200, "body": {"id": "root"}}))
+        asked = []
+
+        def call(_system, method, path, body=None, **_kwargs):
+            asked.append((method, path, body))
+            return {"status": 200, "body": {"said": ["anna imported"]} if path == "/api/master/own-users" else {}}
+        with mock.patch.object(master, "call", side_effect=call):
+            self.assertEqual(main(["servers", "join", "two", "--own-users", "import"], system), 0, system.said)
+        self.assertIn(("POST", "/api/master/own-users", {"member": "two", "action": "import"}), asked)
+        # One with a choice of its own: sent beside the one for the rest
+        asked.clear()
+        with mock.patch.object(master, "call", side_effect=call):
+            self.assertEqual(main(["servers", "join", "two", "--own-users", "lock", "--own-user", "u_aaaaaa=merge"], self.system(ssh=json.dumps({"status": 200, "body": {"id": "root"}}))), 0)
+        self.assertIn(("POST", "/api/master/own-users", {"member": "two", "action": "lock", "users": {"u_aaaaaa": "merge"}}), asked)
+        self.assertTrue(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["member"])
+        failed = lambda _system, method, path, body=None, **_kwargs: {"status": 502, "body": {"error": "two did not answer"}} \
+            if path == "/api/master/own-users" else {"status": 200, "body": {}}
+        with mock.patch.object(master, "call", side_effect=failed):
+            self.assertNotEqual(main(["servers", "join", "two", "--own-users", "lock"], self.system(ssh=json.dumps({"status": 200, "body": {"id": "root"}}))), 0)
+        self.assertTrue(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["member"])
+
 
 if __name__ == "__main__":
     unittest.main()

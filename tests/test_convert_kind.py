@@ -157,9 +157,9 @@ class ConvertPythonTests(unittest.TestCase):
         convert_kind.convert(system, "shop.example.com", "move")
         self.assertTrue((site / "wwwroot/index.html").is_file(), "moved to wwwroot, as chosen")
         commands = system.commands
-        self.assertIn("python3 -m venv /var/www/shop.example.com/venv", commands)
-        self.assertIn("/var/www/shop.example.com/venv/bin/pip install -r /var/www/shop.example.com/requirements.txt", commands)
-        self.assertIn("/var/www/shop.example.com/venv/bin/pip install gunicorn uvicorn", commands)
+        self.assertIn("sudo -u www-data -H -- python3 -m venv /var/www/shop.example.com/venv", commands)
+        self.assertIn("sudo -u www-data -H -- /var/www/shop.example.com/venv/bin/pip install -r /var/www/shop.example.com/requirements.txt", commands)
+        self.assertIn("sudo -u www-data -H -- /var/www/shop.example.com/venv/bin/pip install gunicorn uvicorn", commands)
         service = (server.root / "etc/systemd/system").glob("*.service")
         text = next(service).read_text()
         self.assertIn("WorkingDirectory=/var/www/shop.example.com\n", text)

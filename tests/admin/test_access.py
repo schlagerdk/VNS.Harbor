@@ -25,6 +25,28 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(access.label(config, access.ROOT), "Martin")
         self.assertEqual(access.label(config, "u_gone"), "")
 
+    def test_two_step_sign_in_required_of_a_user_as_chosen(self):
+        """Chosen on each user, not of everyone: kept when not sent, off for a new one unless chosen"""
+        user = access.clean({"username": "anna", "role": "user"})
+        self.assertFalse(user["require_two_factor"])
+        user = access.clean({"require_two_factor": True}, existing=user)
+        self.assertTrue(user["require_two_factor"])
+        self.assertTrue(access.clean({"name": "Anna"}, existing=user)["require_two_factor"], "kept when not sent")
+        self.assertTrue(access.public(user)["require_two_factor"], "shown on the user's card")
+        admin = access.clean({"username": "root2", "role": "admin", "require_two_factor": False})
+        self.assertTrue(admin["require_two_factor"], "always of an administrator")
+
+    def test_a_wrong_value_names_its_field(self):
+        """The user window said a wrong username in a line at its foot: the field is named, for the page to say it
+        under that field"""
+        for data, field in (({"username": "anna hansen", "role": "user"}, "username"), ({"username": "anna", "email": "anna@", "role": "user"}, "email"),
+                            ({"username": "anna", "name": "x" * 81, "role": "user"}, "name")):
+            with self.assertRaises(access.FieldError) as raised:
+                access.clean(data)
+            self.assertEqual(raised.exception.field, field)
+        with self.assertRaises(ValueError):
+            access.clean({"username": "anna hansen", "role": "user"})
+
     def test_environments_on_a_member_only_for_one_who_may_add_them(self):
         # May create sites is another thing: alone, no server makes environments for them
         servers = {"two": {"web": True, "create_sites": True}, "three": {"web": True, "create_envs": True}}
@@ -169,6 +191,21 @@ class AccessTests(unittest.TestCase):
         # An environment that was there and left out stays out, also with new environments on
         partial = self.user(sites={"shop.dk": {"envs": ["main", "prod"], "new_envs": True, "actions": ["logs"]}})
         self.assertFalse(access.sees_env(partial, "shop.dk", "staging"))
+
+    def test_only_environments_added_later_or_one_and_those(self):
+        """Bug found by the user: environments added later could be given only with every one there now"""
+        later = access.clean({"username": "anna@shop.dk", "role": "user", "web": True,
+                              "sites": {"shop.dk": {"envs": [], "new_envs": True, "actions": ["logs"]}}}, sites=SITES)
+        self.assertEqual(later["sites"]["shop.dk"]["envs"], [], "none of those there now")
+        self.assertFalse(access.sees_env(later, "shop.dk", "prod"))
+        self.assertTrue(access.sees_env(later, "shop.dk", "later"), "but one added later")
+        one = access.clean({"username": "anna@shop.dk", "role": "user", "web": True,
+                            "sites": {"shop.dk": {"envs": ["staging"], "new_envs": True, "actions": ["logs"]}}}, sites=SITES)
+        self.assertTrue(access.sees_env(one, "shop.dk", "staging") and access.sees_env(one, "shop.dk", "later"))
+        self.assertFalse(access.sees_env(one, "shop.dk", "main"))
+        none = access.clean({"username": "anna@shop.dk", "role": "user", "web": True,
+                             "sites": {"shop.dk": {"envs": [], "new_envs": False, "actions": ["logs"]}}}, sites=SITES)
+        self.assertNotIn("shop.dk", none["sites"])
 
     def test_without_the_web_server_no_site_counts(self):
         user = self.user(web=False, sites={"shop.dk": {"envs": ["main"], "actions": ["logs"]}})

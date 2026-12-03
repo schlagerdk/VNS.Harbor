@@ -267,6 +267,33 @@ def set_password(system, name=""):
     system.say("Password changed. Log in again.")
 
 
+def unblock(system, address="", name=""):
+    """An address the admin blocked after failed sign-ins opened again (the admin reads the file as it changes), or with
+    none, the blocked ones listed: for an administrator whose own address was blocked, over SSH"""
+    name = choose(system, name)
+    path = system.path(f"{Site(name).site_root}/app/blocked-ips.json")
+    try:
+        blocked = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        blocked = {}
+    blocked = blocked if isinstance(blocked, dict) else {}
+    if not address:
+        if not blocked:
+            system.say("No address is blocked.")
+        for item, entry in sorted(blocked.items()):
+            names = sorted({str(attempt.get("username") or "") for attempt in (entry.get("attempts") or []) if isinstance(attempt, dict)} - {""})
+            system.say(f"{item}" + (f"  ({', '.join(names)})" if names else ""))
+        return
+    if address not in blocked:
+        raise Stop(f"{address} is not blocked.")
+    blocked.pop(address)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(blocked, indent=1), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+    system.say(f"{address} is open again.")
+
+
 LOCATION = re.compile(r"(?ms)^([ \t]*<Location />[ \t]*\n)(.*?)(^[ \t]*</Location>)")
 
 
@@ -320,7 +347,10 @@ def real_address(system, name):
 # What others get when the admin site is kept to some addresses: Apache's 403, a 404 as if nothing were there, or a
 # redirect to another address. 403 and the redirect keep Require ip (the redirect is the 403's ErrorDocument, which
 # Apache answers with a 302); 404 is an <If> that answers anyone else with Redirect 404, before the service is asked.
-RESPONSES = ("forbidden", "notfound", "redirect")
+RESPONSES = ("forbidden", "notfound", "redirect", "page")
+# Harbor's No access page: in the folder every site reaches as /vns-offline/ (vns-offline.conf), let through to everyone
+NO_ACCESS_PAGE = "/vns-offline/no-access.html"
+NO_ACCESS_GRANT = re.compile(r"(?m)^[ \t]*<Location /vns-offline/>[ \t]*\n[ \t]*Require all granted\n[ \t]*</Location>\n")
 REDIRECT_TARGET = re.compile(r"https?://[^\s\"'<>\\]+")
 
 
@@ -338,6 +368,8 @@ def access_settings(system, name=""):
             addresses += [word for word in found if word not in addresses]
             if words[:2] == ["ErrorDocument", "403"] and len(words) == 3 and REDIRECT_TARGET.fullmatch(words[2]):
                 response, target = "redirect", words[2]
+            if words == ["ErrorDocument", "403", NO_ACCESS_PAGE]:
+                response = "page"
             if words[:2] == ["Redirect", "404"]:
                 response = "notfound"
     return {"addresses": addresses, "response": response, "target": target}
@@ -356,6 +388,8 @@ def access_rules(addresses, response="forbidden", target=""):
         listed = " || ".join(f"-R '{address}'" for address in addresses)
         return ["Require all granted", f'<If "!({listed})">', "  Redirect 404", "</If>"]
     rules = ["Require ip " + " ".join(addresses)]
+    if response == "page":
+        return rules + [f"ErrorDocument 403 {NO_ACCESS_PAGE}"]
     return rules + [f"ErrorDocument 403 {target}"] if response == "redirect" else rules
 
 
@@ -388,10 +422,15 @@ def set_allowed_addresses(system, name, addresses, response="forbidden", target=
             if not inside and not stripped.startswith(("Require", "ErrorDocument 403")):
                 kept.append(line)
             inside = inside and stripped != "</If>"
-        return match.group(1) + "".join(line + "\n" for line in [*(indent + rule for rule in rules), *kept]) + match.group(3)
-    text, count = LOCATION.subn(replace, before)
+        # The No access page reached by those turned away: after <Location />, which would keep it from them too
+        outer = indent[:-2]
+        grant = (f"\n{outer}<Location /vns-offline/>\n{outer}  Require all granted\n{outer}</Location>" if addresses and response == "page" else "")
+        return match.group(1) + "".join(line + "\n" for line in [*(indent + rule for rule in rules), *kept]) + match.group(3) + grant
+    text, count = LOCATION.subn(replace, NO_ACCESS_GRANT.sub("", before))
     if not count:
         raise Stop(f"{path} has no <Location /> to set who may reach it.")
+    if addresses and response == "page":
+        install_no_access_page(system)
     system.plan(["Set who may reach the admin site"])
     system.step("Set who may reach the admin site")
     path.write_text(text)
@@ -399,8 +438,17 @@ def set_allowed_addresses(system, name, addresses, response="forbidden", target=
         path.write_text(before)
         raise Stop("Apache refused the change, so it is taken back.")
     system.run("systemctl", "reload", "apache2")
-    others = {"forbidden": "others get 403", "notfound": "others get 404", "redirect": f"others are sent to {target}"}[response]
+    others = {"forbidden": "others get 403", "notfound": "others get 404", "redirect": f"others are sent to {target}", "page": "others get the No access page"}[response]
     system.say(f"The admin site can be reached from {' '.join(addresses)} only: {others}." if addresses else "The admin site can be reached from everywhere.")
+
+
+def install_no_access_page(system):
+    """Harbor's No access page in the folder every site reaches as /vns-offline/"""
+    from harbor.core.paths import LIB
+    target = system.path("/var/lib/vns/offline/no-access.html")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text((LIB / "no_access.htm").read_text(encoding="utf-8"), encoding="utf-8")
+    target.chmod(0o644)
 
 
 def uninstall(system, name="", delete_certificate=""):

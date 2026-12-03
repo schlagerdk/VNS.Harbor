@@ -14,7 +14,7 @@ import shutil
 from harbor.core.system import Stop
 
 BACKUP_FOLDER = "/root"
-GONE = ("/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/var/lib/vns", "/etc/vns")
+GONE = ("/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/etc/cron.d/vns-geoip", "/usr/local/sbin/harbor-gate", "/var/lib/vns", "/etc/vns")
 
 
 def uninstall(system, assume_yes=False):
@@ -60,6 +60,16 @@ def uninstall(system, assume_yes=False):
     tools.cron(system, False)
 
     system.step("Remove Harbor")
+    # A site kept to its Blocking rules asks Harbor about each request: it is let be, as the rest of it
+    from harbor.sites import gate
+    loosened = False
+    for config in sorted(system.path("/etc/apache2/sites-available").glob("*.conf")):
+        text = config.read_text()
+        if gate.BLOCK.search(text):
+            config.write_text(gate.without_gate(text))
+            loosened = True
+    if loosened and system.run("systemctl", "is-active", "--quiet", "apache2", check=False).ok:
+        system.run("systemctl", "reload", "apache2", check=False)
     command = system.path(COMMAND)
     if command.is_symlink() and os.readlink(command).startswith("/opt/harbor/"):
         command.unlink()

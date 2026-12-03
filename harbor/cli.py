@@ -159,7 +159,7 @@ def _create_external(args, system):
 def _receive_build(args, system):
     from harbor.sites.receive_build import receive_build
     receive_build(system, args.site, args.binding, args.https, args.environment, args.keep, args.appsettings,
-                  sys.stdin.buffer if args.stdin else None, args.by, args.commit, args.dirty)
+                  sys.stdin.buffer if args.stdin else None, args.by, args.commit, args.dirty, scripts_trusted=not args.scripts_pending)
 
 
 def _rollback_build(args, system):
@@ -476,9 +476,12 @@ def _servers(args, system):
         servers.adopt_environment_servers(system)
     elif args.command == "list":
         print(json.dumps(servers.servers(system), indent=2))
-    elif args.command in ("join", "leave"):
+    elif args.command == "join":
         from harbor.server import master
-        (master.join if args.command == "join" else master.leave)(system, args.name)
+        master.join(system, args.name, own_users=args.own_users, each=dict(item.split("=", 1) for item in args.own_user if "=" in item))
+    elif args.command == "leave":
+        from harbor.server import master
+        master.leave(system, args.name)
     elif args.command == "add-windows":
         servers.add_windows(system, args.name, args.share, args.user, os.environ.get("VNS_SMB_PASSWORD", ""), args.domain)
     elif args.command == "install":
@@ -821,6 +824,16 @@ def _adopt_certificates(args, system):
     adopt(system, args.dry_run)
 
 
+def _gate(args, system):
+    from harbor.sites import gate
+    gate.apply(system, args.site, on=not args.off)
+
+
+def _geoip(args, system):
+    from harbor.server import geoip
+    geoip.update(system, job=not args.off)
+
+
 def _admin(args, system):
     from harbor.install import admin
     if args.command == "install":
@@ -829,6 +842,8 @@ def _admin(args, system):
         admin.update(system, args.site)
     elif args.command == "set-password":
         admin.set_password(system, args.site)
+    elif args.command == "unblock":
+        admin.unblock(system, args.address, args.site)
     elif args.command == "uninstall":
         admin.uninstall(system, args.site, args.delete_certificate)
     elif args.command == "access":
@@ -901,6 +916,9 @@ def parser():
     groups = root.add_subparsers(dest="group", required=True, metavar="<group>")
 
     server = groups.add_parser("server", help="the server itself").add_subparsers(dest="command", required=True, metavar="<command>")
+    command = server.add_parser("geoip", help="fetch the country database the admin keeps countries out with (DB-IP Lite), and each month after")
+    command.add_argument("--off", action="store_true", help="no longer fetched each month (the database is kept)")
+    command.set_defaults(handler=_geoip)
     command = server.add_parser("restart-apache", help="restart Apache (was a site's restart_apache.sh)")
     command.set_defaults(handler=_site_tool)
     command = server.add_parser("set-servername", help="give Apache a global ServerName (was set_servername.sh)")
@@ -1126,7 +1144,13 @@ def parser():
     command.add_argument("--by", default="", help="who published, and from which machine")
     command.add_argument("--commit", default="", help="the git commit published")
     command.add_argument("--dirty", default="", choices=("", "y", "n"), help="y: with changes not committed")
+    command.add_argument("--scripts-pending", action="store_true",
+                         help="its scripts are not made root's: a publish by a user who is not an administrator")
     command.set_defaults(handler=_receive_build)
+    command = site.add_parser("gate", help="a site kept to its Blocking rules (/var/lib/harbor/gate/<site>.json) by a few lines in its Apache config")
+    command.add_argument("site")
+    command.add_argument("--off", action="store_true", help="the lines taken away: the site no longer has rules")
+    command.set_defaults(handler=_gate)
     command = site.add_parser("rollback", help="a site published from a machine: the build before its last publish put back")
     command.add_argument("site")
     command.set_defaults(handler=_rollback_build)
@@ -1426,6 +1450,10 @@ def parser():
     command.set_defaults(handler=_servers)
     command = other.add_parser("join", help="make a server a member of this master: its sites are shown and administered here")
     command.add_argument("name")
+    command.add_argument("--own-users", choices=("import", "lock", "delete"), default=None,
+                         help="its own users: imported here (and deleted there), or locked or deleted there")
+    command.add_argument("--own-user", action="append", default=[], metavar="ID=ACTION",
+                         help="one of them otherwise: import, merge (into the user of its name here), lock, delete or leave")
     command.set_defaults(handler=_servers)
     command = other.add_parser("leave", help="a member back to an ordinary server in Servers; nothing changes on it")
     command.add_argument("name")
@@ -1499,9 +1527,13 @@ def parser():
     command.add_argument("site", nargs="?", default="")
     command.add_argument("--allow", nargs="+", default=[], help="IP addresses or CIDR ranges")
     command.add_argument("--everyone", action="store_true", help="no restriction")
-    command.add_argument("--others", choices=("forbidden", "notfound", "redirect"), default="forbidden",
-                         help="what other addresses get: 403 (default), 404, or a redirect (--redirect-to)")
+    command.add_argument("--others", choices=("forbidden", "notfound", "redirect", "page"), default="forbidden",
+                         help="what other addresses get: 403 (default), 404, a redirect (--redirect-to), or Harbor's No access page (403)")
     command.add_argument("--redirect-to", default="", metavar="URL", help="where --others redirect sends them")
+    command.set_defaults(handler=_admin)
+    command = admin.add_parser("unblock", help="an address blocked after failed sign-ins opened again; without one, the blocked ones listed")
+    command.add_argument("address", nargs="?", default="")
+    command.add_argument("--site", default="", help="the admin site's folder in /var/www")
     command.set_defaults(handler=_admin)
     command = admin.add_parser("uninstall", help="remove the admin site: files, login, service and Apache config")
     command.add_argument("site", nargs="?", default="")

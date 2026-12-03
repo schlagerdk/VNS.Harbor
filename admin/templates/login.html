@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{% if mode == 'forgot' %}Forgot password{% elif mode == 'reset' %}New password{% elif mode in ('second', 'setup') %}Two-step sign-in{% elif mode == 'recovery' %}Recovery codes{% else %}Sign in{% endif %} · Harbor</title>
+<title>{% if mode == 'forgot' %}Forgot password{% elif mode == 'reset' %}New password{% elif mode in ('second', 'setup') %}Two-step sign-in{% elif mode == 'recovery' %}Recovery codes{% elif mode == 'blocked' %}Blocked{% else %}Sign in{% endif %} · Harbor</title>
 <meta name="csrf" content="{{ csrf }}">
 <link rel="icon" href="/static/harbor-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
@@ -92,7 +92,7 @@
     <a class="login-switch" href="/login"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Start again</a>
     {% elif mode == "setup" %}
     <h2>Set up two-step sign-in</h2>
-    <p class="login-intro">An administrator requires it of everyone. Choose a way for <strong>{{ username }}</strong>; more can be added under Profile.</p>
+    <p class="login-intro">{{ 'An administrator always signs in with two steps.' if admin else 'It is required of you here.' }} Choose a way for <strong>{{ username }}</strong>; more can be added under Profile.</p>
     {% if said %}<p class="login-note ok" role="status"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>{{ said }}</span></p>{% endif %}
     {% if way == "totp" %}
     <input type="hidden" name="method" value="totp">
@@ -128,6 +128,11 @@
     </div>
     <a class="login-switch" href="/login"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Start again</a>
     {% endif %}
+    {% elif mode == "blocked" %}
+    <!-- An address that failed to sign in too often: blocked until an administrator opens it again -->
+    <h2>{{ 'Not open here' if country else 'This address is blocked' }}</h2>
+    <p class="login-intro">If this is a mistake, contact an administrator: they can open it again. Give them the address below.</p>
+    <p class="login-note bad login-blocked" role="alert"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg><span>{% if country %}Harbor is not open to addresses in {{ country }}, and <strong>{{ address }}</strong> is one.{% elif by_hand %}An administrator has blocked <strong>{{ address }}</strong>, so Harbor no longer answers it.{% else %}Too many sign-ins failed from <strong>{{ address }}</strong>, so Harbor no longer answers it.{% endif %}</span></p>
     {% elif mode == "recovery" %}
     <h2>Your recovery codes</h2>
     <p class="login-intro">Two-step sign-in is on. Keep these codes somewhere safe: each signs you in once if you lose your passkey, phone or email.</p>

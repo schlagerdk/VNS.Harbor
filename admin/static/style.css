@@ -311,6 +311,8 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 @media (max-width: 800px) { .sql-engine-option { flex: 1; justify-content: center; padding: 10px 12px; } }
 .badge.state-active { background: rgba(63, 185, 80, .2); color: var(--green); }
 .badge.env-missing { background: rgba(248, 81, 73, .18); color: #f85149; }
+.badge.env-blocking { display: inline-flex; align-items: center; gap: 4px; background: rgba(248, 81, 73, .12); color: var(--red); }
+.badge.env-blocking .ico { width: 12px; height: 12px; margin: 0; }
 .badge.publish-pending { background: rgba(210, 153, 34, .2); color: #d29922; }
 .badge.updates-available { background: rgba(210, 153, 34, .2); color: #d29922; }
 .badge.updates-error { background: rgba(248, 81, 73, .2); color: var(--red); }
@@ -528,6 +530,8 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 .login-note.moved .ico { color: #c4a7ff; }
 .login-note.ok { border-color: rgba(63, 185, 80, .38); background: rgba(63, 185, 80, .08); }
 .login-note.ok .ico { color: var(--green); }
+/* The blocked page: the note last, nothing under it but the card's own padding */
+.login-note.login-blocked { margin: 0; }
 .login-note.bad { border-color: rgba(248, 81, 73, .35); background: rgba(248, 81, 73, .08); }
 .login-note.bad .ico { color: var(--red); }
 /* Forgot password and Back to sign in: a quiet link under the button */
@@ -563,7 +567,7 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 .login-secret.copied { color: var(--green); }
 @media (max-width: 420px) { .login-qr { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; } .login-qr-code { grid-row: auto; } }
 .login-setup-ways { display: grid; gap: 10px; margin: 0 0 4px; }
-.login-card button.login-setup-way { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 0; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.login-card button.login-setup-way { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; min-height: 0; white-space: normal; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
 .login-setup-way.tone-purple { --tone: var(--purple); }
 .login-setup-way.tone-blue { --tone: var(--blue); }
 .login-setup-way.tone-teal { --tone: #39c5cf; }
@@ -920,6 +924,51 @@ dialog .type-card { position: relative; display: flex; flex-direction: column; g
 .type-card .tc-title { color: var(--text); font-size: 14px; font-weight: 600; }
 .type-card .tc-sub { font-size: 12px; color: var(--muted); }
 .type-card:has(input:checked) { border-color: var(--blue); background: rgba(88,166,255,.12); box-shadow: 0 0 0 1px var(--blue) inset; }
+/* Make member: the server's own users, a row each (an administrator's with a shield) with what becomes of them */
+.join-user { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); font-size: 13px; }
+.join-user .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
+.join-user strong, .join-user small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.join-user small { color: var(--muted); }
+.join-user.locked { opacity: .6; }
+.join-user-tag { flex: none; padding: 1px 7px; border-radius: 999px; background: rgba(210, 153, 34, .16); color: #e3b341; font-size: 11px; font-weight: 600; }
+.join-user-tag.locked { background: rgba(139, 148, 158, .16); color: var(--muted); }
+/* A row each: the user and what they are where, then its segments, each choice in its own colour once chosen */
+dialog.newsite .hint.join-hint { margin: 10px 0 0; }
+/* Its users' heading with For all beside it; For all's choice lit while every user without one of their own has it */
+/* Its right edge where the rows' segments end: their padding and border */
+.join-head { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 12px; padding-right: 9px; }
+.join-head .ns-section { margin: 0; }
+.join-all { display: flex; align-items: center; gap: 10px; }
+.join-all-label { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+dialog .join-segments button.cf-segment { --seg-tone: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+dialog .join-segments button.cf-segment .ico { width: 14px; height: 14px; margin: 0; color: var(--seg-tone); }
+dialog .join-segments button.cf-segment.tone-green { --seg-tone: var(--green); }
+dialog .join-segments button.cf-segment.tone-red { --seg-tone: var(--red); }
+dialog .join-segments button.cf-segment.tone-amber { --seg-tone: #e3b341; }
+dialog .join-segments button.cf-segment.on { background: color-mix(in srgb, var(--seg-tone) 18%, transparent); color: var(--seg-tone); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--seg-tone) 60%, transparent); }
+.join-each.own { border-color: rgba(210, 153, 34, .35); }
+.join-each-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.join-each { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; padding: 8px 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .02); }
+.join-each .join-user { border: 0; padding: 0; background: none; }
+dialog .join-segments label.cf-segment { --seg-tone: var(--muted); position: relative; display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.join-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.join-roles { color: var(--muted); font-size: 12.5px; }
+.join-roles strong { color: var(--text); font-weight: 600; }
+.join-segments label.cf-segment input { position: absolute; opacity: 0; pointer-events: none; width: auto; }
+.join-segments label.cf-segment .ico { width: 14px; height: 14px; margin: 0; color: var(--seg-tone); }
+/* Leave has no colour of its own: a grey a shade lighter than the text beside it */
+dialog .join-segments label.cf-segment.tone-muted { --seg-tone: #adbac7; }
+dialog .join-segments label.cf-segment:hover:not(:where(:disabled, .disabled, .off)):not(:has(input:checked)) { color: var(--text); background: color-mix(in srgb, var(--seg-tone) 10%, transparent); }
+dialog .join-segments label.cf-segment.tone-green { --seg-tone: var(--green); }
+dialog .join-segments label.cf-segment.tone-red { --seg-tone: var(--red); }
+dialog .join-segments label.cf-segment.tone-amber { --seg-tone: #e3b341; }
+dialog .join-segments label.cf-segment:has(input:checked) { background: color-mix(in srgb, var(--seg-tone) 18%, transparent); color: var(--seg-tone); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--seg-tone) 60%, transparent); }
+dialog .join-segments label.cf-segment.tone-muted:has(input:checked) { color: var(--text); background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px var(--line); }
+@media (max-width: 700px) {
+	.join-segments { width: 100%; }
+	.join-all { width: 100%; flex-wrap: wrap; }
+	dialog .join-segments label.cf-segment, dialog .join-segments button.cf-segment { flex: 1; justify-content: center; }
+}
 /* No focus ring: the arrow keys move the choice, so the chosen card also shows where the keyboard is */
 .ns-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 dialog.newsite .hint { margin: 2px 0 0; font-size: 12px; }
@@ -937,6 +986,9 @@ dialog.newsite .copy-connection-toggle { flex-direction: row; align-items: cente
 dialog.newsite select { appearance: none; -webkit-appearance: none; padding-right: 34px; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; }
 dialog.newsite select option { background: var(--panel2); color: var(--text); }
 .actions > .push-right { margin-left: auto; }
+/* A button that starts a group of its own in a row, set off from those before it by a thin line */
+.actions > .group-start { position: relative; margin-left: 17px; }
+.actions > .group-start::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: -13px; width: 1px; background: var(--line); pointer-events: none; }
 .actions > .push-right + button.danger { margin-left: 0; }
 .env-binding { display: flex; gap: 8px; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .env-tags { display: flex; gap: 6px; align-items: center; }
@@ -1298,18 +1350,6 @@ dialog .sync-settings-first { display: flex; flex-direction: row; align-items: f
 dialog .sync-settings-first input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; }
 .sync-settings-first span { display: grid; gap: 2px; }
 .sync-settings-first small { color: var(--muted); }
-/* Who can reach the admin site: the tick that says you lock yourself out, in red */
-dialog .admin-access-lockout { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 0; padding: 10px 12px; border: 1px solid rgba(248, 81, 73, .45); border-radius: 10px; background: rgba(248, 81, 73, .08); cursor: pointer; text-align: left; }
-dialog .admin-access-lockout[hidden] { display: none; }
-dialog .admin-access-lockout input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; }
-.admin-access-lockout span { display: grid; gap: 2px; }
-.admin-access-lockout small { color: var(--muted); }
-#dlg-admin-access textarea { resize: none; width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
-#admin-access-list-row[hidden] { display: none; }
-dialog fieldset.admin-access-others { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; border: 0; min-width: 0; }
-.admin-access-others legend { margin-bottom: 8px; padding: 0; color: var(--muted); font-size: 12.5px; }
-dialog .admin-access-others #admin-access-target-row { margin: 0; }
-#admin-access-target-row[hidden] { display: none; }
 /* Your address under the list: what it is, and Add it, or In the list once it is */
 .your-address { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(110deg, rgba(88, 166, 255, .07), transparent 70%), var(--panel2); }
 .your-address-icon { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgba(88, 166, 255, .14); color: var(--blue); }
@@ -1675,9 +1715,7 @@ dialog .snippet-fields > label, dialog .snippet-field-group > label { margin: 0;
 .snippet-fields .hint { margin: 0; }
 /* A choice in a snippet: segments, as in the admin site's access */
 dialog fieldset.snippet-choice { min-width: 0; margin: 0; padding: 0; border: 0; }
-.snippet-choice .samba-segment { align-content: center; }
 .snippet-choice legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 12.5px; }
-@media (max-width: 560px) { .snippet-choice .samba-segments { grid-template-columns: 1fr !important; } }
 /* A field with your own address under it: the card close to the field it adds to */
 .snippet-field-group { display: grid; gap: 10px; }
 .snippet-field-group > label { margin: 0; }
@@ -2176,10 +2214,10 @@ dialog.newsite > .ns-head { margin: 0 0 4px; }
 .grant-database-list[hidden] { display: none; }
 /* The filter above a long list of sites or databases in a user's access */
 .grant-search-box { position: relative; display: flex; align-items: center; max-width: 340px; }
-.grant-search-box[hidden], #dlg-user .grant-chip[hidden], .grant-site[hidden], .grant-no-match[hidden] { display: none; }
-#dlg-user .grant-search { width: 100%; min-width: 0; height: 34px; margin: 0; padding: 0 38px 0 36px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .22); font-size: 13px; transition: background .15s, border-color .15s, box-shadow .15s; }
-#dlg-user .grant-search:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .16); }
-#dlg-user .grant-search:focus { outline: none; background: rgba(0, 0, 0, .3); border-color: rgba(88, 166, 255, .55); box-shadow: 0 0 0 3px rgba(88, 166, 255, .14); }
+.grant-search-box[hidden], #dlg-user .grant-chip[hidden], dialog .access-pick[hidden], .grant-site[hidden], .grant-no-match[hidden] { display: none; }
+dialog .grant-search { width: 100%; min-width: 0; height: 34px; margin: 0; padding: 0 38px 0 36px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .22); font-size: 13px; transition: background .15s, border-color .15s, box-shadow .15s; }
+dialog .grant-search:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .16); }
+dialog .grant-search:focus { outline: none; background: rgba(0, 0, 0, .3); border-color: rgba(88, 166, 255, .55); box-shadow: 0 0 0 3px rgba(88, 166, 255, .14); }
 .grant-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
 .grant-search-box .search-icon { left: 12px; width: 15px; height: 15px; color: var(--muted); }
 .grant-search-box .search-clear { right: 6px; background: rgba(255, 255, 255, .12); color: var(--text); }
@@ -2254,11 +2292,17 @@ dialog .switch:focus-visible { outline: 2px solid rgba(88, 166, 255, .6); outlin
 #dlg-user .grant-area > .option-row.sftp-row { margin: 12px 0 0; }
 #dlg-user .grant-area > .option-row.sftp-row::before { content: none; }
 #dlg-user .option-row:has(.switch:checked) { border-color: rgba(88, 166, 255, .45); background: rgba(88, 166, 255, .07); }
-#dlg-user .user-locked { margin: 12px 0 2px; }
-#dlg-user .user-locked:has(.switch:checked) { border-color: rgba(248, 81, 73, .5); background: rgba(248, 81, 73, .08); }
+#dlg-user .user-flags { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 2px; }
+/* An administrator's: always on, shown as on and not to be clicked */
+/* The option cards of Harbor's other dialogs, a tick in the corner when chosen; one that cannot be changed (two-step
+   sign-in, always an administrator's) toned down as theirs are */
+#dlg-user label.sync-option { flex-direction: row; align-items: center; justify-content: flex-start; margin: 0; padding-right: 34px; text-align: left; font-size: inherit; color: inherit; }
+#dlg-user .user-flags:has(> .sync-option[hidden]) { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 640px) { #dlg-user .user-flags { grid-template-columns: minmax(0, 1fr); } }
 .option-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: #b9d8ff; background: rgba(88, 166, 255, .14); }
 .option-icon.sql { color: #c9b6ff; background: rgba(163, 113, 247, .14); }
 .option-icon.lock { color: #ffa198; background: rgba(248, 81, 73, .14); }
+.option-icon.shield { color: #7ee787; background: rgba(63, 185, 80, .14); }
 .option-icon.send { color: #d2a8ff; background: rgba(163, 113, 247, .14); }
 /* A new mailbox: its login mailed to its user, or a password typed (only one of the two shown) */
 #dlg-form label.mail-send-login { margin: 4px 0 12px; }
@@ -2452,6 +2496,7 @@ dialog.newsite .move-site-list .move-site-binding input { flex: 1; min-width: 0;
 .copy-destination-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 560px) { .copy-destination-cards { grid-template-columns: 1fr; } .copy-option-nested { margin-left: 20px; } }
 .type-card.disabled { opacity: .45; cursor: not-allowed; }
+#dlg-user .user-roles .type-card.disabled { cursor: default; }
 .copy-section { min-width: 0; margin: 0; padding: 0; border: 0; }
 .copy-section[hidden] { display: none; }
 .copy-options { display: grid; gap: 10px; margin: 14px 0 12px; }
@@ -2864,7 +2909,7 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .tool-card { --tone: var(--blue); display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 16px 14px; border: 1px solid var(--line); border-radius: 12px;
 	background: linear-gradient(135deg, color-mix(in srgb, var(--tone) 9%, transparent), transparent 55%), var(--panel2); }
 .tool-card.tone-purple { --tone: var(--purple); } .tool-card.tone-teal { --tone: #39c5bb; } .tool-card.tone-amber { --tone: #d29922; }
-.tool-card.tone-green { --tone: var(--green); } .tool-card.tone-pink { --tone: #db61a2; } .tool-card.tone-blue { --tone: var(--blue); }
+.tool-card.tone-red { --tone: var(--red); } .tool-card.tone-green { --tone: var(--green); } .tool-card.tone-pink { --tone: #db61a2; } .tool-card.tone-blue { --tone: var(--blue); }
 .tool-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .tool-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--tone);
 	background: color-mix(in srgb, var(--tone) 16%, transparent); border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); }
@@ -2873,6 +2918,7 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .tool-title strong { font-size: 14.5px; }
 .tool-title small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A field that must be filled in before its button does anything (markMissing): red until something is typed */
+.field-error { display: block; margin-top: 2px; color: var(--red); font-size: 12.5px; font-weight: 500; line-height: 1.4; }
 .field-missing, .field-missing:focus, .field-missing:focus-visible { border-color: var(--red) !important; box-shadow: 0 0 0 3px rgba(248, 81, 73, .18) !important; outline: none; }
 .tool-state { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
 	color: var(--muted); background: var(--hover); }
@@ -3958,6 +4004,19 @@ dialog .dns-proxy-row .switch:checked { border-color: #f0883e; background: #f088
 .cf-part-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
 .cf-part-bar .targets-search-box { flex: 0 1 320px; min-width: 160px; margin-left: 0; }
 .cf-part-bar > button { margin-left: auto; }
+.cf-part-bar > .dns-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+/* Import: the zone file pasted or chosen, then the records it makes as rows (type, name, data, TTL), and what is left out */
+.dns-import-text { width: 100%; height: 260px; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; white-space: pre; overflow: auto; }
+.dns-import-list, .dns-import-left { display: grid; max-height: 46vh; overflow-y: auto; border: 1px solid rgba(255, 255, 255, .1); border-radius: 12px; background: rgba(255, 255, 255, .025); }
+.dns-import-left { max-height: 26vh; }
+.dns-import-row { display: grid; grid-template-columns: 58px minmax(80px, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 10px; padding: 8px 12px; font-size: 12.5px; }
+.dns-import-row + .dns-import-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.dns-import-row.left { grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr); color: var(--muted); }
+.dns-import-row.left .ico { width: 16px; height: 16px; color: #e3b341; }
+.dns-import-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-import-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; border-radius: 8px;
+	background: rgba(0, 0, 0, .25); color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.dns-import-chips { display: flex; gap: 6px; }
 #cf-part-dns > #dns-records { min-width: 0; }
 .cf-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 24px; padding: 14px 16px;
 	border: 1px solid rgba(255, 255, 255, .1); border-radius: 12px; background: rgba(255, 255, 255, .025); }
@@ -4154,6 +4213,13 @@ dialog .cf-page-on .switch:checked { border-color: var(--green); background: var
 	/* DNS's counts on a line of their own under its filter and New record */
 	.cf-part-bar > .dns-title-chips { order: 3; flex-basis: 100%; }
 	.cf-part-bar > button { flex: none; }
+	.cf-part-bar > .dns-bar-actions { flex-basis: 100%; margin-left: 0; }
+	.cf-part-bar > .dns-bar-actions > button { flex: 1 1 0; }
+	.dns-import-row { grid-template-columns: 58px minmax(0, 1fr); }
+	.dns-import-row .dns-import-content { grid-column: 1 / -1; }
+	.dns-import-row .dns-import-chips { grid-column: 1 / -1; }
+	.dns-import-row.left { grid-template-columns: 18px minmax(0, 1fr); }
+	.dns-import-row.left small { grid-column: 2; }
 	.dns-group-head small { display: none; }
 	.dns-group-head { padding: 10px 12px; }
 	.dns-record { padding: 10px 12px; }
@@ -4917,7 +4983,6 @@ button[data-tone="red"] { --tone: var(--red); }
 .proxmox-node .sync-option-icon { width: 30px; height: 30px; }
 /* The members' names as they are written in /etc/hosts */
 .hosts-block { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .18); color: var(--text); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
-.users-two-factor { margin: 0 0 14px; }
 /* A field shown, never changed (one's own username beside the password asked): the dashed box is the field, its lock
    and text side by side in it, muted, so it does not look like one more field to fill in */
 .locked-field { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); cursor: default; }
@@ -5033,3 +5098,74 @@ button.mail-chip-link:hover:not(:where(:disabled, .disabled, .off)) .ico:last-ch
 .mail-tz .pselect { width: 100%; }
 /* A hint under Your address now: apart from it */
 .your-address + .hint, .your-address + p, dialog.newsite .your-address + .hint { margin-top: 12px; }
+/* Settings, Blocked IPs: the names an address tried, the users here apart from the names no one has */
+.tool-rows .blocked-group { margin: 10px 2px 2px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; list-style: none; }
+.tool-rows .blocked-group:first-child { margin-top: 0; }
+.tool-rows .tool-row.unknown .tool-row-name { color: var(--muted); font-weight: 500; }
+dialog textarea.site-blocking-list { height: 80px; resize: none; }
+.site-blocking-response { display: grid; gap: 10px; }
+.site-blocking-part[hidden] { display: none; }
+/* A choice as tiles (Reached from, what those kept out get): as the regions, but blue when chosen */
+dialog .access-options.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+dialog .access-options.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+dialog .access-options.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 640px) { dialog .access-options.three { grid-template-columns: minmax(0, 1fr); } }
+.snippet-choice .snippet-options { margin: 0; }
+/* Short lines, each on one: the tiles keep one height */
+.snippet-choice .snippet-options .access-region { align-items: center; }
+.snippet-choice .snippet-options .access-region-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { dialog .access-options.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+dialog .access-options .access-region { align-items: start; }
+dialog .access-options .access-region-text small { line-height: 1.3; overflow-wrap: anywhere; }
+dialog .access-region.choice:has(input:checked) { border-color: rgba(88, 166, 255, .6); background: linear-gradient(135deg, rgba(88, 166, 255, .14), rgba(163, 113, 247, .06)), var(--panel2); }
+dialog .access-region.choice:has(input:checked) .access-region-icon { color: #9ecbff; background: rgba(88, 166, 255, .18); }
+dialog .access-region.choice .access-region-check { background: var(--blue); }
+.site-blocking-response .access-options { margin: 0; }
+dialog .site-blocking-target { margin: 0; }
+.site-blocking-target[hidden] { display: none; }
+.site-blocking-mine { display: flex; justify-content: flex-end; margin-top: -6px; }
+.site-blocking-mine button .ico { width: 14px; height: 14px; }
+#blocked-section { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
+.server-pane-head.blocked-head { margin-top: 0; }
+.access-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.access-you { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
+.access-you .ico { width: 14px; height: 14px; margin: 0; }
+/* The choice of countries: chips ticked red, as they are kept out; the countries in a box of their own that scrolls */
+dialog .access-chips.choose .grant-chip { flex-direction: row; margin: 0; color: var(--text); font-size: 12.5px; }
+dialog .access-chips.choose .grant-chip input { flex: none; width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; accent-color: var(--red); }
+dialog .access-chips.choose .grant-chip:has(input:checked) { border-color: rgba(248, 81, 73, .55); background: rgba(248, 81, 73, .12); }
+dialog .access-chips.choose { gap: 6px; margin-bottom: 14px; }
+dialog .access-chips.choose .grant-chip { gap: 6px; padding: 4px 10px; font-size: 12px; }
+dialog .access-chips.choose .grant-chip input { appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; margin: 0; border: 1.5px solid rgba(255, 255, 255, .28); border-radius: 4px; background: transparent center / 10px no-repeat; transition: background-color .15s, border-color .15s; }
+dialog .access-chips.choose .grant-chip input:checked { border-color: var(--red); background-color: var(--red); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
+dialog .access-chips.choose .grant-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .22); }
+/* The regions: tiles, red with a check when kept out */
+dialog .access-regions { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; margin: 0 0 14px; }
+dialog .access-region { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); cursor: pointer; transition: border-color .15s, background .15s; }
+dialog .access-region:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .2); }
+dialog .access-region input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+dialog .access-region:has(input:focus-visible) { outline: 2px solid rgba(88, 166, 255, .6); outline-offset: 2px; }
+.access-region-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--muted); background: rgba(255, 255, 255, .06); transition: color .15s, background .15s; }
+.access-region-icon .ico { width: 14px; height: 14px; margin: 0; }
+.access-region-text { display: grid; gap: 1px; min-width: 0; padding-right: 16px; }
+.access-region-text strong { overflow: hidden; color: var(--text); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.access-region-text small { color: var(--muted); font-size: 11px; }
+.access-region-check { position: absolute; top: 7px; right: 7px; display: none; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: #fff; background: var(--red); }
+.access-region-check .ico { width: 10px; height: 10px; margin: 0; stroke-width: 3.5; }
+dialog .access-region:has(input:checked) { border-color: rgba(248, 81, 73, .6); background: linear-gradient(135deg, rgba(248, 81, 73, .16), rgba(247, 129, 102, .06)), var(--panel2); }
+dialog .access-region:has(input:checked) .access-region-icon { color: #ff9b94; background: rgba(248, 81, 73, .18); }
+dialog .access-region:has(input:checked) .access-region-check { display: grid; }
+dialog .access-countries { max-height: 170px; overflow-y: auto; padding: 2px; }
+dialog .access-countries .access-group { flex: 0 0 100%; margin: 4px 0 0; color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+dialog .access-countries .access-group[hidden] { display: none; }
+dialog .access-countries .access-group ~ .access-group { margin-top: 10px; }
+/* The search over the countries: a line of its own, with room under it */
+dialog .access-search { max-width: none; margin: 0 0 10px; }
+dialog .grant-search-box.access-search input.grant-search { height: 34px; padding: 0 38px 0 36px; }
+.site-blocking-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 600px) { .site-blocking-lists { grid-template-columns: 1fr; } }
+dialog .access-search + .grant-no-match { margin: -4px 0 12px; }
+/* A site not given in a user's access: what they may do there is only what they would get, dimmed and said so */
+.grant-site:not(.granted) .grant-may, .grant-site:not(.granted) .site-size-limit { opacity: .5; }
+.grant-may-hint { margin-left: 10px; color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.grant-may-hint[hidden] { display: none; }

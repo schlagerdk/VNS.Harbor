@@ -28,7 +28,8 @@ two_factor = load("two_factor_login_test", ROOT_DIR / "lib/two_factor.py")
 access = load("access_login_test", ROOT_DIR / "lib/access.py")
 FUNCTIONS = {"login", "factors_of", "passkeys_ready", "start_session", "pending_user", "masked_mail", "mail_code", "mail_pending_code",
              "finish_second", "add_method", "show_recovery", "factors_changed", "login_second", "login_setup", "login_recovery", "csrf_token",
-             "two_factor_state", "passkey_site", "named_passkeys", "api_two_factor_totp", "remove_method", "password_refused"}
+             "two_factor_state", "passkey_site", "named_passkeys", "api_two_factor_totp", "remove_method", "password_refused",
+             "two_factor_required"}
 CONSTANTS = {"PENDING_MINUTES", "MAIL_EVERY", "MAIL_TIMES"}
 SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
@@ -55,7 +56,7 @@ class TwoFactorLoginTests(unittest.TestCase):
 			time=SimpleNamespace(time=time.time, sleep=lambda seconds: None), cfg=self.cfg, access=access, _two_factor=two_factor,
 			TWO_FACTOR_PENDING=two_factor.Pending(), CONFIG_LOCK=threading.Lock(), FAIL_LOCK=threading.Lock(), FAILS={},
 			check_password_hash=lambda stored, given: stored == hashed(given), client_ip=lambda: "192.0.2.1", login_locked=lambda ip: False,
-			record_failure=lambda ip: None, note_login=lambda user_id: None, save_config=lambda: None, audit=self.audits.append,
+			record_failure=lambda ip, username="": None, note_login=lambda user_id: None, save_config=lambda: None, audit=self.audits.append,
 			has_members=lambda: False, push_master_users=lambda: None, can_mail=lambda: True, ADMIN_SITE="admin.example.com",
 			came_from_moved=lambda: "", sign_in_page=lambda: {"forgot": False}, me=lambda: access.find(self.cfg, session.get("uid")),
 			error=lambda message, status=400: (jsonify(error=message), status),
@@ -161,8 +162,23 @@ class TwoFactorLoginTests(unittest.TestCase):
 			stored["pending"] = {**stored["pending"], "at": time.time() - 11 * 60}
 		self.assertEqual(self.client.post("/login/second", data={"method": "totp", "code": self.code()}).get_data(as_text=True), "redirect /login")
 
+	def test_required_of_one_user_is_not_required_of_another(self):
+		"""Two-step sign-in is chosen on each user: required of one, the others sign in with their password alone"""
+		self.cfg["users"][1]["require_two_factor"] = True
+		self.assertEqual(self.sign_in("bo", "bo-password"), "redirect /login/setup")
+		self.client.get("/logout")
+		with self.client.session_transaction() as stored:
+			stored.clear()
+		self.cfg["users"][1]["require_two_factor"] = False
+		self.assertEqual(self.sign_in("bo", "bo-password"), "redirect /")
+		# Always of an administrator, also one saved before it was
+		self.cfg["users"][1]["role"] = "admin"
+		self.assertTrue(self.ns["two_factor_required"](self.cfg["users"][1]))
+		# Root's is its own choice: never required of it
+		self.assertFalse(self.ns["two_factor_required"]({"id": "root", "require_two_factor": True}))
+
 	def test_required_is_set_up_at_sign_in_then_the_codes_shown_once(self):
-		self.cfg["require_two_factor"] = True
+		self.cfg["users"][1]["require_two_factor"] = True
 		self.assertEqual(self.sign_in("bo", "bo-password"), "redirect /login/setup")
 		with self.client.session_transaction() as stored:
 			self.assertNotIn("uid", stored)

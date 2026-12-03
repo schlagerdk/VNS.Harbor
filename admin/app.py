@@ -47,6 +47,12 @@ DATA = os.environ.get("HARBOR_ADMIN_DATA") or BASE
 CONFIG_PATH = os.environ.get("VNS_ADMIN_CONFIG", os.path.join(DATA, "config.json"))
 with open(CONFIG_PATH) as _f:
     cfg = json.load(_f)
+# Two-step sign-in was required of everyone or of no one; it is chosen on each user now. Required of everyone, every
+# user has it required (kept with the next save; until then this is done again at each start, to the same end)
+if cfg.pop("require_two_factor", None):
+    for _person in cfg.get("users", []):
+        if isinstance(_person, dict):
+            _person["require_two_factor"] = True
 
 WEB_ROOT = os.path.realpath(cfg.get("web_root", "/var/www"))
 # The Harbor installation this admin is part of (this app is its admin/ folder), so the admin and harbor are always one
@@ -88,6 +94,9 @@ _cloudflare_spec.loader.exec_module(_cloudflare)
 _simply_spec = importlib.util.spec_from_file_location("vns_simply", os.path.join(LIB_DIR, "simply.py"))
 _simply = importlib.util.module_from_spec(_simply_spec)
 _simply_spec.loader.exec_module(_simply)
+_zonefile_spec = importlib.util.spec_from_file_location("vns_zonefile", os.path.join(LIB_DIR, "zonefile.py"))
+_zonefile = importlib.util.module_from_spec(_zonefile_spec)
+_zonefile_spec.loader.exec_module(_zonefile)
 _mailcow_spec = importlib.util.spec_from_file_location("vns_mailcow", os.path.join(LIB_DIR, "mailcow.py"))
 _mailcow = importlib.util.module_from_spec(_mailcow_spec)
 _mailcow_spec.loader.exec_module(_mailcow)
@@ -97,6 +106,9 @@ _reset_spec.loader.exec_module(_password_reset)
 _two_factor_spec = importlib.util.spec_from_file_location("vns_two_factor", os.path.join(LIB_DIR, "two_factor.py"))
 _two_factor = importlib.util.module_from_spec(_two_factor_spec)
 _two_factor_spec.loader.exec_module(_two_factor)
+_geoip_spec = importlib.util.spec_from_file_location("vns_geoip", os.path.join(LIB_DIR, "geoip.py"))
+_geoip = importlib.util.module_from_spec(_geoip_spec)
+_geoip_spec.loader.exec_module(_geoip)
 _usage_spec = importlib.util.spec_from_file_location("vns_usage", os.path.join(LIB_DIR, "usage.py"))
 _usage = importlib.util.module_from_spec(_usage_spec)
 _usage_spec.loader.exec_module(_usage)
@@ -523,7 +535,12 @@ def api_mail_settings():
     current = _mailcow.load()
     if request.method == "DELETE":
         _mailcow.remove()
-        audit("Removed the mailcow server")
+        # Nothing of the server left behind: the DNS Harbor made for its domains (the records stay where they are, in
+        # Cloudflare or at Simply.com), the DKIM keys made ready, and its domains in users and whose they are
+        forget_file(MAIL_DNS)
+        shutil.rmtree(_mailcow.PENDING_DKIM, ignore_errors=True)
+        gone = domains_forgotten()
+        audit("Removed the mailcow server" + (f"; forgot {', '.join(gone)}" if gone else ""))
         return jsonify(_mailcow.shown({}))
     if request.method == "PUT":
         try:
@@ -1209,6 +1226,63 @@ def mail_dns_undo(cloudflare, zone, entries):
 MAIL_USER_DEFAULT = 5
 
 
+def dns_domains_known():
+    """The domains DNS still has, by punycode: the Cloudflare account's and Simply.com's (an empty set with neither), or
+    None when one that is set up cannot be read (then nothing is forgotten by them)"""
+    known = set()
+    try:
+        settings = _cloudflare.load()
+        if settings:
+            known.update(domain_key(item["name"]) for item in cloudflare_zones(settings))
+        simply = _simply.load()
+        if simply:
+            known.update(domain_key(item["name"]) for item in _simply.products(simply))
+    except (_cloudflare.CloudflareError, _simply.SimplyError, OSError, ValueError):
+        app.logger.exception("The DNS domains could not be read to forget the ones gone")
+        return None
+    return known
+
+
+def mail_domains_known():
+    """The domains on the mailcow server, by punycode (an empty set without one), or None when it cannot be read"""
+    settings = _mailcow.load()
+    if not settings:
+        return set()
+    try:
+        return {domain_key(item["domain"]) for item in _mailcow.domains(settings)}
+    except Exception:  # noqa: BLE001  (mailcow's own errors, and the network's)
+        app.logger.exception("The mail domains could not be read to forget the ones gone")
+        return None
+
+
+def domains_forgotten():
+    """A DNS or mail connection removed (Cloudflare, Simply.com or mailcow): what Harbor kept of the domains no
+    connection has any more forgotten, so nothing of them is left behind: each user's and template's DNS and mail
+    domains (a part left with none turned off), and whose a domain is (Own, a customer) where neither DNS nor Mail has
+    it. A connection that cannot be read keeps what is of its domains. What was forgotten, for the audit"""
+    dns, mail = dns_domains_known(), mail_domains_known()
+    forgotten = []
+    for key, known in (("dns_domains", dns), ("mail_domains", mail)):
+        if known is None:
+            continue
+        with CONFIG_LOCK:
+            names = {domain_key(domain) for item in [*cfg.get("users", []), *[template.get("access") or {} for template in cfg.get("user_templates", [])]]
+                     for domain in (item.get(key) or [])}
+        for name in sorted(names - known):
+            grants_forgotten(key, name)
+            forgotten.append(name)
+    if dns is not None and mail is not None:
+        with CONFIG_LOCK:
+            owners = cfg.get("domain_owners") or {}
+            gone = [name for name in owners if domain_key(name) not in dns | mail]
+            for name in gone:
+                owners.pop(name, None)
+            if gone:
+                save_config()
+        forgotten += gone
+    return sorted(set(forgotten))
+
+
 def grants_forgotten(key, name):
     """A domain gone (deleted in mailcow: mail_domains; taken out of the Cloudflare account: dns_domains): taken out of
     every user's and template's grants, so no card, menu or filter shows it any more; a part left with none is turned
@@ -1748,6 +1822,13 @@ def api_mail_aliases(name, alias=None):
     return mail_errors(make)
 
 
+def forget_file(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 @app.route("/api/dns/settings", methods=["GET", "PUT", "DELETE"])
 def api_dns_settings():
     """The Cloudflare account DNS uses: its kind and email (never its key or token), tried before it is kept"""
@@ -1755,8 +1836,14 @@ def api_dns_settings():
     current = _cloudflare.load()
     if request.method == "DELETE":
         _cloudflare.remove()
+        # Nothing of the account left behind: its domains, the records' locks and the accounts new domains may go in,
+        # so an account set up again starts as a new one
         _cloudflare.forget_zones(CLOUDFLARE_ZONES)
-        audit("Removed the Cloudflare account")
+        _cloudflare.forget_locks(CLOUDFLARE_LOCKS)
+        forget_file(CLOUDFLARE_ACCOUNTS)
+        CLOUDFLARE_NAMES.update(until=0, names={})
+        gone = domains_forgotten()
+        audit("Removed the Cloudflare account" + (f"; forgot {', '.join(gone)}" if gone else ""))
         return jsonify(_cloudflare.shown({}))
     if request.method == "PUT":
         try:
@@ -2022,6 +2109,7 @@ def api_dns_zone_remove(zone):
         return error("Type the domain's name to remove it.")
     try:
         _cloudflare.remove_zone(settings, zone)
+        _cloudflare.forget_locks(CLOUDFLARE_LOCKS, zone)
         _cloudflare.kept_zones(settings, CLOUDFLARE_ZONES, fresh=True)
     except (ValueError, _cloudflare.CloudflareError) as exc:
         return error(f"Cloudflare did not remove it: {exc}", 502)
@@ -2088,7 +2176,11 @@ def api_dns_simply():
     current = _simply.load()
     if request.method == "DELETE":
         _simply.remove()
-        audit("Removed the Simply.com account")
+        # Its records' locks and its domains read go with it
+        forget_file(SIMPLY_LOCKS)
+        SIMPLY_PRODUCTS.update(until=0, key=None, products=[])
+        gone = domains_forgotten()
+        audit("Removed the Simply.com account" + (f"; forgot {', '.join(gone)}" if gone else ""))
         return jsonify(_simply.shown({}))
     if request.method == "PUT":
         try:
@@ -2554,6 +2646,161 @@ def api_dns_record_lock(zone, record):
     return jsonify(locked=locked)
 
 
+# Export and Import on a domain's DNS: its records as a zone file (lib/zonefile.py), for Cloudflare's domains and for
+# those whose DNS Simply.com keeps. Import makes what the file has and the domain has not; the rest is said, not made
+ZONE_FILE_MAX = 1024 * 1024
+ZONE_FILE_RECORDS = 1000
+
+
+def dns_zone_file(records, zone_name):
+    """A domain's records as a zone file, for Export: {name (the file's), text}"""
+    stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    return {"name": f"{zone_name}.zone", "text": _zonefile.export(records, zone_name, stamp)}
+
+
+def dns_import_plan(text, zone_name, existing, ttls=None):
+    """What an import makes: (bodies to make, as record_body checks them, how many are there already, [{line, text, why}]
+    left out). A record the file has twice is made once"""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Paste a zone file, or choose one.")
+    if len(text) > ZONE_FILE_MAX:
+        raise ValueError("The zone file is larger than 1 MB.")
+    entries, left = _zonefile.parse(text, zone_name, ttls or _cloudflare.TTLS, _cloudflare.TYPES)
+    if len(entries) > ZONE_FILE_RECORDS:
+        raise ValueError(f"The zone file has more than {ZONE_FILE_RECORDS} records.")
+    make, there = [], 0
+    for entry in entries:
+        try:
+            body = _cloudflare.record_body(entry, zone_name, True)
+        except ValueError as exc:
+            left.append({"line": entry["line"], "text": entry["text"], "why": str(exc)})
+            continue
+        if any(_zonefile.same(body, item) for item in existing):
+            there += 1
+        elif not any(_zonefile.same(body, item) for item in make):
+            make.append(body)
+    return make, there, sorted(left, key=lambda item: item["line"])
+
+
+def dns_import_shown(body):
+    """A record an import makes, as the page lists it"""
+    return {"type": body["type"], "name": body["name"], "content": _zonefile.rdata(body) or "", "ttl": body["ttl"], "proxied": bool(body.get("proxied"))}
+
+
+def dns_import_answer(make, there, left, made=None, failed=None):
+    answer = {"make": [dns_import_shown(body) for body in make], "there": there, "left": left}
+    if made is not None:
+        answer.update(made=made, failed=failed or [])
+    return jsonify(answer)
+
+
+@app.route("/api/dns/zones/<zone>/export")
+def api_dns_export(zone):
+    """A domain's records in Cloudflare as a zone file, its own name servers with them"""
+    settings = cloudflare_part_of("dns")
+    try:
+        found = dns_zone_of(settings, zone)
+        records = _cloudflare.records(settings, zone)
+    except ValueError as exc:
+        return error(str(exc))
+    except _cloudflare.CloudflareError as exc:
+        return error(str(exc), 502)
+    servers = [{"type": "NS", "name": found["name"], "content": server, "ttl": 86400} for server in found.get("name_servers") or []]
+    audit(f"DNS: exported {found['name']}")
+    return jsonify(dns_zone_file(servers + records, found["name"]))
+
+
+@app.route("/api/dns/zones/<zone>/import", methods=["POST"])
+def api_dns_import(zone):
+    """A zone file's records made in a domain in Cloudflare: dry, what would be made; else made, each open to users as
+    a new record of the dialog's is (an administrator's not locked), and what Cloudflare would not take said"""
+    settings = cloudflare_part_of("dns")
+    data = request.get_json(silent=True) or {}
+    try:
+        found = dns_zone_of(settings, zone)
+        make, there, left = dns_import_plan(data.get("text"), found["name"], _cloudflare.records(settings, zone))
+        if data.get("dry") is not False:
+            return dns_import_answer(make, there, left)
+        made, failed = 0, []
+        for body in make:
+            try:
+                created = _cloudflare.create(settings, zone, body)
+            except _cloudflare.CloudflareError as exc:
+                failed.append(f"{body['type']} {body['name']}: {exc}")
+                continue
+            made += 1
+            if created.get("id"):
+                if is_admin():
+                    _cloudflare.set_lock(CLOUDFLARE_LOCKS, zone, created["id"], False)
+                else:
+                    _cloudflare.keep_open(CLOUDFLARE_LOCKS, zone, created["id"], False)
+    except ValueError as exc:
+        return error(str(exc))
+    except _cloudflare.CloudflareError as exc:
+        return error(str(exc), 502)
+    audit(f"DNS: imported {made} record{'' if made == 1 else 's'} into {found['name']}" + (f" ({len(failed)} not taken)" if failed else ""))
+    return dns_import_answer(make, there, left, made, failed)
+
+
+@app.route("/api/dns/simply/domains/<name>/export")
+def api_dns_simply_export(name):
+    """A domain's records at Simply.com as a zone file"""
+    simply_may("records")
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    try:
+        records = [_simply.shown_record(item, product["name"]) for item in _simply.records(simply, product["object"])]
+    except _simply.SimplyError as exc:
+        return error(str(exc), 502)
+    audit(f"Simply.com: exported {product['name']}")
+    return jsonify(dns_zone_file(records, product["name"]))
+
+
+@app.route("/api/dns/simply/domains/<name>/import", methods=["POST"])
+def api_dns_simply_import(name):
+    """A zone file's records made at Simply.com, where it keeps the domain's DNS: as Cloudflare's import, written as
+    Simply.com takes them (no proxy there; PTR it has no place for)"""
+    simply_may("records")
+    simply = _simply.load()
+    if not simply:
+        return error("No Simply.com account is set up.", 404)
+    product = simply_domain(simply, name)
+    data = request.get_json(silent=True) or {}
+    try:
+        if not _simply.keeps_dns(_simply.name_servers(simply, product["object"])):
+            return error(f"{product['name']}'s name servers are not Simply.com's: import its records where its DNS is answered from.", 409)
+        there_now = _simply.records(simply, product["object"])
+        existing = [_simply.shown_record(item, product["name"]) for item in there_now]
+        make, there, left = dns_import_plan(data.get("text"), product["name"], existing)
+        full_names = _simply.writes_full_names(there_now, product["name"])
+        # Simply.com has no proxy, and no place for some types: those said as left out, not tried
+        bodies = []
+        for body in make:
+            written = _simply.simply_body(dict(body, proxied=False), product["name"], full_names)
+            if written is None:
+                left.append({"line": 0, "text": f"{body['type']} {body['name']}", "why": f"Simply.com has no place for {body['type']} records"})
+            else:
+                bodies.append((dict(body, proxied=False), written))
+        make = [body for body, _ in bodies]
+        if data.get("dry") is not False:
+            return dns_import_answer(make, there, left)
+        made, failed = 0, []
+        for body, written in bodies:
+            try:
+                _simply.create_record(simply, product["object"], written)
+                made += 1
+            except _simply.SimplyError as exc:
+                failed.append(f"{body['type']} {body['name']}: {exc}")
+    except ValueError as exc:
+        return error(str(exc))
+    except _simply.SimplyError as exc:
+        return error(str(exc), 502)
+    audit(f"Simply.com: imported {made} record{'' if made == 1 else 's'} into {product['name']}" + (f" ({len(failed)} not taken)" if failed else ""))
+    return dns_import_answer(make, there, left, made, failed)
+
+
 @app.route("/api/dns/zones/<zone>/purge", methods=["POST"])
 def api_dns_purge(zone):
     """Cloudflare's cache of a domain emptied: all of it, or the addresses given (files)"""
@@ -2891,11 +3138,493 @@ def api_mail_test():
 # ---------------------------------------------------------------- security
 
 FAILS = {}
-GLOBAL_FAILS = []
 FAIL_LOCK = threading.Lock()
 WINDOW = 15 * 60
-MAX_FAILS_PER_IP = 5
-MAX_FAILS_GLOBAL = 60
+# So many failed sign-ins (a password, a code) from one address in WINDOW, and it is blocked until an administrator
+# opens it again (Users, Blocked IPs): ten with one name (someone who forgot their own password, or an office behind
+# one address), five once more than one name is tried (someone guessing names)
+MAX_FAILS_PER_IP = 10
+MAX_FAILS_GUESSING = 5
+# The blocked addresses: {address: {"at": when, "attempts": [{"at": when, "username": the name tried}]}}
+BLOCKED_IPS = os.path.join(DATA, "blocked-ips.json")
+BLOCKED_CACHE = {"mtime": None, "value": {}}
+
+
+def blocked_ips():
+    """The blocked addresses as kept, read again when the file changes"""
+    try:
+        mtime = os.path.getmtime(BLOCKED_IPS)
+    except OSError:
+        BLOCKED_CACHE.update(mtime=None, value={})
+        return {}
+    if BLOCKED_CACHE["mtime"] != mtime:
+        try:
+            found = json.loads(Path(BLOCKED_IPS).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            found = {}
+        BLOCKED_CACHE.update(mtime=mtime, value=found if isinstance(found, dict) else {})
+    return BLOCKED_CACHE["value"]
+
+
+# A site's own Blocking: its rules in /var/lib/harbor/gate/<site>.json (read by lib/gate.py, which Apache asks about
+# each request to it), and a few lines in its Apache config while it has any (harbor site gate). The admin site's are
+# Harbor's own: Reached from is its Apache config (harbor admin access), the rest Harbor keeps itself (protect)
+GATE_DIR = "/var/lib/harbor/gate"
+GATE_START = "# Harbor: who may reach this site (Blocking on its card)"
+NO_ACCESS_PAGE = "/vns-offline/no-access.html"
+KEPT_OUT = ("page", "forbidden", "notfound", "redirect")
+
+
+class BlockingError(Exception):
+    def __init__(self, message, field=None):
+        super().__init__(message)
+        self.field = field
+
+
+def site_conf_text(site):
+    try:
+        with open(os.path.join(APACHE_SITES, site + ".conf"), encoding="utf-8", errors="replace") as stream:
+            return stream.read()
+    except OSError:
+        return ""
+
+
+def site_gated(site):
+    """Kept to its rules by this Harbor's lines (the server-wide HarborGate macro); older lines are put in again"""
+    text = site_conf_text(site)
+    return GATE_START in text and "Use HarborGate " in text
+
+
+def site_gate_page(site):
+    return NO_ACCESS_PAGE in site_conf_text(site)
+
+
+def site_gate_rules(site):
+    try:
+        with open(os.path.join(GATE_DIR, site + ".json"), encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    return {"mode": "only" if data.get("mode") == "only" else "everywhere", "only": list(data.get("only") or []),
+            "countries": list(data.get("countries") or []), "continents": list(data.get("continents") or []),
+            "exempt": list(data.get("exempt") or []), "allow": list(data.get("allow") or []), "block": [item for item in data.get("block") or [] if isinstance(item, dict)],
+            "response": data.get("response") if data.get("response") in KEPT_OUT else "forbidden",
+            "target": str(data.get("target") or "")}
+
+
+def has_blocking(rules):
+    return bool(rules["mode"] == "only" or rules["countries"] or rules["continents"] or rules["block"])
+
+
+def blocking_summary(site):
+    """A site's rules counted, for its card: None when it keeps no one out. The admin site's are Harbor's own"""
+    if site == ADMIN_SITE:
+        rules = admin_blocking_cached()
+    elif not os.path.isfile(os.path.join(GATE_DIR, site + ".json")):
+        return None
+    else:
+        rules = site_gate_rules(site)
+    if not rules:
+        return None
+    if not has_blocking(rules):
+        return None
+    if rules["mode"] == "only":
+        return {"only": len(rules["only"])}
+    return {"countries": len(rules["countries"]), "continents": len(rules["continents"]), "block": len(rules["block"]), "allow": len(rules["allow"])}
+
+
+def blocking_target(site):
+    """The Apache site a request's Blocking is about, and the environment it is: the main site, or (?target=) one of
+    its environments on this server, which has an Apache site of its own"""
+    if site not in site_dirs() or site == ADMIN_SITE:
+        abort(404)
+    target = request.args.get("target") or ""
+    if not target:
+        return site, "main"
+    target = target_arg(site, {"target": target})
+    prod = parse_prod(os.path.join(WEB_ROOT, site), target)
+    name = (prod or {}).get("PROD_FOLDER") or ""
+    if not prod or prod.get("PROD_TARGET") == "windows" or not prod.get("PROD_LOCAL_PATH") or not NAME_RE.fullmatch(name) \
+            or not os.path.isfile(os.path.join(APACHE_SITES, name + ".conf")):
+        abort(404)
+    return name, target
+
+
+def parse_blocking(data, mine, names, single=False):
+    """The rules a Blocking form sent, checked: (rules, whether the sender's own address was let in with them). Never
+    rules that keep out the one setting them: their address is let in with them. names: the site's own names, which a
+    redirect may not go to. single: blocked addresses one by one (the admin site's), not ranges."""
+    def networks(items, field):
+        found = []
+        for item in items:
+            text = str(item.get("address") if isinstance(item, dict) else item).strip()
+            try:
+                network = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                raise BlockingError(f"{text} is not an IP address or range (such as 203.0.113.7 or 203.0.113.0/24).", field) from None
+            found.append((network, item))
+        return found
+
+    def written(network):
+        return str(network.network_address) if network.num_addresses == 1 else str(network)
+
+    mode = data.get("mode") or "everywhere"
+    lists = [data.get(key) or [] for key in ("only", "countries", "continents", "exempt", "allow", "block")]
+    if mode not in ("everywhere", "only") or not all(isinstance(item, list) for item in lists) or any(len(item) > MAX_ALLOWED for item in lists):
+        raise BlockingError("Expected lists of countries, regions and addresses.")
+    only, countries, continents, exempt, allow, block = lists
+    # Only what the way chosen uses is kept: from these addresses only, no country, region or address list beside them
+    # (the admin site's would still keep its countries out); from everywhere, no list of the only addresses
+    if mode == "only":
+        countries, continents, exempt, allow, block = [], [], [], [], []
+    else:
+        only = []
+    if any(code not in _geoip.COUNTRY_CODES for code in countries + exempt) or any(code not in _geoip.CONTINENTS for code in continents):
+        raise BlockingError("Unknown country or region.")
+    region_of = {item["code"]: item["continent"] for item in _geoip.countries()}
+    rules = {"mode": mode, "only": [], "countries": sorted({code for code in countries if region_of.get(code) not in continents}),
+             "continents": sorted(set(continents)), "allow": [], "block": []}
+    # Countries let in from a region kept out (taken off again in it); one outside the regions chosen means nothing
+    rules["exempt"] = sorted({code for code in exempt if region_of.get(code) in continents})
+    try:
+        yours = ipaddress.ip_address(mine)
+        yours = yours.ipv4_mapped or yours if yours.version == 6 else yours
+    except ValueError:
+        yours = None
+    for network, _ in networks(only, "only"):
+        if written(network) not in rules["only"]:
+            rules["only"].append(written(network))
+    for network, _ in networks(allow, "allow"):
+        if written(network) not in rules["allow"]:
+            rules["allow"].append(written(network))
+    for network, item in networks(block, "block"):
+        if single and network.num_addresses != 1:
+            raise BlockingError(f"{network}: one address at a time here, not a range.", "block")
+        if yours is not None and yours.version == network.version and yours in network:
+            raise BlockingError(f"{written(network)} is your own address now: you would keep yourself out.", "block")
+        reason = re.sub(r"[\x00-\x1f]+", " ", str(item.get("reason") or "") if isinstance(item, dict) else "").strip()[:500]
+        if all(entry["address"] != written(network) for entry in rules["block"]):
+            rules["block"].append({"address": written(network), "reason": reason})
+    if mode == "only" and not rules["only"] and yours is None:
+        raise BlockingError("Add the addresses that may reach it.", "only")
+    # What a visitor kept out gets: the No access page, 403, 404, or sent to another address (never this site itself,
+    # which would send them round and round)
+    rules["response"] = data.get("response") or "page"
+    rules["target"] = str(data.get("target") or "").strip() if rules["response"] == "redirect" else ""
+    if rules["response"] not in KEPT_OUT:
+        raise BlockingError("Choose what a visitor kept out gets.", "response")
+    if rules["response"] == "redirect":
+        if not re.fullmatch(r"https?://[^\s\"'<>\\]+", rules["target"]) or len(rules["target"]) > 2000:
+            raise BlockingError("Redirect to a whole address, like https://www.example.com/.", "target")
+        if (urllib.parse.urlsplit(rules["target"]).hostname or "").lower() in {name.lower() for name in names if name}:
+            raise BlockingError("Not to the site itself: a visitor kept out would be sent round and round.", "target")
+    # Never the branch they sit on: their own address let in, among these only or always allowed past a country
+    added_you = False
+    if yours is not None and not yours.is_loopback:
+        inside = lambda items: any(yours in ipaddress.ip_network(item) for item in items if ipaddress.ip_network(item).version == yours.version)
+        if mode == "only" and not inside(rules["only"]):
+            rules["only"].append(str(yours))
+            added_you = True
+        elif mode == "everywhere" and not inside(rules["allow"]):
+            country, continent = _geoip.where(str(yours))
+            if (country and country in rules["countries"]) or (continent and continent in rules["continents"] and country not in rules["exempt"]):
+                rules["allow"].append(str(yours))
+                added_you = True
+    return rules, added_you
+
+
+def blocking_answer(rules, added_you, active, mine):
+    country, continent = _geoip.where(mine) if mine else ("", "")
+    return jsonify(added_you=added_you, **rules, active=active, database=_geoip.state(),
+                   known_countries=_geoip.countries(), known_continents=[{"code": code, "name": name} for code, name in _geoip.CONTINENTS.items()],
+                   you={"address": mine, "country": country, "continent": continent})
+
+
+def fetch_geoip_when_needed(rules):
+    """Countries to check: the database fetched now, and each month, when it is not here yet"""
+    if rules["mode"] == "everywhere" and (rules["countries"] or rules["continents"]) \
+            and (not _geoip.state()["ready"] or not os.path.isfile("/etc/cron.d/vns-geoip")):
+        subprocess.Popen(["/usr/bin/python3", HARBOR_COMMAND, "server", "geoip"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, cwd="/")
+
+
+def audit_blocking(site, rules):
+    audit(f"Set who may reach {site}: " + ("; ".join(part for part in (
+        f"only from {', '.join(rules['only'])}" if rules["mode"] == "only" else "",
+        f"countries kept out: {', '.join(rules['countries'])}" if rules["mode"] == "everywhere" and rules["countries"] else "",
+        f"regions kept out: {', '.join(rules['continents'])}" if rules["mode"] == "everywhere" and rules["continents"] else "",
+        f"but let in: {', '.join(rules['exempt'])}" if rules["mode"] == "everywhere" and rules.get("exempt") else "",
+        f"blocked: {', '.join(item['address'] for item in rules['block'])}" if rules["block"] else "",
+        f"always allowed: {', '.join(rules['allow'])}" if rules["allow"] else "") if part) or "everyone")
+        + f"; those kept out get {rules['response']}{' ' + rules['target'] if rules['target'] else ''}")
+
+
+def admin_apache_access():
+    """Who may reach the admin site in its Apache config (harbor admin access): addresses ([] for everyone) and what
+    others get"""
+    result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "admin", "access", ADMIN_SITE], capture_output=True, text=True, timeout=30)
+    settings = json.loads(result.stdout)
+    return {"addresses": list(settings.get("addresses") or []), "response": settings.get("response") or "forbidden", "target": settings.get("target") or ""}
+
+
+ADMIN_BLOCKING_CACHE = {"stamp": None, "value": None}
+
+
+def admin_blocking_cached():
+    """The admin site's Blocking for its card, asked of Apache again only when its config or Harbor's rules change"""
+    stamp = []
+    for path in (os.path.join(APACHE_SITES, ADMIN_SITE + ".conf"), ACCESS_RULES, BLOCKED_IPS):
+        try:
+            stamp.append(os.path.getmtime(path))
+        except OSError:
+            stamp.append(None)
+    if ADMIN_BLOCKING_CACHE["stamp"] != stamp:
+        ADMIN_BLOCKING_CACHE.update(stamp=stamp, value=admin_blocking_rules())
+    return ADMIN_BLOCKING_CACHE["value"]
+
+
+def admin_blocking_rules():
+    """The admin site's Blocking as the form shows it: Reached from from its Apache config, the countries, regions and
+    addresses always let in Harbor keeps (access-rules.json), and the addresses an administrator blocked"""
+    kept = access_rules()
+    try:
+        apache = admin_apache_access()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        apache = {"addresses": [], "response": "forbidden", "target": ""}
+    manual = [{"address": address, "reason": str(item.get("reason") or "")} for address, item in blocked_ips().items()
+              if isinstance(item, dict) and item.get("by")]
+    return {"mode": "only" if apache["addresses"] else "everywhere", "only": apache["addresses"],
+            "countries": kept["countries"], "continents": kept["continents"], "exempt": kept.get("exempt", []), "allow": kept["allow"], "block": manual,
+            "response": kept.get("response") or "page", "target": kept.get("target") or ""}
+
+
+def save_admin_blocking(rules):
+    """The admin site's Blocking saved: Reached from to its Apache config (only when it changes), the rest where Harbor
+    reads it, the addresses blocked by hand beside those blocked after failed sign-ins"""
+    # Never this server's own addresses: checked before anything is saved
+    for entry in rules["block"]:
+        if never_blocked(entry["address"]) or entry["address"] in server_addresses():
+            raise BlockingError(f"{entry['address']} is this server's own address, which is never blocked.", "block")
+    addresses = rules["only"] if rules["mode"] == "only" else []
+    try:
+        apache = admin_apache_access()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        apache = None
+    wanted = {"addresses": addresses, "response": rules["response"], "target": rules["target"]} if addresses else None
+    changed = apache is None or (apache != wanted if wanted else bool(apache["addresses"]))
+    if changed:
+        argv = ["/usr/bin/python3", HARBOR_COMMAND, "admin", "access", ADMIN_SITE,
+                *(["--allow", *addresses, "--others", rules["response"], *(["--redirect-to", rules["target"]] if rules["response"] == "redirect" else [])]
+                  if addresses else ["--everyone"])]
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as exc:
+            app.logger.error("harbor admin access: %s", exc)
+            raise BlockingError("Who may reach the admin site could not be saved.") from None
+        if result.returncode:
+            lines = (result.stderr or result.stdout).strip().splitlines()
+            raise BlockingError(lines[-1] if lines else "Who may reach the admin site could not be saved.")
+    fd = os.open(ACCESS_RULES + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump({key: rules[key] for key in ("countries", "continents", "exempt", "allow", "response", "target")}, stream, indent=1)
+    os.replace(ACCESS_RULES + ".tmp", ACCESS_RULES)
+    RULES_CACHE["mtime"] = None
+    # Those blocked by hand as the form lists them (each kept with who blocked it and when); those blocked after
+    # failed sign-ins as they are
+    with FAIL_LOCK:
+        before = blocked_ips()
+        blocked = {address: item for address, item in before.items() if not (isinstance(item, dict) and item.get("by"))}
+        for entry in rules["block"]:
+            earlier = before.get(entry["address"])
+            kept = earlier if isinstance(earlier, dict) and earlier.get("by") else {"at": int(time.time()), "by": me().get("username", ""), "attempts": []}
+            blocked[entry["address"]] = {**kept, "reason": entry["reason"]}
+        write_blocked(blocked)
+
+
+@app.route("/api/sites/<site>/blocking", methods=["GET", "PUT"])
+def api_site_blocking(site):
+    """Who may reach a site (those with Blocking on it; the admin site's, an administrator): from everywhere but the
+    countries, regions and addresses kept out, or from some addresses only; and what those kept out get. A site's
+    Apache config is changed only when it gets its first rules, loses its last, or starts or stops showing the No
+    access page"""
+    mine = client_ip()
+    if site == ADMIN_SITE:
+        require_admin()
+        if request.method == "PUT":
+            try:
+                rules, added_you = parse_blocking(request.get_json(silent=True) or {}, mine, [ADMIN_SITE, request.host.split(":")[0]], single=True)
+                save_admin_blocking(rules)
+            except BlockingError as failure:
+                return error(str(failure), field=failure.field)
+            audit_blocking(site, rules)
+            fetch_geoip_when_needed(rules)
+            return blocking_answer(admin_blocking_rules(), added_you, True, mine)
+        return blocking_answer(admin_blocking_rules(), False, True, mine)
+    owner = site
+    site, env = blocking_target(owner)
+    if not access.can(me(), owner, env, "blocking"):
+        abort(403)
+    added_you = False
+    if request.method == "PUT":
+        try:
+            rules, added_you = parse_blocking(request.get_json(silent=True) or {}, mine, [site, owner])
+        except BlockingError as failure:
+            return error(str(failure), field=failure.field)
+        os.makedirs(GATE_DIR, mode=0o755, exist_ok=True)
+        path = os.path.join(GATE_DIR, site + ".json")
+        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(rules, stream, indent=1)
+        os.chmod(path + ".tmp", 0o644)
+        os.replace(path + ".tmp", path)
+        keeps_out = has_blocking(rules)
+        if keeps_out != site_gated(site) or (keeps_out and (rules["response"] == "page") != site_gate_page(site)):
+            try:
+                result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "site", "gate", site, *([] if keeps_out else ["--off"])],
+                                        capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.SubprocessError) as exc:
+                app.logger.error("harbor site gate: %s", exc)
+                return error("The rules are saved, but the site's Apache config could not be changed.", 502)
+            if result.returncode:
+                lines = (result.stderr or result.stdout).strip().splitlines()
+                return error(lines[-1] if lines else "The rules are saved, but the site's Apache config could not be changed.", 502)
+        audit_blocking(site, rules)
+        fetch_geoip_when_needed(rules)
+    return blocking_answer(site_gate_rules(site), added_you, site_gated(site), mine)
+
+
+@app.route("/api/security/blocked", methods=["GET", "POST", "DELETE"])
+def api_blocked_ips():
+    """(An administrator) the blocked addresses, each with the names it tried (how often, and last), or blocked by hand
+    with a reason: POST blocks one ({address, reason}), DELETE opens one"""
+    require_admin()
+    if request.method == "POST":
+        import ipaddress
+        data = request.get_json(silent=True) or {}
+        try:
+            address = str(ipaddress.ip_address(str(data.get("address") or "").strip()))
+        except ValueError:
+            return error("Type an IP address, such as 203.0.113.7.", field="address")
+        reason = re.sub(r"[\x00-\x1f]+", " ", str(data.get("reason") or "")).strip()[:500]
+        if never_blocked(address) or address in server_addresses():
+            return error("This server's own address is never blocked.", field="address")
+        if address == client_ip():
+            return error("That is your own address: blocked, you could not reach Harbor either.", field="address")
+        with FAIL_LOCK:
+            blocked = dict(blocked_ips())
+            if address in blocked:
+                return error("That address is blocked already.", field="address")
+            blocked[address] = {"at": int(time.time()), "by": me().get("username", ""), "reason": reason, "attempts": []}
+            write_blocked(blocked)
+        audit(f"Blocked {address} by hand" + (f": {reason}" if reason else ""))
+    if request.method == "DELETE":
+        address = str((request.get_json(silent=True) or {}).get("address") or "")
+        with FAIL_LOCK:
+            blocked = dict(blocked_ips())
+            if address not in blocked:
+                return error("That address is not blocked.", 404)
+            blocked.pop(address)
+            FAILS.pop(address, None)
+            write_blocked(blocked)
+        audit(f"Opened {address} again (it was blocked after failed sign-ins)")
+    listed = []
+    for address, item in blocked_ips().items():
+        if not isinstance(item, dict):
+            continue
+        names = {}
+        for attempt in item.get("attempts") or []:
+            if not isinstance(attempt, dict):
+                continue
+            name = str(attempt.get("username") or "")
+            entry = names.setdefault(name, {"username": name, "count": 0, "last": 0})
+            entry["count"] += 1
+            entry["last"] = max(entry["last"], int(attempt.get("at") or 0))
+        listed.append({"address": address, "at": int(item.get("at") or 0), "attempts": sum(entry["count"] for entry in names.values()),
+                       # Blocked by an administrator, not by failed sign-ins: who, and why
+                       "by": str(item.get("by") or ""), "reason": str(item.get("reason") or ""),
+                       # The name a user has here said, so one who forgot their password is told from a stranger guessing
+                       "names": sorted(({**entry, "known": bool(entry["username"]) and access.by_username(cfg, entry["username"]) is not None}
+                                        for entry in names.values()), key=lambda entry: (not entry["known"], -entry["count"], entry["username"]))})
+    return jsonify(blocked=sorted(listed, key=lambda item: -item["at"]))
+
+
+def write_blocked(blocked):
+    fd = os.open(BLOCKED_IPS + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(blocked, stream, indent=1)
+    os.replace(BLOCKED_IPS + ".tmp", BLOCKED_IPS)
+    BLOCKED_CACHE["mtime"] = None
+
+
+def never_blocked(ip):
+    """This server itself (a request not through Apache), no address at all, and one Always allowed: never blocked,
+    neither after failed sign-ins nor by hand or by its country"""
+    return not ip or ip in ("127.0.0.1", "::1") or always_allowed(ip)
+
+
+# Who may reach Harbor besides: countries and regions kept out, and addresses always let in (Settings, Blocking)
+#   {"countries": ["RU", ...], "continents": ["AS", ...], "exempt": ["DK", ...], "allow": ["203.0.113.0/24", ...]}
+ACCESS_RULES = os.path.join(DATA, "access-rules.json")
+RULES_CACHE = {"mtime": None, "value": {}}
+MAX_ALLOWED = 500
+
+
+def access_rules():
+    """The rules as kept, read again when the file changes: countries and continents (codes), allow (networks)"""
+    try:
+        mtime = os.path.getmtime(ACCESS_RULES)
+    except OSError:
+        RULES_CACHE.update(mtime=None, value={"countries": [], "continents": [], "exempt": [], "allow": [], "networks": [], "response": "page", "target": ""})
+        return RULES_CACHE["value"]
+    if RULES_CACHE["mtime"] != mtime:
+        try:
+            found = json.loads(Path(ACCESS_RULES).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            found = {}
+        found = found if isinstance(found, dict) else {}
+        rules = {"countries": [str(code) for code in found.get("countries") or [] if str(code) in _geoip.COUNTRY_CODES],
+                 "continents": [str(code) for code in found.get("continents") or [] if str(code) in _geoip.CONTINENTS],
+                 "exempt": [str(code) for code in found.get("exempt") or [] if str(code) in _geoip.COUNTRY_CODES],
+                 "allow": [], "networks": [],
+                 # What those kept out get: the No access page (the sign-in page's), 403, 404, or sent elsewhere
+                 "response": found.get("response") if found.get("response") in ("page", "forbidden", "notfound", "redirect") else "page",
+                 "target": str(found.get("target") or "") if found.get("response") == "redirect" else ""}
+        for item in found.get("allow") or []:
+            try:
+                network = ipaddress.ip_network(str(item), strict=False)
+            except ValueError:
+                continue
+            rules["allow"].append(str(network))
+            rules["networks"].append(network)
+        RULES_CACHE.update(mtime=mtime, value=rules)
+    return RULES_CACHE["value"]
+
+
+def always_allowed(ip, rules=None):
+    """Whether the address is in one of the networks always let in"""
+    networks = (rules or access_rules())["networks"]
+    if not networks:
+        return False
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if address.version == 6 and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return any(address.version == network.version and address in network for network in networks)
+
+
+def country_refused(ip, rules=None):
+    """The country (code) of an address its country or region keeps out, else "". One whose country is not known (a
+    private address, or no database yet) is let in"""
+    rules = rules or access_rules()
+    if not rules["countries"] and not rules["continents"]:
+        return ""
+    country, continent = _geoip.where(ip)
+    if country and country in rules["countries"] or continent and continent in rules["continents"] and country not in rules.get("exempt", []):
+        return country or continent
+    return ""
 
 
 def client_ip():
@@ -2912,20 +3641,41 @@ def client_ip():
     return ip
 
 
+def kept_out_answer():
+    """What the admin site's Blocking says one kept out gets, other than the No access page: 403, 404, or a redirect"""
+    rules = access_rules()
+    if rules["response"] == "redirect" and rules["target"]:
+        return redirect(rules["target"], 302)
+    if rules["response"] == "notfound":
+        return "Not Found", 404, {"Content-Type": "text/plain; charset=utf-8"}
+    return "Forbidden", 403, {"Content-Type": "text/plain; charset=utf-8"}
+
+
 def login_locked(ip):
-    now = time.time()
-    with FAIL_LOCK:
-        recent = [t for t in FAILS.get(ip, []) if now - t < WINDOW]
-        FAILS[ip] = recent
-        GLOBAL_FAILS[:] = [t for t in GLOBAL_FAILS if now - t < WINDOW]
-        return len(recent) >= MAX_FAILS_PER_IP or len(GLOBAL_FAILS) >= MAX_FAILS_GLOBAL
+    """Whether the address is blocked (it failed too often to sign in)"""
+    return not never_blocked(ip) and ip in blocked_ips()
 
 
-def record_failure(ip):
+def record_failure(ip, username=""):
+    """A failed sign-in (or a code) from the address, with the name it tried: the tenth in WINDOW blocks the address,
+    the fifth when it tried more than one name, with every name it tried, so an administrator sees whether it is one
+    user who forgot their password"""
     now = time.time()
     with FAIL_LOCK:
-        FAILS.setdefault(ip, []).append(now)
-        GLOBAL_FAILS.append(now)
+        recent = [item for item in FAILS.get(ip, []) if now - item[0] < WINDOW]
+        recent.append((now, str(username or "")[:80]))
+        FAILS[ip] = recent[-50:]
+        guessing = len({name.lower() for _at, name in recent if name}) > 1
+        if len(recent) < (MAX_FAILS_GUESSING if guessing else MAX_FAILS_PER_IP) or never_blocked(ip):
+            return
+        blocked = dict(blocked_ips())
+        if ip in blocked:
+            return
+        blocked[ip] = {"at": int(now), "attempts": [{"at": int(at), "username": name} for at, name in recent[-50:]]}
+        FAILS.pop(ip, None)
+        write_blocked(blocked)
+    names = sorted({name for _at, name in recent if name})
+    audit(f"Blocked {ip} after {len(recent)} failed sign-ins" + (f" ({', '.join(names)})" if names else ""))
 
 
 HARBOR_API = "/api/harbor/v1/"
@@ -3029,6 +3779,191 @@ def api_membership_users():
     linux_users_changed()
     audit(f"The master sent {len(sent)} user{'' if len(sent) == 1 else 's'}" + (f"; kept out: {', '.join(skipped)}" if skipped else ""))
     return jsonify(users=len(sent), skipped=skipped)
+
+
+# What one of a joining server's own users may be given on its own: imported (unlocked), merged into the user of its
+# name on the master, locked or deleted there, or left there as it is
+OWN_USER_EACH = ("import", "merge", "admin", "lock", "delete", "leave")
+# A server's own users (made on it, not sent by a master), as it joins a master: imported there, locked or deleted.
+# Asked by the master only (harbor master call): what it reads of them goes to its own admin, never to a page
+OWN_USER_ACTIONS = ("lock", "delete")
+
+
+def own_users():
+    return [user for user in cfg.get("users", []) if isinstance(user, dict) and not user.get("from_master")]
+
+
+@app.route("/api/membership/own-users", methods=["GET", "POST"])
+def api_membership_own_users():
+    """(Asked by a master) this server's own users: GET, each as the master imports it (its login, its two-step sign-in
+    but its passkeys, which are bound to this address, and what it may here); POST {action: lock|delete, ids}, those
+    locked or deleted here, their Linux users with them"""
+    if not g.get("from_master") or not access.is_admin(me()):
+        abort(403, "Only a master asks for a server's own users.")
+    if request.method == "GET":
+        found = []
+        for user in own_users():
+            factors = user.get("two_factor") or {}
+            found.append({**{key: user[key] for key in ("id", "username", "name", "email", "role", "disabled", "require_two_factor", "password_hash") if key in user},
+                          "two_factor": {key: factors[key] for key in ("totp", "email", "recovery") if factors.get(key)},
+                          "access": {key: user[key] for key in access.SERVER_PARTS if key in user}})
+        return jsonify(users=found)
+    data = request.get_json(silent=True) or {}
+    action, ids = data.get("action"), data.get("ids")
+    if action not in OWN_USER_ACTIONS or not isinstance(ids, list):
+        return error("Choose lock or delete, and the users.")
+    done = []
+    with CONFIG_LOCK:
+        users = cfg.setdefault("users", [])
+        for user in [item for item in own_users() if item.get("id") in ids]:
+            if action == "delete":
+                users.remove(user)
+            else:
+                user["disabled"] = True
+                user["version"] = int(user.get("version") or 1) + 1
+            done.append(user["username"])
+        if done:
+            save_config()
+    if done:
+        linux_users_changed()
+        audit(f"Joining a master: {'deleted' if action == 'delete' else 'locked'} {', '.join(done)}")
+    return jsonify(done=done)
+
+
+def member_own_users(name, member=False):
+    """A server's own users, as it answers the master: [{id, username, …, access}] (member: it is one already)"""
+    from harbor.core.system import System, Stop
+    from harbor.server import master, servers
+    system = System()
+    try:
+        entry = master.members(system).get(name) if member else servers.server(system, name)
+        if not entry:
+            raise ValueError(f"{name} is not a member.")
+        answer = master.ask(system, name, entry, "GET", "/api/membership/own-users")
+    except Stop as exc:
+        raise ValueError(str(exc)) from None
+    if answer.get("status") == 404:
+        raise ValueError(f"{name} runs a Harbor that cannot say its own users: update it (Servers, Update) first.")
+    if answer.get("status") != 200:
+        raise ValueError(f"{name} did not say its own users: {(answer.get('body') or {}).get('error') or answer.get('status')}")
+    return [item for item in (answer.get("body") or {}).get("users") or [] if isinstance(item, dict) and item.get("username")], system, entry
+
+
+@app.route("/api/servers/<name>/own-users")
+def api_server_own_users(name):
+    """(A master's administrator, before Make member) the server's own users, as the dialog lists them"""
+    require_admin()
+    if member_of():
+        return error("This server is a member of a master: only the master makes members.")
+    try:
+        found, _system, _entry = member_own_users(name)
+    except ValueError as exc:
+        return error(str(exc), 502)
+    def here(username):
+        """The role of the user here of the name (root's is an administrator's), or "" for none"""
+        if username == cfg.get("user"):
+            return "admin"
+        same = next((user for user in cfg.get("users", []) if user.get("username", "").lower() == username.lower()), None)
+        return (same.get("role") or "user") if same else ""
+    return jsonify(users=[{"id": item.get("id", ""), "username": item["username"], "name": item.get("name", ""), "role": item.get("role", "user"),
+                           "disabled": bool(item.get("disabled")), "taken": access.taken(cfg, item["username"]), "here_role": here(item["username"])}
+                          for item in found])
+
+
+def import_own_user(item, member, admin=False):
+    """One of a member's own users made a user here, with what it may there (under servers): one of the same name
+    here is the same person, given that access on the member and keeping their own login. An administrator there
+    merged into a user here: made an administrator here (admin), or kept a user, given nothing there yet. (said, user id)"""
+    username = item["username"]
+    same = next((user for user in cfg.get("users", []) if user.get("username", "").lower() == username.lower()), None)
+    if username == cfg.get("user") or same and access.is_admin(same):
+        return f"{username} is here already, with access everywhere", None
+    parts = item.get("access") or {}
+    if same:
+        same["version"] = int(same.get("version") or 1) + 1
+        if admin:
+            # An administrator everywhere: what they had per server is an administrator's anyway
+            same["role"] = "admin"
+            same["require_two_factor"] = True
+            return f"{username} is here already: made an administrator, as they were on {member}", same["id"]
+        servers_now = dict(same.get("servers") or {})
+        servers_now[member] = {} if item.get("role") == "admin" else parts
+        same["servers"] = access.clean_servers(servers_now)
+        if item.get("role") == "admin":
+            return f"{username} is here already, a user: given nothing on {member} yet, where they were an administrator", same["id"]
+        return f"{username} is here already: given their access on {member}", same["id"]
+    # Imported, they sign in here: one locked there is open here (it was chosen to be imported). An administrator there
+    # is one here (of every server) only when that was chosen for them (admin); imported, a user, given nothing there yet
+    there_admin = item.get("role") == "admin"
+    user = access.clean({"username": username, "name": item.get("name", ""), "email": item.get("email", ""), "role": "admin" if admin else "user",
+                         "disabled": False, "require_two_factor": admin or bool(item.get("require_two_factor")),
+                         "servers": {} if admin else {member: {} if there_admin else parts}})
+    if re.fullmatch(r"u_[0-9a-f]{6,32}", str(item.get("id", ""))) and not any(other.get("id") == item["id"] for other in cfg.get("users", [])):
+        user["id"] = item["id"]
+    hosts_nothing(user)
+    user["password_hash"] = str(item.get("password_hash") or "")
+    user["two_factor"] = _two_factor.from_master(item.get("two_factor"))
+    user["created_by"] = me()["id"]
+    cfg.setdefault("users", []).append(user)
+    if admin:
+        return f"{username} imported, an administrator", user["id"]
+    if there_admin:
+        return f"{username} imported, a user: given nothing on {member} yet, where they were an administrator", user["id"]
+    return f"{username} imported", user["id"]
+
+
+@app.route("/api/master/own-users", methods=["POST"])
+def api_master_own_users():
+    """(On a master, as a server joins: harbor servers join --own-users) its own users handled: {member, action:
+    import|lock|delete for them all, users: {id: import|merge|admin|lock|delete|leave} for one otherwise}. Imported (or merged
+    into the user of its name here) they are deleted there, so they sign in here. What was done, a line each"""
+    require_admin()
+    data = request.get_json(silent=True) or {}
+    member, action, each = data.get("member"), data.get("action"), data.get("users") or {}
+    if member not in member_names() or action not in ("import", "lock", "delete") or not isinstance(each, dict) \
+            or any(value not in OWN_USER_EACH for value in each.values()):
+        return error("Choose a member, and import, lock or delete.")
+    try:
+        found, system, entry = member_own_users(member, member=True)
+    except ValueError as exc:
+        return error(str(exc), 502)
+    if not found:
+        return jsonify(said=[])
+    # Each its own choice where one was made, else the one for them all; imported, one of a name here is merged
+    plan = {item["id"]: each.get(item["id"], action) for item in found if item.get("id")}
+    said = []
+    taken = [item for item in found if plan.get(item.get("id")) in ("import", "merge", "admin")]
+    if taken:
+        with CONFIG_LOCK:
+            for item in taken:
+                said.append(import_own_user(item, member, admin=plan[item["id"]] == "admin")[0])
+            save_config()
+        linux_users_changed()
+        audit(f"Imported the own users of {member}: " + "; ".join(said))
+    from harbor.core.system import Stop
+    from harbor.server import master
+    for kind, picked in (("delete", ("import", "merge", "admin", "delete")), ("lock", ("lock",))):
+        ids = [user_id for user_id, chosen in plan.items() if chosen in picked]
+        if not ids:
+            continue
+        try:
+            answer = master.ask(system, member, entry, "POST", "/api/membership/own-users", body={"action": kind, "ids": ids})
+        except Stop as exc:
+            return error(f"{member} did not take it: {exc}", 502)
+        if answer.get("status") != 200:
+            return error(f"{member} did not take it: {(answer.get('body') or {}).get('error') or answer.get('status')}", 502)
+        names = [item["username"] for item in found if plan.get(item.get("id")) in picked and plan.get(item.get("id")) not in ("import", "merge", "admin")]
+        if names:
+            said.append(f"{'Locked' if kind == 'lock' else 'Deleted'} on {member}: {', '.join(names)}")
+    left = [item["username"] for item in found if plan.get(item.get("id")) == "leave"]
+    if left:
+        said.append(f"Left on {member} as they are: {', '.join(left)}")
+    if taken:
+        said.append(f"Imported, they no longer sign in on {member}")
+        pushed = pushed_said(push_master_users())
+        if pushed:
+            said.append(f"Not all sent to the members: {pushed}")
+    return jsonify(said=said)
 
 
 def left_master():
@@ -3135,6 +4070,26 @@ def protect():
         else:
             g.user = access.root_user(cfg)
         return None
+    # An address blocked for failing to sign in too often: nothing here answers it but the page that says so, until an
+    # administrator opens it again (its CSS too, so the page looks as the sign-in page does)
+    if not request.path.startswith("/static/") and login_locked(client_ip()):
+        if request.path.startswith(("/api/", "/ws/")):
+            return jsonify(error="This address is blocked after too many failed sign-ins. Ask an administrator to open it again."), 403
+        by_hand = bool((blocked_ips().get(client_ip()) or {}).get("by"))
+        # Blocked by hand: what the admin site's Blocking says those kept out get (after failed sign-ins, always the
+        # page that says so)
+        if by_hand and access_rules()["response"] != "page":
+            return kept_out_answer()
+        return render_template("login.html", csrf="", mode="blocked", address=client_ip(), by_hand=by_hand, **sign_in_page()), 403
+    # A country or region kept out (Settings, Blocking), but for an address always let in
+    refused = "" if request.path.startswith("/static/") or never_blocked(client_ip()) else country_refused(client_ip())
+    if refused:
+        where = next((item["name"] for item in _geoip.countries() if item["code"] == refused), _geoip.CONTINENTS.get(refused, refused))
+        if request.path.startswith(("/api/", "/ws/")):
+            return jsonify(error=f"Harbor is not open to addresses in {where}."), 403
+        if access_rules()["response"] != "page":
+            return kept_out_answer()
+        return render_template("login.html", csrf="", mode="blocked", address=client_ip(), country=where, **sign_in_page()), 403
     # The VNS.Harbor package in a site: its own token, no session (harbor_api below)
     if request.path.startswith("/api/harbor/v1/"):
         g.harbor_site = harbor_token_site(request.headers.get("Authorization", ""))
@@ -3467,15 +4422,15 @@ def login():
             if password_ok:
                 user = access.find(cfg, found[0])
                 offered = _two_factor.methods(factors_of(found[0]))
-                # A second step to go, or one to set up first (Settings, Users: required of everyone)
-                if offered or cfg.get("require_two_factor"):
+                # A second step to go, or one to set up first (Settings, Users: required of this user)
+                if offered or two_factor_required(user):
                     session.clear()
                     session["pending"] = {"uid": found[0], "version": user.get("version", 1), "at": time.time(), "key": secrets.token_hex(16)}
                     csrf_token()
                     return redirect("/login/second" if offered else "/login/setup")
                 start_session(found[0])
                 return redirect("/")
-            record_failure(ip)
+            record_failure(ip, request.form.get("username", "") or session.get("sign_in_name", ""))
             time.sleep(1)
             error = "Wrong password." if session.get("sign_in_name") else "Wrong username or password."
     name = session.get("sign_in_name", "")
@@ -3705,7 +4660,7 @@ def login_second():
             if right:
                 finish_second(user, way)
                 return redirect("/")
-            record_failure(ip)
+            record_failure(ip, user["username"])
             time.sleep(1)
             error = "That code is not right, or it was used already." if way != "email" else "That code is not right, or it ran out. Ask for a new one."
     # Email chosen (or the way offered first): the code is mailed as the step is shown, once for this sign-in; a new
@@ -3752,7 +4707,7 @@ def login_setup():
                     start_session(user["id"])
                     show_recovery(codes)
                     return redirect("/login/recovery")
-                record_failure(ip)
+                record_failure(ip, user["username"])
                 error = "That code is not right. Type the one the app shows now."
             secret = secret or _two_factor.new_secret()
             TWO_FACTOR_PENDING.new_challenge("totp:" + pending["key"], secret)
@@ -3767,7 +4722,7 @@ def login_setup():
                 start_session(user["id"])
                 show_recovery(codes)
                 return redirect("/login/recovery")
-            record_failure(ip)
+            record_failure(ip, user["username"])
             error = "That code is not right, or it ran out. Ask for a new one."
     qr = uri = ""
     if way == "totp" and not secret:
@@ -3778,7 +4733,7 @@ def login_setup():
             qr = _two_factor.qr_svg(uri)
         except ImportError:
             qr = ""
-    return render_template("login.html", csrf=csrf_token(), mode="setup", way=way, username=user["username"], secret=secret, qr=qr, uri=uri,
+    return render_template("login.html", csrf=csrf_token(), mode="setup", way=way, username=user["username"], admin=access.is_admin(user), secret=secret, qr=qr, uri=uri,
                            email=masked_mail(access.mail_of(user)), can_email=can_email, passkeys=passkeys_ready(), error=error, said=said,
                            **sign_in_page())
 
@@ -4329,8 +5284,9 @@ def http_error(exc):
     return exc
 
 
-def error(message, status=400):
-    return jsonify(error=message), status
+def error(message, status=400, field=None):
+    """What went wrong, said to the page; field: the one it was typed in, for the page to say it there"""
+    return jsonify(error=message, **({"field": field} if field else {})), status
 
 
 def site_dirs():
@@ -5166,7 +6122,8 @@ def site_info(name, states):
             environments.append(environment_info(key, "Production", unit, prod["PROD_BINDING"] or conf_binding(unit), prod["PROD_PORT_HTTP"] or service_port(unit),
                                                  rel(full) if inside else "", states, mode="local", exists=os.path.isdir(full), separate=separate,
                                                  custom_scripts=listed_scripts(os.path.join(full, "scripts")) if inside else [],
-                                                 custom_scripts_safe=scripts_safe(os.path.join(full, "scripts")) if inside else True, **details))
+                                                 custom_scripts_safe=scripts_safe(os.path.join(full, "scripts")) if inside else True,
+                                                 blocking=blocking_summary(unit) if NAME_RE.fullmatch(unit or "") else None, **details))
         else:
             environments.append({**details, "key": key, "label": "Production", "mode": "remote", "unit": "", "state": "", "binding": prod["PROD_BINDING"],
                                  "port": prod["PROD_PORT_HTTP"], "path": "", "host": prod["PROD_IP"], "user": prod["PROD_USER"],
@@ -5233,6 +6190,8 @@ def site_info(name, states):
         # The static files in its folder's root, asked about as it is converted
         "root_files": site_root_files(name) if convertible else [],
         "has_project": bool(projects),
+        # Kept to its own Blocking rules: how many countries, regions and addresses, for its card
+        "blocking": blocking_summary(name),
         # Imported from a live Windows server, and not taken over yet: Refresh from Windows and Take over
         "windows_source": os.path.isfile(os.path.join(HARBOR_SITES, name, "windows-source.json")),
         "project": os.path.splitext(os.path.basename(projects[0]))[0] if len(projects) == 1 else "",
@@ -5252,7 +6211,7 @@ def site_info(name, states):
         "package_errors": package_errors,
         "scripts": scripts,
         # Its scripts folder root's alone, or its scripts are not run (an administrator can make it so)
-        "custom_scripts_safe": scripts_safe(os.path.join(root, "scripts")),
+        "custom_scripts_safe": scripts_safe(os.path.join(root, "scripts")) and scripts_safe(own_scripts_dir(name)),
         "admin": name == ADMIN_SITE,
         "answers_any_name": default_site_name() == name,
         "not_set_up": not_set_up,
@@ -6855,7 +7814,16 @@ def servers_command(data):
         # A member makes no members: only a server that is no one's member is a master
         if member_of():
             abort(400, "This server is a member of a master: only the master makes members.")
-        return f"Make {name} a member", harbor + ["join", name], {}
+        # Its own users, where it has some: imported here (and deleted there), locked or deleted there
+        own = data.get("own_users")
+        if own not in (None, "", "import", "lock", "delete"):
+            abort(400, "Choose import, lock or delete for its own users")
+        # One of them otherwise (one with the name of a user here, or locked there): its own choice
+        each = data.get("own_user_choices") or {}
+        if not isinstance(each, dict) or len(each) > 500 or any(not re.fullmatch(r"u_[0-9a-f]{6,32}", str(key)) or value not in OWN_USER_EACH for key, value in each.items()):
+            abort(400, "Choose what becomes of each of its users")
+        return f"Make {name} a member", harbor + ["join", name, *(["--own-users", own] if own else []),
+                                                  *[part for key, value in sorted(each.items()) for part in ("--own-user", f"{key}={value}")]], {}
     if action == "leave":
         return f"{name} no longer a member", harbor + ["leave", name], {}
     if action == "web":
@@ -7280,60 +8248,6 @@ def api_server_crontab_log_clear():
 def api_your_address():
     """The address this request comes from, as Apache sees it: for Allowed IPs, so one's own is added with a click."""
     return jsonify(address=client_ip())
-
-
-@app.route("/api/admin-access", methods=["GET", "POST"])
-def api_admin_access():
-    """Who may reach this admin site (harbor admin access): read, or set. A list that leaves out the address this
-    request comes from would lock the one setting it out at once: that takes confirm_lockout."""
-    require_admin()
-    mine = client_ip()
-    if request.method == "GET":
-        try:
-            result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "admin", "access", ADMIN_SITE], capture_output=True, text=True, timeout=30)
-            settings = json.loads(result.stdout)
-            return jsonify(addresses=settings["addresses"], response=settings.get("response", "forbidden"),
-                           target=settings.get("target", ""), yours=mine)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            app.logger.error("harbor admin access: %s", exc)
-            return error("Who may reach the admin site could not be read.", 502)
-    data = request.get_json(silent=True) or {}
-    addresses = data.get("addresses")
-    if not isinstance(addresses, list) or len(addresses) > 100 or not all(isinstance(item, str) for item in addresses):
-        return error("No addresses given.")
-    networks = []
-    for item in addresses:
-        try:
-            networks.append(ipaddress.ip_network(item.strip(), strict=False))
-        except ValueError:
-            return error(f"Not an IP address or range: {item}")
-    try:
-        yours = ipaddress.ip_address(mine)
-        locked_out = bool(networks) and not any(yours in network for network in networks)
-    except ValueError:
-        locked_out = bool(networks)
-    response = data.get("response") or "forbidden"
-    target = str(data.get("target") or "").strip()
-    if response not in ("forbidden", "notfound", "redirect"):
-        return error("Choose what others get.")
-    if response == "redirect" and not re.fullmatch(r"https?://[^\s\"'<>\\]+", target):
-        return error("Redirect to a whole address, like https://www.google.dk/.")
-    if locked_out and data.get("confirm_lockout") is not True:
-        return error(f"Your address now, {mine}, is not among them: you would be locked out at once.", 409)
-    try:
-        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "admin", "access", ADMIN_SITE,
-                                 *(["--allow", *[str(network) if network.num_addresses > 1 else str(network.network_address) for network in networks],
-                                    "--others", response, *(["--redirect-to", target] if response == "redirect" else [])] if networks else ["--everyone"])],
-                                capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as exc:
-        app.logger.error("harbor admin access: %s", exc)
-        return error("Who may reach the admin site could not be saved.", 502)
-    if result.returncode:
-        lines = (result.stderr or result.stdout).strip().splitlines()
-        return error(lines[-1] if lines else "Who may reach the admin site could not be saved.")
-    audit("Admin site reachable from " + (" ".join(addresses) + {"forbidden": "", "notfound": ", others get 404", "redirect": ", others sent to " + target}[response]
-                                          if addresses else "everywhere"))
-    return jsonify(ok=True)
 
 
 @app.route("/api/server/tools")
@@ -7883,7 +8797,9 @@ def publish_api(name):
     who = (g.user.get("name") or g.user.get("username") or g.user.get("id") or "") + " (publish token)"
     argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "receive-build", site, "--stdin", "--by", who[:120],
             *(["--commit", commit] if commit else []), *(["--dirty", dirty] if dirty else []),
-            *(["--appsettings", appsettings] if appsettings else []), *(f"--keep={path}" for path in keep)]
+            *(["--appsettings", appsettings] if appsettings else []), *(f"--keep={path}" for path in keep),
+            # Its scripts run as root: made root's only when an administrator publishes
+            *([] if access.is_admin(g.user) else ["--scripts-pending"])]
     app.logger.info("Publish of %s from a machine by %s", site, who)
 
     def output():
@@ -7932,8 +8848,9 @@ def python_outdated(site, refresh=False):
     if known and not refresh and time.time() - known[0] < PIP_OUTDATED_FOR:
         return known[1]
     try:
-        result = subprocess.run([pip, "list", "--outdated", "--format=json", "--disable-pip-version-check"], capture_output=True,
-                                text=True, timeout=90, cwd=root, env=dict(os.environ, PIP_NO_INPUT="1"))
+        # As the site's user, never as root: the site (www-data) can change its venv, pip too
+        result = subprocess.run(["sudo", "-u", "www-data", "-H", "--", pip, "list", "--outdated", "--format=json", "--disable-pip-version-check"],
+                                capture_output=True, text=True, timeout=90, cwd=root, env=dict(os.environ, PIP_NO_INPUT="1"))
         listed = json.loads(result.stdout or "[]") if result.returncode == 0 else []
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         app.logger.warning("Could not list outdated packages of %s: %s", site, exc)
@@ -7949,6 +8866,9 @@ def python_outdated(site, refresh=False):
 @app.route("/api/sites/<name>/python-outdated")
 def api_python_outdated(name):
     site = site_arg({"site": name})
+    # Only of a site the user has (its packages say what it runs, and a refresh runs pip)
+    if access.site_access(me(), site) is None:
+        abort(404, "Unknown site")
     return jsonify(outdated=python_outdated(site, request.args.get("refresh") == "1"))
 
 
@@ -8113,7 +9033,7 @@ def api_profile():
     if login_locked(ip):
         return error("Too many failed attempts. Try again later.", 429)
     if not check_password_hash(cfg["password_hash"] if root else user.get("password_hash", ""), data.get("current_password", "")):
-        record_failure(ip)
+        record_failure(ip, user["username"])
         time.sleep(1)
         return error("The current password is wrong.", 403)
     name = (data.get("username") or "").strip() or user["username"]
@@ -8162,10 +9082,16 @@ def password_refused(user, data):
         return error("Too many failed attempts. Try again later.", 429)
     root = user.get("id") == access.ROOT
     if not check_password_hash(cfg["password_hash"] if root else user.get("password_hash", ""), str(data.get("current_password") or "")):
-        record_failure(ip)
+        record_failure(ip, user["username"])
         time.sleep(1)
         return error("The current password is wrong.", 403)
     return None
+
+
+def two_factor_required(user):
+    """Whether two-step sign-in is required of a user: always of an administrator, of a user as chosen on them
+    (Settings, Users, Edit…). Root's is its own"""
+    return bool(user) and user.get("id") != access.ROOT and (user.get("role") == "admin" or bool(user.get("require_two_factor")))
 
 
 def two_factor_state(user, codes=None):
@@ -8178,7 +9104,7 @@ def two_factor_state(user, codes=None):
         item["address"] = kept.get("rp_id", "")
         item["here"] = kept.get("rp_id") == rp_id
     return {**found, "passkeys_ready": passkeys_ready(), "can_email": bool(to) and can_mail(), "email_address": to,
-            "required": bool(cfg.get("require_two_factor")), "address": rp_id, **({"codes": codes} if codes else {})}
+            "required": two_factor_required(user), "address": rp_id, **({"codes": codes} if codes else {})}
 
 
 def remove_method(user, kind, passkey_id=None):
@@ -8192,10 +9118,10 @@ def remove_method(user, kind, passkey_id=None):
         else:
             factors.pop(kind, None)
         if not _two_factor.methods(factors):
-            if cfg.get("require_two_factor"):
+            if two_factor_required(user):
                 factors.clear()
                 factors.update(before)
-                raise ValueError("Two-step sign-in is required here: keep at least one way.")
+                raise ValueError("Two-step sign-in is required for you: keep at least one way.")
             factors.pop("recovery", None)
             factors.pop("passkeys", None)
         factors_changed(user["id"])
@@ -8244,7 +9170,7 @@ def api_two_factor_totp():
     step = _two_factor.check_totp({"secret": secret}, data.get("code"))
     if not step:
         TWO_FACTOR_PENDING.new_challenge("profile-totp:" + user["id"], secret)
-        record_failure(client_ip())
+        record_failure(client_ip(), user["username"])
         return error("That code is not right. Type the one the app shows now.")
     # Its step not kept as used: signed out and in within the same 30 seconds, the app shows that code still
     codes = add_method(user["id"], "totp", {"secret": secret, "added": int(time.time())})
@@ -8285,7 +9211,7 @@ def api_two_factor_email():
         audit(f"{user['username']} turned off email codes")
         return jsonify(two_factor_state(user))
     if not TWO_FACTOR_PENDING.check_code("profile-email:" + user["id"], data.get("code")):
-        record_failure(client_ip())
+        record_failure(client_ip(), user["username"])
         return error("That code is not right, or it ran out. Ask for a new one.")
     codes = add_method(user["id"], "email", {"on": True, "added": int(time.time())})
     audit(f"{user['username']} turned on email codes")
@@ -8347,25 +9273,15 @@ def api_two_factor_recovery():
     return jsonify(two_factor_state(user, codes))
 
 
-@app.route("/api/two-factor/required", methods=["PUT"])
-def api_two_factor_required():
-    """(An administrator) two-step sign-in required of everyone who signs in here: one without sets it up at their
-    next sign-in"""
-    require_admin()
-    required = bool((request.get_json(silent=True) or {}).get("required"))
-    with CONFIG_LOCK:
-        cfg["require_two_factor"] = required
-        save_config()
-    audit("Required two-step sign-in of everyone" if required else "Made two-step sign-in a choice of each user")
-    return jsonify(required=required)
-
-
 @app.route("/api/users/<user_id>/two-factor", methods=["DELETE"])
 def api_user_two_factor_reset(user_id):
     """(An administrator) a user's two-step sign-in taken away, for one who lost their phone and codes: they sign in
-    with their password, and set it up again (at once, when it is required)"""
+    with their password, and set it up again (at once, when it is required). Not one's own: that is changed under
+    Profile, with the password"""
     require_admin()
     users_from_master()
+    if user_id == me()["id"]:
+        return error("Change your own two-step sign-in under Profile.")
     with CONFIG_LOCK:
         user = next((item for item in cfg.get("users", []) if item.get("id") == user_id), None)
         if user is None:
@@ -8643,9 +9559,9 @@ def api_me():
     user = me()
     admin = access.is_admin(user)
     return jsonify(id=user["id"], username=user["username"], name=user.get("name", ""), admin=admin, root=user["id"] == access.ROOT,
-                   # Two-step sign-in: whether they have it, and whether it is required of everyone here (Users)
+                   # Two-step sign-in: whether they have it, and whether it is required of them (Users)
                    two_factor=bool(_two_factor.methods(user.get("two_factor") if user["id"] != access.ROOT else cfg.get("two_factor"))),
-                   two_factor_required=bool(cfg.get("require_two_factor")),
+                   two_factor_required=two_factor_required(user),
                    # The servers' names in the order their colours are given (the same everywhere): an administrator all
                    # of them, a user this server and the members they have
                    server_tones=server_tone_names() if admin else [socket.gethostname().split(".")[0]] + sorted(name for name in member_names() if (user.get("servers") or {}).get(name)),
@@ -8871,11 +9787,11 @@ def api_user_templates():
         if data.get("id") and same is None:
             return error("The template is gone. Close the window and open it again.", 404)
         if any(item["name"].casefold() == name.casefold() and item is not same for item in templates):
-            return error("There is a template of that name already.")
+            return error("There is a template of that name already.", field="template_name")
         try:
             template = access.clean_template(data, existing=same)
         except ValueError as exc:
-            return error(str(exc))
+            return error(str(exc), field=getattr(exc, "field", None))
         cfg["user_templates"] = [template if item is same else item for item in templates] if same else templates + [template]
         save_config()
     audit("Saved the user template " + template["name"])
@@ -8976,14 +9892,14 @@ def api_users():
     data = request.get_json(silent=True) or {}
     password = data.get("password") or ""
     if len(password) < 12:
-        return error("The password must be at least 12 characters.")
+        return error("The password must be at least 12 characters.", field="password")
     with CONFIG_LOCK:
         try:
             user = access.clean(data, sites=site_environments(), connections=sql_connection_ids())
         except ValueError as exc:
-            return error(str(exc))
+            return error(str(exc), field=getattr(exc, "field", None))
         if access.taken(cfg, user["username"]):
-            return error("That username is taken.")
+            return error("That username is taken.", field="username")
         hosts_nothing(user)
         user["password_hash"] = generate_password_hash(password)
         user["created_by"] = me()["id"]
@@ -9023,14 +9939,14 @@ def api_user(user_id):
         try:
             user = access.clean(data, existing, sites=site_environments(), connections=sql_connection_ids())
         except ValueError as exc:
-            return error(str(exc))
+            return error(str(exc), field=getattr(exc, "field", None))
         if access.taken(cfg, user["username"], user_id):
-            return error("That username is taken.")
+            return error("That username is taken.", field="username")
         hosts_nothing(user)
         password = data.get("password") or ""
         if password:
             if len(password) < 12:
-                return error("The password must be at least 12 characters.")
+                return error("The password must be at least 12 characters.", field="password")
             user["password_hash"] = generate_password_hash(password)
         # A new password ends the user's other sessions. Access is read again on every request, so a change to it
         # counts at once without logging them out; a locked user is turned away by the same check.
@@ -10583,7 +11499,12 @@ def authorize_task(data):
     elif kind == "script":
         script = data.get("script", "")
         env = (data.get("target") or "prod") if script.endswith("_prod.sh") or data.get("target") else "main"
-        action = ("publish" if script.startswith("publish") else "clear_logs" if script.startswith("clear_logs")
+        # Only Harbor's own scripts are given by the right they stand for; any other runs as root as it is written, so
+        # it is Run custom scripts, whatever its name (one called publish_x.sh, sent by a publish, is no publish)
+        own = (isinstance(site, str) and bool(SCRIPT_RE.match(script)) and os.path.isfile(os.path.join(own_scripts_dir(site), script))
+               or script not in HARBOR_SCRIPTS and script not in HARBOR_TARGET_SCRIPTS)
+        action = ("scripts" if own else "publish" if script in ("publish.sh", "publish_local.sh", "publish_prod.sh")
+                  else "clear_logs" if script in ("clear_logs.sh", "clear_logs_local.sh", "clear_logs_prod.sh")
                   else "sync_settings" if script == "sync_prod.sh" else "packages" if script == "outdated.sh" else "scripts")
         need(env, action)
     elif kind == "env_script":
@@ -10951,8 +11872,10 @@ def custom_script_file(site):
         return jsonify(response)
     if data["action"] == "secure":
         folder = os.path.join(WEB_ROOT, site, "scripts") if target == "main" else folder
-        if os.path.isdir(folder):
-            make_root_only(folder)
+        # The main site's: its scripts folder, and the scripts a publish by a user sent (in Harbor's state)
+        for each in [folder, *([own_scripts_dir(site)] if target == "main" else [])]:
+            if os.path.isdir(each):
+                make_root_only(each)
         audit("Made the scripts of %s · %s root's" % (site, target))
         return jsonify(ok=True)
     path = os.path.join(folder, script)
@@ -12044,6 +12967,10 @@ def export_download(token):
             continue
         archive = os.path.join(os.path.dirname(path), item.get("file") or "")
         if item.get("state") != "ready" or not item.get("file") or not os.path.isfile(archive):
+            break
+        # Past its time (kept so long after its first download, 0 for always): gone, also before the cleanup has run
+        keep = item.get("keep", 72 * 3600)
+        if item.get("downloaded") and isinstance(keep, (int, float)) and keep and time.time() > item["downloaded"] + keep:
             break
         # A link previewed (HEAD) does not start the countdown; a download does
         if request.method == "GET" and not item.get("downloaded"):

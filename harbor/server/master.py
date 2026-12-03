@@ -184,7 +184,12 @@ def ask(system, name, entry, method, path, body=None, raw=None, as_user=None, cl
 MEMBERSHIP = "/var/lib/harbor/master.json"
 
 
-def join(system, name):
+OWN_USERS = {"import": "Import its own users", "lock": "Lock its own users", "delete": "Delete its own users"}
+# What one of them may be given otherwise: merge (into the user of its name here), leave (kept there as it is)
+OWN_USER_EACH = ("import", "merge", "admin", "lock", "delete", "leave")
+
+
+def join(system, name, own_users=None, each=None):
     """A server in Servers made a member: it must answer the master's calls first. Only a server that is no one's member
     makes members (a member keeps servers in Servers for its connections and copies, never members of its own), and a
     master is never made another's member"""
@@ -192,7 +197,8 @@ def join(system, name):
     if system.path(MEMBERSHIP).exists():
         raise Stop("This server is a member of a master: only the master makes members.")
     entry = server(system, name)
-    system.plan([f"Ask {name}'s admin", f"Make {name} a member"])
+    own_users = own_users or ("import" if each else None)
+    system.plan([f"Ask {name}'s admin", f"Make {name} a member", *([OWN_USERS[own_users]] if own_users else [])])
     system.step(f"Ask {name}'s admin")
     answer = ask(system, name, entry, "GET", "/api/me")
     if answer.get("status") != 200:
@@ -224,6 +230,16 @@ def join(system, name):
         system.say(f"{name} did not take the master's notifications: {exc}")
     # Its name in the members' /etc/hosts and theirs in its, where that is kept
     keep_hosts(system)
+    # Its own users, as chosen: imported here and deleted there (they sign in here), or locked or deleted there. Done by
+    # the admin here, which keeps the users
+    if own_users:
+        system.step(OWN_USERS[own_users])
+        done = call(system, "POST", "/api/master/own-users", body={"member": name, "action": own_users, **({"users": each} if each else {})})
+        if done.get("status") != 200:
+            raise Stop(f"{name} is a member, but its own users were not handled: {(done.get('body') or {}).get('error') or done.get('status')}. "
+                       f"Make it a member again to try once more.")
+        for line in (done.get("body") or {}).get("said") or []:
+            system.say(line)
     system.say(f"{name} is a member: its sites are shown here, and its users are made here.")
 
 

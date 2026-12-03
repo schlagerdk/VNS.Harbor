@@ -2,6 +2,35 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.185] - Unreleased
+
+### Changes
+
+- Blocking… on every site, its environments on the same server and the admin site (for administrators, and those given the new site right Blocking): reached from everywhere or from some addresses only; from everywhere, countries and regions kept out (chosen as tiles and chips, the countries found by typing; a region chosen ticks its countries, and one taken off again is let in, so one country let in from everywhere is every region and one country unticked), addresses blocked with a reason, and addresses always let in. Those kept out get a No access page (in Danish or English, as their browser is), 403, 404, or are sent to another address. Rules that would keep out the one setting them let in their own address with them. The admin site's replaces Who can reach it… and Settings, Blocking, and Harbor keeps it itself; a site's is kept by Apache, which asks Harbor about each request (a RewriteMap program run as www-data, in a server-wide macro each site uses in one line, `harbor site gate`), believing Cloudflare's CF-Connecting-IP only from Cloudflare and X-Forwarded-For only from this server. A site without rules is not changed; the Allowed IPs snippet for an Apache config protects chosen paths only (the whole site is Blocking…); Let's Encrypt's checks are never kept out; a card shows what its site blocks. Countries are looked up on the server itself, in DB-IP's free country database (IP Geolocation by DB-IP), fetched when a country is first kept out and each month after (`harbor server geoip`).
+- Users: the addresses blocked after failed sign-ins listed under the users, with the names each tried, until opened again.
+- The search on the sites finds their badges too: Umbraco, v7.15.11, .NET 8, .NET Framework 4.5.2, Windows.
+- DNS: Export and Import… beside New record, for a domain in Cloudflare and one whose DNS Simply.com keeps. Export downloads its records as a zone file (BIND, proxied ones marked as Cloudflare marks them); Import… takes a zone file pasted or chosen, shows the records it would make (what the domain has already, and what is left out, such as the SOA and its own name servers, said), and makes them when confirmed. Nothing is changed or deleted.
+
+- Servers, Make member: a server with users of its own asks what becomes of them: imported to the master (their login, two-step sign-in but passkeys, and their access on the member; one of the same name there is given that access) and deleted on the member, so they sign in on the master; or locked, or deleted there (its name typed). Each user is listed with a choice of its own, and For all sets the same one on every user without a conflict; one with a name a user on the master has, or one locked on the member, is chosen for on its own (merge or import, leave as it is, or delete), and an administrator on the member who is a user on the master is made an administrator there or kept a user, given nothing on the member yet. `harbor servers join NAME --own-users import|lock|delete --own-user ID=ACTION`.
+- Settings, Users: two-step sign-in is required of each user as chosen in their Edit… (Require two-step sign-in, beside Locked), and always of an administrator, not of everyone at once; the card above the users is gone. Where it was required of everyone, every user has it required. Root's is its own choice.
+
+### Fixes
+
+- Users: environments added later can be given on their own, or with only some of those there now, not only with every one of them.
+- Security: a user who may publish could run a script of their own as root. A script whose name began with publish (or clear_logs) needed only that right: now only Harbor's own scripts are given by the right they stand for, and any other is Run custom scripts. The scripts a publish from a machine sends are made root's (and so run) only when an administrator publishes; a user's wait, not run, until an administrator has checked them and chosen Make them root's. A publish no longer makes the site's own scripts folder root's, which the site itself can write to.
+- Security: pip of a Python site ran as root (Update Python packages' check, and Convert to Python): the site can change its venv, so a site could have become root. It runs as the site's user (www-data).
+- Security: an address that fails to sign in ten times within 15 minutes, or five times when it tries more than one name, is blocked: it is shown only a page that says so and to contact an administrator. Settings, Blocked IPs (under Users) lists the blocked addresses, each with the names it tried (how often, when last, and whether a user here has the name), and Open again, and Block an address… with a reason of your own; `harbor admin unblock [ADDRESS]` over SSH. No longer a limit on failed sign-ins for everyone together, which anyone could use to keep every user out.
+- Servers, Make member: an administrator on the server is chosen for on their own (Import admin, Import user, Lock or Delete): imported as the rest are, they are a user given nothing there yet, never an administrator of every server.
+- An export's link stops working at the end of its time also when the cleanup has not run yet; a Python site's outdated packages are read only for a user who has the site.
+- Mail: Open mailcow opens mailcow's admin (/admin).
+- Settings, Users: a username, name, email, password or template name that is wrong is said under its field, which turns red, not in a line at the foot of the window.
+- Web Server: no Grid or List to choose between when there are no sites to show.
+- Settings, Users: an administrator no longer sees their own user among the users (what they may change of it is under Profile), and can neither delete, lock, demote it nor reset its two-step sign-in from there.
+- Sign-in: setting up two-step sign-in, its ways' texts wrap inside their cards instead of running out of them, and it says why it is asked for (an administrator's, or required of the user).
+- DNS: a proxied record is no longer locked for users because it is proxied: only an administrator's lock locks a record.
+- Mail: every mail Harbor sends has a text part made from its HTML, with the same words, so the spam filter no longer scores the two as different (R_PARTS_DIFFER); the health, job and usage alerts' text parts said less than their HTML.
+- DNS and Mail: removing the Cloudflare or Simply.com account, or the mailcow server, leaves nothing of them behind: the records' locks, the accounts new domains may go in, the DNS Harbor made for mail and the DKIM keys made ready, and, for every domain no connection has any more, the users' and templates' DNS and mail domains (a part left with none turned off) and whose it is (Own, a customer). A domain removed from Cloudflare forgets its locks.
+
 ## [1.0.184] - 2026-12-02
 
 ### Changes

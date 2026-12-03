@@ -141,8 +141,9 @@ Steps (each deployed to linux-01 and tried there):
    Only an AUTOINCREMENT key is an identity column: an IDENTITY on Umbraco's umbracoDocumentVersion refused Save and publish. Tried on linux-01 through the admin's tasks: staging of mhs.linux-01.vns.dk
    to Microsoft SQL Server (Umbraco ran on it: its home page and /umbraco answered, its login connected), back to
    SQLite (Umbraco-2.sqlite.db), and the old SQL database deleted with its login; then staging put back as it was.
-5. [ ] An environment on another server (SSH) or on IIS: the file fetched and the settings changed there.
-6. [ ] Python sites: DATABASE_URL, where the first Python site with a database keeps it.
+5. [ ] An environment on another server (SSH) or on IIS: the file fetched and the settings changed there. Put aside
+   (2026-12-03): taken up again if it is asked for.
+6. [ ] Python sites: DATABASE_URL, where the first Python site with a database keeps it. Put aside (2026-12-03), as 5.
 
 ## Phase 12: Copy and migrate with the environments chosen (asked 2026-11-25)
 Copy site lets the user choose which environments go with the site, to another server and here.
@@ -208,10 +209,10 @@ Decided (2026-11-27), the master being harbor.vns.dk:
 - **Linux names from the whole login** (1.0.101): info@anden.dk is info_anden-dk, not info (and the next info-2).
   On the master, users are made once (step 2), and the same Linux name is given on every member they reach.
 
-Open questions, still to be decided:
-- The master is a single point for logins and administration: what if it is down (members run on; a second master
-  standing by; or a member's own admin for administrators as the fallback)?
-- The DNS and certificate side of a site on two servers, and whether the master proxies all traffic or only balances.
+Decided (2026-12-03):
+- The master being down is not planned for: an administrator takes over and helps, or gets the master running again.
+  (An administrator can already sign in on a member with the master's password.)
+- Load balancing is not Harbor's: a site on two servers is handled elsewhere. Step 5 is dropped.
 
 Steps, roughly in order (each its own release, tried on linux-01 and linux-02 first):
 1. [x] A server is chosen as master; the others join it as members (from today's Servers), and the master's Web Server
@@ -221,13 +222,15 @@ Steps, roughly in order (each its own release, tried on linux-01 and linux-02 fi
 2. Users on the master only: login there, the members' admins for administrators; grants per (server, site,
    environment) and per server (create sites, environments, databases), with limits per server. (1.0.102, started: a user's
    access per member in the user window, sent to each member, which makes them its users from the master; the
-   master forwards their calls as them. A member makes no users of its own. Still to do: import the members' own
-   users once, and keep non-administrators from signing in on a member directly with users it made itself.)
+   master forwards their calls as them. A member makes no users of its own. 1.0.185: Make member on a server with
+   users of its own asks what becomes of them: imported to the master (login, two-step sign-in but passkeys, access on
+   the member; one of the same name there is the same person, given that access) and deleted on the member, so they
+   sign in on the master; or locked, or deleted there.)
 3. Creating and moving from the master: the server chosen for a new site, environment or database; Copy site and
    migrate between members started there.
 4. SQL Server and PostgreSQL connections of every member on the master's SQL page, with the users' grants per
    connection as today.
-5. Load balancing: a site on two members, the master (or a balancer it manages) in front, with the steps above.
+5. ~~Load balancing~~: dropped (2026-12-03), handled outside Harbor.
 
 ## Phase 15: Mail in Harbor, from mailcow (asked 2026-11-28)
 A mailcow server (mailserver.vns.dk) runs VNS's mail. Harbor administers it through mailcow's REST API
@@ -263,11 +266,11 @@ Notes:
   A mailbox's own login (webmail, SOGo) stays mailcow's.
 - Each change is in the audit log: who made, changed or deleted which domain, mailbox or alias.
 - On the master (phase 13), Mail is the master's: one mailcow for every member's customers.
-- Later: a new site's domain offered mail at once; more than one mailcow server.
+- Dropped (2026-12-03): a new site's domain offered mail at once; more than one mailcow server.
 
 Done in 1.0.113: steps 1 to 4 (the server and its state, domains, mailboxes and aliases, a new domain with its DKIM and
 DNS records made in Cloudflare and the DNS check with Fix, and users with their domains and a number of mailboxes each).
-Left: the user's total quota per domain, forwards as their own kind, and Mail on a new site's domain.
+Dropped (2026-12-03): the user's total quota per domain, forwards as their own kind, and Mail on a new site's domain.
 
 Steps:
 1. Settings: the mailcow server and its API key, tried before it is kept; its state on a card.
@@ -284,7 +287,7 @@ What account.vns.dk does today, and Harbor does the same from the first release:
   Cloudflare). An administrator sees every zone; a user only the domains given to them.
 - Its records listed by type and name: type, name, content (TXT in a text area), priority (MX), TTL (Auto, 1 min to
   1 day) and proxied. New record (A, AAAA, CNAME, MX, NS, PTR, TXT; @ for the zone itself), edit, delete.
-- Proxied is an administrator's: only they see and change it, and a proxied record is locked for a user.
+- Records are locked for users by an administrator, one at a time; proxied or not does not lock one (1.0.185).
 - Purge cache of a zone, for an administrator.
 - Users: the admin's own user dialog (no new one) gets DNS beside Web Server and SQL Server: on or off, and the
   domains the user may keep. account.vns.dk's CVR on a user is not taken over unless it is asked for.
@@ -295,20 +298,21 @@ Not as account.vns.dk:
   has the key written in its views; it should be changed in Cloudflare once Harbor has taken over.
 - Each change is in the audit log: who changed which record of which zone.
 
-Later, once the first is in use:
+Dropped (2026-12-03):
 - A new site or environment with a binding in a zone of the account: its record made in Harbor's dialog (A to the
   server's address), where today only DNS is checked.
 - On the master (phase 13): DNS there, for every server's customers.
 
 Done in 1.0.98 and 1.0.99: the account, DNS, then Cloudflare in the menu with DNS, Cache, SSL/TLS, Rules (redirects)
 and Security as tabs of a domain, and the parts a user may use. Left: Cache Rules and other rule kinds than redirects,
-Page Rules (being retired by Cloudflare), firewall rules, and the record made with a new site.
+Page Rules (being retired by Cloudflare), firewall rules; the record made with a new site is dropped (2026-12-03).
 
 Steps:
 1. Settings: the Cloudflare account (email and key, or a token), tried before it is kept; the zones it has.
 2. DNS in the top menu: zones and records, new, edit, delete, proxied and purge for an administrator.
 3. Users: DNS and the domains given, in the user dialog; a user sees and keeps only those.
-4. New site and Add environment: the record made with the site where its domain is in the account.
+4. ~~New site and Add environment: the record made with the site where its domain is in the account.~~ Dropped
+   (2026-12-03).
 
 ## Phase 16: Harbor servers as Proxmox VMs, not containers (asked 2026-11-30, not started)
 Why: on 2026-11-30 a container with SQL Server would not start after a restart migration to another Proxmox node. That
@@ -335,8 +339,8 @@ Then in Harbor, on the server's own page, without a reboot:
   and adds it as an empty server. The master must reach the nodes on port 8006 (on VNS's network the nodes are on the
   LAN and the master on VLAN 3: the firewall must let it through). Switch over after a move's Finish (1.0.137): the source shut down
   and onboot off, the VM given its address and name, cloud-init made again, restarted, waited for by machine-id, its
-  services checked, its own name taken out of Servers. Still to do: a resize with growpart, the VM's node and size on
-  its server card.
+  services checked, its own name taken out of Servers. Dropped (2026-12-03): a resize with growpart, the VM's node and size
+  on its server card.
 
 ## Phase 17: Set up an empty server, or move a whole server to it (asked 2026-11-30, started 2026-11-30)
 How it is used: a new VM is made in Proxmox from the cloud-init template (phase 16) with an internal address, booted,
@@ -368,7 +372,7 @@ Steps:
 1. [x] `harbor servers setup` and `harbor servers move NAME start|sync|finish|cancel`, an empty server left for Set up
    on a master, Remove of one that took over does nothing there; the card and its dialogs (1.0.134).
    Tests: tests/test_server_move.py, tests/admin/test_server_tools.py.
-2. [ ] Tried for real: test-02 (VM) given test-01 (container), first start and sync only, then Finish.
+2. [x] Tried for real: servers moved by Martin (done by 2026-12-03).
 3. [ ] Later: from the master, a member's card offers Migrate to an empty server too; the address and name changed by
    Harbor (Proxmox's API, phase 16) instead of by hand; progress of a long first copy (bytes).
 
@@ -691,7 +695,9 @@ In this order:
     Left: install.sh on a clean Ubuntu (linux-02 reinstalled), and the admin's Update button from 1.3.0 (needs the tag).
   - [x] 4e REPOSITORY schlagerdk/VNS.Harbor, VERSION 1.0.0, CHANGELOG, README; tried with dev/deploy.sh and a real update on
     linux-02 from 1.3.0. Martin releases it.
-- [ ] 6 After 1.0.0 is released and on every server (asked 2026-11-13): everything about /vns goes from Harbor: removing
+- [x] 6 No server has /vns any more (Martin, 2026-12-03). Left in the code, harmless, for a clean-up: /vns fallbacks in
+  update.py, paths.SA_SCRIPTS, `source … || source /vns/apache/lib/common.sh` in the environment scripts, servers.py's
+  /vns/VERSION. Asked first (2026-11-13): everything about /vns goes from Harbor: removing
   /vns (update.py remove_vns), the /vns fallbacks (common.sh sent to other servers, the sa scripts in /vns/sql,
   /vns/bin/harbor), the migration of sites that still have scripts (harbor migrate and the readers of a site's
   scripts folder), and what only those used.

@@ -4,6 +4,7 @@ from email.utils import parsedate_to_datetime
 import importlib.util
 from pathlib import Path
 import tempfile
+import re
 import unittest
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -194,8 +195,41 @@ class SiteReportTests(unittest.TestCase):
         report.send({**MAIL, "security": "none"}, ["ops@example.org"], "Down", "shop.example.com is down. See https://docs.example.com/x\n", html=html)
         text = sent[0].get_body(("plain",)).get_content()
         self.assertEqual(text.count("https://shop.example.com"), 2)
-        self.assertEqual(text.count("https://docs.example.com/x"), 1, "one there already is not added again")
-        self.assertTrue(text.startswith("shop.example.com is down."), "its own words first")
+        self.assertEqual(text.count("https://docs.example.com/x"), 1)
+        self.assertTrue(text.startswith("shop.example.com and again, docs"), "the HTML's words first")
+
+    def test_the_text_part_says_what_the_html_part_says(self):
+        """The health mail's text was written apart and said less than its HTML (no heading, lead, labels, times or
+        footer): the spam filter scored parts that differ (R_PARTS_DIFFER). The text part is the HTML's own words"""
+        sent = []
+
+        class Server:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def send_message(self, message):
+                sent.append(message)
+
+        real = report.smtplib.SMTP
+        report.smtplib.SMTP = Server
+        self.addCleanup(setattr, report.smtplib, "SMTP", real)
+        html = report.page("test-01", "amber", "Updates waiting", "1 thing needs someone now.",
+                           [report.section("Needs someone", report.row("amber", "Updates", "Updates waiting", "12 packages", "Since 03.12.2026 09:10"), 1)],
+                           "The health of <strong>test-01</strong>, checked every 5 minutes.", "Server health")
+        report.send({**MAIL, "security": "none"}, ["ops@example.org"], "Updates", "Needs someone: Updates waiting\n", html=html)
+        text = sent[0].get_body(("plain",)).get_content()
+        words = lambda value: set(re.findall(r"[\w.:-]+", value.lower()))
+        self.assertEqual(words(text), words(report.html_text(html)))
+        for said in ("Harbor Server health", "Updates waiting", "1 thing needs someone now.", "12 packages", "Since 03.12.2026 09:10",
+                     "The health of test-01, checked every 5 minutes."):
+            self.assertIn(said, text)
+        self.assertNotIn("color", text, "nothing of the page's style")
 
     def test_a_mail_hides_nothing(self):
         """A hidden preheader (the lead for the inbox's preview) was scored MANY_INVISIBLE_PARTS by the mail server's spam

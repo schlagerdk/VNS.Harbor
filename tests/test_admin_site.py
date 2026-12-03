@@ -104,6 +104,19 @@ class AdminAccessTests(AdminUpdateTests):
         with self.assertRaises(Exception):
             admin.set_allowed_addresses(system, "", ["192.0.2.10"], "redirect", "/login")
 
+    def test_others_get_the_no_access_page(self):
+        conf = self.write_conf()
+        system = RecordingSystem(root=self.root)
+        admin.set_allowed_addresses(system, "", ["192.0.2.10"], "page")
+        self.assertIn("    Require ip 192.0.2.10\n    ErrorDocument 403 /vns-offline/no-access.html\n  </Location>\n"
+                      "  <Location /vns-offline/>\n    Require all granted\n  </Location>\n", conf.read_text())
+        self.assertTrue((self.root / "var/lib/vns/offline/no-access.html").is_file())
+        self.assertEqual(admin.access_settings(system)["response"], "page")
+        admin.set_allowed_addresses(system, "", ["192.0.2.10"], "page")
+        self.assertEqual(conf.read_text().count("<Location /vns-offline/>"), 1, "once, however often it is set")
+        admin.set_allowed_addresses(system, "", [])
+        self.assertEqual(conf.read_text(), self.CONF)
+
     def test_behind_cloudflare_the_visitors_own_address_is_seen(self):
         """Behind Cloudflare's proxy the admin saw Cloudflare's address (Your address now, Require ip): the visitor's
         own is taken from CF-Connecting-IP, from Cloudflare's addresses only, once however often it is set"""

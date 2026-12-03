@@ -156,7 +156,9 @@ class ReceiveBuildTests(unittest.TestCase):
         self.assertFalse((owned / "warm.sh").exists())
         self.assertEqual((owned / "cleanup.sh").read_text(), "written on the server")
         self.assertEqual((site / "scripts/maintain.sh").read_text(), "in the site's own scripts folder")
-        self.assertIn(f"chown -R root:root {site}/scripts", system.commands, "root's, as the admin runs it as root")
+        self.assertNotIn(f"chown -R root:root {site}/scripts", system.commands, "never made root's by a publish: the site can write there")
+        self.assertFalse(any(command.startswith("chown -R www-data:www-data") and f"{site}/scripts" in command for command in system.commands),
+                         "nor made the site's: what is root's there stays root's")
         self.assertTrue(any("curl" in command and "127.0.0.1:4020" in command for command in system.commands))
         self.assertEqual(oct(os.stat(site).st_mode & 0o7777), "0o1775", "the folder's own rights stay")
         self.assertEqual(json.loads((self.root / "var/lib/harbor/sites/shop.dk/local-publish.json").read_text())["keep"], ["/wwwroot/"])
@@ -164,6 +166,22 @@ class ReceiveBuildTests(unittest.TestCase):
         self.build({"Shop.dll": "v3", "Shop.runtimeconfig.json": "{}", "wwwroot/site.css": "from the build"})
         self.assertEqual(main(["site", "receive-build", "shop.dk"], self.system()), 1)
         self.assertEqual(main(["site", "receive-build", "shop.dk", "--keep", "/../etc/"], RecordingSystem(root=self.root)), 1, "never out of the site")
+
+    def test_the_scripts_of_a_users_publish_wait_for_an_administrator(self):
+        """A user who may publish may not run what they like as root: their scripts are nobody's and read-only, so the
+        admin does not run them until an administrator has made them root's"""
+        self.running_site()
+        self.build({"Shop.dll": "v2", "Shop.runtimeconfig.json": "{}"})
+        scripts = self.root / "var/lib/harbor/incoming/shop.dk.scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "publish_x.sh").write_text("id")
+        system = self.system()
+        self.assertEqual(main(["site", "receive-build", "shop.dk", "--keep", "/wwwroot/", "--scripts-pending"], system), 0, system.said)
+        owned = self.root / "var/lib/harbor/sites/shop.dk/scripts"
+        self.assertIn(f"chown nobody:nogroup {owned}/publish_x.sh", system.commands)
+        self.assertIn(f"chmod 444 {owned}/publish_x.sh", system.commands)
+        self.assertNotIn(f"chown -R root:root {owned}", system.commands)
+        self.assertTrue(any("not run until an administrator" in line for line in system.said))
 
     def test_a_build_without_the_dll_the_service_runs_changes_nothing(self):
         site = self.running_site()

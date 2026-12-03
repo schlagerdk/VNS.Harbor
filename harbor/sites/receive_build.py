@@ -12,7 +12,9 @@ it, as one tar over one SSH login: harbor site receive-build <site> --stdin. One
                    keeps (local-publish.json "keep", such as /wwwroot/), and appsettings*.json unless the site takes
                    appsettings.json from its build ("appsettings": "build"; appsettings.<Environment>.json stays).
                    Nothing is deleted in App_Plugins or uSync. The folder's own rights stay as they are
-  Its scripts      the .sh files of the scripts folder sent along, in the site's scripts folder, owned by root
+  Its scripts      the .sh files of the scripts folder sent along, in Harbor's state for the site: root's (so they
+                   run) when an administrator published; else not run until an administrator has checked them and made
+                   them root's (they run as root, and a user who may publish may not run what they like as root)
 
   /var/lib/harbor/sites/<site>/local-publish.json   its binding, what it keeps, and its publishes: when, by whom, which commit
   /var/lib/harbor/previous/<site>/                  the build before the last publish (harbor site rollback)
@@ -163,10 +165,16 @@ def unpack(system, name, stream):
                 raise Stop(f"The build has {member.name}, which points out of it ({error}). Nothing was changed.") from None
 
 
+# Whether the scripts of this publish are made root's (an administrator's publish, or root's own over SSH)
+SCRIPTS_TRUSTED = {"value": True}
+
+
 def receive_build(system, name, binding="", https="n", environment="Production", keep=None, appsettings=None, stream=None,
-                  by="", commit="", dirty=""):
+                  by="", commit="", dirty="", scripts_trusted=True):
     """keep: the paths the site keeps from now on (None: the ones it kept). appsettings: build or server (None: as
-    before). stream: the machine's tar (else the build rsynced to the incoming folder, as older scripts did)"""
+    before). stream: the machine's tar (else the build rsynced to the incoming folder, as older scripts did).
+    scripts_trusted: False for a publish by a user who is not an administrator (its scripts wait for one)"""
+    SCRIPTS_TRUSTED["value"] = scripts_trusted
     import fcntl
     try:
         name = normalize_site_name(name)
@@ -350,7 +358,7 @@ def put_in_place(system, site, source, folder, arguments):
     protect = [argument for pattern in PROTECTED for argument in ("--filter", f"P {pattern}")]
     system.run("rsync", "-a", "--checksum", "--delete", "--no-perms", "--no-owner", "--no-group", *protect, *arguments,
                f"{source}/", f"{folder}/")
-    system.run("chown", "-R", "www-data:www-data", str(folder), check=False)
+    site_owns(system, folder)
     own_scripts(system, site.name, site)
     from harbor.sites.tools import keep_connection
     keep_connection(system, site, "main")
@@ -385,29 +393,52 @@ def scripts_folder(system, name):
     return site_state(system, name) / "scripts"
 
 
+def site_owns(system, folder):
+    """The folder the site's (www-data), but its scripts folder and .vns-publish: what is root's there stays root's, as
+    the admin runs those as root, and nothing the site wrote there is made root's by a publish"""
+    path = system.path(folder)
+    system.run("chown", "www-data:www-data", str(path), check=False)
+    children = [str(child) for child in path.iterdir() if child.name not in ("scripts", ".vns-publish")] if path.is_dir() else []
+    if children:
+        system.run("chown", "-R", "www-data:www-data", *children, check=False)
+
+
 def own_scripts(system, name, site):
-    """The site's own scripts as the machine sent them (.sh only), in a folder only root can write, as the admin runs
-    them as root. One the machine sent before and no longer sends is removed; one written on the server stays, as do
-    the scripts in the site's own scripts folder (made root's here as well)"""
+    """The site's own scripts as the machine sent them (.sh only), in a folder in Harbor's state. An administrator's
+    publish makes them root's, and so run (as root); any other's are owned by nobody and read-only, so they are not run
+    until an administrator checks them and makes them root's (Make them root's). One the machine sent before and no
+    longer sends is removed; one written on the server stays. The site's own scripts folder is never made root's here:
+    the site (www-data) can write there"""
     target = scripts_folder(system, name)
     sent = system.path(f"{INCOMING}/{name}.scripts")
+    trusted = SCRIPTS_TRUSTED["value"]
+    now = set()
     if sent.is_dir():
         record = site_state(system, name) / "published-scripts.json"
         before = read_json(record)
         before = set(before) if isinstance(before, list) else set()
         now = {path.name for path in sent.glob("*.sh") if path.is_file()}
         if now or before & {path.name for path in target.glob("*.sh")}:
-            system.plan(["Put the site's own scripts where only root can change them"])
-            system.step("Put the site's own scripts where only root can change them")
+            step = "Put the site's own scripts where only root can change them" if trusted else "Put the site's own scripts aside for an administrator"
+            system.plan([step])
+            system.step(step)
         target.mkdir(parents=True, exist_ok=True)
         system.run("rsync", "-a", "--no-perms", "--chmod=D755,F755", "--include", "*.sh", "--exclude", "*", f"{sent}/", f"{target}/")
         for gone in sorted(before - now):
             (target / gone).unlink(missing_ok=True)
         write_json(record, sorted(now))
-    if target.is_dir():
+    if not target.is_dir():
+        return
+    if trusted:
         system.run("chown", "-R", "root:root", str(target), check=False)
         system.run("chmod", "-R", "go-w", str(target), check=False)
-    legacy = system.path(f"{site.site_root}/scripts")
-    if legacy.is_dir():
-        system.run("chown", "-R", "root:root", str(legacy), check=False)
-        system.run("chmod", "-R", "go-w", str(legacy), check=False)
+        return
+    # The folder root's (only root adds to it); the scripts just sent nobody's, so they are not run as root
+    system.run("chown", "root:root", str(target), check=False)
+    system.run("chmod", "755", str(target), check=False)
+    for script in sorted(now):
+        system.run("chown", "nobody:nogroup", str(target / script), check=False)
+        system.run("chmod", "444", str(target / script), check=False)
+    if now:
+        system.say(f"Its scripts ({', '.join(sorted(now))}) are not run until an administrator has checked them and made them "
+                   "root's (Run custom script, Make them root's): they run as root.")

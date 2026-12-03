@@ -81,7 +81,7 @@ class PublishApiTests(unittest.TestCase):
         app = Flask(__name__)
         bound = SimpleNamespace(**{name: (lambda function: lambda *args: function(*args, self.path))(getattr(tokens, name))
                                    for name in ("make", "info", "remove", "user_for")})
-        self.ns = dict(app=app, Response=Response, stream_with_context=stream_with_context, request=request, jsonify=jsonify,
+        self.ns = dict(login_locked=lambda ip: False, client_ip=lambda: "192.0.2.1", never_blocked=lambda ip: True, app=app, Response=Response, stream_with_context=stream_with_context, request=request, jsonify=jsonify,
                        abort=abort, g=g, os=os, re=re, glob=glob, tempfile=tempfile, subprocess=subprocess, access=access,
                        cfg=config, _publish_tokens=bound, WEB_ROOT=str(self.root / "www"), ADMIN_SITE="admin.test",
                        NAME_RE=re.compile(r"^[a-z0-9.-]+$"), site_arg=lambda data: data["site"], managed_by=lambda site: None,
@@ -114,7 +114,8 @@ class PublishApiTests(unittest.TestCase):
         response = self.client.post("/api/publish/shop.dk?commit=abc1234&dirty=y&keep=/wwwroot/", data=b"tar bytes", headers=headers)
         text = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200, text)
-        self.assertIn("args site receive-build shop.dk --stdin --by Dev (publish token) --commit abc1234 --dirty y --keep=/wwwroot/", text)
+        self.assertIn("args site receive-build shop.dk --stdin --by Dev (publish token) --commit abc1234 --dirty y --keep=/wwwroot/ --scripts-pending", text,
+                      "a user's scripts are not made root's: they wait for an administrator")
         self.assertIn("read 9 bytes", text)
         self.assertEqual(list((self.root / "incoming").glob(".shop.dk-upload-*")), [], "the upload is gone afterwards")
         self.assertEqual(text.splitlines()[-1], "Harbor: OK")
@@ -140,7 +141,7 @@ class LoginCsrfTests(unittest.TestCase):
         app = Flask(__name__)
         app.secret_key = "test"
         from flask import session
-        self.ns = dict(app=app, request=request, jsonify=jsonify, g=g, hmac=__import__("hmac"), secrets=__import__("secrets"),
+        self.ns = dict(login_locked=lambda ip: False, client_ip=lambda: "192.0.2.1", never_blocked=lambda ip: True, app=app, request=request, jsonify=jsonify, g=g, hmac=__import__("hmac"), secrets=__import__("secrets"),
                        session=session, urlparse=__import__("urllib.parse").parse.urlparse, access=access, cfg={},
                        redirect=lambda path: ("redirect " + path, 302), session_user=lambda: None, harbor_token_site=lambda header: None,
                        render_template=lambda name, **values: f"{name}: {values['error']}", sign_in_page=lambda: {"forgot": False})

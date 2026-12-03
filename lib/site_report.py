@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
 import html
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -124,8 +125,51 @@ def with_links(body, html):
     return body.rstrip("\n") + "\n\nLinks:\n" + "".join(f"  {link}\n" for link in missing)
 
 
+class _Text(HTMLParser):
+    """The words of an HTML mail as its reader sees them: what is in <head> left out, a block on a line of its own, the
+    cells of a row beside each other"""
+    BLOCKS = {"p", "div", "tr", "table", "br", "h1", "h2", "h3", "h4", "li", "ul", "ol", "hr", "pre", "blockquote"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("head", "style", "script", "title"):
+            self.skip += 1
+        elif tag in self.BLOCKS:
+            self.parts.append("\n")
+        elif tag in ("td", "span"):
+            # Spaced in the page by their margins, not by a space between them
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("head", "style", "script", "title"):
+            self.skip = max(0, self.skip - 1)
+        elif tag in self.BLOCKS:
+            self.parts.append("\n")
+        elif tag in ("td", "span"):
+            self.parts.append(" ")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_text(page_html):
+    """An HTML mail as plain text with the same words, for its text part: the spam filter scores parts that differ
+    (R_PARTS_DIFFER)"""
+    reader = _Text()
+    reader.feed(page_html or "")
+    reader.close()
+    lines = (re.sub(r"[ \t\u00a0]+", " ", line).strip() for line in "".join(reader.parts).split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n"
+
+
 def send(settings, to, subject, body, html=None):
-    """One mail through the mail server, as text and, when given, as HTML beside it; raises when it cannot be sent"""
+    """One mail through the mail server, as text and, when given, as HTML beside it; raises when it cannot be sent.
+    With HTML, the text part is made from it (its words the same, its links under Links), not from body: a text written
+    apart says less than the HTML, and the spam filter scores parts that differ"""
     if not settings.get("host"):
         raise RuntimeError("No mail server is set up")
     message = EmailMessage()
@@ -135,7 +179,7 @@ def send(settings, to, subject, body, html=None):
     # Python adds neither, and spam filters score a mail without them up (MISSING_DATE, MISSING_MID)
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain=parseaddr(settings["sender"])[1].rpartition("@")[2] or socket.getfqdn())
-    message.set_content(with_links(body, html) if html else body)
+    message.set_content(with_links(html_text(html), html) if html else body)
     if html:
         message.add_alternative(html, subtype="html")
     context = ssl.create_default_context()

@@ -1042,7 +1042,7 @@ def analytics(settings, zone, days=7, today=None, opener=None):
 
 
 # ---- which records are locked for users: kept by Harbor (not in Cloudflare), set by an administrator a record at a time.
-# Not set, a proxied record is locked (as it was before there was a choice) and any other is not
+# Not set, a record is open, proxied or not
 # ---- how many rules a domain may have: Cloudflare's own numbers, its plan's where those are not given
 REDIRECTS_BY_PLAN = {"free": 10, "pro": 25, "business": 50, "enterprise": 300}
 
@@ -1121,14 +1121,13 @@ def load_locks(path):
 
 
 def is_locked(locks, zone, record):
-    """Whether a record ({id, proxied}) is locked for users"""
-    chosen = (locks.get(zone) or {}).get(record.get("id"))
-    return bool(record.get("proxied")) if chosen is None else bool(chosen)
+    """Whether a record ({id}) is locked for users: only as an administrator chose it, proxied or not"""
+    return bool((locks.get(zone) or {}).get(record.get("id")))
 
 
 def keep_open(path, zone, record_id, admin):
-    """A record a user made or changed stays open to them, also when they proxied it (a proxied record is otherwise
-    locked until opened). An administrator's choice is left as it is"""
+    """A record a user made or changed is marked open to them, also when they proxied it. An administrator's choice is
+    left as it is"""
     if admin:
         return
     if (load_locks(path).get(zone) or {}).get(record_id) is None:
@@ -1147,6 +1146,23 @@ def set_lock(path, zone, record_id, locked):
         zone_locks[record_id] = bool(locked)
     if not zone_locks:
         locks.pop(zone, None)
+    _write_locks(path, locks)
+
+
+def forget_locks(path, zone=None):
+    """The locks of a zone forgotten (it was removed), or every one (the account was removed)"""
+    if zone is None:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    locks = load_locks(path)
+    if locks.pop(zone, None) is not None:
+        _write_locks(path, locks)
+
+
+def _write_locks(path, locks):
     path = Path(path)
     temporary = path.with_name(f".{path.name}.{os.getpid()}")
     temporary.write_text(json.dumps(locks), encoding="utf-8")

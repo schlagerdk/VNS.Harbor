@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>No access</title>
+<style>
+	:root {
+		--bg: #f6f7fb;
+		--card: #ffffff;
+		--text: #1d2330;
+		--muted: #6b7385;
+		--line: rgba(29, 35, 48, .08);
+		--accent: #e5484d;
+		--accent-2: #f78166;
+		--glow: rgba(229, 72, 77, .14);
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #0d1117;
+			--card: #161b22;
+			--text: #e6edf3;
+			--muted: #8b949e;
+			--line: rgba(240, 246, 252, .08);
+			--accent: #f85149;
+			--accent-2: #f78166;
+			--glow: rgba(248, 81, 73, .18);
+		}
+	}
+	* { box-sizing: border-box; }
+	html, body { height: 100%; }
+	body {
+		margin: 0;
+		display: grid;
+		place-items: center;
+		padding: 24px 16px;
+		background:
+			radial-gradient(900px 500px at 15% -10%, var(--glow), transparent 60%),
+			radial-gradient(700px 400px at 110% 110%, rgba(247, 129, 102, .1), transparent 60%),
+			var(--bg);
+		color: var(--text);
+		font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+		-webkit-font-smoothing: antialiased;
+	}
+	.card {
+		width: min(440px, 100%);
+		padding: 44px 36px 36px;
+		border: 1px solid var(--line);
+		border-radius: 20px;
+		background: var(--card);
+		box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 24px 60px -24px rgba(0, 0, 0, .25);
+		text-align: center;
+		animation: rise .6s cubic-bezier(.2, .8, .2, 1) both;
+	}
+	.icon {
+		display: grid;
+		place-items: center;
+		width: 72px;
+		height: 72px;
+		margin: 0 auto 24px;
+		border-radius: 50%;
+		color: var(--accent);
+		background: radial-gradient(circle, var(--glow), transparent 72%);
+		box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+	}
+	.icon svg { width: 32px; height: 32px; }
+	h1 { margin: 0 0 10px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+	p { margin: 0; color: var(--muted); }
+	p + p { margin-top: 10px; }
+	.host { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; word-break: break-all; }
+	.host:empty { display: none; }
+	@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+	@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+</style>
+</head>
+<body>
+<main class="card" role="main">
+	<div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></div>
+	<h1 data-da="Ingen adgang">No access</h1>
+	<p data-da="Siden er ikke åben for din adresse.">This site is not open to your address.</p>
+	<p data-da="Mener du, det er en fejl, så kontakt sidens ejer.">If you think this is a mistake, contact the site's owner.</p>
+	<p class="host" id="host"></p>
+</main>
+<script>
+	// In Danish for a Danish browser, else in English; the site's own name under it
+	if (/^da\b/i.test(navigator.language || "")) {
+		document.documentElement.lang = "da";
+		document.title = "Ingen adgang";
+		for (const node of document.querySelectorAll("[data-da]")) node.textContent = node.dataset.da;
+	}
+	document.getElementById("host").textContent = location.host;
+</script>
+</body>
+</html>

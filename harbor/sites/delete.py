@@ -118,6 +118,8 @@ class Deletion:
         system.say(f"Delete apache config and logs for {name}")
         remove(system, f"/etc/apache2/sites-available/{name}.conf")
         remove(system, f"/etc/apache2/sites-enabled/{name}.conf")
+        # Its Blocking rules: a new site of the same name starts without them
+        remove(system, f"/var/lib/harbor/gate/{name}.json")
         # The site that answers any name has one more link to its config
         if default_site(system) == name:
             system.say(f"{name} no longer answers any name")

@@ -55,7 +55,7 @@ def set_servername(system):
 # ---- install_apache_conf.sh and install_tls_policy.sh
 # The Harbor installation the configs come from (templates/apache, and lib/app_offline.htm)
 APACHE_SOURCE = INSTALL
-SERVER_WIDE = ("vns-offline", "vns-headers")
+SERVER_WIDE = ("vns-offline", "vns-headers", "vns-gate")
 
 
 def install_file(source, target, mode=0o644):
@@ -77,7 +77,11 @@ def install_apache_conf(system, source=APACHE_SOURCE):
             if (available / f"{name}.conf").is_file():
                 shutil.copy2(available / f"{name}.conf", backup)
         install_file(Path(source) / "lib/app_offline.htm", system.path("/var/lib/vns/offline/app_offline.htm"))
+        # The No access page a site kept to its Blocking rules may show those it keeps out
+        install_file(Path(source) / "lib/no_access.htm", system.path("/var/lib/vns/offline/no-access.html"))
         system.run("a2enmod", "-q", "headers", capture=True)
+        # The HarborGate macro of a site kept to its Blocking rules (vns-gate.conf)
+        system.run("a2enmod", "-q", "macro", capture=True)
         for name in SERVER_WIDE:
             install_file(Path(source) / f"templates/apache/{name}.conf", available / f"{name}.conf")
             system.run("a2enconf", "-q", name, capture=True)

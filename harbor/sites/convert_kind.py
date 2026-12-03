@@ -272,10 +272,14 @@ def convert_python(system, site, app, https):
     try:
         site.port_http = str(reservation.port)
         system.step("Make its virtual environment and install its packages")
-        system.run("python3", "-m", "venv", venv)
+        # As the site's user, never as root: the folder (a venv there, its requirements) is the site's to change, and a
+        # package runs its own code as it is installed
+        system.run("chown", "-R", "www-data:www-data", site.site_root)
+        as_site = ["sudo", "-u", "www-data", "-H", "--"]
+        system.run(*as_site, "python3", "-m", "venv", venv)
         if app["requirements"]:
-            system.run(f"{venv}/bin/pip", "install", "-r", app["requirements"])
-        system.run(f"{venv}/bin/pip", "install", *packages)
+            system.run(*as_site, f"{venv}/bin/pip", "install", "-r", app["requirements"])
+        system.run(*as_site, f"{venv}/bin/pip", "install", *packages)
         system.step("Set up its service and Apache")
         site.doc_root = site.doc_root or f"{site.site_root}/wwwroot"
         for folder in (site.doc_root, f"/var/lib/vns-roots/{site.name}"):
