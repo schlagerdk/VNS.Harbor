@@ -34,6 +34,21 @@ class ServerHealthTests(unittest.TestCase):
 		return health.run(self.state, now=at, settings=ON, sender=self.send, current=sample(at, **values),
 						  read_updates=lambda now: {**(updates or UPDATES), "checked": now})
 
+	def test_a_refused_alert_says_why_and_a_test_sent_clears_it(self):
+		import smtplib
+
+		def refuse(settings, to, subject, body, html=None):
+			raise smtplib.SMTPRecipientsRefused({"ops@example.com": (554, b"5.7.1 <unknown[10.0.0.1]>: Client host rejected: Access denied")})
+		health.run(self.state, now=1000, settings=ON, sender=refuse, current=sample(1000, disk=86), read_updates=lambda now: {**UPDATES, "checked": now})
+		saved = json.loads((self.state / "alerts.json").read_text())
+		self.assertEqual(saved["mail_error"]["error"], "ops@example.com: 554 5.7.1 <unknown[10.0.0.1]>: Client host rejected: Access denied", "not Python's dict")
+		result = health.test_mail(["ops@example.com"], state=self.state, sender=refuse, now=1100, current=sample(1100))
+		self.assertEqual(json.loads((self.state / "alerts.json").read_text())["mail_error"]["at"], 1100, "the test's error the last")
+		self.assertIn("Client host rejected", result["error"])
+		health.test_mail(["ops@example.com"], state=self.state, sender=self.send, now=1200, current=sample(1200))
+		self.assertNotIn("mail_error", json.loads((self.state / "alerts.json").read_text()), "sent: the alerts can be mailed again")
+		self.assertIn("disk:/", json.loads((self.state / "alerts.json").read_text())["open"], "what is open is kept")
+
 	def test_memory_and_disk_from_the_kernel(self):
 		meminfo = self.state / "meminfo"
 		meminfo.write_text("MemTotal:  4000000 kB\nMemFree: 100000 kB\nMemAvailable: 1000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")

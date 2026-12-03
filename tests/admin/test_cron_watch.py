@@ -130,6 +130,11 @@ class CronWatchTests(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			watch.test_mail(["not an address"], state=self.state, table=TABLE)
 
+	def test_a_test_sent_clears_the_last_alerts_error(self):
+		(self.state / "alerts.json").write_text(json.dumps({"open": {}, "mail_error": {"at": 1, "error": "refused"}}))
+		watch.test_mail(["ops@example.com"], state=self.state, table=TABLE, sender=self.send)
+		self.assertNotIn("mail_error", json.loads((self.state / "alerts.json").read_text()))
+
 
 if __name__ == "__main__":
 	unittest.main()

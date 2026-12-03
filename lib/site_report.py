@@ -166,6 +166,17 @@ def html_text(page_html):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n"
 
 
+def failure(exc):
+    """Why a mail was not sent, as one reads it: each address refused with the mail server's answer, not Python's"""
+    def said(code, message):
+        return f"{code} {message.decode(errors='replace') if isinstance(message, bytes) else message}"
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return "; ".join(f"{address}: {said(*answer)}" for address, answer in exc.recipients.items())
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return said(exc.smtp_code, exc.smtp_error)
+    return str(exc)
+
+
 def send(settings, to, subject, body, html=None):
     """One mail through the mail server, as text and, when given, as HTML beside it; raises when it cannot be sent.
     With HTML, the text part is made from it (its words the same, its links under Links), not from body: a text written

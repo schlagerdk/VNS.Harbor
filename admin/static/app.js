@@ -3199,7 +3199,7 @@ function envPanel(site, env) {
 		// Let in past them: countries taken off again in a region kept out, and addresses always allowed
 		const except = only ? [] : [counted.exempt && `${counted.exempt} countr${counted.exempt === 1 ? "y" : "ies"}`,
 			counted.allow && `${counted.allow} address${counted.allow === 1 ? "" : "es"}`].filter(Boolean);
-		const text = only ? `Only ${counted.only} address${counted.only === 1 ? "" : "es"}` : `Blocks ${parts.join(" · ")}${except.length ? ` except ${except.join(" · ")}` : ""}`;
+		const text = only ? `Allows only ${counted.only} address${counted.only === 1 ? "" : "es"}` : `Blocks ${parts.join(" · ")}${except.length ? ` except ${except.join(" · ")}` : ""}`;
 		if (only || parts.length) heading.append(el("span", { className: "badge env-blocking", title: only ? "Reached from these addresses only"
 			: `Kept out: ${parts.join(", ")}${except.length ? `; let in all the same: ${except.join(", ")}` : ""}` }, svgIcon("shield"), text));
 	}
@@ -11478,10 +11478,29 @@ function healthAlertsCard(alerts) {
 			})]
 			: [tonedButton(alerts.emails.length ? "Turn on…" : "Set up…", "bell", "blue", () => askHealthAlerts(alerts))] });
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
-	if (alerts.enabled && alerts.mail_error) card.append(el("p", { className: "server-action-note", textContent: `The last alert could not be sent (${formatDate(alerts.mail_error.at * 1000)}): ${alerts.mail_error.error}` }));
+	if (alerts.enabled && alerts.mail_error) card.append(alertMailError(alerts, "/api/health/alerts/test"));
 	return card;
 }
 const healthSettings = (alerts) => ({ enabled: alerts.enabled, emails: alerts.emails, disk: alerts.disk, memory: alerts.memory, swap: alerts.swap, updates: alerts.updates, reboot: alerts.reboot });
+// The last alert not sent, and a test sent at once to the addresses saved: sent, the error is gone; not, it says why
+function alertMailError(alerts, test) {
+	const button = tonedButton("Send a test", "send", "purple", async () => {
+		button.disabled = true;
+		try {
+			const found = await api(test, { method: "POST", json: { emails: alerts.emails } });
+			if (found.error) toast(found.error, "error");
+			else toast(`The test is sent to ${alerts.emails.join(", ")}: the alerts can be mailed again.`, "ok");
+			await refreshNotifications();
+		} finally {
+			button.disabled = false;
+		}
+	});
+	button.title = "Mail a test to the addresses saved, to see whether the alerts can be sent now";
+	return el("div", { className: "server-action-note alert-mail-error" },
+		el("span", { textContent: `The last alert could not be sent (${formatDate(alerts.mail_error.at * 1000)}): ${alerts.mail_error.error}` }),
+		...(alerts.mail ? [button] : []));
+}
+
 function askHealthAlerts(alerts) {
 	const percent = (name, label, value, hint) => el("div", { className: "health-limit-field" },
 		el("label", {}, label, el("span", { className: "health-percent" }, el("input", { type: "number", name, min: 0, max: 99, value, required: true }), el("span", { textContent: "%" }))),
@@ -19639,7 +19658,7 @@ function cronAlertsCard() {
 			})]
 			: [tonedButton(alerts.emails.length ? "Turn on…" : "Set up…", "bell", "pink", edit)] });
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
-	if (alerts.enabled && alerts.mail_error) card.append(el("p", { className: "server-action-note", textContent: `The last alert could not be sent (${formatDate(alerts.mail_error.at * 1000)}): ${alerts.mail_error.error}` }));
+	if (alerts.enabled && alerts.mail_error) card.append(alertMailError(alerts, "/api/server/cron-alerts/test"));
 	return card;
 }
 

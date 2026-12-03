@@ -317,6 +317,10 @@ def sync_sites(system, users, names):
     ACLs when nobody has the grant any more"""
     groups = site_groups(system)
     wanted = wanted_units(system, users, names)
+    # A site deleted while it had a group: its folder gone, nothing to set the sticky bit on again
+    sticky = read_json(system.path(STICKY)) or []
+    if any(not system.path(f"{WEB_ROOT}/{site}").is_dir() for site in sticky):
+        write_json(system.path(STICKY), [site for site in sticky if system.path(f"{WEB_ROOT}/{site}").is_dir()])
     try:
         for key in [key for key in groups if key not in wanted]:
             group = groups.pop(key)

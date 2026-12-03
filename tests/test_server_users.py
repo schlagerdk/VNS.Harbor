@@ -2,6 +2,7 @@
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -206,6 +207,13 @@ class SiteGroupTests(UserTests):
         system = self.sync(self.users(anna_actions=("logs",)))
         self.assertIn("chmod +t /var/www/shop.dk", system.commands)
         self.assertNotIn("chmod +t /var/www/shop.dk/scripts", system.commands)
+
+    def test_a_site_deleted_with_a_group_is_forgotten_as_sticky(self):
+        (self.root / "var/www/shop.dk").chmod(0o1775)
+        system = self.sync(self.users())
+        shutil.rmtree(self.root / "var/www/shop.dk")
+        system = self.sync(self.users(anna_actions=("logs",)))
+        self.assertEqual(json.loads((self.root / "var/lib/harbor/site-sticky.json").read_text()), [], "no folder to set it on again")
 
     def test_a_disabled_user_leaves_the_group(self):
         self.sync(self.users())

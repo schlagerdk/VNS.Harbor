@@ -476,7 +476,7 @@ def alerts(state, found, ran, now, settings=None, sender=None, table=None):
 								  html=html_body(started, solved, open_, host, now))
 			saved.pop("mail_error", None)
 		except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
-			saved["mail_error"] = {"at": int(now), "error": str(exc)}
+			saved["mail_error"] = {"at": int(now), "error": mailer().failure(exc)}
 			print(f"The job alert could not be sent: {exc}", file=sys.stderr)
 	write_json(path, saved)
 
@@ -603,8 +603,24 @@ def test_mail(emails, state=STATE, table=None, now=None, sender=None):
 	try:
 		(sender or mail.send)(mail.load_mail(), emails, subject_text, body, html=html)
 	except Exception as exc:  # noqa: BLE001
-		error = f"Not sent: {exc}"
+		error = f"Not sent: {mail.failure(exc)}"
+	mail_tried(Path(state) / "alerts.json", now, error)
 	return {"subject": subject_text, "body": body, "to": emails if not error else [], "error": error}
+
+
+def mail_tried(path, now, error):
+	"""A test sent: the last alert's error gone. One not sent: its error the last (only where alerts are kept already)"""
+	saved = read_json(path, None)
+	if not isinstance(saved, dict) or not error and "mail_error" not in saved:
+		return
+	if error:
+		saved["mail_error"] = {"at": int(now), "error": error.removeprefix("Not sent: ")}
+	else:
+		saved.pop("mail_error", None)
+	try:
+		write_json(path, saved)
+	except OSError:
+		pass
 
 
 # ---- on and off: the shell in root's crontab, and the check

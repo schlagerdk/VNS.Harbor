@@ -245,7 +245,7 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 									  text_body(started, solved, opened, host), html=html_body(started, solved, opened, host, now, current))
 				saved.pop("mail_error", None)
 			except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
-				saved["mail_error"] = {"at": now, "error": str(exc)}
+				saved["mail_error"] = {"at": now, "error": mailer().failure(exc)}
 				print(f"The health alert could not be sent: {exc}", file=sys.stderr)
 		write_json(Path(state) / "alerts.json", saved)
 	return wrong
@@ -308,12 +308,13 @@ def html_body(started, solved, opened, host, now, current=None):
 	return mail.page(host, ("red" if any(tone(key) == "red" for key in opened) else "amber") if opened else "green", heading, lead, sections, footer, "Server health")
 
 
-def test_mail(emails, state=STATE, sender=None, now=None):
-	"""How the server is now, by the limits saved, mailed to the addresses given. Nothing is kept."""
+def test_mail(emails, state=STATE, sender=None, now=None, current=None):
+	"""How the server is now, by the limits saved, mailed to the addresses given. Nothing is kept but whether the alerts
+	can be sent: the last one's error is gone once a test is, or says why the test was not"""
 	settings = validate_settings({**load_settings(), "enabled": True, "emails": emails})
 	now = int(now or time.time())
 	host = socket.gethostname()
-	current = sample(now)
+	current = current or sample(now)
 	wrong = problems(current, read_json(Path(state) / "updates.json", None), settings, {"memory_high": True})
 	opened = {key: {"why": why, "since": now} for key, why in wrong.items()}
 	mail = mailer()
@@ -326,8 +327,24 @@ def test_mail(emails, state=STATE, sender=None, now=None):
 	try:
 		(sender or mail.send)(mail.load_mail(), settings["emails"], subject_text, body, html=html)
 	except Exception as exc:  # noqa: BLE001
-		error = f"Not sent: {exc}"
+		error = f"Not sent: {mail.failure(exc)}"
+	mail_tried(Path(state) / "alerts.json", now, error)
 	return {"subject": subject_text, "body": body, "to": settings["emails"] if not error else [], "error": error}
+
+
+def mail_tried(path, now, error):
+	"""A test sent: the last alert's error gone. One not sent: its error the last (only where alerts are kept already)"""
+	saved = read_json(path, None)
+	if not isinstance(saved, dict) or not error and "mail_error" not in saved:
+		return
+	if error:
+		saved["mail_error"] = {"at": int(now), "error": error.removeprefix("Not sent: ")}
+	else:
+		saved.pop("mail_error", None)
+	try:
+		write_json(path, saved)
+	except OSError:
+		pass
 
 
 # ---- what the admin shows
