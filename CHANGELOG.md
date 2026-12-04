@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.187] - unreleased
+
+### Changes
+
+- Sign-in: Continue after the name opens the account's passkey at once, where it has one, instead of a page with Use your passkey to click. A browser that will not open it there, or the window closed, gets that page as before.
+- Mail, DNS and Web Server's search find a domain or site by whose kind it is too, as own already listed our own: user lists those given to a user, customer every customer's, and not those whose owner is not set.
+
+### Fixes
+
+- Several sites made at once took Apache down on a server (acme.sh --apache writes apache2.conf back while another site's reload read it: "No MPM loaded", and Apache stayed stopped). Everything that changes or reloads Apache now waits for any other change to it on the server: Harbor's own commands, the scripts sent to another server, a config applied in the admin. A site's config and certificate are changed whole under the lock, and the one waiting is told why. After a reload Apache runs: one that stopped is started again and said so (one stopped on purpose is left). And systemd starts Apache again by itself if it stops with an error (harbor server install-apache-restart, run by the update).
+- The header's Files and Terminal on the SQL page (or a site's on another server) opened on the server the SQL connection or site is on: they are always Harbor Master's, or the server chosen in Settings. A terminal is closed on the server it runs on, wherever the page is.
+- Settings: the OS's security updates and a restart have their badge on Updates, where they are installed, not on Health (not shown for a member chosen in Settings, so the badge was nowhere). Security updates unattended-upgrades installs by itself get it only when they have waited two days, as Server health's mail does. Settings in the top menu still counts a member's.
+- A confirmation with choices (Delete everything and the like) has its choices close under its text, not with a wide gap.
+
 ## [1.0.186] - 2026-12-03
 
 ### Fixes

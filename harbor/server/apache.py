@@ -65,6 +65,36 @@ def install_file(source, target, mode=0o644):
     os.chmod(target, mode)
 
 
+# Apache started again by systemd when its main process ends with an error (1.0.187): sites made at once on prod-01
+# left a reload reading apache2.conf half written, and Apache was down until someone started it. Harbor's own changes
+# hold a lock (harbor/core/apache_lock.py); this is for anything else (acme.sh's renewals from cron, a change by hand)
+RESTART_DROPIN = "/etc/systemd/system/apache2.service.d/harbor-restart.conf"
+RESTART = """# Harbor: Apache started again when its main process ends with an error (harbor/server/apache.py)
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Restart=on-failure
+RestartSec=5
+"""
+
+
+def install_restart(system):
+    """systemd starts Apache again when it ends with an error: installed once, the daemon told (harbor server
+    install-apache-restart, run by every update)"""
+    if not system.path("/etc/apache2").is_dir():
+        system.say("Apache not installed; nothing to start again.")
+        return
+    dropin = system.path(RESTART_DROPIN)
+    if dropin.is_file() and dropin.read_text() == RESTART:
+        return
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text(RESTART)
+    system.run("systemctl", "daemon-reload", check=False)
+    system.say("Apache is started again by systemd if it stops with an error.")
+
+
 def install_apache_conf(system, source=APACHE_SOURCE):
     """The server-wide configs every site has: the page shown while a site's service does not answer, and headers
     that do not tell others what the server runs. If Apache does not accept them, the ones before are put back."""
@@ -72,6 +102,12 @@ def install_apache_conf(system, source=APACHE_SOURCE):
     if not available.is_dir():
         system.say("Apache not installed; skipping the server-wide configs.")
         return
+    with system.apache_change():
+        install_server_wide(system, available, source)
+    system.say("Server-wide configs installed: the offline page, and headers that do not tell what the server runs.")
+
+
+def install_server_wide(system, available, source):
     with tempfile.TemporaryDirectory() as backup:
         for name in SERVER_WIDE:
             if (available / f"{name}.conf").is_file():
@@ -96,7 +132,6 @@ def install_apache_conf(system, source=APACHE_SOURCE):
             raise Stop("", 1)
     if system.run("systemctl", "is-active", "--quiet", "apache2", check=False).ok:
         system.run("systemctl", "reload", "apache2")
-    system.say("Server-wide configs installed: the offline page, and headers that do not tell what the server runs.")
 
 
 def install_tls_policy(system, start_if_stopped=False, source=APACHE_SOURCE):

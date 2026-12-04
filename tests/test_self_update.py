@@ -104,7 +104,7 @@ class AfterUpdateTests(unittest.TestCase):
     def test_every_step_and_the_admin_moved_to_the_release(self):
         system, moved = self.after_update()
         harbor = [command.split("bin/harbor ", 1)[1] for command in system.commands if "bin/harbor " in command]
-        self.assertEqual(harbor, ["server set-servername", "server install-tls-policy", "server install-apache-conf", "state sync", "migrate",
+        self.assertEqual(harbor, ["server set-servername", "server install-tls-policy", "server install-apache-conf", "server install-apache-restart", "state sync", "migrate",
                                   "sql import-sa-password", "server cron upgrade", "env import-at-startup-off", "server adopt-certificates", "servers adopt"])
         moved.assert_called_once_with(system, "admin.example.test")
         # Nothing names /vns any more: backed up, then removed (phase 7)

@@ -159,6 +159,8 @@ def after_update(system):
     worked.append(attempt(system, "Apache's ServerName was not set.", "python3", harbor, "server", "set-servername"))
     worked.append(attempt(system, "The shared TLS policy was not installed.", "python3", harbor, "server", "install-tls-policy"))
     worked.append(attempt(system, "The server-wide Apache configs were not installed.", "python3", harbor, "server", "install-apache-conf"))
+    # Apache started again by systemd when it stops with an error (1.0.187: sites made at once took prod-01's down)
+    worked.append(attempt(system, "Apache is not started again by systemd when it stops.", "python3", harbor, "server", "install-apache-restart"))
     if system.path("/etc/cron.d/vns-keep-alive").is_file() or system.path(INITIALIZED).is_file():
         # The keep-alive job runs the release in use, no longer /vns
         worked.append(attempt(system, "The keep-alive job was not updated.", "python3", f"{LIB}/keep_alive.py", "--install"))

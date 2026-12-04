@@ -17,6 +17,8 @@ import sys
 import threading
 import time
 
+from harbor.core import apache_lock
+
 # The lane a thread works in (System.lanes): its steps are named with it, as Multi action names a site's
 _LANE = threading.local()
 _PRINT = threading.Lock()
@@ -90,15 +92,18 @@ class System:
     def run(self, *argv, check=True, capture=False, input=None, env=None, cwd=None):
         """Run a program. Without capture its output goes to the terminal as it comes, as a script's would.
         env adds variables, such as a password a program reads from its environment rather than its arguments.
-        cwd is a folder on the server to run it in."""
+        cwd is a folder on the server to run it in. A program that changes or reloads Apache waits for any other
+        change to it on the server first (harbor/core/apache_lock.py)."""
         argv = [str(item) for item in argv]
-        try:
-            completed = subprocess.run(argv, input=input, text=True, capture_output=capture,
-                                       env=os.environ | env if env else None, cwd=self.path(cwd) if cwd else None)
-        except FileNotFoundError:
-            result = Result(127, "", f"{argv[0]}: command not found")
-        else:
-            result = Result(completed.returncode, completed.stdout or "", completed.stderr or "")
+
+        def run():
+            try:
+                completed = subprocess.run(argv, input=input, text=True, capture_output=capture,
+                                           env=os.environ | env if env else None, cwd=self.path(cwd) if cwd else None)
+            except FileNotFoundError:
+                return Result(127, "", f"{argv[0]}: command not found")
+            return Result(completed.returncode, completed.stdout or "", completed.stderr or "")
+        result = self.apache_locked(argv, run)
         if check and not result.ok:
             raise CommandFailed(argv, result)
         return result
@@ -111,6 +116,26 @@ class System:
         """Run a program and hand each line it prints (\\r ends one too, as progress is written) to on_line as it comes.
         Its output and errors as one, the last lines kept in the result's stderr for what is said when it fails"""
         argv = [str(item) for item in argv]
+        return self.apache_locked(argv, lambda: self._stream(argv, on_line, input))
+
+    @contextmanager
+    def apache_change(self):
+        """A change to Apache from its first write to its reload: no other change or reload of Apache on the server in
+        between (harbor/core/apache_lock.py). This server's only: under a test's root it holds nothing"""
+        if self.root != Path("/"):
+            yield
+            return
+        with apache_lock.held(waiting=lambda: self.say(apache_lock.WAITING)):
+            yield
+
+    def apache_locked(self, argv, run):
+        """run() holding the server's Apache lock when the program changes or reloads Apache, and Apache running after
+        a reload. This server's only: under a test's root the program is run as it is"""
+        if self.root != Path("/"):
+            return run()
+        return apache_lock.locked_run(argv, run, waiting=self.say, stopped=self.warn)
+
+    def _stream(self, argv, on_line, input):
         try:
             process = subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT)

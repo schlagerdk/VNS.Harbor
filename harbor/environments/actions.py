@@ -44,13 +44,13 @@ domain_args=()
 for domain in "${domains[@]}"; do domain_args+=(-d "${domain}"); done
 printf 'Issue certificate for: %s\n' "${domains[*]}"
 rc=0
-"${acme}" "${acme_folders[@]}" --issue --apache --force --server "${ACME_SERVER}" "${domain_args[@]}" || rc=$?
+harbor_apache "${acme}" "${acme_folders[@]}" --issue --apache --force --server "${ACME_SERVER}" "${domain_args[@]}" || rc=$?
 if [[ ${rc} -ne 0 && ${rc} -ne 2 ]]; then
 	echo "Certificate issue failed. Check that DNS for ${BINDING} points to this server." >&2
 	exit 1
 fi
 mkdir -p "${certdir}"
-"${acme}" "${acme_folders[@]}" --install-cert -d "${BINDING}" --key-file "${certdir}/${BINDING}.key" \
+harbor_apache "${acme}" "${acme_folders[@]}" --install-cert -d "${BINDING}" --key-file "${certdir}/${BINDING}.key" \
 	--fullchain-file "${certdir}/fullchain.cer" --reloadcmd "systemctl reload apache2"
 ensure_production_tls_config "${conf}" "/etc/systemd/system/${unit}.service" "${SITE}" \
 	"${BINDING}" "${ROOT}" "${certdir}" "${MAIL}" "${UMBRACO}"

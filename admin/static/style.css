@@ -2976,7 +2976,8 @@ dialog.newsite label.sync-option.action-option { flex-direction: row; align-item
 .action-option.tone-red .sync-option-icon, .action-option.tone-amber .sync-option-icon { color: color-mix(in srgb, var(--option-tone) 70%, var(--muted)); }
 .action-option:has(input:disabled) { opacity: .45; cursor: default; }
 /* What else a confirmation decides, as option cards above the name typed (Delete site: certificates, databases) */
-.prompt-options { display: grid; gap: 8px; margin: 20px 0; }
+/* Close under the text above them (its own margin is 12px), and the line that asks for the name close under them */
+.prompt-options { display: grid; gap: 8px; margin: 4px 0 16px; }
 /* Type the name to confirm: under the options, just above its field */
 .prompt-confirm { margin: 0 0 8px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .prompt-confirm[hidden] { display: none; }

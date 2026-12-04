@@ -19,6 +19,7 @@ from harbor.core.system import CommandFailed, Stop
 from harbor.environments import settings
 from harbor.sites.actions import site_named
 from harbor.core.paths import BIN, LIB
+from harbor.core import apache_lock
 
 SCHEMA_FILES = ("appsettings-schema.json", "appsettings-schema.usync.json", "appsettings-schema.Umbraco.Cms.json", "umbraco-package-schema.json")
 
@@ -159,17 +160,17 @@ EOF
 		awk -v d="${BINDING}" '($1 == "ServerName" || $1 == "ServerAlias") { for (i = 2; i <= NF; i++) if (tolower($i) == tolower(d)) f = 1 } END { exit !f }' "${c}" && used=1
 	done
 	if [[ ${used} == 0 ]]; then
-		"${acme}" "${acme_folders[@]}" --remove -d "${BINDING}" >/dev/null 2>&1 || true
+		harbor_apache "${acme}" "${acme_folders[@]}" --remove -d "${BINDING}" >/dev/null 2>&1 || true
 		rm -rf "/etc/ssl/certs/${BINDING}" "/etc/ssl/certs/${BINDING}_ecc"
 	fi
 	rc=0
-	"${acme}" "${acme_folders[@]}" --issue --apache --force --server letsencrypt "${certificate_args[@]}" || rc=$?
+	harbor_apache "${acme}" "${acme_folders[@]}" --issue --apache --force --server letsencrypt "${certificate_args[@]}" || rc=$?
 	if [[ ${rc} -ne 0 && ${rc} -ne 2 ]]; then
 		echo "Certificate issue failed. Check that DNS for ${BINDING} points to this server." >&2
 		exit 1
 	fi
 	mkdir -p "${certdir}"
-	"${acme}" "${acme_folders[@]}" --install-cert -d "${BINDING}" --key-file "${certdir}/${BINDING}.key" \
+	harbor_apache "${acme}" "${acme_folders[@]}" --install-cert -d "${BINDING}" --key-file "${certdir}/${BINDING}.key" \
 		--fullchain-file "${certdir}/fullchain.cer" --reloadcmd "systemctl reload apache2"
 fi
 
@@ -375,7 +376,9 @@ class Publish:
         return self.system.run(*self.ssh, self.host, command, env=self.env, **options)
 
     def run_script(self, variables, script):
-        """A script run as root where the environment is (here when it is a folder on this server)"""
+        """A script run as root where the environment is (here when it is a folder on this server), changing Apache there
+        holding its lock (harbor/core/apache_lock.py)"""
+        script = apache_lock.with_shell(script)
         if self.local:
             return self.system.run("bash", "-c", f"env {variables} bash -s", input=script, cwd=self.site.site_root)
         return self.remote(f"{self.sudo} env {variables} bash -s", input=script)

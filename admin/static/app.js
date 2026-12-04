@@ -829,6 +829,10 @@ document.addEventListener("keydown", trackActionServer, true);
 // A path of the admin's API on a member, from the master's page: as its own page would ask it
 const viaPath = (server, url) => server ? `/api/via/${encodeURIComponent(server)}/${url.slice(5)}` : url;
 function apiPath(url, options = {}) {
+	// Asked of one server whatever the page shows (the header's Files and Terminal, a terminal's own calls): "" is this one
+	if (typeof options.server === "string" && typeof url === "string" && url.startsWith("/api/") && !url.startsWith("/api/via/")) return viaPath(options.server, url);
+	// The header's Files, while open: the server it was opened on, not the SQL connection's or the site's the page is on
+	if (serverFilesOn !== null && typeof url === "string" && url.startsWith("/api/server-fs/")) return viaPath(serverFilesOn, url);
 	// Done in a member's section of the master's own Settings: to that member (a task's start, not the processes' poll)
 	if (!serverContext && actionServer && typeof url === "string" && ACTION_PATHS.some((path) => url.startsWith(path))
 		&& !(url.startsWith("/api/term") && (options.method || (options.json !== undefined ? "POST" : "GET")) === "GET")) {
@@ -1255,6 +1259,8 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 
 let remoteFilesSite = "";
 let serverFiles = false;
+// The server the header's Files shows, while it is open (null: closed, its calls go where the page is)
+let serverFilesOn = null;
 let localFilesRoot = "";
 let currentView = "sites";
 const views = ["sites", "site", "sql", "server", "dns", "mail"];
@@ -1744,11 +1750,11 @@ const attentionFilters = {
 };
 
 
-// What a site's owner chip says (an administrator's): its users, its domain's customer, Own; found by the search too
+// What a site's owner chip says (an administrator's): its users, its domain's customer, Own; found by the search too,
+// with its kind as in Mail and DNS (user, customer, own), and not for one with none set
 function siteOwnerText(site) {
 	if (!currentUser?.admin) return "";
-	const owner = site.given_to?.length ? dnsOwnerOf({ given_to: site.given_to }) : (() => { const found = siteDomainOwner(site); return found ? dnsOwnerOf(found) : null; })();
-	return owner?.text || "";
+	return dnsOwnerWords(site.given_to?.length ? { given_to: site.given_to } : siteDomainOwner(site) || {});
 }
 // What a site's badges say (Umbraco, v13.5.1, .NET 8, .NET Framework 4.5.2, Windows…), so the search finds them too;
 // read once a site as it is listed
@@ -4414,7 +4420,10 @@ $("#search").oninput = (event) => {
 	if (currentView !== "sites") go("sites");
 	renderSites();
 };
-$("#btn-server-shell").onclick = () => run(() => openTask({ kind: "shell" }));
+// The header's Files and Terminal are the master's, or the server chosen in Settings: never the SQL connection's or the
+// site's the page is on
+const headerServer = () => pickedServer || "";
+$("#btn-server-shell").onclick = () => run(() => openTask({ kind: "shell" }, { server: headerServer(), fixed: true }));
 
 // Import from Windows: sites from a live Windows server, set up here on HTTP and kept the same until the address moves
 // (harbor/sites/windows_import.py). An administrator's alone.
@@ -6792,6 +6801,7 @@ function renderFiles() {
 async function openFiles(path, remoteSite = "", server = false) {
 	remoteFilesSite = remoteSite;
 	serverFiles = server && !remoteSite;
+	serverFilesOn = serverFiles ? headerServer() : null;
 	localFilesRoot = remoteSite || serverFiles ? "" : path.replace(/^\/var\/www\//, "").replace(/\/+$/, "");
 	$("#files-search").value = "";
 	await loadFiles(remoteSite || serverFiles ? path : "");
@@ -7889,7 +7899,10 @@ drop.addEventListener("dragleave", () => {
 	if (!fileDragDepth) resetFileDrag();
 });
 document.addEventListener("dragend", resetFileDrag);
-filesDialog.addEventListener("close", resetFileDrag);
+filesDialog.addEventListener("close", () => {
+	resetFileDrag();
+	serverFilesOn = null;
+});
 drop.addEventListener("drop", (event) => {
 	event.preventDefault();
 	resetFileDrag();
@@ -8439,7 +8452,7 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 	setInterval(() => t.ws && t.ws.readyState === 1 && t.ws.send(JSON.stringify({ t: "p" })), 30000);
 
 	t.remove = async () => {
-		await run(() => api(`/api/term/${id}/close`, { json: {} }));
+		await run(() => api(`/api/term/${id}/close`, { json: {}, server: t.server || "" }));
 		t.exited = true;
 		if (t.ws) t.ws.close();
 		if (taskShown === t) hideTaskWindow();
@@ -8461,16 +8474,17 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 	activate(id);
 }
 
-async function openTask(payload, { server: given = "" } = {}) {
+async function openTask(payload, { server: given = "", fixed = false } = {}) {
 	// A user's task on a site of a member's runs there, its window bridged from there
 	const before = serverContext;
 	// On a site of a member's (a user's list, every server's), done in a member's section of the master's Settings, or
 	// on the member given (a database's site on another member: moved there)
-	const server = given || userServerOf(payload?.site) || (!serverContext ? actionServer : "");
+	// fixed: on the server given, this one when "" (the header's Terminal)
+	const server = fixed ? given : given || userServerOf(payload?.site) || (!serverContext ? actionServer : "");
 	let data;
 	try {
-		if (server) serverContext = server;
-		data = await api("/api/term", { json: payload });
+		if (server || fixed) serverContext = server;
+		data = await api("/api/term", { json: payload, ...(fixed ? { server } : {}) });
 		terminalInput[data.id] = data.input;
 		openTerminal(data.id, data.title, data.auto_close, data.sites, data.running, data.scope, data.targets, data.keep_output);
 	} finally {
@@ -11374,12 +11388,12 @@ function healthChart(title, samples, value, { max = 100, unit = "", digits = 1, 
 
 // The OS updates: what waits, which are security updates, whether they install by themselves, and a restart asked for
 function healthUpdatesCard(updates) {
-	if (!updates) return el("section", { className: "tool-card tool-card-wide tone-amber" },
+	if (!updates) return el("section", { className: "tool-card tool-card-wide tone-amber", "data-attention": "os-updates" },
 		el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("download")),
 			el("div", { className: "tool-title" }, el("strong", { textContent: "OS updates" }), el("small", { textContent: "Not read yet" })),
 			el("div", { className: "tool-actions" }, tonedButton("Check now", "search", "blue", checkHealthUpdates))));
 	const security = updates.security, other = updates.count - security;
-	const card = toolCard({ icon: "download", tone: "amber", title: "OS updates",
+	const card = toolCard({ icon: "download", tone: "amber", attention: "os-updates", title: "OS updates",
 		detail: `Checked ${formatDate(updates.checked * 1000)} from apt's lists`,
 		state: security ? `${security} security` : updates.count ? `${updates.count} waiting` : "Up to date", stateClass: security ? "bad" : updates.count ? "" : "ok",
 		text: updates.unattended
@@ -14132,7 +14146,7 @@ function drawMailDomains() {
 	const words = searchWords($("#mbox-domain-find").value);
 	// Found by its name as it reads too (tømrer finds xn--tmrerentreprisen-lxb.dk), or by whose it is
 	const shown = mailDomains.filter((item) => matchesWords(words, (word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)
-		|| (dnsOwnerOf(item)?.text || "").toLowerCase().includes(word)));
+		|| dnsOwnerWords(item).includes(word)));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
 		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name),
 		...(item.relay ? [el("span", { className: "mail-relay-badge", textContent: mailRelayName(item.relay), title: MAIL_RELAYS.find(([value]) => value === item.relay)[2] })] : []),
@@ -15598,6 +15612,12 @@ function dnsOwnerOf(zone) {
 	if (zone.owner?.kind === "customer") return { tone: "customer", text: zone.owner.customer, title: `${zone.owner.customer}'s, noted until it is given to a user` };
 	return null;
 }
+// Whose a domain is as the search finds it (Mail, DNS): the name its row shows, and which kind it is, so user lists
+// every domain given to a user, customer every customer's, as own lists our own; not lists those with none set
+function dnsOwnerWords(zone) {
+	const owner = dnsOwnerOf(zone);
+	return owner ? `${owner.text} ${owner.tone}`.toLowerCase() : "not set";
+}
 // Its name, and whose it is on a line under it in its tone (a user's, our own, a customer's): read whole, never cut
 function domainRowText(item, name) {
 	const owner = dnsOwnerOf(item);
@@ -15642,7 +15662,7 @@ function drawDnsZones() {
 	const markSimply = currentUser.cloudflare && currentUser.simply;
 	// What its row says in small is found too: Simply.com (where its DNS still is), pending
 	const said = (item) => item.zone ? (item.zone.status && item.zone.status !== "active" ? item.zone.status : "") : markSimply && item.simply?.at_simply ? "simply.com" : "";
-	const shown = every.filter((item) => matchesWords(words, (word) => `${item.name} ${dnsOwnerOf(item.zone || item.simply || {})?.text || ""} ${said(item)}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
+	const shown = every.filter((item) => matchesWords(words, (word) => `${item.name} ${dnsOwnerWords(item.zone || item.simply || {})} ${said(item)}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones-count").textContent = every.length ? String(every.length) : "";
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => {
 		const active = item.zone ? item.zone.id === dnsZone?.id : !dnsZone && simplyShown === item.simply.ascii;
@@ -18814,6 +18834,16 @@ function withMembers(own, members) {
 	}
 	return merged;
 }
+// Settings in the top menu counts what waits on every server: a member's OS updates and restart too, which are on its
+// own Updates (chosen in Settings), not on the master's
+function withMembersOs(merged, members) {
+	const all = { ...merged };
+	for (const [name, found] of Object.entries(members || {})) {
+		const item = found?.updates;
+		if (item?.os) all["os-updates@" + name] = { count: item.os, tone: item.tone, title: `${name}: ${item.title}` };
+	}
+	return all;
+}
 // A badge in Settings' menu clicked: what it is about is shown on the part it opens, with the blue ring a site's
 // environment gets when it is opened from the overview, and scrolled to
 let attentionFound = {};
@@ -18871,16 +18901,18 @@ async function refreshAttention() {
 	try { found = await api(viaPath(server, "/api/attention")); } catch (error) { found = {}; }
 	const own = server ? null : found;
 	// The master's own with its members' (Health and Usage), where the master's Settings are shown
-	if (!server && currentUser.master) found = withMembers(found, await membersAttention().catch(() => ({})));
+	const members = !server && currentUser.master ? await membersAttention().catch(() => ({})) : {};
+	if (!server && currentUser.master) found = withMembers(found, members);
 	if (asked !== attentionAsked) return;
 	attentionFound = found;
 	// This server's, on Settings in the top menu: how many wait in all, red when any of it is wrong. A member's shown in
 	// Settings does not change it
 	if (!server) {
-		drawSettingsBadge(found);
+		drawSettingsBadge(withMembersOs(found, members));
 		drawPickerBadges(own, server, null);
 	} else api("/api/attention").then(async (mine) => {
-		drawSettingsBadge(currentUser.master ? withMembers(mine, await membersAttention().catch(() => ({}))) : mine);
+		const members = currentUser.master ? await membersAttention().catch(() => ({})) : {};
+		drawSettingsBadge(currentUser.master ? withMembersOs(withMembers(mine, members), members) : mine);
 		drawPickerBadges(mine, server, found);
 	}).catch(() => {});
 	for (const tab of SERVER_TABS) {

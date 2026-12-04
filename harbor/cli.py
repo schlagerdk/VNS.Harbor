@@ -20,6 +20,11 @@ def _apache_conf(args, system):
     install_apache_conf(system)
 
 
+def _apache_restart(args, system):
+    from harbor.server.apache import install_restart
+    install_restart(system)
+
+
 def _tls_policy(args, system):
     from harbor.server.apache import install_tls_policy
     install_tls_policy(system, start_if_stopped=args.start_if_stopped)
@@ -925,6 +930,8 @@ def parser():
     command.set_defaults(handler=_servername)
     command = server.add_parser("install-apache-conf", help="the server-wide Apache configs (was install_apache_conf.sh)")
     command.set_defaults(handler=_apache_conf)
+    command = server.add_parser("install-apache-restart", help="systemd starts Apache again when it stops with an error (1.0.187)")
+    command.set_defaults(handler=_apache_restart)
     command = server.add_parser("install-tls-policy", help="the shared TLS policy (was install_tls_policy.sh)")
     command.add_argument("--start-if-stopped", action="store_true")
     command.set_defaults(handler=_tls_policy)

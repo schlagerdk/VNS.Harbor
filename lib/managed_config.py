@@ -4,6 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 # Sent to another server (python3 -c), the names come with it (harbor.core.names.standalone): there is no file beside
@@ -47,12 +48,19 @@ def handle(unit, data):
         path.write_text(content, encoding="utf-8")
         return {"ok": True}
     if action == "apply":
+        # Apache's: one change to it at a time on the server, as Harbor's own (harbor/core/apache_lock.py; this runs on
+        # another server too, where there may be no harbor to import), and running after the reload
+        locked = ["flock", "-w", "900", "/run/lock/harbor-apache.lock"] if kind != "service" and shutil.which("flock") else []
         commands = ([["systemctl", "daemon-reload"], ["systemctl", "restart", service_name(unit) + ".service"]]
-                    if kind == "service" else [["apache2ctl", "configtest"], ["systemctl", "reload", "apache2"]])
+                    if kind == "service" else [locked + ["apache2ctl", "configtest"], locked + ["systemctl", "reload", "apache2"]])
         output = []
+        ran = kind != "service" and subprocess.run(["systemctl", "is-active", "--quiet", "apache2"], check=False).returncode == 0
         for command in commands:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=960, check=True)
             output.append(result.stdout + result.stderr)
+        if ran and subprocess.run(["systemctl", "is-active", "--quiet", "apache2"], check=False).returncode:
+            output.append("Apache had stopped: it is started again")
+            subprocess.run(locked + ["systemctl", "start", "apache2"], capture_output=True, text=True, timeout=960, check=False)
         return {"ok": True, "output": "\n".join(output)}
     raise ValueError("Unknown configuration action")
 

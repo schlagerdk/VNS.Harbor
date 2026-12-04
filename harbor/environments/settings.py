@@ -15,6 +15,7 @@ ASSIGNMENT = re.compile(r"PROD_[A-Z_]+=")
 
 
 from harbor.core.system import Stop  # noqa: E402
+from harbor.core import apache_lock  # noqa: E402
 
 
 class SettingsError(Stop, ValueError):
@@ -250,7 +251,10 @@ def ssh_command(environment, tty=False):
 
 
 def remote_exec(system, environment, command, tty=False, input=None, check=True, capture=False):
-    """Run a shell command as root where the environment is: here with bash, else over SSH (with sudo -n when not root)"""
+    """Run a shell command as root where the environment is: here with bash, else over SSH (with sudo -n when not root).
+    A script (bash -s) changes Apache there holding its lock, as Harbor does (harbor/core/apache_lock.py)"""
+    if isinstance(input, str) and command.rstrip().endswith("bash -s"):
+        input = apache_lock.with_shell(input)
     if environment.windows:
         raise SettingsError("This action is not available for a Windows production site. It has no SSH access: use IIS on the server.")
     if environment.LOCAL_PATH:

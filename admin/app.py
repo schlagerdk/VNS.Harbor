@@ -4756,24 +4756,26 @@ def login_recovery():
 @app.route("/login/passkey/options", methods=["POST"])
 def login_passkey_options():
     """What the browser needs to sign in with a passkey: any of this address's (the first page), or the user's own
-    (the second step, after the password)"""
+    (the second step, after the password). The first page's Continue sends the name typed: an account without one
+    answers none, as a name not known does, and the page goes on to the next step as before"""
     if not passkeys_ready():
         return error("Passkeys are not available on this server yet.", 501)
     rp_id, _ = passkey_site()
     asked = (request.get_json(silent=True) or {}).get("for")
+    typed = str((request.get_json(silent=True) or {}).get("username") or "").strip()[:254] if asked == "named" else ""
     # The first page's autofill: any passkey of this address, whatever sign-in was begun before
     user = pending_user() if asked == "second" else None
     allowed = None
-    if asked == "named" and session.get("sign_in_name"):
+    if asked == "named" and (typed or session.get("sign_in_name")):
         # The name given first: that account's passkeys only
-        found = access.by_username(cfg, session["sign_in_name"])
+        found = access.by_username(cfg, typed or session["sign_in_name"])
         user = access.find(cfg, found[0]) if found else None
         if user is None:
-            return error("This account has no passkey for this address.")
+            return jsonify(none=True) if typed else error("This account has no passkey for this address.")
     if user is not None:
         allowed = [item for item in factors_of(user["id"]).get("passkeys") or [] if item.get("rp_id") == rp_id]
         if not allowed:
-            return error("This account has no passkey for this address.")
+            return jsonify(none=True) if typed else error("This account has no passkey for this address.")
     key = secrets.token_hex(16)
     session["passkey_key"] = key
     challenge = TWO_FACTOR_PENDING.new_challenge("signin:" + key, user["id"] if user else None)
@@ -7991,8 +7993,11 @@ def api_attention():
     # focus: what on the tab it is about, shown with a blue ring when the tab is opened from its badge (the card's
     # data-attention in app.js; health and usage are found there by what they show)
     def note(tab, tone, title, count=None, focus=()):
-        item = found.setdefault(tab, {"count": 0, "tone": "amber", "titles": [], "focus": []})
+        item = found.setdefault(tab, {"count": 0, "tone": "amber", "titles": [], "focus": [], "os": 0})
         item["count"] += count or 1
+        # The OS's updates and restart, counted apart: the master's Settings badge counts a member's too
+        if "os-updates" in focus:
+            item["os"] += count or 1
         item["titles"].append(title)
         item["focus"] += [key for key in focus if key not in item["focus"]]
         if tone == "red":
@@ -8027,14 +8032,25 @@ def api_attention():
              + ", ".join(str(item.get("name", "")) for item in behind), len(behind), ["server:" + str(item.get("name", "")) for item in behind])
     health = saved(_health.read_json, _health.STATE / "alerts.json")
     opened = health.get("open") if isinstance(health.get("open"), dict) else {}
-    if opened:
-        note("health", "red", "; ".join(str(why) for why in opened.values()), len(opened), ["health"])
-    # What an open alert says already (Updates waiting, Restart needed) is not counted twice
+    said = lambda item: str(item.get("why", "")) if isinstance(item, dict) else str(item)
+    # On Health: what is past its limit there (a disk, memory, swap)
+    past = {key: item for key, item in opened.items() if key not in ("updates", "reboot")}
+    if past:
+        note("health", "red", "; ".join(said(item) for item in past.values()), len(past), ["health"])
+    # The OS's updates and a restart on Updates, where its OS updates card installs them (Health is not shown for a
+    # member chosen in Settings). An open alert counts once, as itself. Security updates unattended-upgrades installs
+    # by itself wait as long as Server health's mail does (two days) before they are something to do
     os_updates = saved(_health.read_json, _health.STATE / "updates.json")
-    if os_updates.get("security") and "updates" not in opened:
-        note("health", "amber", plural(os_updates["security"], "security update") + " for the OS", focus=["health"])
-    if os_updates.get("reboot") and "reboot" not in opened:
-        note("health", "amber", "The server needs a restart", focus=["health"])
+    since = health.get("updates_since")
+    waited = not os_updates.get("unattended") or (isinstance(since, (int, float)) and time.time() - since >= _health.UNATTENDED_GRACE)
+    if "updates" in opened:
+        note("updates", "red", said(opened["updates"]), focus=["os-updates"])
+    elif os_updates.get("security") and waited:
+        note("updates", "amber", plural(os_updates["security"], "security update") + " for the OS", focus=["os-updates"])
+    if "reboot" in opened:
+        note("updates", "red", said(opened["reboot"]), focus=["os-updates"])
+    elif os_updates.get("reboot"):
+        note("updates", "amber", "The server needs a restart", focus=["os-updates"])
     jobs = saved(_cron_watch.read_json, _cron_watch.STATE / "alerts.json")
     failing = jobs.get("open") if isinstance(jobs.get("open"), dict) else {}
     if failing:
@@ -8049,7 +8065,8 @@ def api_attention():
                                                    ("Job alerts", "jobs", jobs)) if mail_error_shown(state.get("mail_error"), state.get("mail_error_at"))]
     if unsent:
         note("notifications", "red", "Could not be mailed: " + ", ".join(name for name, _ in unsent), len(unsent), ["notify:" + key for _, key in unsent])
-    return jsonify({tab: {"count": item["count"], "tone": item["tone"], "title": "\n".join(item["titles"]), "focus": item["focus"]} for tab, item in found.items()})
+    return jsonify({tab: {"count": item["count"], "tone": item["tone"], "title": "\n".join(item["titles"]), "focus": item["focus"], **({"os": item["os"]} if item["os"] else {})}
+                    for tab, item in found.items()})
 
 
 def save_job_alerts(data):
@@ -13502,9 +13519,12 @@ def apache_configtest():
     """apache2ctl configtest, answered as it is: whether Apache would start with the configs as they are, and what it
     said (Syntax OK, its warnings, or the error with the file and line)"""
     require_admin()
+    from harbor.core import apache_lock
     try:
-        test = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as exc:
+        # Not while a site or certificate changes Apache's configs: it would read them half written
+        with apache_lock.held():
+            test = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
         return error(f"apache2ctl could not be run: {exc}", 502)
     lines = [line for line in (test.stdout + test.stderr).splitlines() if line.strip()]
     return jsonify(ok=test.returncode == 0, lines=lines[-60:],
@@ -13534,11 +13554,21 @@ def apache_config():
         audit("Saved " + APACHE_CONF)
         return jsonify(ok=True)
     if action == "apply":
-        test = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=60)
-        if test.returncode:
-            return error("The config test failed, so Apache was not reloaded: " + (test.stderr or test.stdout).strip(), 502)
-        subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, text=True, timeout=60, check=False)
-        return jsonify(ok=True, output=test.stdout + test.stderr)
+        from harbor.core import apache_lock
+        # One change to Apache at a time on the server, and Apache running after the reload (harbor/core/apache_lock.py)
+        stopped = []
+        try:
+            with apache_lock.held():
+                test = subprocess.run(["apache2ctl", "configtest"], capture_output=True, text=True, timeout=60)
+                if test.returncode:
+                    return error("The config test failed, so Apache was not reloaded: " + (test.stderr or test.stdout).strip(), 502)
+                ran = apache_lock.active()
+                subprocess.run(["systemctl", "reload", "apache2"], capture_output=True, text=True, timeout=60, check=False)
+                if ran:
+                    apache_lock.ensure_running(said=stopped.append)
+        except TimeoutError as exc:
+            return error(str(exc), 503)
+        return jsonify(ok=True, output=test.stdout + test.stderr + "".join(f"\n{line}" for line in stopped))
     return error("Unknown configuration action")
 
 

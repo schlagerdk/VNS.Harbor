@@ -26,7 +26,7 @@ def remove_default_page(system):
 
 
 def init(system):
-    from harbor.server.apache import install_apache_conf, install_tls_policy, set_servername
+    from harbor.server.apache import install_apache_conf, install_restart, install_tls_policy, set_servername
     system.plan(["Install the packages Harbor needs", *([] if system.which("rclone") else ["Install rclone"]), "Set up Apache",
                  *([] if system.path(ACME).is_file() else ["Install acme.sh"]),
                  "Install the keep-alive job"])
@@ -44,6 +44,7 @@ def init(system):
     set_servername(system)
     install_tls_policy(system, start_if_stopped=True)
     install_apache_conf(system)
+    install_restart(system)
     remove_default_page(system)
 
     if not system.path(ACME).is_file():

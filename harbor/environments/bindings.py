@@ -89,18 +89,18 @@ if [[ ${scheme} == https ]]; then
 	for domain in "${domains[@]}"; do domain_args+=(-d "${domain}"); done
 	printf 'Issue certificate for: %s\n' "${domains[*]}"
 	if [[ ${NEW} != "${OLD}" ]] && ! used_by_other "${NEW}"; then
-		"${acme}" "${acme_folders[@]}" --remove -d "${NEW}" >/dev/null 2>&1 || true
+		harbor_apache "${acme}" "${acme_folders[@]}" --remove -d "${NEW}" >/dev/null 2>&1 || true
 		rm -rf "/etc/ssl/certs/${NEW}" "${newcert}"
 	fi
 	rc=0
-	"${acme}" "${acme_folders[@]}" --issue --apache --force --server "${ACME_SERVER}" "${domain_args[@]}" || rc=$?
+	harbor_apache "${acme}" "${acme_folders[@]}" --issue --apache --force --server "${ACME_SERVER}" "${domain_args[@]}" || rc=$?
 	if [[ ${rc} -ne 0 && ${rc} -ne 2 ]]; then
 		echo "Certificate issue failed. Check that DNS for ${NEW} points to this server." >&2
 		rollback
 		exit 1
 	fi
 	mkdir -p "${newcert}"
-	"${acme}" "${acme_folders[@]}" --install-cert -d "${NEW}" --key-file "${newcert}/${NEW}.key" \
+	harbor_apache "${acme}" "${acme_folders[@]}" --install-cert -d "${NEW}" --key-file "${newcert}/${NEW}.key" \
 		--fullchain-file "${newcert}/fullchain.cer" --reloadcmd "systemctl reload apache2" || { rollback; exit 1; }
 
 	# 3. Point the config to the new certificate
@@ -124,8 +124,8 @@ if [[ ${OLD} != "${NEW}" && ${scheme} == https ]]; then
 		echo "Previous binding ${OLD} is still used; keeping its certificate."
 	else
 		echo "Revoke and remove certificate for ${OLD}"
-		"${acme}" "${acme_folders[@]}" --revoke -d "${OLD}" || true
-		"${acme}" "${acme_folders[@]}" --remove -d "${OLD}" || true
+		harbor_apache "${acme}" "${acme_folders[@]}" --revoke -d "${OLD}" || true
+		harbor_apache "${acme}" "${acme_folders[@]}" --remove -d "${OLD}" || true
 		rm -rf "/etc/ssl/certs/${OLD}" "${oldcert}"
 	fi
 fi

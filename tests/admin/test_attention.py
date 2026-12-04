@@ -27,13 +27,13 @@ def read_json(path, default):
 def lifted(state, update=None, auto=None, servers=None, release="1.0.123-abc"):
 	tree = ast.parse(APP.read_text())
 	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention", "mail_error_shown", "servers_behind", "release_numbers")]
-	health = types.SimpleNamespace(read_json=read_json, STATE=state / "health")
+	health = types.SimpleNamespace(read_json=read_json, STATE=state / "health", UNATTENDED_GRACE=2 * 24 * 3600)
 	jobs = types.SimpleNamespace(read_json=read_json, STATE=state / "cron-watch")
 	keep_alive = types.SimpleNamespace(report=types.SimpleNamespace(read_json=read_json, MAIL=state / "mail.json"), STATE=state / "keep-alive")
 	namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda data: data, "Path": Path, "DATA": str(state / "data"),
 				 "_health": health, "_cron_watch": jobs, "_keep_alive_module": keep_alive,
 				 "system_update_status": lambda: update or {"status": "current"}, "os": __import__("os"),
-				 "servers_status_kept": lambda: servers, "this_release": lambda: release}
+				 "servers_status_kept": lambda: servers, "this_release": lambda: release, "time": __import__("time")}
 	exec(compile(ast.Module(body=nodes, type_ignores=[]), "attention", "exec"), namespace)
 	return namespace["api_attention"]
 
@@ -60,9 +60,9 @@ class AttentionTests(unittest.TestCase):
 		self.write("cron-watch/alerts.json", {"open": {"a": {"name": "Backup", "command": "/usr/local/bin/backup"}}, "mail_error": {"error": "refused"}})
 		self.write("data/usage-state.json", {"open": {"x": {}}})
 		found = lifted(self.state, update={"status": "available", "mode": "release", "latest_version": "9.9.9"})()
-		self.assertEqual(found["health"]["count"], 4)
+		self.assertEqual(found["health"]["count"], 2)
 		self.assertEqual(found["health"]["tone"], "red")
-		self.assertIn("3 security updates", found["health"]["title"])
+		self.assertIn("3 security updates", found["updates"]["title"])
 		# Each says what on its part it is about, ringed when the part is opened from its badge
 		self.assertEqual(found["jobs"], {"count": 1, "tone": "red", "title": "1 job failing: Backup", "focus": ["job:/usr/local/bin/backup"]})
 		self.assertEqual(found["health"]["focus"], ["health"])
@@ -70,7 +70,9 @@ class AttentionTests(unittest.TestCase):
 		self.assertEqual(found["notifications"]["focus"], ["notify:jobs"])
 		self.assertEqual(found["usage"]["tone"], "amber")
 		self.assertEqual(found["notifications"]["title"], "Could not be mailed: Job alerts")
-		self.assertEqual(found["updates"], {"count": 1, "tone": "amber", "title": "Harbor v9.9.9 is out", "focus": ["harbor"]})
+		# The OS's updates and restart on Updates, beside Harbor's own, counted apart for the master's badge
+		self.assertEqual(found["updates"], {"count": 3, "tone": "amber", "title": "Harbor v9.9.9 is out\n3 security updates for the OS\nThe server needs a restart",
+											"focus": ["harbor", "os-updates"], "os": 2})
 
 	def test_a_mail_error_put_right_since_shows_no_badge(self):
 		"""Usage alerts said "No mail server is set up" from before there was one: a badge on Notifications stayed after the
@@ -108,17 +110,33 @@ class AttentionTests(unittest.TestCase):
 
 	def test_an_open_alert_is_not_counted_twice(self):
 		"""One security update showed 2 on Health: its alert (Updates waiting) and the updates themselves (1.0.129)"""
-		self.write("health/alerts.json", {"open": {"updates": "1 security update waiting", "reboot": "The server asks to be restarted"}})
+		self.write("health/alerts.json", {"open": {"updates": {"why": "1 security update waiting", "since": 1}, "reboot": {"why": "The server asks to be restarted", "since": 1}}})
 		self.write("health/updates.json", {"security": 1, "reboot": True})
-		self.assertEqual(lifted(self.state)()["health"]["count"], 2)
-		self.write("health/alerts.json", {"open": {"updates": "1 security update waiting"}})
-		self.assertEqual(lifted(self.state)()["health"]["count"], 2)
+		self.assertEqual(lifted(self.state)()["updates"]["count"], 2)
+		self.write("health/alerts.json", {"open": {"updates": {"why": "1 security update waiting", "since": 1}}})
+		self.assertEqual(lifted(self.state)()["updates"]["count"], 2)
 		self.write("health/updates.json", {"security": 1, "reboot": False})
-		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "red", "title": "1 security update waiting", "focus": ["health"]})
+		# Said as the alert says it, not as the dict it is kept as
+		self.assertEqual(lifted(self.state)()["updates"], {"count": 1, "tone": "red", "title": "1 security update waiting", "focus": ["os-updates"], "os": 1})
+		self.assertNotIn("health", lifted(self.state)())
 
 	def test_only_updates_waiting_is_amber(self):
 		self.write("health/updates.json", {"security": 0, "reboot": True})
-		self.assertEqual(lifted(self.state)()["health"], {"count": 1, "tone": "amber", "title": "The server needs a restart", "focus": ["health"]})
+		self.assertEqual(lifted(self.state)()["updates"], {"count": 1, "tone": "amber", "title": "The server needs a restart", "focus": ["os-updates"], "os": 1})
+
+	def test_security_updates_installed_by_themselves_wait_as_the_mail_does(self):
+		"""linux-02's 4 security updates showed 1 on Health, its card Fine and Health not in its menu: unattended-upgrades
+		installs them, and Server health mails them only after two days. They are on Updates, after the same two days"""
+		import time
+		self.write("health/updates.json", {"security": 4, "reboot": False, "unattended": True})
+		self.write("health/alerts.json", {"open": {}, "updates_since": time.time() - 3600})
+		self.assertEqual(lifted(self.state)(), {})
+		self.write("health/alerts.json", {"open": {}, "updates_since": time.time() - 3 * 24 * 3600})
+		self.assertEqual(lifted(self.state)()["updates"]["title"], "4 security updates for the OS")
+		# Not installed by themselves: something to do at once
+		self.write("health/updates.json", {"security": 4, "reboot": False, "unattended": False})
+		self.write("health/alerts.json", {"open": {}})
+		self.assertEqual(lifted(self.state)()["updates"]["count"], 1)
 
 
 if __name__ == "__main__":

@@ -89,7 +89,8 @@ check({ name: "other.dk", environments: [{ binding: "*.other.dk", aliases: ["x.o
 		self.assertEqual(result.returncode, 0, result.stderr)
 
 	def test_the_search_finds_a_site_by_whose_it_is(self):
-		"""Typing test at the top found nothing, though linux-01.vns.dk's card said test"""
+		"""Typing test at the top found nothing, though linux-01.vns.dk's card said test; user, customer and not find
+		sites by their owner's kind, as in Mail and DNS"""
 		import subprocess
 		source = (ROOT_DIR / "admin/static/app.js").read_text()
 		code = "".join(source[source.index(start):source.index(end)] for start, end in (
@@ -100,13 +101,33 @@ const dnsAscii = (name) => new URL("http://" + name).hostname;
 const currentUser = { admin: true };
 let domainOwners = { "example.com": { owner: { kind: "customer", customer: "Arena" } } };
 const check = (site, wanted) => { const got = siteOwnerText(site); if (got !== wanted) throw new Error(got); };
-check({ name: "a.dk", given_to: ["test"], environments: [] }, "test");
-check({ name: "shop.example.com", environments: [] }, "Arena");
-check({ name: "other.dk", environments: [] }, "");
+check({ name: "a.dk", given_to: ["test"], environments: [] }, "test user");
+check({ name: "shop.example.com", environments: [] }, "arena customer");
+check({ name: "other.dk", environments: [] }, "not set");
 """
 		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
+
+	def test_mail_and_dns_search_finds_a_domain_by_its_owners_kind(self):
+		"""Typing user in Mail or DNS listed nothing, as own listed our own: user and customer find their domains too,
+		and not those with none set"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		code = source[source.index("function dnsOwnerOf("):source.index("// Its name, and whose it is on a line under it")]
+		harness = """
+const words = (zone) => dnsOwnerWords(zone);
+const found = (zone, word) => words(zone).includes(word);
+if (!found({ given_to: ["Jens"] }, "user") || !found({ given_to: ["Jens"] }, "jens")) throw new Error("user: " + words({ given_to: ["Jens"] }));
+if (!found({ owner: { kind: "customer", customer: "AP Biler" } }, "customer")) throw new Error("customer");
+if (!found({ owner: { kind: "own" } }, "own")) throw new Error("own");
+if (found({ owner: { kind: "own" } }, "user") || found({ owner: { kind: "customer", customer: "Arena" } }, "user")) throw new Error("not a user's");
+// None set: not lists them, and none of the others
+if (!found({}, "not")) throw new Error("none: " + words({}));
+if (found({ given_to: ["Jens"] }, "not") || found({ owner: { kind: "own" } }, "not") || found({ owner: { kind: "customer", customer: "Arena" } }, "not")) throw new Error("not: one set");
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
 
 	def test_a_database_has_its_users_else_its_sites_owner(self):
 		"""Given by name or made by a user: theirs; else whose the site it runs under is; an administrator's own: nothing"""

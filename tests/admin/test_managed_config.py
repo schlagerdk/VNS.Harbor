@@ -45,10 +45,23 @@ class ManagedConfigTests(unittest.TestCase):
         self.assertEqual(self.conf.stat().st_mode & 0o777, 0o640)
 
     def test_apache_test_precedes_reload(self):
-        with patch.object(config.subprocess, "run", return_value=Mock(stdout="", stderr="")) as run:
+        """Both under the server's Apache lock (1.0.187), and Apache running after the reload"""
+        locked = ["flock", "-w", "900", "/run/lock/harbor-apache.lock"]
+        with patch.object(config.shutil, "which", return_value="/usr/bin/flock"), \
+                patch.object(config.subprocess, "run", return_value=Mock(stdout="", stderr="", returncode=0)) as run:
             config.handle("example.test", {"kind": "conf", "action": "apply"})
         self.assertEqual([call.args[0] for call in run.call_args_list],
-                         [["apache2ctl", "configtest"], ["systemctl", "reload", "apache2"]])
+                         [["systemctl", "is-active", "--quiet", "apache2"], locked + ["apache2ctl", "configtest"],
+                          locked + ["systemctl", "reload", "apache2"], ["systemctl", "is-active", "--quiet", "apache2"]])
+
+    def test_apache_stopped_by_the_reload_is_started_again(self):
+        """Sites made at once on prod-01: a reload read apache2.conf half written and Apache stopped (1.0.187)"""
+        answers = iter([0, 0, 0, 3, 0])
+        with patch.object(config.shutil, "which", return_value=None), \
+                patch.object(config.subprocess, "run", side_effect=lambda *args, **kwargs: Mock(stdout="", stderr="", returncode=next(answers))) as run:
+            result = config.handle("example.test", {"kind": "conf", "action": "apply"})
+        self.assertEqual(run.call_args_list[-1].args[0], ["systemctl", "start", "apache2"])
+        self.assertIn("Apache had stopped", result["output"])
 
     def test_legacy_bytes_require_explicit_encoding_without_modifying_file(self):
         original = b"# Legacy \x84service\x94\n[Service]\n"

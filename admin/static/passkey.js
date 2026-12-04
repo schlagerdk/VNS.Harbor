@@ -26,10 +26,11 @@ window.harborPasskey = (() => {
 			clientExtensionResults: made.getClientExtensionResults ? made.getClientExtensionResults() : {} };
 	}
 
-	// conditional: offered in the username field's autofill, not in a window of its own, until one is chosen
-	async function get(options, conditional = false) {
+	// conditional: offered in the username field's autofill, not in a window of its own, until one is chosen; signal:
+	// to take that offer back when the page asks in a window of its own instead
+	async function get(options, conditional = false, signal = undefined) {
 		const publicKey = { ...options, challenge: bytes(options.challenge), allowCredentials: descriptors(options.allowCredentials) };
-		const found = await navigator.credentials.get({ publicKey, ...(conditional ? { mediation: "conditional" } : {}) });
+		const found = await navigator.credentials.get({ publicKey, ...(conditional ? { mediation: "conditional" } : {}), ...(signal ? { signal } : {}) });
 		return { id: found.id, rawId: text(found.rawId), type: found.type, authenticatorAttachment: found.authenticatorAttachment || null,
 			response: { clientDataJSON: text(found.response.clientDataJSON), authenticatorData: text(found.response.authenticatorData),
 				signature: text(found.response.signature), userHandle: found.response.userHandle ? text(found.response.userHandle) : null },

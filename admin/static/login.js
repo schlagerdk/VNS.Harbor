@@ -29,20 +29,38 @@
 	// The first page: this address's passkeys offered in the username's autofill, where the browser can; one chosen
 	// signs in alone. Closed or not chosen, nothing is said: the name is typed as before
 	const named = document.querySelector('input[autocomplete~="webauthn"]');
+	const offer = new AbortController();
 	if (named && ready) {
 		passkey.autofill().then(async (can) => {
 			if (!can) return;
 			try {
 				const options = await post("/login/passkey/options", { for: "any" });
-				const answer = await post("/login/passkey", await passkey.get(options, true));
+				const answer = await post("/login/passkey", await passkey.get(options, true, offer.signal));
 				location.href = answer.next || "/";
 			} catch (error) {
-				if (error?.name === "AbortError" || error?.name === "NotAllowedError") return;
+				if (offer.signal.aborted || error?.name === "AbortError" || error?.name === "NotAllowedError") return;
 				const shown = document.querySelector("[data-passkey-error]");
 				if (shown) {
 					shown.textContent = passkey.said(error);
 					shown.hidden = false;
 				}
+			}
+		});
+
+		// Continue: the account's passkey asked for in the same click, where it has one. The browser opens its window
+		// only for something the user did, and the next page's load is none. No passkey, a browser that will not open
+		// it here (Safari, when the answer took too long), or the window closed: the form is sent, on as before
+		named.form.addEventListener("submit", async (event) => {
+			if (event.defaultPrevented) return;
+			event.preventDefault();
+			offer.abort();
+			try {
+				const options = await post("/login/passkey/options", { for: "named", username: named.value.trim() });
+				if (options.none) throw new Error("No passkey");
+				const answer = await post("/login/passkey", await passkey.get(options));
+				location.href = answer.next || "/";
+			} catch {
+				named.form.submit();
 			}
 		});
 	}

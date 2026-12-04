@@ -53,8 +53,8 @@ if [[ ${DELETE_CERTIFICATE} =~ ^([yY]|[yY][eE][sS])$ ]]; then
 		echo "Keep certificate for ${BINDING}; another enabled site uses it."
 	else
 		if [[ -x /etc/acmesh/acme.sh ]]; then
-			/etc/acmesh/acme.sh --revoke -d "${BINDING}" || true
-			/etc/acmesh/acme.sh --remove -d "${BINDING}" || true
+			harbor_apache /etc/acmesh/acme.sh --revoke -d "${BINDING}" || true
+			harbor_apache /etc/acmesh/acme.sh --remove -d "${BINDING}" || true
 		fi
 		rm -rf -- "/etc/ssl/certs/${BINDING}" "/etc/ssl/certs/${BINDING}_ecc"
 		rm -rf -- "/root/.acme.sh/${BINDING}" "/root/.acme.sh/${BINDING}_ecc"

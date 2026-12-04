@@ -29,7 +29,7 @@ access = load("access_login_test", ROOT_DIR / "lib/access.py")
 FUNCTIONS = {"login", "factors_of", "passkeys_ready", "start_session", "pending_user", "masked_mail", "mail_code", "mail_pending_code",
              "finish_second", "add_method", "show_recovery", "factors_changed", "login_second", "login_setup", "login_recovery", "csrf_token",
              "two_factor_state", "passkey_site", "named_passkeys", "api_two_factor_totp", "remove_method", "password_refused",
-             "two_factor_required"}
+             "two_factor_required", "login_passkey_options", "json_answer"}
 CONSTANTS = {"PENDING_MINUTES", "MAIL_EVERY", "MAIL_TIMES"}
 SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
@@ -229,6 +229,25 @@ class TwoFactorLoginTests(unittest.TestCase):
 		self.assertTrue(self.client.get("/login", base_url="https://admin.example.com").get_data(as_text=True).endswith("|password"))
 		# The password, then its second step as before
 		self.assertEqual(self.client.post("/login", data={"password": "anna-password"}, base_url="https://admin.example.com").get_data(as_text=True), "redirect /login/second")
+
+	def test_continue_asks_for_the_typed_names_passkey(self):
+		"""Continue opens the passkey at once (1.0.187): the name typed gets its account's passkeys, and an account
+		without one answers as a name not known does, so the page goes on to the next step"""
+		self.ns["passkeys_ready"] = lambda: True
+		self.cfg["users"][0]["two_factor"]["passkeys"] = [{"id": "YWJj", "rp_id": "admin.example.com", "public_key": "x"}]
+		# The webauthn package's options (not installed on every machine the tests run on): the passkeys allowed
+		self.ns["_two_factor"] = SimpleNamespace(authentication_options=lambda rp_id, challenge, allowed: __import__("json").dumps(
+			{"allowCredentials": [{"id": item["id"]} for item in allowed or []]}))
+		ask = lambda name: self.client.post("/login/passkey/options", json={"for": "named", "username": name}, base_url="https://admin.example.com")
+		answer = ask(" anna ")
+		self.assertEqual(answer.status_code, 200)
+		self.assertEqual([item["id"] for item in answer.get_json()["allowCredentials"]], ["YWJj"])
+		self.assertEqual(ask("bo").get_json(), {"none": True})
+		self.assertEqual(ask("nobody").get_json(), {"none": True})
+		# Without a name typed, the name given on the first page as before: one without a passkey refused
+		with self.client.session_transaction(base_url="https://admin.example.com") as stored:
+			stored["sign_in_name"] = "bo"
+		self.assertEqual(self.client.post("/login/passkey/options", json={"for": "named"}, base_url="https://admin.example.com").status_code, 400)
 
 
 	def test_the_app_set_up_then_signed_in_with_at_once(self):

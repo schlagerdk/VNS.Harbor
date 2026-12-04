@@ -12,6 +12,7 @@ from pathlib import Path
 
 from harbor.core.bindings import certificate_domains, replace_server_aliases, validate_binding
 from harbor.core.templates import render
+from harbor.core import apache_lock
 
 ACME = "/etc/acmesh/acme.sh"
 # The folders harbor server init installed acme.sh with, and its cron job runs it with: without them it keeps its state in
@@ -51,6 +52,7 @@ def enabled(system, site):
     return os.path.lexists(system.path(f"/etc/apache2/sites-enabled/{site.name}.conf"))
 
 
+@apache_lock.change
 def install_apache_config(system, site, template, certificate=True):
     system.say("Create Apache config")
     text = render(read_template(template), site)
@@ -79,6 +81,7 @@ def configure_umbraco_https(system, path, binding, secure):
     return True
 
 
+@apache_lock.change
 def enable_https_config(system, site, binding):
     """Turn an HTTP config into HTTPS with the site's certificate, behind a redirect from port 80. Restored when
     Apache does not accept it."""
@@ -171,6 +174,7 @@ def clean_stale_acme(system, site, domain):
                 shutil.rmtree(system.path(folder), ignore_errors=True)
 
 
+@apache_lock.change
 def issue_certificate(system, site, binding):
     """A temporary HTTP-only config, then the certificate for the binding and each alias. Needs the doc root."""
     require_acme(system)
