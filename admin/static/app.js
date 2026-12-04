@@ -79,7 +79,7 @@ function allowedButton(label, site, envKey) {
 // A locked site (1.0.189): Harbor changes nothing of it until it is unlocked, and it is not opened from its page either
 // (no logs, files, shell or service status). What is left: its addresses, the Umbraco login, and what folds and copies
 const LOCKED_LABELS = new Set(["Backend"]);
-const LOCKED_KEEPS = ".site-lock, .env-row-toggle, .package-toggle, .package-copy, .dns-copy";
+const LOCKED_KEEPS = ".site-lock, .lock-toggle, .env-row-toggle, .package-toggle, .package-copy, .dns-copy";
 function lockedButtons(root, keep = "") {
 	if (!root) return;
 	root.querySelectorAll(".script-menu").forEach((menu) => menu.remove());
@@ -96,8 +96,9 @@ function lockedText(site) {
 	const at = site.locked?.at ? ` ${formatDate(site.locked.at * 1000)}` : "";
 	return `Locked for administrators${by}${at}: nothing of it is changed from here until it is unlocked, and its logs, files, shell and service are closed. Those it is given to work on it as before.`;
 }
-// One environment locked alone (the main site, or one of its environments): its binding typed to lock or unlock it
-async function toggleEnvLock(site, env, locked) {
+// One environment locked alone (the main site, or one of its environments): its binding typed to lock or unlock it.
+// On the server the site is on ("" is this one), as Convert lists a member's sites. True when it was changed
+async function toggleEnvLock(site, env, locked, server = "") {
 	const key = envKeyOf(env);
 	const name = bindingLabel(env) || key;
 	const what = isTarget(env) ? "environment" : "main site";
@@ -105,30 +106,43 @@ async function toggleEnvLock(site, env, locked) {
 		message: locked
 			? `Administrators may then change this ${what} again, by hand, by Publish all and by the multi actions. Type ${name} to confirm.`
 			: `Administrators then change nothing of this ${what} until it is unlocked: no publish, sync, bindings, certificate, service or config changes; Publish all and the multi actions pass it over, and its logs, files, shell and service are closed. The rest of the site is not locked, and those it is given to work on it as before. Type ${name} to confirm.` });
-	if (!confirmed) return;
-	await api(`/api/sites/${encodeURIComponent(site.name)}/lock`, { json: { locked: !locked, env: key, confirmation: name } });
+	if (!confirmed) return false;
+	await api(viaPath(server, `/api/sites/${encodeURIComponent(site.name)}/lock`), { json: { locked: !locked, env: key, confirmation: name } });
 	toast(`${name} is ${locked ? "unlocked" : "locked"}.`, "ok");
 	await loadSites();
+	return true;
+}
+// The whole site locked or unlocked, its name typed to confirm either: from its page's padlock, and from Locked where
+// it is listed (Convert). True when it was changed
+async function toggleSiteLock(site, locked, server = "") {
+	const name = site.name;
+	const confirmed = await ask({ title: locked ? `Unlock ${siteLabel(site)}?` : `Lock ${siteLabel(site)}?`, match: name, ok: locked ? "Unlock" : "Lock",
+		message: locked
+			? `Administrators may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
+			: `Administrators then change nothing of it, by hand or by a multi action, until it is unlocked: no publish, sync, bindings, certificates, packages, environments, service or config changes, and its logs, files, shell and service are closed. Those it is given to work on it as before. Type ${name} to confirm.` });
+	if (!confirmed) return false;
+	await api(viaPath(server, `/api/sites/${encodeURIComponent(name)}/lock`), { json: { locked: !locked, confirmation: name } });
+	toast(`${siteLabel(site)} is ${locked ? "unlocked" : "locked"}.`, "ok");
+	await loadSites();
+	return true;
 }
 // The padlock beside the site's name: an administrator locks and unlocks it, the name typed to confirm either. A user
 // has none: a lock is the administrators'
 function siteLockControl(site) {
 	const locked = Boolean(site.locked);
-	if (!currentUser.admin) return null;
-	// A toned button as Harbor's others, saying what it does: Lock in amber (the colour a locked site has), Unlock in green
-	const button = tonedButton(locked ? "Unlock" : "Lock", locked ? "unlock" : "lock", locked ? "green" : "amber", async () => {
-		const name = site.name;
-		const confirmed = await ask({ title: locked ? `Unlock ${siteLabel(site)}?` : `Lock ${siteLabel(site)}?`, match: name, ok: locked ? "Unlock" : "Lock",
-			message: locked
-				? `Administrators may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
-				: `Administrators then change nothing of it, by hand or by a multi action, until it is unlocked: no publish, sync, bindings, certificates, packages, environments, service or config changes, and its logs, files, shell and service are closed. Those it is given to work on it as before. Type ${name} to confirm.` });
-		if (!confirmed) return;
-		await api(`/api/sites/${encodeURIComponent(name)}/lock`, { json: { locked: !locked, confirmation: name } });
-		toast(`${siteLabel(site)} is ${locked ? "unlocked" : "locked"}.`, "ok");
-		await loadSites();
-	});
+	// The admin site is Harbor itself, never locked: no Lock site there (one locked before is still unlocked)
+	if (!currentUser.admin || (site.admin && !locked)) return null;
+	// Locked: the button that says so everywhere, Unlock under the pointer
+	if (locked) {
+		const toggle = lockToggle(site);
+		toggle.classList.add("site-lock", "detail-title-action");
+		return toggle;
+	}
+	// A toned button as Harbor's others, saying what it does: Lock site in amber, the colour a locked site has (the
+	// whole site, not one environment, which has its own Lock)
+	const button = tonedButton("Lock site", "lock", "amber", () => toggleSiteLock(site, false));
 	button.classList.add("small", "toned-action", "site-lock", "detail-title-action");
-	button.title = locked ? lockedText(site) + " Click to unlock it." : "Click to lock the site, so Harbor changes nothing of it until it is unlocked";
+	button.title = "Click to lock the site, so Harbor changes nothing of it until it is unlocked";
 	return button;
 }
 
@@ -1280,6 +1294,8 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	okButton.value = "ok";
 	// Its check before its word, as the dialogs' own button has it; one that deletes is the plain red one, no icon
 	okButton.replaceChildren(...(danger ? [] : [svgIcon("check")]), ok);
+	// Its colour the kind of action it says, as the button that asked (Clear logs red, not green)
+	okButton.dataset.tone = toneFor(ok, danger ? "red" : "green");
 	const updateConfirmation = () => { okButton.disabled = (match !== null && field.value !== match) || !dnsReady || Boolean(valid && !valid(field.value)); };
 	updateConfirmation();
 	dlg.classList.toggle("danger", danger);
@@ -1682,7 +1698,8 @@ function renderMemberSites() {
 			const state = siteState(site);
 			const envs = [...site.environments].sort((a, b) => environmentRank(a) - environmentRank(b));
 			const body = [el("span", { className: "member-dot " + (state || "static"), title: state === "active" ? "Running" : state === "inactive" ? "Stopped" : "Static" }),
-				el("span", { className: "member-site-name" }, el("strong", { textContent: siteLabel(site) }), el("small", { textContent: bindingLabel(envs[0] || {}) || site.name })),
+				el("span", { className: "member-site-name" }, el("span", { className: "member-site-title" }, el("strong", { textContent: siteLabel(site) }), ...listedLockMarks(site)),
+					el("small", { textContent: bindingLabel(envs[0] || {}) || site.name })),
 				el("span", { className: "member-envs" }, ...envs.map((env) => el("span", { className: "badge usage-kind env-" + String(env.environment || "").toLowerCase(),
 					title: `${bindingLabel(env) || site.name}${env.host ? " @ " + env.host : ""}`, textContent: env.environment || (env.key === "main" ? "Main" : env.target) }))),
 				svgIcon("arrow-right")];
@@ -1913,13 +1930,44 @@ const iconPaths = {
 	hammer: "m15 12-8.5 8.5a2.12 2.12 0 0 1-3-3L12 9M17.64 15 22 10.64M20.91 11.7l-1.25-1.25a3.18 3.18 0 0 1-.93-2.25v-.86L16.01 4.6a5.56 5.56 0 0 0-3.94-1.64H9l.92.82A6.18 6.18 0 0 1 12 8.4v1.56l2 2h2.47l2.26 1.91",
 };
 
+// A button's colour says what kind of action it is, the same everywhere (1.0.194): its label decides it, whatever the
+// code that made it asked for (that is only used for a label none of these know). In order, the first that matches:
+// gray secondary and changes settings, red removes or stops, orange interrupts what runs, amber locks, teal checks and
+// tests, purple moves or copies data, green creates or starts, blue opens something to look at or work in
+const ACTION_TONES = [
+	["gray", /^(Back|Cancel|Copy link)$/],
+	["red", /^(Delete|Remove|Stop|Clear|Reset|Turn off|Blocking|Purge|Drop|Cancel move)(?!\w)/],
+	["orange", /^(Restart|Reload|Switch over|Take over)(?!\w)/],
+	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
+	["teal", /^(Check|Test|Measure|Send test|Send a test|Verify)(?!\w)/],
+	// Settings changed: gray for now, not purple (1.0.194, tried as fewer colours on a page)
+	["gray", /^(Change|Edit|Rename|Sync setup|Backoffice login|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
+	// Moves or copies data: purple (1.0.194; pink before)
+	["purple", /^(Sync|Copy site|Copy sites|Copy from Windows|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup)/],
+	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Turn on|Release|Send|Create|Update)(?!\w)/],
+	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed)(?!\w)/],
+];
+function toneFor(label, fallback = "") {
+	const text = String(label || "").trim();
+	const found = ACTION_TONES.find(([, match]) => match.test(text));
+	if (found) return found[0];
+	// A tone the code asked for, in today's map: purple was settings' (gray now), pink data's (purple now)
+	return { purple: "gray", pink: "purple" }[fallback] || fallback;
+}
+// A button's tone by its label, the one it was given where none fits
+function applyTone(button, fallback) {
+	button.dataset.tone = toneFor(button.textContent, fallback);
+	return button;
+}
+
 // label (exact, or a prefix ending in "*") -> [icon, tone]
 const buttonStyles = {
 	"Shell": ["terminal", "blue"], "Server shell": ["terminal", "blue"], "New file": ["file", "blue"], "New folder": ["folder", "blue"], "Upload": ["upload", "blue"], "Browse /": ["folder", "blue"], "Files": ["folder", "blue"], "Manage": ["manage", "blue"],
 	"Publish": ["upload", "green"], "Publish all": ["upload", "green"], "Publish environments": ["upload", "green"], "Sync settings…": ["sync", "blue"], "Start": ["play", "green"],
 	"Check for updates": ["download", "amber"],
 	"Add package": ["download", "green"], "Remove package": ["trash", "red"],
-	"Add": ["download", "green"], "Remove": ["trash", "red"], "Check": ["download", "amber"],
+	// Check in teal, as Check service: amber is the lock's (Lock site stands just above it), blue the versions' it lists
+	"Add": ["download", "green"], "Remove": ["trash", "red"], "Check": ["download", "teal"],
 	"Fix permissions": ["shield", "teal"], "Update Python packages": ["sync", "blue"],
 	"Add environment": ["server", "purple"],
 	"Move under main site": ["server", "purple"], "Set up site…": ["server", "green"],
@@ -1929,7 +1977,7 @@ const buttonStyles = {
 	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Change bindings…": ["globe", "blue"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
 	"Apache error logs": ["file", "teal"],
-	"Copy site": ["file", "blue"], "Lock": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
+	"Copy site": ["file", "blue"], "Lock": ["lock", "amber"], "Lock site": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
 	"Publish from your machine…": ["upload", "green"],
 	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"], "Blocking…": ["shield", "red"],
 	"Check service": ["activity", "teal"], "Test Apache config": ["activity", "teal"], "Admin site": ["manage", "gray"],
@@ -1997,7 +2045,7 @@ function decorate(root) {
 		const label = button.textContent.trim();
 		const style = buttonStyles[label] || (label.startsWith("Delete") ? buttonStyles["Delete*"] : null);
 		if (!style) continue;
-		button.dataset.tone = style[1];
+		button.dataset.tone = toneFor(label, style[1]);
 		button.prepend(svgIcon(style[0]));
 	}
 }
@@ -2459,10 +2507,46 @@ let siteEnvFocus = null;
 const expandedCards = new Set();
 
 // One line: the environment, a button with the binding that opens the site, and the backoffice
+// Locked, a badge wherever a lock is shown (a site's card, every list of sites): only said, who and when on hover, never
+// undone there. Only an administrator's: a user never sees a lock
+function lockBadge(site, env = null) {
+	const lock = env ? site?.env_locks?.[envKeyOf(env)] : site?.locked;
+	if (!lock || !currentUser?.admin) return null;
+	return el("span", { className: "lock-info", title: lockedText({ locked: lock }) }, svgIcon("lock"), "Locked");
+}
+// Locked, a button where a lock is undone: a site's page (by its title), and Convert in Convert…'s place ({ action: true },
+// as large as that one). Amber Locked, green Unlock under the pointer; clicked, it unlocks the site, or the environment
+// locked alone, its name typed as on its page, on the server the site is on; then it goes, and after() draws again what
+// needs more than the sites read again (Convert its Convert…)
+function lockToggle(site, env = null, after = null, { action = false } = {}) {
+	const lock = env ? site?.env_locks?.[envKeyOf(env)] : site?.locked;
+	if (!lock || !currentUser?.admin) return null;
+	const button = el("button", { type: "button", className: (action ? "" : "small ") + "toned-action lock-toggle" + (action ? " as-action" : ""), title: lockedText({ locked: lock }) + " Click to unlock it." },
+		el("span", { className: "lock-shut" }, svgIcon("lock"), "Locked"), el("span", { className: "lock-open" }, svgIcon("unlock"), "Unlock"));
+	button.dataset.tone = "amber";
+	button.onclick = (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		run(async () => {
+			const server = site.harbor_server || "";
+			if (!(await (env ? toggleEnvLock(site, env, true, server) : toggleSiteLock(site, true, server)))) return;
+			button.remove();
+			await after?.();
+		});
+	};
+	return button;
+}
 // An environment locked alone: Locked beside its badge, wherever it is shown
-function envLockedMark(site, env) {
-	const lock = site.env_locks?.[envKeyOf(env)];
-	return lock ? el("span", { className: "site-locked-mark", title: lockedText({ locked: lock }) }, svgIcon("lock"), "Locked") : null;
+const envLockedMark = (site, env) => lockBadge(site, env);
+// A site in a list that has only its name: found by it on the server it is on ("" is this one), for its lock. A user's
+// sites never have one: a lock is the administrators'
+function listedSite(name, server = "") {
+	return allSites.find((site) => site.name === name && (site.harbor_server || "") === (server || "")) || null;
+}
+// Locked beside a site's name: the site's lock, else the environment's when the line is one environment of it
+function listedLockMarks(site, env = null) {
+	const mark = site?.locked ? lockBadge(site) : env ? lockBadge(site, env) : null;
+	return mark ? [mark] : [];
 }
 function compactEnvironmentRow(site, env, environment) {
 	const row = el("div", { className: "site-link-group compact" + (isTarget(env) ? " production" : ""), role: "group", ariaLabel: environment + " · " + (bindingLabel(env) || siteLabel(site)) });
@@ -2470,7 +2554,8 @@ function compactEnvironmentRow(site, env, environment) {
 	const head = el("div", { className: "site-environment-head" },
 		httpsLock(env.https),
 		el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
-	const locked = envLockedMark(site, env);
+	// Locked alone (the whole site's is said once, by its name)
+	const locked = site.locked ? null : envLockedMark(site, env);
 	if (locked) head.append(locked);
 	if (isRemoteEnv(env)) head.append(remoteIcon(env));
 	row.append(head);
@@ -2582,7 +2667,8 @@ function renderSiteAttention(sites) {
 				el("i", { className: "site-attention-dot" }),
 				// The address of the environment that is wrong (account.example.com, not its site test.account.example.com)
 				el("strong", { className: "site-attention-site", textContent: bindingLabel(row.env) || siteTitle(row.site), title: `${row.site.name} · ${label}` }),
-				el("span", { className: "badge env-" + label.toLowerCase(), textContent: label }),
+				// Its environment, and Locked beside it when the site or that environment is
+				el("span", { className: "site-attention-env" }, el("span", { className: "badge env-" + label.toLowerCase(), textContent: label }), ...listedLockMarks(row.site, row.env)),
 				el("span", { className: "site-attention-why", textContent: row.why, title: row.why }),
 				...(row.since ? [el("small", { textContent: "since " + formatDate(row.since * 1000) })] : []),
 				el("span", { className: "site-attention-actions" },
@@ -2624,7 +2710,7 @@ function siteCard(site) {
 			httpsLock(env.https),
 			el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
 		// Locked alone: said beside its environment, as on the site's page
-		const locked = envLockedMark(site, env);
+		const locked = site.locked ? null : envLockedMark(site, env);
 		if (locked) heading.append(locked);
 		if (isRemoteEnv(env)) heading.append(remoteIcon(env));
 		const pending = publishBadge(env);
@@ -2684,7 +2770,7 @@ function siteCard(site) {
 		el("div", { className: "site-head" },
 			el("span", { className: "site-emblem" }, svgIcon(site.locked ? "lock" : "globe")),
 			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: siteTitle(site), title: site.name }),
-				...(site.locked ? [el("span", { className: "site-locked-mark", title: lockedText(site) }, svgIcon("lock"), "Locked")] : []),
+				...listedLockMarks(site),
 				...(given ? [given] : [])), badges),
 			el("span", { className: "dot " + state, title: state || "Static site" })),
 		actions);
@@ -2853,7 +2939,7 @@ function showScriptRename(script) {
 	openCustomScript = script;
 	$("#editor-rename").hidden = !script;
 }
-$("#editor-rename").dataset.tone = "amber";
+applyTone($("#editor-rename"), "amber");
 $("#editor-rename").prepend(svgIcon("pencil"));
 $("#editor-rename").classList.add("toned-action");
 $("#editor-rename").onclick = () => run(async () => {
@@ -3288,8 +3374,9 @@ function renameSite(site, env = null) {
 	// Its binding is its main site's (a site has none of its own on the page), or the environment's
 	const own = env || site.environments.find((item) => !isTarget(item));
 	const binding = (own?.binding || "").toLowerCase();
-	const bindingCard = binding && binding === current ? toggleCard("change_binding", "Change the binding too",
-		`${binding} is its name now: the new name becomes its binding as it is renamed${own?.https ? ", and its certificate is issued for it" : ""}.`, "globe", "blue") : null;
+	// Always asked, whatever its binding is now (1.0.194); off until chosen: the new name needs its DNS first
+	const bindingCard = toggleCard("change_binding", "Change the binding too",
+		`${binding ? `Its binding is ${binding} now` : "It has no binding now"}: the new name becomes its binding as it is renamed${own?.https ? ", and its certificate is issued for it" : ""}. Its aliases stay.`, "globe", "blue");
 	const cards = [projectCard, bindingCard].filter(Boolean);
 	const choices = cards.length ? el("div", { className: "mail-relay-cards root-file-cards" }, ...cards) : null;
 	const wanted = () => {
@@ -3427,7 +3514,7 @@ function envPanel(site, env) {
 	if (environment) heading.append(el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
 	// Locked alone: said in its head, as a locked site's name is
 	const envLocked = site.env_locks?.[envKeyOf(env)];
-	if (envLocked) heading.append(envLockedMark(site, env));
+	if (envLocked && !site.locked) heading.append(envLockedMark(site, env));
 	heading.append(httpsLock(env.https));
 	if (isRemoteEnv(env)) heading.append(remoteIcon(env));
 	// Kept to its own Blocking rules: what they keep out (or the few addresses it is open to), at a glance
@@ -3489,9 +3576,17 @@ function envPanel(site, env) {
 			textContent: env.database + (env.database_server ? ` (${serverNameOf(env.database_server) || env.database_server.replace(/^\.(?=$|[\\,])/, "localhost")})` : ""),
 			title: (serverNameOf(env.database_server) ? `On ${env.database_server} in its connection string. ` : "") + "Inferred from database configuration; connection and server edition are not tested.",
 		}));
-		if (env.database_name) meta.append(el("dt", { textContent: "Database" }), el("dd", {
-			className: "database-name", textContent: env.database_name,
-		}));
+		const database = el("dd", { className: "meta-with-action" }, el("span", { className: "database-name", textContent: env.database_name || env.database }));
+		if (env.database_name) meta.append(el("dt", { textContent: "Database" }), database);
+		// Convert… at the right of the database it converts: Convert DB, filtered to this site (an administrator's, on a
+		// site here that is not locked; a locked one says so there, and Harbor changes nothing of it)
+		if (currentUser.admin && !site.admin && !site.managed_by && !site.locked && !envLocked && !["remote", "windows"].includes(env.mode) && !missing) {
+			(env.database_name ? database : meta.lastElementChild).classList.add("meta-with-action");
+			const convert = el("button", { type: "button", className: "meta-action", title: "Move its database between SQLite and Microsoft SQL Server or PostgreSQL",
+				// Its databases are read first: the icon a spinner meanwhile, so the click is seen
+				onclick: () => run(() => busyClick(convert, () => openConvertFor(site, env))) }, svgIcon("sync"), "Convert…");
+			(env.database_name ? database : meta.lastElementChild).append(convert);
+		}
 	}
 	if (env.dotnet) meta.append(el("dt", { textContent: "Runtime" }), el("dd", { textContent: dotnetLabel(env.dotnet), title: `This environment runs on .NET ${env.dotnet}, read from its runtimeconfig.json` }));
 	// The port and the server (its login and address) are an administrator's alone; the folder only for those with Files
@@ -3653,12 +3748,21 @@ function envPanel(site, env) {
 	// The main site: to a new folder here, without its environments, or with them to another server (administrators),
 	// where it can also be migrated
 	if (!isTarget(env) && !site.admin && !site.managed_by) addManage("Copy site", () => copySite(site, env));
-	// Lock this one alone (an administrator's): not while the whole site is locked, which its title's padlock undoes.
-	// It says what it does, as the site's padlock beside its title: Lock amber, Unlock green
-	// The main site alone only beside environments: without them it is the whole site, which the padlock by its title locks
-	if (currentUser.admin && !site.admin && !site.locked && (isTarget(env) || site.environments.some(isTarget))) {
-		addManage(envLocked ? "Unlock" : "Lock", () => toggleEnvLock(site, env, Boolean(envLocked)), "env-lock");
-		manage.lastElementChild.title = envLocked ? lockedText({ locked: envLocked }) + " Click to unlock it." : "Click to lock it, so Harbor changes nothing of it until it is unlocked";
+	// Lock one environment alone (an administrator's): not while the whole site is locked, which Lock site by its title
+	// undoes, and not on the main site, which Lock site locks. Locked, a button that says so and unlocks it: Locked,
+	// Unlock under the pointer, as by the site's title (its head's Locked is only said); also a main site locked alone
+	// before, so it can be undone
+	if (currentUser.admin && !site.admin && !site.locked && (envLocked || isTarget(env))) {
+		// At the right of the row, before Delete site (placed there once the row is whole, below)
+		if (envLocked) {
+			const toggle = lockToggle(site, env);
+			toggle.classList.add("env-lock");
+			manage.append(toggle);
+		} else {
+			// Lock site, as Delete site beside it says it of this environment
+			addManage("Lock site", () => toggleEnvLock(site, env, false), "env-lock");
+			manage.lastElementChild.title = "Click to lock it, so Harbor changes nothing of it until it is unlocked";
+		}
 	}
 	// Each environment has its own Umbraco users, also one on another server or on Windows (its connection is written there)
 	// Not on a site managed from another server: its Backoffice login is set where it is managed, and saving it here
@@ -3691,6 +3795,18 @@ function envPanel(site, env) {
 	// project (harbor refuses it too)
 	else if (hasProd(site) && !site.admin && isTarget(env)) addManage("Delete site", () => deleteSite(site, "prod", env), "danger");
 	if (!hasProd(site) && !site.admin) addManage("Delete site", () => deleteSite(site, "all"), "danger");
+	// Lock at the right, before Delete site or Remove environment and set off from it by a thin line: it takes the push to
+	// the right from that one
+	const envLock = manage.querySelector(":scope > .env-lock");
+	if (envLock) {
+		const end = manage.querySelector(":scope > .push-right, :scope > button.danger");
+		if (end) {
+			end.before(envLock);
+			end.classList.remove("push-right");
+			end.classList.add("group-start");
+		} else manage.append(envLock);
+		envLock.classList.add("push-right");
+	}
 
 	// Its edge in the colour of its environment, as its badge
 	const panel = el("section", { className: `env ${isTarget(env) ? "prod" : ""} tone-${environmentLabel(site, env).toLowerCase()}` }, heading, meta);
@@ -6389,11 +6505,13 @@ function openAdoptDialog(site) {
 		$("#adopt-mains").replaceChildren(...site.adopt_into.map((name) => {
 			const main = allSites.find((item) => item.name === name) || { name, environments: [] };
 			const count = (main.environments || []).filter(isTarget).length;
-			return el("button", { type: "button", className: "server-card" + (name === select.value ? " chosen" : ""), role: "radio", ariaChecked: String(name === select.value),
+			const card = el("button", { type: "button", className: "server-card" + (name === select.value ? " chosen" : ""), role: "radio", ariaChecked: String(name === select.value),
 				onclick: () => { select.value = name; draw(); } },
-				emblem(main.kind), el("span", { className: "server-card-text" }, el("strong", { textContent: siteLabel(main) }),
+				// Locked: said by its name, as on its card
+				emblem(main.kind), el("span", { className: "server-card-text" }, el("span", { className: "used-by-title" }, el("strong", { textContent: siteLabel(main) }), ...listedLockMarks(main)),
 					el("small", { textContent: count ? `${count} environment${count === 1 ? "" : "s"} already` : "No environments yet" })),
 				el("span", { className: "server-card-check" }, svgIcon("check")));
+			return card;
 		}));
 	};
 	draw();
@@ -6618,7 +6736,7 @@ $("#btn-multi-cancel").onclick = () => { multiSelecting = false; multiSites.clea
 // icon too (it was a character, a size of its own)
 for (const [id, icon, tone] of [["btn-multi", "check", "blue"], ["btn-multi-all", "check", "blue"], ["btn-multi-cancel", "x", "amber"], ["btn-multi-action", "sliders", ""], ["btn-new-site", "plus", ""]]) {
 	const button = $("#" + id);
-	if (tone) button.dataset.tone = tone;
+	if (tone) button.dataset.tone = toneFor(button.textContent, tone);
 	button.classList.add("toned-action");
 	button.replaceChildren(svgIcon(icon), el("span", { textContent: button.textContent.trim() }));
 }
@@ -6996,7 +7114,7 @@ function previewFile(path, item) {
 	if (!previewDialog.open) previewDialog.showModal();
 	$("#preview-close").focus();
 }
-$("#preview-download").dataset.tone = "blue";
+applyTone($("#preview-download"), "blue");
 $("#preview-download").prepend(svgIcon("download"));
 $("#preview-download").classList.add("toned-action");
 $("#preview-close").onclick = () => previewDialog.close();
@@ -7054,7 +7172,7 @@ function renderFiles() {
 		]) {
 			const button = el("button", { type: "button", className: "file-action", onclick: () => run(action) }, svgIcon(icon));
 			button.setAttribute("aria-label", `${label} ${item.name}`);
-			button.dataset.tone = tone;
+			button.dataset.tone = toneFor(label, tone);
 			actions.append(button);
 		}
 		body.append(el("tr", canOpen ? { className: "file-open-row", onclick: (event) => {
@@ -9366,12 +9484,12 @@ async function refreshSql() {
 			if (database.id > 4) {
 				// Backup, Copy and Delete are seldom used: in More (the cards' menu), Delete last and apart, so the name and its
 				// badges keep the room. Copy opens on a copy, Move beside it in the same dialog for an administrator
-				const rare = [["Backup", "backup", "backup", "download", "blue"], ["Copy", "copy", "copy", "sync", "purple"], ["Delete", "drop", "delete", "trash", "red"]]
+				const rare = [["Backup", "backup", "backup", "download", "blue"], ["Copy", "copy", "copy", "sync", "pink"], ["Delete", "drop", "delete", "trash", "red"]]
 					.filter(([, , need]) => canSql(id, database.name, need))
 					.map(([label, action, , icon, tone]) => {
 						const button = el("button", { type: "button", className: action === "drop" ? "tool-danger" : "", onclick: () => run(() => sqlDatabaseAction(action, database)) },
 							svgIcon(icon), el("span", { textContent: label }));
-						button.dataset.tone = tone;
+						button.dataset.tone = toneFor(label, tone);
 						return button;
 					});
 				if (rare.length > 1) {
@@ -10044,7 +10162,7 @@ function decorateSql() {
 	for (const button of $("#view-sql").querySelectorAll("button:not([data-tone], .card-menu-item)")) {
 		const style = styles[button.textContent.trim()];
 		if (!style) continue;
-		button.dataset.tone = style[1];
+		button.dataset.tone = toneFor(button.textContent, style[1]);
 		button.prepend(svgIcon(style[0]));
 	}
 	decorate($("#view-sql"));
@@ -10065,7 +10183,7 @@ function decorateDns() {
 	for (const button of $("#view-dns").querySelectorAll("button:not([data-tone]):not(.pselect-trigger)")) {
 		const style = styles[button.textContent.trim()];
 		if (!style) continue;
-		button.dataset.tone = style[1];
+		button.dataset.tone = toneFor(button.textContent, style[1]);
 		button.prepend(svgIcon(style[0]));
 	}
 	decorate($("#view-dns"));
@@ -10351,7 +10469,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		const keptOf = new Map();
 		for (const item of data.kept) keptOf.set(keyOf(item), [...(keptOf.get(keyOf(item)) || []), item]);
 		// One whose site is gone says which site it was, and where: so it is known whether it is safe to delete
-		const keptLine = (item, orphan = false) => {
+		const keptLine = (item, orphan = false, locked = false) => {
 			const name = item.file || item.database;
 			const when = item.at ? formatDate(item.at * 1000) : "";
 			// The first one kept is where the site started: marked, and said so
@@ -10368,15 +10486,26 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 				el("span", { className: "convert-detail", textContent: [`Kept ${when}`, item.by].filter(Boolean).join(" · ") }),
 				el("span", { className: "convert-kept-actions" },
 					// Each only where this admin reaches the database servers it needs; else why not
-					// Without a connection to the database's server here, the button says what is missing and offers to add it
-					...(item.can_rollback ? [tonedButton("Roll back…", "undo", "teal", () => rollbackConverted(item, name))]
+					// Without a connection to the database's server here, the button says what is missing and offers to add it. Not
+					// on a locked site or environment: Harbor changes nothing of it until it is unlocked
+					...(locked ? [] : item.can_rollback ? [tonedButton("Roll back…", "undo", "teal", () => rollbackConverted(item, name))]
 						: item.rollback && item.exists && item.rollback_needs ? [tonedButton("Roll back…", "undo", "teal", () => needConnection(item.rollback_needs, `roll ${item.unit} back`, () => openConvertSettings()))] : []),
 					tonedButton("Delete…", "trash", "red", () => item.can_delete ? deleteConverted(item, name) : needConnection(item.delete_needs, `delete ${name}`, () => openConvertSettings()))));
 		};
 		// An environment's row: its service, its badge in the environment's colour, its database, what it kept and
 		// Convert… (or why it cannot be)
+		// Unlocked from here: the list drawn again, Convert… where Locked was
+		const redraw = () => serverTabOpen("convert") ? openConvertSettings() : null;
+		// The environment as the site's page has it, for its lock: by its service here, by its key on another server
+		const listedEnv = (item) => listedSite(item.site, server)?.environments.find((env) => item.target ? envKeyOf(env) === item.target
+			: item.unit === item.site ? !isTarget(env) : env.unit === item.unit) || null;
 		const row = (item) => {
 			const targets = convertTargets(item, data.connections);
+			// Locked (the site, or this environment alone): Harbor changes nothing of it until it is unlocked, so no Convert…
+			// or Roll back…. Said only in Convert…'s place, a button as large as it: Locked, Unlock under the pointer
+			const siteHere = listedSite(item.site, server);
+			const lockButton = siteHere?.locked ? lockToggle(siteHere, null, redraw, { action: true }) : lockToggle(siteHere, listedEnv(item), redraw, { action: true });
+			const locked = Boolean(lockButton);
 			const detail = item.engine === "sqlite" ? `${item.file} · ${bytesText(item.size)}` : item.database ? `${item.database} on ${databaseServer(item, data.connections)}` : "";
 			// Why it cannot be converted, in full; without a connection to convert with, a button to the SQL Server page
 			// where one is added, in Convert…'s place
@@ -10392,7 +10521,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 				el("li", { className: "convert-kept-head" }, svgIcon("archive"), el("strong", { textContent: "Kept after conversions" }),
 					el("span", { className: "convert-kept-count", textContent: String(kept.length) }),
 					el("small", { textContent: "What the site ran on before: roll back to one, or delete it" })),
-				...kept.map((line) => keptLine(line))) : null;
+				...kept.map((line) => keptLine(line, false, locked))) : null;
 			const toggle = kept.length ? el("button", { type: "button", className: "convert-kept-toggle", ariaExpanded: String(convertUnfolded.has(keyOf(item))),
 				title: "What it ran on before, kept until it is deleted", onclick: () => {
 					const open = fold.hidden;
@@ -10400,7 +10529,8 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 					toggle.setAttribute("aria-expanded", String(open));
 					if (open) convertUnfolded.add(keyOf(item)); else convertUnfolded.delete(keyOf(item));
 				} }, svgIcon("archive"), `Kept ${kept.length}`, svgIcon("chevron")) : el("span");
-			return el("li", { className: "convert-entry" },
+			// Locked: faded and grey as a locked site's card is, all but its Locked button
+			return el("li", { className: "convert-entry" + (locked ? " is-locked" : "") },
 				el("div", { className: "convert-row" },
 					// The service first and the environment in a column of its own: the names and badges stand in straight lines
 					// An environment hangs under its main site: a bent arrow before its name
@@ -10417,6 +10547,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 					// Without a Kept chip the reason takes its column too
 					...(kept.length && !needs || !note && !needs ? [toggle] : []),
 					note ? el("span", { className: "convert-note" + (kept.length ? "" : " wide"), textContent: note, title: note })
+						: locked ? (needs ? el("span", { className: "convert-end" }, ...(kept.length ? [toggle] : []), lockButton) : lockButton)
 						// Add connection… is wider than Convert…: it and the Kept chip share both columns, side by side
 						: needs ? el("span", { className: "convert-end" }, ...(kept.length ? [toggle] : []),
 							Object.assign(tonedButton("Add connection…", "plus", "amber", () => addConvertConnection(item, needsKind,
@@ -10437,13 +10568,14 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 			item.where, item.managed, DATABASE_ENGINES[item.engine]]),
 			...data.kept.filter((kept) => items.some((item) => keyOf(item) === keyOf(kept))).flatMap((kept) => [kept.file, kept.database])].filter(Boolean).join(" ").toLowerCase();
 		const group = ([site, items]) => {
-			const node = el("li", { className: "convert-group" },
+			// The whole site locked: its head faded too, as its card is
+			const node = el("li", { className: "convert-group" + (listedSite(site, server)?.locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					// The site's name opens its page, as a site's name does on Usage
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site, title: `Open ${site}`, onclick: () => go(siteLink(site)) }),
 					...(items.some((item) => item.umbraco) ? [el("span", { className: "badge umbraco", textContent: "Umbraco" })] : [])),
 				el("ul", { className: "convert-rows" }, ...items.map(row)));
-			node.dataset.search = searchOf(site, items);
+			node.dataset.search = searchOf(site, items) + (node.querySelector(".lock-toggle, .lock-info") ? " locked" : "");
 			return node;
 		};
 		const sites = el("section", { className: "tool-card tool-card-wide tone-purple convert-card" },
@@ -10473,6 +10605,18 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 	} finally {
 		list.removeAttribute("aria-busy");
 	}
+}
+// Convert… beside an environment's database on its page: Convert DB's own dialog for that database, read from the server
+// the site is on, as its row in Convert DB opens it
+async function openConvertFor(site, env) {
+	const server = site.harbor_server || "";
+	const data = await api(viaPath(server, "/api/convert"));
+	convertConnectionsOf[server] = data.connections;
+	const item = data.sites.find((item) => item.site === site.name && (item.target ? envKeyOf(env) === item.target
+		: item.unit === item.site ? !isTarget(env) : env.unit === item.unit));
+	if (!item) return toast(`Harbor finds no database of ${env.unit || site.name} to convert.`, "error");
+	if (!item.convertible) return toast(item.reason || `${item.unit}'s database cannot be converted.`, "error");
+	askConvert(item, convertTargets(item, data.connections));
 }
 // As the SQL Server page's filter: every word typed is in the site's name, its environments or its databases
 // Usage's filter: a site with its environments, or a database, kept where it has every word typed; a card with nothing
@@ -10698,7 +10842,9 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 					...(env.mode === "remote" ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${env.where}: copied from there` }, svgIcon("server"), `On ${env.where}`), env.where)]
 						: env.mode === "windows" ? [el("span", { className: "convert-where", title: "On Windows: export it from its IIS server" }, svgIcon("windows"), "Windows: left out")]
 						: site.managed && env.target === "main" ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${site.managed}` }, svgIcon("link"), `From ${site.managed}`)] : []))),
-			el("span", { className: "convert-env" }, el("span", { className: "badge env-" + String(envLabel(site, env)).toLowerCase(), textContent: envLabel(site, env) })),
+			// Locked alone: said beside its badge, as on its card (the whole site's is said by its name)
+			el("span", { className: "convert-env" }, el("span", { className: "badge env-" + String(envLabel(site, env)).toLowerCase(), textContent: envLabel(site, env) }),
+				...(listedSite(site.site, server)?.locked ? [] : listedLockMarks(listedSite(site.site, server), shown(site, env)))),
 			...databaseOf(site, env)));
 		// Each site's exports under it, folded as Convert DB's Kept is: a chip in its head unfolds them
 		const exportsOf = new Map();
@@ -10718,23 +10864,28 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 					toggle.setAttribute("aria-expanded", String(open));
 					if (open) exportUnfolded.add(site.site); else exportUnfolded.delete(site.site);
 				} }, svgIcon("archive"), `Exports ${made.length}`, svgIcon("chevron")) : null;
+			// Locked: said by its name. It is exported all the same (a customer moving away is given theirs), only not
+			// deleted with it until it is unlocked
+			const locked = Boolean(listedSite(site.site, server)?.locked);
+			// Only said: it is exported all the same, and unlocked on its page or in Convert
+			const locks = listedLockMarks(listedSite(site.site, server));
 			const node = el("li", { className: "convert-group" },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.site, title: `Open ${site.site}`, onclick: () => go(siteLink(site.site)) }),
 					// What it is, in the colour its card has it: Umbraco, C# / .NET, Python or HTML
-					el("span", { className: "badge " + site.kind, textContent: kindLabel[site.kind] || site.kind }),
+					el("span", { className: "badge " + site.kind, textContent: kindLabel[site.kind] || site.kind }), ...locks,
 					el("span", { className: "export-site-action" }, ...(toggle ? [toggle] : []),
 						// Managed from another server: exported by the Harbor there, which has its project. Without that server
 						// in Servers it cannot be reached: said, with the way to add it
-						site.managed && !site.manager
-							? Object.assign(tonedButton(`Add ${site.managed} under Servers`, "server", "amber", () => go("#server/servers")),
-								{ title: `${site.site} is managed from ${site.managed}, which has its project: add that server under Servers to export it from here` })
-							: tonedButton("Export…", "download", "purple", () => askExport(site)))),
+						...(site.managed && !site.manager
+							? [Object.assign(tonedButton(`Add ${site.managed} under Servers`, "server", "amber", () => go("#server/servers")),
+								{ title: `${site.site} is managed from ${site.managed}, which has its project: add that server under Servers to export it from here` })]
+							: [tonedButton("Export…", "download", "purple", () => askExport(site, locked))]))),
 				// Its exports first, under the chip that unfolds them, then its environments
 				...(fold ? [fold] : []), el("ul", { className: "convert-rows" }, ...site.environments.map((env) => environmentRow(site, env))));
 			// What the filter finds it by: its name and kind, its environments and where they run, and its exports
 			node.dataset.search = [site.site, kindLabel[site.kind], ...site.environments.flatMap((env) => [env.unit, env.label, env.where]),
-				...made.map((item) => [item.os, item.file]).flat()].filter(Boolean).join(" ").toLowerCase();
+				...made.map((item) => [item.os, item.file]).flat(), node.querySelector(".lock-info") ? "locked" : ""].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
 		const sites = el("section", { className: "tool-card tool-card-wide tone-purple convert-card" },
@@ -10817,7 +10968,7 @@ async function restoreExport(item) {
 }
 // Export…: for Windows or Linux, the environments that go (all at first), and whether the site is deleted from Harbor
 // once it is exported (a snapshot kept for Restore)
-function askExport(site) {
+function askExport(site, locked = false) {
 	const exportable = site.environments.filter((env) => env.mode !== "windows");
 	// Only a .NET site is built for an OS; HTML and Python run on either, as they are
 	const built = site.kind === "csharp" || site.kind === "umbraco";
@@ -10880,7 +11031,10 @@ function askExport(site) {
 	const box = el("div", { className: "convert-form" }, ...(managed ? [managed] : []), ...(built ? [el("div", { className: "ns-section", textContent: "For" }), oses] : []),
 		el("div", { className: "ns-section", textContent: "What goes" }), envs,
 		el("div", { className: "ns-section", textContent: "Its link lives, after its first download" }), lifetime,
-		...(managed ? [] : [el("div", { className: "ns-section", textContent: "Afterwards" }), remove, warning, databases, ...notes]), error);
+		// Locked: it stays in Harbor, said so; deleting it with its export waits until it is unlocked
+		...(managed ? [] : [el("div", { className: "ns-section", textContent: "Afterwards" }),
+			...(locked ? [el("p", { className: "hint", textContent: `${site.site} is locked, so it stays in Harbor. Unlock it on its page to delete it with its export.` })]
+				: [remove, warning, databases]), ...notes]), error);
 	openFormDialog({ icon: "download", title: `Export ${site.site}`, text: "For a customer, without Harbor", ok: "Export", fields: [box], submit: async (form) => {
 		const targets = exportable.filter((env) => form.elements["env_" + env.target]?.checked).map((env) => env.target);
 		if (!targets.length) { error.textContent = "Choose what goes."; return false; }
@@ -11168,7 +11322,11 @@ function askConvert(item, connections) {
 			if (toServer) Object.assign(payload, { database: value("database").trim(), login: value("login").trim(), password: value("password") });
 			else if (value("file").trim()) payload.file = value("file").trim();
 			const t = await openTask(payload);
-			if (t) t.afterTask = () => { if (serverTabOpen("convert")) return openConvertSettings(); };
+			// From Convert DB its list again, from the site's page that page (its Database row says the new one)
+			if (t) t.afterTask = async () => {
+				if (serverTabOpen("convert")) return openConvertSettings();
+				if (currentView === "site") { await loadSites(); renderSite(decodeURIComponent(location.hash.slice(6))); }
+			};
 		} });
 	const form = $("#form-dialog");
 	// The username follows the database's name until it is typed itself, as Create database does
@@ -11444,6 +11602,7 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 	$("#form-dialog-ok").hidden = !ok && !closeOnly;
 	$("#form-dialog-ok").classList.toggle("primary", !closeOnly);
 	$("#form-dialog-ok").replaceChildren(...(closeOnly ? ["Close"] : ok ? [...(danger ? [] : [svgIcon("check")]), ok] : []));
+	$("#form-dialog-ok").dataset.tone = closeOnly ? "gray" : toneFor(ok, danger ? "red" : "green");
 	$("#form-dialog-cancel").hidden = closeOnly;
 	$("#form-dialog-cancel").textContent = ok ? "Cancel" : "Close";
 	form.onsubmit = (event) => {
@@ -12396,6 +12555,9 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 					const kind = kindOfItem(item);
 					line.classList.add("kind-" + kind);
 					if (icon === "globe" && kindOf[item.name]) line.querySelector(".usage-open")?.after(el("span", { className: "badge usage-kind " + kind, textContent: kindLabel[kind] || kind }));
+					// Locked: said after its kind, as its card says it
+					const locked = icon === "globe" ? lockBadge(siteOf(item.name)) : null;
+					if (locked) (line.querySelector(".usage-kind") || line.querySelector(".usage-open"))?.after(locked);
 					// The size, its share of the part under it; without a limit, a stripe of that share in its colour
 					const size = line.querySelector(".usage-meter-head > span");
 					// Said of what it is a share of: its limit when it has one (as its bar), else everything of its kind here
@@ -12476,7 +12638,9 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 			name?.append(el("span", { className: "badge usage-kind env-" + String(item.environment || "").toLowerCase(), textContent: item.environment || item.target }),
 				// Local plain; remote in its own colour, with its server's OS and name
 			el("small", { className: "usage-owner none usage-where" + (local ? "" : " remote"), title: whereTitle },
-				...(local ? [] : [el("span", { className: "os-logo", innerHTML: osLogos[item.windows ? "windows" : "linux"] })]), where));
+				...(local ? [] : [el("span", { className: "os-logo", innerHTML: osLogos[item.windows ? "windows" : "linux"] })]), where),
+				// Locked alone: said after where it runs (the whole site's is said on the site's line)
+				...(env && !siteOf(item.site)?.locked ? [envLockedMark(siteOf(item.site), env)].filter(Boolean) : []));
 			// One set above the site's before that was held to: it can never be reached, and says so
 			const unreachable = siteServerLimit && limit && limit > siteServerLimit;
 			if (!item.windows) name?.append(el("button", { type: "button", className: "usage-limit-link" + (limit ? " set" : "") + (unreachable ? " unreachable" : ""),
@@ -12842,7 +13006,7 @@ function decorateSettingsButtons(root) {
 	for (const button of root.querySelectorAll("button:not(.primary):not([data-tone]):not(.add-first-card):not([role=menuitem])")) {
 		const found = SETTINGS_BUTTONS.find(([match]) => match.test(button.textContent.trim()));
 		if (!found) continue;
-		button.dataset.tone = found[2];
+		button.dataset.tone = toneFor(button.textContent, found[2]);
 		button.classList.add("toned-action");
 		button.prepend(svgIcon(found[1]));
 	}
@@ -12852,7 +13016,8 @@ new MutationObserver(() => decorateSettingsButtons($("#view-server"))).observe($
 // A button with its icon and its own colour (data-tone)
 function tonedButton(text, icon, tone, onclick) {
 	const button = toolButton(text, onclick);
-	button.dataset.tone = tone;
+	// The kind of action its label says decides its colour (ACTION_TONES); tone where none fits
+	button.dataset.tone = toneFor(text, tone);
 	button.prepend(svgIcon(icon));
 	return button;
 }
@@ -13848,7 +14013,7 @@ function sqlConnectionBusy(busy, label = "") {
 }
 $("#sql-remove-connection").title = "Remove the connection from this admin: its databases stay";
 $("#sql-connection-save").prepend(svgIcon("check"));
-$("#sql-connection-test").dataset.tone = "blue";
+applyTone($("#sql-connection-test"), "blue");
 $("#sql-connection-test").prepend(svgIcon("activity"));
 $("#sql-connection-test").classList.add("toned-action");
 $("#sql-connection-test").onclick = () => run(async () => {
@@ -14183,15 +14348,15 @@ async function rollbackHarbor(earlier) {
 	}))) return;
 	await runSystemUpdate(await api("/api/system-update/run", { json: { action: "rollback" } }));
 }
-$("#settings-update").dataset.tone = "purple";
+applyTone($("#settings-update"), "purple");
 $("#settings-update").prepend(svgIcon("sync"));
 
 decorate($("#settings-menu"));
 // Restarting Apache takes every site down for a moment: it stands last, in red
-$("#settings-restart-apache").dataset.tone = "red";
+applyTone($("#settings-restart-apache"), "red");
 // The account menu: every item with its icon
 for (const [id, icon, tone] of [["menu-audit", "clock", "amber"], ["menu-preferences", "sliders", "purple"], ["menu-profile", "user", "blue"], ["menu-usage", "archive", "teal"], ["menu-logout", "logout", "red"]]) {
-	$("#" + id).dataset.tone = tone;
+	$("#" + id).dataset.tone = toneFor($("#" + id).textContent, tone);
 	$("#" + id).prepend(svgIcon(icon));
 }
 decorate($("#view-sites .toolbar"));
@@ -14486,7 +14651,7 @@ const MAIL_SERVER_PARTS = [["status", "Status", "activity", () => showMailStatus
 	["limits", "Rate limits", "clock", () => showMailRateLimits()], ["relay", "Relay", "send", () => showMailRelay()]];
 $("#mail-server").onclick = () => run(MAIL_SERVER_PARTS[0][3]);
 $("#mail-server").prepend(svgIcon("server"));
-$("#mail-server").dataset.tone = "purple";
+applyTone($("#mail-server"), "purple");
 // The tabs over each part's page, the one shown marked; and Mail server marked on the left
 function mailServerBar(part) {
 	$("#mail-server").classList.add("active");
@@ -14499,7 +14664,7 @@ function mailServerBar(part) {
 			title: `mailcow's own UI at ${mailHost}, in a new tab` }, svgIcon("external"), "Open mailcow")] : []));
 }
 $("#mail-new-domain").prepend(svgIcon("plus"));
-$("#mail-new-domain").dataset.tone = "green";
+applyTone($("#mail-new-domain"), "green");
 // Nothing chosen: the domains at a glance, as Cloudflare's welcome: their counts, and the domains opened last as cards
 function drawMailWelcome() {
 	$("#mail-server").classList.remove("active");
@@ -16583,7 +16748,7 @@ async function removeDnsZone(zone) {
 }
 $("#dns-add-zone").onclick = () => run(addDnsZone);
 $("#dns-add-zone").prepend(svgIcon("plus"));
-$("#dns-add-zone").dataset.tone = "green";
+applyTone($("#dns-add-zone"), "green");
 
 // The records grouped by type, each group framed as the sites' parts on Usage: its type and what it is for at its head,
 // a line per record under it with its name, what it points to, its TTL and proxy as chips, and Edit
@@ -17656,10 +17821,14 @@ function countryPicker(rules, chosenCountries, chosenContinents, exempt = []) {
 	countries.addEventListener("change", (event) => {
 		const code = regionOf[event.target.value], box = regionBox(code);
 		const own = countriesOf(code);
+		const inChosen = Boolean(box?.checked);
 		if (box && box.checked && own.every((input) => !input.checked)) box.checked = false;
 		else if (box && !box.checked && own.every((input) => input.checked)) box.checked = true;
 		counts();
-		regroup();
+		// A country ticked on its own stays where it was clicked, not moved away under the pointer (1.0.194); one let in
+		// from a chosen region, or a region that follows it, moves to its group as a region's countries do
+		if (inChosen || Boolean(box?.checked) !== inChosen) regroup();
+		else headings();
 	});
 	counts();
 	regroup();
@@ -17668,6 +17837,12 @@ function countryPicker(rules, chosenCountries, chosenContinents, exempt = []) {
 		fields: [el("div", { className: "ns-section", textContent: "Regions" }), continents,
 			el("div", { className: "ns-section", textContent: "Countries" }), search, search.empty, countries],
 		continents: () => [...chosen()],
+		// Every region and country let in again (Reset)
+		clear: () => {
+			for (const input of [...continents.querySelectorAll("input"), ...countries.querySelectorAll("input")]) input.checked = false;
+			counts();
+			regroup();
+		},
 		countries: () => [...countries.querySelectorAll("input:checked")].map((input) => input.value).filter((code) => !chosen().has(regionOf[code])),
 		exempt: () => [...countries.querySelectorAll("input:not(:checked)")].map((input) => input.value).filter((code) => chosen().has(regionOf[code])),
 	};
@@ -17680,7 +17855,6 @@ const openSiteBlocking = (site, env) => run(async () => {
 	const where = isTarget(env) ? bindingLabel(env) || env.unit || siteLabel(site) : siteLabel(site);
 	const rules = await api(url);
 	const you = rules.you || {};
-	const youWhere = you.country ? rules.known_countries.find((item) => item.code === you.country)?.name || you.country : "";
 	const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 	// A choice as tiles, as the regions are (an icon, a name and a line under it), blue with a check when chosen
 	const tiles = (name, items, chosen, className = "") => el("div", { className: "access-regions access-options " + className }, ...items.map(([value, icon, title, text]) =>
@@ -17698,14 +17872,19 @@ const openSiteBlocking = (site, env) => run(async () => {
 		const listed = () => lines(list.value).some((line) => line.replace(/\/(32|128)$/, "") === you.address);
 		const button = el("button", { type: "button", className: "small", onclick: () => {
 			if (!listed()) list.value = [...lines(list.value), you.address].join("\n");
+			// Changed in code: said as typing is, so Save follows
+			list.dispatchEvent(new Event("input", { bubbles: true }));
 			button.hidden = true;
 			list.focus();
 		} }, svgIcon("user"), `Add mine (${you.address})`);
+		// Green as every Add: it is plain to see under the list
+		button.dataset.tone = toneFor(button.textContent, "green");
 		button.hidden = !you.address || listed();
 		list.addEventListener("input", () => { button.hidden = !you.address || listed(); });
 		return el("div", { className: "site-blocking-mine" }, button);
 	};
-	const onlyPart = el("div", { className: "site-blocking-part" }, onlyRow, ...(you.address ? [addMine(onlyList)] : []));
+	// Under a heading of its own, as Everywhere's lists are
+	const onlyPart = el("div", { className: "site-blocking-part" }, el("div", { className: "ns-section", textContent: "Addresses" }), onlyRow, ...(you.address ? [addMine(onlyList)] : []));
 	// Everywhere: the countries, regions and addresses kept out, and those always let in
 	const picker = countryPicker(rules, rules.countries, rules.continents, rules.exempt || []);
 	const blocked = el("textarea", { name: "block", className: "mono site-blocking-list", spellcheck: false, placeholder: "e.g. 203.0.113.7 Scans the site\n198.51.100.0/24",
@@ -17718,10 +17897,23 @@ const openSiteBlocking = (site, env) => run(async () => {
 			el("label", {}, "Always allowed", allowed)),
 		...(you.address ? [addMine(allowed)] : []));
 	// What those kept out get: the No access page, 403, 404, or sent to another address
-	const responses = tiles("kept_out", [["page", "shield", "No access", "A page that says so"], ["forbidden", "lock", "403", "Forbidden"],
-		["notfound", "eye-off", "404", "Not found"], ["redirect", "external", "Redirect", "To another address"]], rules.response || "page", "four");
+	// One short line under each, so icon and text stand centred and the four cards are as high
+	const responses = tiles("kept_out", [["page", "shield", "No access", "Its own page"], ["forbidden", "lock", "403", "Forbidden"],
+		["notfound", "eye-off", "404", "Not found"], ["redirect", "external", "Redirect", "Elsewhere"]],
+		// None chosen beforehand: chosen, not assumed (1.0.194). What the rules kept already, while they keep someone out
+		rules.active ? rules.response || "" : "", "four");
 	const target = el("input", { type: "url", name: "target", placeholder: "https://www.example.com/", autocomplete: "off", spellcheck: false, value: rules.target || "" });
 	const targetRow = el("label", { className: "site-blocking-target" }, "Redirect to", target);
+	// What those kept out get, last: chosen once someone is kept out; Save says it here when it is not
+	const responseNote = el("small", { className: "field-error", role: "alert", textContent: "Choose what those kept out get.", hidden: true });
+	const responseBox = el("div", { className: "site-blocking-response" }, responses, responseNote, targetRow);
+	const responseMissing = (missing) => { responseNote.hidden = !missing; responseBox.classList.toggle("missing", missing); };
+	// Shown once someone is kept out (a region, a country, an address, or these addresses only), hidden until then
+	const responseHead = el("div", { className: "ns-section", textContent: "Those kept out get" });
+	// These addresses only keeps out once an address is listed (chosen with none, nothing is yet); Everywhere by its own
+	// lists, not by what stands hidden in the other
+	const keepsOut = (rules) => rules.mode === "only" ? rules.only.length > 0 : rules.countries.length > 0 || rules.continents.length > 0 || rules.block.length > 0;
+	responses.addEventListener("change", () => responseMissing(false));
 	const update = () => {
 		const only = picked(reach) === "only";
 		onlyPart.hidden = !only;
@@ -17735,27 +17927,51 @@ const openSiteBlocking = (site, env) => run(async () => {
 	reach.addEventListener("change", () => { update(); if (picked(reach) === "only") show(onlyList, onlyPart); });
 	responses.addEventListener("change", () => { update(); if (picked(responses) === "redirect") show(target, targetRow); });
 	update();
-	openFormDialog({ icon: "shield", title: `Who may reach ${where}`, ok: "Save",
+	// What Save sends, as it stands
+	const rulesNow = () => {
+		const only = picked(reach) === "only";
+		const block = lines(blocked.value).map((line) => {
+			const [address, ...reason] = line.split(/\s+/);
+			return { address, reason: reason.join(" ") };
+		});
+		return { mode: only ? "only" : "everywhere", only: lines(onlyList.value),
+			countries: picker.countries(), continents: picker.continents(), exempt: picker.exempt(), allow: lines(allowed.value), block,
+			response: picked(responses) || "", target: picked(responses) === "redirect" ? target.value.trim() : "" };
+	};
+	// Reset: the form emptied, every rule taken out (Everywhere, nothing kept out, no address); saved only by Save
+	const reset = tonedButton("Reset", "undo", "red", () => {
+		reach.querySelector('input[value="everywhere"]').checked = true;
+		for (const input of responses.querySelectorAll("input")) input.checked = false;
+		picker.clear();
+		for (const list of [onlyList, blocked, allowed]) {
+			list.value = "";
+			list.dispatchEvent(new Event("input", { bubbles: true }));
+		}
+		target.value = "";
+		responseMissing(false);
+		update();
+		reach.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	openFormDialog({ icon: "shield", title: `Who may reach ${where}`, ok: "Save", extra: [reset],
 		text: site.admin ? "It gives root access to this server: only your own addresses is the safest. Harbor's own addresses are never kept out."
 			: "An address always allowed is let in whatever its country; Let's Encrypt is never kept out.",
 		fields: [
-			...(you.address ? [el("p", { className: "access-you" }, svgIcon("user"), `You are at ${you.address}${youWhere ? `, in ${youWhere}` : ""}: never kept out by what you save here.`)] : []),
 			el("div", { className: "ns-section", textContent: "Reached from" }), reach, onlyPart, everywherePart,
-			el("div", { className: "ns-section", textContent: "Those kept out get" }),
-			el("div", { className: "site-blocking-response" }, responses, targetRow),
+			responseHead, responseBox,
 		],
 		submit: async (form) => {
 			clearFieldErrors(form);
-			const block = lines(blocked.value).map((line) => {
-				const [address, ...reason] = line.split(/\s+/);
-				return { address, reason: reason.join(" ") };
-			});
-			const only = picked(reach) === "only";
+			// Someone kept out and nothing chosen for them: brought into view and said there, nothing saved
+			const now = rulesNow();
+			if (!now.response && keepsOut(now)) {
+				responseMissing(true);
+				responseBox.scrollIntoView({ block: "center", behavior: "smooth" });
+				return false;
+			}
 			let answer;
 			try {
-				answer = await api(url, { method: "PUT", json: { mode: only ? "only" : "everywhere", only: lines(onlyList.value),
-					countries: picker.countries(), continents: picker.continents(), exempt: picker.exempt(), allow: lines(allowed.value), block,
-					response: picked(responses), target: picked(responses) === "redirect" ? target.value.trim() : "" } });
+				// No one kept out: what they would get is not asked, the No access page kept as before
+				answer = await api(url, { method: "PUT", json: { ...now, response: now.response || "page" } });
 			} catch (failure) {
 				const field = { only: onlyList, block: blocked, allow: allowed, target }[failure.data?.field];
 				if (field) {
@@ -17768,6 +17984,24 @@ const openSiteBlocking = (site, env) => run(async () => {
 			else toast(`Saved who may reach ${where}`, "ok");
 			await loadSites();
 		} });
+	// Save is off until something is changed: as it was opened there is nothing to save (1.0.194)
+	const openedRules = rulesNow(), opened = JSON.stringify(openedRules);
+	const saveOk = $("#form-dialog-ok");
+	const unchanged = () => {
+		const now = rulesNow();
+		// Held back as Rename… holds a taken name (data-blocked): the form dialog's own check on each change keeps it so
+		// Nothing to save also when no one is kept out, now or before: an address always allowed alone changes nothing
+		const same = JSON.stringify(now) === opened || (!keepsOut(now) && !keepsOut(openedRules));
+		if (same) reach.dataset.blocked = ""; else delete reach.dataset.blocked;
+		saveOk.disabled = same;
+		responseHead.hidden = responseBox.hidden = !keepsOut(now);
+		// Shown only on rules saved before, while there is something of them to take out: what is only typed now is
+		// undone by Cancel, and Reset on it would leave nothing to save
+		reset.hidden = !(keepsOut(openedRules) || openedRules.allow.length) || (!keepsOut(now) && !now.allow.length);
+	};
+	// On its own parts, made anew each time it opens (the dialog's fields are shared with every other form dialog)
+	for (const part of [reach, responseBox, onlyPart, everywherePart]) for (const kind of ["input", "change"]) part.addEventListener(kind, unchanged);
+	unchanged();
 });
 // The blocked addresses last shown, filtered again as the filter is typed in (shown from five, as the users' is)
 let blockedShown = [];
@@ -18111,7 +18345,8 @@ function databaseScopes(name, initial, withChosen = true) {
 }
 
 function siteGrantRow(name, envKeys, grant, user = null) {
-	const site = allSites.find((item) => item.name === name);
+	// The site on the server the user's access is for (a member's, chosen above), else by its name alone
+	const site = listedSite(name, userServer) || allSites.find((item) => item.name === name);
 	const label = (key) => {
 		const env = site?.environments.find((item) => envKeyOf(item) === key);
 		return key === "main" ? `Main site${env ? " · " + (bindingLabel(env) || siteLabel(site)) : ""}` : (env && bindingLabel(env)) || key;
@@ -18122,7 +18357,10 @@ function siteGrantRow(name, envKeys, grant, user = null) {
 	const envBoxes = envKeys.map((key) => {
 		const box = el("input", { type: "checkbox", value: key, checked: chosen.has(key) });
 		box.dataset.env = key;
-		return [key, box, el("label", { className: "grant-chip" + (key === "main" ? " main" : "") }, box, el("span", { textContent: label(key) }))];
+		// Locked alone: said in its chip, as on its card
+		const env = site?.environments.find((item) => envKeyOf(item) === key);
+		const locked = site && !site.locked && env ? lockBadge(site, env) : null;
+		return [key, box, el("label", { className: "grant-chip" + (key === "main" ? " main" : "") }, box, el("span", { textContent: label(key) }), ...(locked ? [locked] : []))];
 	});
 	// Environments added later: as given; a site not given yet has none, and gets them as the template the user started
 	// from says (or the default) once the whole site is chosen. Ticked on its own, it gives the site (those added later)
@@ -18165,12 +18403,14 @@ function siteGrantRow(name, envKeys, grant, user = null) {
 	body.append(el("div", { className: "user-limits grant-limits site-size-limit" }, size,
 		...(made ? [] : [el("p", { className: "hint", textContent: "Empty: no limit. Set, the site counts as theirs in Usage, with a warning and a mail past it, until it is taken from them. It is the site and all its environments, wherever they run." })])));
 	const row = el("div", { className: "grant-site" },
-		el("div", { className: "grant-head" }, el("label", {}, whole, el("strong", { textContent: site ? siteLabel(site) : name })),
+		// Locked: only said by its name, not undone here. It can be given all the same: a lock is the administrators', and
+		// those it is given work on it
+		el("div", { className: "grant-head" }, el("label", {}, whole, el("strong", { textContent: site ? siteLabel(site) : name })), ...listedLockMarks(site),
 			el("span", { className: "muted", textContent: envKeys.length > 1 ? `${envKeys.length - 1} environment${envKeys.length === 2 ? "" : "s"}` : "" }), toggle),
 		body);
 	row.dataset.site = name;
 	// What the filter matches: the site's name and what it is shown as, and its environments
-	row.dataset.search = [name, site ? siteLabel(site) : "", ...envKeys.map(label)].join(" ");
+	row.dataset.search = [name, site ? siteLabel(site) : "", ...envKeys.map(label), row.querySelector(".lock-info") ? "locked" : ""].join(" ");
 	row.collect = () => {
 		// Those there now that are chosen, and those added later on their own: one of them, none, or all
 		const envs = envBoxes.filter(([, box]) => box.checked).map(([key]) => key);
@@ -18837,7 +19077,7 @@ function useUserTemplate(template) {
 	userForm.elements.secret_new.value = typed.password;
 }
 // Save keeps the window open, Save and close (Enter) closes it
-$("#user-save-stay").dataset.tone = "teal";
+applyTone($("#user-save-stay"), "green");
 $("#user-save-stay").prepend(svgIcon("check"));
 $("#user-save-stay").classList.add("toned-action");
 $("#user-save-stay").onclick = () => { if (userForm.reportValidity()) saveUserForm(false); };
@@ -19019,7 +19259,7 @@ $("#menu-audit").onclick = () => {
 };
 $("#audit-search").oninput = renderAudit;
 $("#audit-close").onclick = () => auditDialog.close();
-$("#audit-clear").dataset.tone = "red";
+applyTone($("#audit-clear"), "red");
 $("#audit-clear").prepend(svgIcon("eraser"));
 // Only root clears the log: what another administrator did stays to be seen. The clearing is the first line after.
 $("#audit-clear").onclick = () => run(async () => {
@@ -19308,6 +19548,26 @@ function fieldError(field, message) {
 	label.append(said);
 	markMissing(field);
 	field.addEventListener("input", () => said.remove(), { once: true });
+}
+// Every field the browser finds not valid as a form is sent (required, a pattern, an address) is red as one the server
+// refused, everywhere alike (1.0.194); red until it is valid
+document.addEventListener("invalid", (event) => {
+	const field = event.target;
+	if (!(field instanceof HTMLElement)) return;
+	field.classList.add("field-missing");
+	field.setAttribute("aria-invalid", "true");
+}, true);
+for (const kind of ["input", "change"]) {
+	document.addEventListener(kind, (event) => {
+		const field = event.target;
+		if (!field?.validity?.valid || field.dataset?.blocked !== undefined) return;
+		// A choice among radios: each of its group is valid once one is chosen
+		const group = field.type === "radio" && field.name ? [...(field.form || document).querySelectorAll(`input[type="radio"][name="${CSS.escape(field.name)}"]`)] : [field];
+		for (const item of group.filter((item) => item.classList.contains("field-missing"))) {
+			item.classList.remove("field-missing");
+			item.removeAttribute("aria-invalid");
+		}
+	}, true);
 }
 function clearFieldErrors(form) {
 	for (const said of form.querySelectorAll(".field-error")) said.remove();
@@ -19626,7 +19886,7 @@ function toolUsage(sites, { major = "", installed = "" } = {}) {
 			? `Wants Node.js ${item.engines}`
 			: item.how === "package.json" || item.how === "service" ? "Says no version" : "";
 		return el("li", { className: "tool-usage-row" + (fits === false ? " misfit" : "") },
-			el("strong", { textContent: item.site }),
+			el("strong", { textContent: item.site }), ...listedLockMarks(listedSite(item.site, serverContext)),
 			el("span", { className: "muted", textContent: [how[item.how] || item.how, item.path && item.how === "package.json" ? item.path : "", note].filter(Boolean).join(" · ") }),
 			...(major ? [el("span", { className: "tool-usage-fit " + (fits === false ? "bad" : fits ? "ok" : ""),
 				textContent: fits === false ? `Not ${major}` : fits ? `${major} fits` : installed && installed === major ? "Now" : "Test it" })] : []));
@@ -21806,7 +22066,9 @@ function askRemoveServer(item) {
 				type: "button", className: "used-by-item", title: `Open ${siteLabel(site)}`,
 				onclick: () => { serverActionDialog.close(); if (isTarget(env)) unfoldedEnvs.add(site.name + "/" + (env.target || "prod")); go(siteLink(site.name)); },
 			}, el("span", { className: "badge env-" + environmentLabel(site, env).toLowerCase(), textContent: environmentLabel(site, env) }),
-				el("span", { className: "used-by-text" }, el("strong", { textContent: siteLabel(site) }), el("small", { textContent: bindingLabel(env) || env.folder || "" })),
+				// Locked: said by its name, as on its card
+				el("span", { className: "used-by-text" }, el("span", { className: "used-by-title" }, el("strong", { textContent: siteLabel(site) }), ...listedLockMarks(site, env)),
+					el("small", { textContent: bindingLabel(env) || env.folder || "" })),
 				el("span", { className: "used-by-open", textContent: "Open" }, svgIcon("chevron"))))));
 	} else if (item.move?.state === "finished") {
 		// It took over from another server: only its name here goes, nothing is done there (it is that server now)

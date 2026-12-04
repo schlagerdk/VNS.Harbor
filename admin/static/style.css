@@ -650,21 +650,41 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 /* Several actions beside the title: only the first is pushed right, the rest follow it */
 .detail-title .detail-title-action ~ .detail-title-action { margin-left: 0; }
 /* A site's padlock (1.0.189): a toned button (green open, amber locked); a user sees only the locked one, as a chip */
-span.site-lock, .site-locked-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 10px; border: 1px solid rgba(210, 153, 34, .45);
+span.site-lock { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; padding: 4px 10px; border: 1px solid rgba(210, 153, 34, .45);
 	border-radius: 999px; background: rgba(210, 153, 34, .12); color: #e3b341; font-size: 12.5px; font-weight: 600; line-height: 1.2; cursor: default; }
-span.site-lock { margin-left: auto; }
-span.site-lock .ico, .site-locked-mark .ico { width: 13px; height: 13px; margin: 0; }
-/* An environment locked alone: faded, all but its padlock and the row that unlocks it */
-.env.is-locked > :not(.actions, .env-head), .env.is-locked > .env-head > :not(.site-locked-mark) { opacity: .55; filter: saturate(.25); }
+span.site-lock .ico { width: 13px; height: 13px; margin: 0; }
+/* Locked, a button where a lock is undone (by a site's title, among an environment's actions, in Convert): a toned
+   button as Lock and Convert… are, never a badge; amber Locked, and under the pointer green Unlock, which it does */
+/* Locked and Unlock in the same place, the one not shown only hidden: the button is as wide as the wider, and does not
+   jump under the pointer. Both start where the column does (the padlock stays put), the column centred in the button */
+button.lock-toggle { display: inline-grid; grid-template-columns: max-content; justify-content: center; justify-items: start; align-items: center; }
+button.lock-toggle > span { display: inline-flex; grid-area: 1 / 1; align-items: center; gap: 6px; }
+button.lock-toggle .lock-open { visibility: hidden; }
+button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)), button.lock-toggle:focus-visible { --tone: var(--green); }
+button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-shut, button.lock-toggle:focus-visible .lock-shut { visibility: hidden; }
+button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, button.lock-toggle:focus-visible .lock-open { visibility: visible; }
+/* Locked, a badge wherever a lock is only said (a site's card, every list of sites): small, but plain to see in full
+   amber, also in a faded row; never a button */
+.lock-info { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid rgba(210, 153, 34, .5);
+	border-radius: 999px; background: rgba(210, 153, 34, .14); color: #e3b341; font-size: 11px; font-weight: 600; line-height: 1.6;
+	letter-spacing: .01em; vertical-align: middle; white-space: nowrap; cursor: default; }
+.lock-info .ico { width: 10px; height: 10px; margin: 0; }
+/* An environment locked alone: faded, all but its Locked badge (also in the list's column it stands in) and the row
+   that unlocks it */
+.env.is-locked > :not(.actions, .env-head), .env.is-locked > .env-head > :not(.lock-info, :has(.lock-info)),
+.env.is-locked > .env-head > :has(.lock-info) > :not(.lock-info) { opacity: .55; filter: saturate(.25); }
 /* A locked site's card: faded and grey as set aside, all but its padlocks (the one for its globe, and Locked by its
    name), which keep their colour; a little clearer under the pointer */
 .site.is-locked { border-color: var(--line); }
 .site.is-locked > :not(.site-head), .site.is-locked .site-head > .dot, .site.is-locked .site-identity > :not(.site-title-row),
-.site.is-locked .site-title-row > :not(.site-locked-mark) { opacity: .55; filter: saturate(.25); transition: opacity .2s; }
+.site.is-locked .site-title-row > :not(.lock-info) { opacity: .55; filter: saturate(.25); transition: opacity .2s; }
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) > :not(.site-head),
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-head > .dot,
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-identity > :not(.site-title-row),
-.site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-title-row > :not(.site-locked-mark) { opacity: .8; }
+.site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-title-row > :not(.lock-info) { opacity: .8; }
+/* Convert's locked rows (and a locked site's head): faded as its card, all but Locked in Convert…'s place */
+.convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end),
+.convert-entry.is-locked > .convert-row > .convert-end > :not(.lock-toggle) { opacity: .55; filter: saturate(.25); }
 /* A locked site's page: faded as its card, all but its padlock beside the title */
 .detail-title.is-locked > :not(.site-lock), #site-layout.is-locked, #site-targets.is-locked { opacity: .55; filter: saturate(.25); }
 .site.is-locked .site-emblem { border-color: rgba(210, 153, 34, .4); background: linear-gradient(135deg, rgba(210, 153, 34, .16), rgba(210, 153, 34, .06)); color: #e3b341; }
@@ -819,7 +839,7 @@ dialog.files-dialog { padding: 18px; }
 
 .list { position: relative; overflow-x: auto; }
 .env .actions.quick { margin-top: 12px; }
-.env .actions.quick button { background: var(--accent-soft, transparent); }
+.env .actions.quick button { background: transparent; }
 .env .actions.quick .script-menu-trigger { background: linear-gradient(135deg, rgba(88, 166, 255, .13), rgba(163, 113, 247, .1)); }
 .env .actions.quick .script-menu-trigger:hover:not(:where(:disabled, .disabled, .off)), .env .actions.quick .script-menu-trigger[aria-expanded="true"] { background: rgba(88, 166, 255, .18); }
 .env .actions.quick .script-menu-item { background: transparent; }
@@ -896,7 +916,9 @@ dialog.files-dialog { padding: 18px; }
    height (vertical-align: middle left it a little low). No margin above or under it: one there moves it off that line.
    How the button lays itself out is not changed */
 button .ico { width: 1.1em; height: 1.1em; margin: 0 6px 0 -2px; vertical-align: -0.2em; }
-button[data-tone] { --tone: var(--muted); color: var(--tone); border-color: color-mix(in srgb, var(--tone) 35%, var(--line)); background: color-mix(in srgb, var(--tone) 9%, var(--panel2)); }
+/* Outlined, everywhere alike (1.0.194): its colour in its text and border only, the page's own behind it; its colour fills
+   it under the pointer. Filled is only a section's one main action (button.primary) */
+button[data-tone] { --tone: var(--muted); color: var(--tone); border-color: color-mix(in srgb, var(--tone) 35%, var(--line)); background: transparent; }
 button[data-tone]:hover:not(:where(:disabled, .disabled, .off)) { background: color-mix(in srgb, var(--tone) 20%, var(--panel2)); border-color: var(--tone); }
 button[data-tone="blue"] { --tone: var(--blue); }
 button[data-tone="green"] { --tone: var(--green); }
@@ -905,10 +927,25 @@ button[data-tone="amber"] { --tone: #d29922; }
 button[data-tone="teal"] { --tone: #39c5cf; }
 button[data-tone="purple"] { --tone: var(--purple); }
 button[data-tone="gray"] { --tone: #9da7b3; }
+/* Interrupts what runs for a moment (Restart): its own orange, plainly not the red of Stop and Delete */
+button[data-tone="orange"] { --tone: #f0883e; }
 .menu button[data-tone] { background: transparent; border-color: transparent; color: var(--text); }
 .menu button[data-tone] .ico { color: var(--tone); }
 .menu button[data-tone]:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); border-color: transparent; }
-button.primary[data-tone] { background: #238636; border-color: #2ea043; color: #fff; }
+/* Filled, a section's or a dialog's one main action: in its kind of action's colour, a darker fill of it so white reads
+   on it (Stop red, Clear logs red, Publish green, Restart orange), as the button that opened it (1.0.194) */
+button.primary[data-tone] { --tone-fill: #238636; background: var(--tone-fill); border-color: var(--tone); color: #fff; }
+button.primary[data-tone]:hover:not(:where(:disabled, .disabled, .off)) { background: color-mix(in srgb, var(--tone-fill) 85%, #fff); border-color: var(--tone); color: #fff; }
+dialog.danger button.primary[data-tone]:not(:disabled) { background: var(--tone-fill); border-color: var(--tone); }
+button.primary[data-tone="green"] { --tone-fill: #238636; }
+button.primary[data-tone="red"] { --tone-fill: #da3633; }
+button.primary[data-tone="orange"] { --tone-fill: #bd561d; }
+button.primary[data-tone="amber"] { --tone-fill: #9e6a03; }
+button.primary[data-tone="teal"] { --tone-fill: #1b7c83; }
+button.primary[data-tone="blue"] { --tone-fill: #1f6feb; }
+button.primary[data-tone="pink"] { --tone-fill: #bf4b8a; }
+button.primary[data-tone="purple"] { --tone-fill: #8957e5; }
+button.primary[data-tone="gray"] { --tone-fill: #484f58; }
 /* The connection's buttons on one row: Cancel at the left; Remove, Test and Save at the right, each with its icon */
 #form-sql-connection menu { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #sql-connection-cancel { margin-right: auto; }
@@ -1009,6 +1046,8 @@ dialog.newsite select option { background: var(--panel2); color: var(--text); }
 .actions > .group-start { position: relative; margin-left: 17px; }
 .actions > .group-start::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: -13px; width: 1px; background: var(--line); pointer-events: none; }
 .actions > .push-right + button.danger { margin-left: 0; }
+/* Set off from the one pushing it right by a thin line (Lock, then Delete site): its room for the line kept */
+.actions > .push-right + button.group-start { margin-left: 17px; }
 .env-binding { display: flex; gap: 8px; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .env-tags { display: flex; gap: 6px; align-items: center; }
 .badge.env-development { background: rgba(88, 166, 255, .2); color: var(--blue); }
@@ -3085,6 +3124,7 @@ dialog.newsite .server-address-row { grid-template-columns: minmax(0, 3fr) minma
 .used-by-item .badge { flex: none; font-size: 10px; }
 .used-by-text { display: grid; gap: 1px; min-width: 0; }
 .used-by-text strong { font-size: 13.5px; }
+.used-by-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .used-by-text small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .used-by-open { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--blue); font-size: 12.5px; }
 .used-by-open .ico { width: 12px; height: 12px; margin: 0; }
@@ -3537,7 +3577,7 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .convert-filter-box:has(.sql-filter:not(:placeholder-shown)) .search-clear { display: grid; }
 @media (max-width: 800px) { #server-pane-convert .server-pane-head, #server-pane-export .server-pane-head { flex-wrap: wrap; } .convert-filter-box { flex: 1 1 100%; margin-left: 0; } }
 /* The environment's badge centred in its column, as small as its word; the engine's dot and name from the start of its own */
-.convert-env { display: flex; justify-content: center; min-width: 0; }
+.convert-env { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
 .convert-engine { display: flex; justify-content: flex-start; min-width: 0; }
 /* Light: an environment's badge as small as its word; the engine a dot in its colour and its name as text */
 .convert-env .badge { white-space: nowrap; }
@@ -3757,14 +3797,15 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .site-attention-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
 .site-attention-row.warn .site-attention-dot { background: #d29922; }
 .site-attention-site, .site-attention-why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.site-attention-row .badge { justify-self: start; font-size: 10px; }
+.site-attention-env { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+.site-attention-row .badge { font-size: 10px; }
 .site-attention-row small { color: var(--muted); white-space: nowrap; }
 .site-attention-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .site-attention-row button { padding: 4px 11px; font-size: 12.5px; }
 .site-attention-more { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 12px; }
 @media (max-width: 700px) {
 	.site-attention-row { grid-template-columns: 10px minmax(0, 1fr) auto auto; row-gap: 4px; }
-	.site-attention-row .badge { grid-row: 1; grid-column: 3; }
+	.site-attention-env { grid-row: 1; grid-column: 3; }
 	.site-attention-actions { grid-row: 1; grid-column: 4; }
 	.site-attention-why { grid-column: 2 / -1; white-space: normal; }
 	.site-attention-row small { grid-column: 2 / -1; }
@@ -3775,8 +3816,13 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
    beside the backoffice) */
 .meta dd.meta-with-action { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 button.meta-action, button.meta-action[data-tone] { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 0; border: 0;
-	background: none; color: var(--tone, var(--blue)); font: inherit; font-size: 13px; font-weight: 600; box-shadow: none; }
+	background: none; color: var(--tone); font: inherit; font-size: 13px; font-weight: 400; box-shadow: none; }
+/* Secondary, every one alike whatever kind of action it is (1.0.194): the page's own link blue, as the links among the
+   facts (gray reads washed out on the dark card) */
+button.meta-action, button.meta-action[data-tone] { --tone: var(--blue); }
 button.meta-action .ico { width: 14px; height: 14px; margin: 0; }
+/* Busy, its spinner in the icon's place and size: the text does not move */
+button.meta-action .btn-spinner { width: 14px; height: 14px; margin: 0; vertical-align: 0; }
 button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-action[data-tone]:hover:not(:where(:disabled, .disabled, .off)) { background: none; border: 0; text-decoration: underline; }
 /* Apache's config test, as its result: a line that says it, then what apache2ctl said, coloured */
 .configtest-result { --t: var(--green); display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--t) 40%, var(--line));
@@ -4322,6 +4368,8 @@ a.member-site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba
 .member-dot.inactive { background: var(--red); }
 .member-site-name { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .member-site-name strong, .member-site-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its name, and Locked beside it when the site is */
+.member-site-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .member-site-name small { color: var(--muted); font-size: 12px; }
 .member-envs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .member-none { margin: 0; font-size: 13px; }
@@ -4972,7 +5020,6 @@ input.taken, input.taken:focus { border-color: color-mix(in srgb, var(--red) 70%
 .card-menu-icon .ico { width: 14px; height: 14px; margin: 0; }
 .card-menu-item.danger .script-menu-item-label { color: var(--red); }
 .card-menu-item.danger:hover:not(:where(:disabled, .disabled, .off)), .card-menu-item.danger:focus-visible { border-color: rgba(248, 81, 73, .3); background: rgba(248, 81, 73, .1); }
-button[data-tone="red"] { --tone: var(--red); }
 .tool-card:has(.script-menu-panel:not([hidden])) { z-index: 10; overflow: visible; }
 /* The server in Proxmox, compact: its facts and tiles low, the hour's line a thin strip right under the bar */
 .proxmox-facts { gap: 8px; margin-bottom: 10px; }
@@ -5134,8 +5181,16 @@ button.mail-chip-link:hover:not(:where(:disabled, .disabled, .off)) .ico:last-ch
 .tool-rows .blocked-group { margin: 10px 2px 2px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; list-style: none; }
 .tool-rows .blocked-group:first-child { margin-top: 0; }
 .tool-rows .tool-row.unknown .tool-row-name { color: var(--muted); font-weight: 500; }
-dialog textarea.site-blocking-list { height: 80px; resize: none; }
+/* Three lines: the whole window fits without scrolling */
+dialog textarea.site-blocking-list { height: 58px; resize: none; }
+/* Blocking: a heading close over the choices it names, the room between sections instead (1.0.194) */
+#form-dialog-fields:has(.site-blocking-response) .ns-section { margin-bottom: 2px; }
+/* Last, the dialog's buttons right under it (1.0.194) */
 .site-blocking-response { display: grid; gap: 10px; }
+/* Someone kept out and nothing chosen for them: said under the cards, their borders red until one is chosen */
+.site-blocking-response.missing .access-region { border-color: color-mix(in srgb, var(--red) 60%, var(--line)); }
+.site-blocking-response .field-error[hidden] { display: none; }
+#form-dialog-fields:has(.site-blocking-response) .access-regions { margin-bottom: 10px; }
 .site-blocking-part[hidden] { display: none; }
 /* A choice as tiles (Reached from, what those kept out get): as the regions, but blue when chosen */
 dialog .access-options.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -5153,6 +5208,9 @@ dialog .access-region.choice:has(input:checked) { border-color: rgba(88, 166, 25
 dialog .access-region.choice:has(input:checked) .access-region-icon { color: #9ecbff; background: rgba(88, 166, 255, .18); }
 dialog .access-region.choice .access-region-check { background: var(--blue); }
 .site-blocking-response .access-options { margin: 0; }
+/* What those kept out get: one line under each title, icon and text centred in the card */
+dialog .site-blocking-response .access-options .access-region { align-items: center; }
+dialog .site-blocking-response .access-options .access-region-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog .site-blocking-target { margin: 0; }
 .site-blocking-target[hidden] { display: none; }
 .site-blocking-mine { display: flex; justify-content: flex-end; margin-top: -6px; }
@@ -5160,8 +5218,6 @@ dialog .site-blocking-target { margin: 0; }
 #blocked-section { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
 .server-pane-head.blocked-head { margin-top: 0; }
 .access-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.access-you { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
-.access-you .ico { width: 14px; height: 14px; margin: 0; }
 /* The choice of countries: chips ticked red, as they are kept out; the countries in a box of their own that scrolls */
 dialog .access-chips.choose .grant-chip { flex-direction: row; margin: 0; color: var(--text); font-size: 12.5px; }
 dialog .access-chips.choose .grant-chip input { flex: none; width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; accent-color: var(--red); }
@@ -5176,7 +5232,9 @@ dialog .access-regions { display: grid; grid-template-columns: repeat(auto-fill,
 dialog .access-region { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); cursor: pointer; transition: border-color .15s, background .15s; }
 dialog .access-region:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .2); }
 dialog .access-region input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-dialog .access-region:has(input:focus-visible) { outline: 2px solid rgba(88, 166, 255, .6); outline-offset: 2px; }
+/* Focus shown on a card not chosen: a chosen one has its blue border already, and focused as the dialog opens it would
+   look focused twice before anything is done (1.0.194) */
+dialog .access-region:has(input:focus-visible:not(:checked)) { outline: 2px solid rgba(88, 166, 255, .6); outline-offset: 2px; }
 .access-region-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--muted); background: rgba(255, 255, 255, .06); transition: color .15s, background .15s; }
 .access-region-icon .ico { width: 14px; height: 14px; margin: 0; }
 .access-region-text { display: grid; gap: 1px; min-width: 0; padding-right: 16px; }
@@ -5187,7 +5245,9 @@ dialog .access-region:has(input:focus-visible) { outline: 2px solid rgba(88, 166
 dialog .access-region:has(input:checked) { border-color: rgba(248, 81, 73, .6); background: linear-gradient(135deg, rgba(248, 81, 73, .16), rgba(247, 129, 102, .06)), var(--panel2); }
 dialog .access-region:has(input:checked) .access-region-icon { color: #ff9b94; background: rgba(248, 81, 73, .18); }
 dialog .access-region:has(input:checked) .access-region-check { display: grid; }
-dialog .access-countries { max-height: 170px; overflow-y: auto; padding: 2px; }
+/* A low box of its own (1.0.194): both groups' headings and a row of each in view, the whole window fitting without
+   scrolling; only the list scrolls, never one scroll caught in another */
+dialog .access-countries { max-height: 128px; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
 dialog .access-countries .access-group { flex: 0 0 100%; margin: 4px 0 0; color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 dialog .access-countries .access-group[hidden] { display: none; }
 dialog .access-countries .access-group ~ .access-group { margin-top: 10px; }

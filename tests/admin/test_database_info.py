@@ -199,7 +199,7 @@ with patch.dict(os.environ, {"SITE":"prod.test", "UNIT":"prod.test", "DATABASE_C
 const assert = require("node:assert/strict");
 const currentUser = {server_names: {"172.23.3.22": "sql-02"}};
 SERVERNAME
-const el = (tag, properties, ...children) => ({tag, ...properties, children});
+const el = (tag, properties, ...children) => ({tag, ...properties, children, dataset: {}, append(...items) {this.children.push(...items);}, classList: {add() {}}});
 const openLink = (text, url) => ({tag: "a", textContent: text, href: url});
 const aliasLabels = (env) => env?.display_aliases || env?.aliases || [];
 const scheme = "https";
@@ -224,7 +224,9 @@ for (const kind of ["csharp", "umbraco", "python", "html"]) {
             assert.equal(meta.children[1].tag, "dd");
             assert.equal(meta.children[1].textContent, database + (env.database_server ? " (172.23.3.21)" : ""));
             assert.equal(meta.children[2].textContent, "Database");
-            assert.equal(meta.children[3].textContent, "MyApplication");
+            // Its name, with Convert… at its right for an administrator (none here)
+            assert.equal(meta.children[3].children[0].textContent, "MyApplication");
+            assert.equal(meta.children[3].children.length, 1);
         } else assert.equal(meta.children.length, 0);
     }
 }
@@ -235,6 +237,27 @@ for (const kind of ["csharp", "umbraco", "python", "html"]) {
     ROW
     assert.equal(meta.children[1].textContent, "MS SQL (sql-02)");
     assert.ok(meta.children[1].title.startsWith("On 172.23.3.22,1433 in its connection string."));
+}
+{
+    // An administrator's: Convert… at the right of its database, to Convert DB filtered to the site
+    currentUser.admin = true;
+    const missing = false, envLocked = null, run = (action) => action(), busyClick = (button, work) => work(), openConvertFor = (site, env) => site.name + " " + env.database;
+    const svgIcon = (name) => "icon:" + name, toneFor = (label, tone) => tone;
+    const site = {kind: "umbraco", name: "shop.example.com"}, env = {database: "SQLite", database_name: "|DataDirectory|/Umbraco.sqlite.db"};
+    const meta = {children: [], append(...items) {this.children.push(...items);}};
+    ROW
+    // Its own dialog for this database, with an icon; gray as the other links beside the facts (style.css)
+    const convert = meta.children[3].children[1];
+    assert.deepEqual(convert.children, ["icon:sync", "Convert…"]);
+    assert.equal(convert.onclick(), "shop.example.com SQLite");
+    // Busy while its databases are read: a spinner in its icon's place
+    assert.ok(/busyClick\(convert, /.test(convert.onclick.toString()));
+    // Not on a locked site, where Convert DB says Locked
+    site.locked = {by: "admin"};
+    meta.children.length = 0;
+    ROW
+    assert.equal(meta.children[3].children.length, 1);
+    currentUser.admin = false;
 }
 """
         result = subprocess.run(["node", "-e", harness.replace("SERVERNAME", named).replace("ALIASES", alias_row).replace("ROW", row)], capture_output=True, text=True)

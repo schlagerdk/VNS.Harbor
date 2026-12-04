@@ -148,6 +148,18 @@ class RenameTests(unittest.TestCase):
 		change.assert_called_once_with(system, "shop.example.dk", "shop.example.dk", "www.shop.example.com", yes=True)
 		self.assertFalse(any("--install-cert" in command for command in system.commands), "Change bindings issues its certificate")
 
+	def test_its_binding_follows_also_when_it_is_another_name(self):
+		"""Change the binding too is asked whatever the binding is (1.0.194): chosen, a binding that was not the site's
+		name becomes the new name as well"""
+		from unittest import mock
+		config = self.root / "etc/apache2/sites-available/shop.example.com.conf"
+		config.write_text(config.read_text().replace("ServerName shop.example.com", "ServerName customer.example.net"))
+		self.assertIn("ServerName customer.example.net", config.read_text())
+		with mock.patch("harbor.sites.bindings.change_binding") as change:
+			system = self.server.system()
+			rename.rename_site(system, "shop.example.com", "shop.example.dk", binding=True)
+		change.assert_called_once_with(system, "shop.example.dk", "shop.example.dk", "www.shop.example.com", yes=True)
+
 	def test_a_binding_that_cannot_change_leaves_the_rename_done(self):
 		from unittest import mock
 		with mock.patch("harbor.sites.bindings.change_binding", side_effect=rename.Stop("shop.example.dk does not point here")):

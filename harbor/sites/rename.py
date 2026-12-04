@@ -329,7 +329,7 @@ def binding_follows(system, config, new, change):
 
 
 def rename_site(system, old, new, project="", binding=False):
-	"""binding: its binding the new name too, when it is the old name"""
+	"""binding: its binding the new name too, whatever it was (asked in the rename, 1.0.194)"""
 	old, new = refused(system, old, new, project)
 	current = project_of(system, Site(old).site_root)
 	if old == new:
@@ -354,7 +354,7 @@ def rename_site(system, old, new, project="", binding=False):
 	renaming = Renaming(system, old, new, old_root, new_root, units)
 	undo = renaming.undo
 
-	binding = binding and renaming.binding.lower() == old
+	binding = bool(binding)
 	system.plan([*([f"Stop {old}"] if renaming.has_service or units else []), f"Move its folder to {new_root}", "Its service and Apache config under the new name",
 	             *(["Its environments told its new name"] if found else []), *(["Its certificate under the new name"] if renaming.https and not binding else []),
 	             *([f"Its binding {new}"] if binding else [])])
@@ -543,7 +543,7 @@ def rename_remote_environment(system, site, environment, new, binding):
 	new_acme = there(f"test -f /etc/ssl/certs/{new}_ecc/{new}.conf")
 	https = bool(SSL_ON.search(conf_text))
 	old_root, new_root = Site(old).site_root, Site(new).site_root
-	binding = binding and (binding_of(conf_text) or environment.BINDING).lower() == old
+	binding = bool(binding)
 	new_service = service_renamed(service_text, old, new, old_root, new_root) if service_text else ""
 	new_conf = config_renamed(conf_text, old, new, old_root, new_root, certificate=not acme)
 	encoded = lambda text: base64.b64encode(text.encode()).decode()
@@ -574,7 +574,7 @@ def rename_remote_environment(system, site, environment, new, binding):
 def rename_environment(system, name, target, new, binding=False):
 	"""An environment on this server given a new name: its service, Apache config, root and certificate's folder. Its
 	folder too when it is named after it (/var/www/<name>, an environment moved to a folder of its own). binding: its
-	binding the new name too, when it is the old name"""
+	binding the new name too, whatever it was"""
 	site, environment, new = environment_refused(system, name, target, new)
 	if not environment.local:
 		return rename_remote_environment(system, site, environment, new, binding)
@@ -583,7 +583,7 @@ def rename_environment(system, name, target, new, binding=False):
 	new_root = Site(new).site_root if old_root == Site(old).site_root else old_root
 	renaming = Renaming(system, old, new, old_root, new_root)
 	undo = renaming.undo
-	binding = binding and (renaming.binding or environment.BINDING).lower() == old
+	binding = bool(binding)
 	system.plan([*([f"Stop {old}"] if renaming.has_service else []), "Its service and Apache config under the new name",
 	             *(["Its certificate under the new name"] if renaming.https and not binding else []), *([f"Its binding {new}"] if binding else [])])
 	try:

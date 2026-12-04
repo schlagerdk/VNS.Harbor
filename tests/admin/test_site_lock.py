@@ -44,7 +44,7 @@ class SiteLockTests(unittest.TestCase):
         self.app = Flask(__name__)
         self.ns = dict(re=re, os=os, json=json, time=time, tempfile=tempfile, abort=abort, jsonify=jsonify, request=request,
                        HARBOR_SITES=str(self.sites), audit=self.audited.append, me=lambda: {"username": "martin"},
-                       require_admin=lambda: None, site_arg=lambda data: data["site"] if data["site"] in ("shop.dk", "other.dk") else abort(400, "Unknown site"),
+                       require_admin=lambda: None, site_arg=lambda data: data["site"] if data["site"] in ("shop.dk", "other.dk", "admin.example.com") else abort(400, "Unknown site"),
                        error=lambda message, status=400: (jsonify(error=message), status),
                        site_info=lambda site, _: {"environments": ENVIRONMENTS}, WEB_ROOT=str(self.sites),
                        is_admin=lambda: self.admin, ADMIN_SITE="admin.example.com", app=self.app,
@@ -97,10 +97,21 @@ class SiteLockTests(unittest.TestCase):
                             {"kind": "publish_both", "site": "shop.dk"}, {"kind": "script", "script": "publish.sh", "site": "shop.dk"},
                             {"kind": "remote_tool", "tool": "edit_service", "site": "shop.dk"}, {"kind": "change_binding", "site": "shop.dk"},
                             {"kind": "prod_action", "site": "shop.dk"}, {"kind": "delete_site", "site": "shop.dk"},
-                            {"kind": "dotnet_package", "site": "shop.dk"}, {"kind": "delete_user_made", "sites": ["other.dk", "shop.dk"]}):
+                            {"kind": "dotnet_package", "site": "shop.dk"}, {"kind": "delete_user_made", "sites": ["other.dk", "shop.dk"]},
+                            {"kind": "site_export", "site": "shop.dk", "delete": True}):
                 with self.assertRaises(HTTPException, msg=refused) as raised:
                     refuse(refused)
                 self.assertEqual(raised.exception.code, 423)
+
+    def test_a_locked_site_is_exported_but_not_deleted_with_it(self):
+        """A customer moving away is given theirs while it is locked; deleting it waits until it is unlocked (1.0.194)"""
+        self.lock(True)
+        self.lock(True, "test.shop.dk", "test")
+        with self.app.test_request_context():
+            self.ns["refuse_locked"]({"kind": "site_export", "site": "shop.dk", "targets": ["main", "test"], "delete": False})
+            with self.assertRaises(HTTPException) as raised:
+                self.ns["refuse_locked"]({"kind": "site_export", "site": "shop.dk", "targets": ["main", "test"], "delete": True})
+            self.assertEqual(raised.exception.code, 423)
 
     def test_a_lock_file_that_cannot_be_read_still_locks(self):
         (self.sites / "shop.dk/locked.json").write_text("not json")
@@ -146,6 +157,29 @@ class EnvironmentLockTests(SiteLockTests):
         self.assertIsNone(self.lock(False, "test.shop.dk", "test").json["locked"])
         self.assertEqual(self.ns["env_locks"]("shop.dk"), {})
         self.assertEqual(self.audited, ["Locked shop.dk · test", "Unlocked shop.dk · test"])
+
+    def test_the_main_site_is_never_locked_alone(self):
+        """The whole site is locked, never its main site alone; one locked so before can still be unlocked (1.0.194)"""
+        answer = self.lock(True, "shop.dk", "main")
+        self.assertEqual(answer.status_code, 400)
+        self.assertIn("Lock site", answer.json["error"])
+        self.assertFalse((self.sites / "shop.dk/locked.main.json").exists())
+        (self.sites / "shop.dk/locked.main.json").write_text(json.dumps({"by": "martin", "at": 1}))
+        self.assertIsNone(self.lock(False, "shop.dk", "main").json["locked"])
+        self.assertFalse((self.sites / "shop.dk/locked.main.json").exists())
+
+    def test_the_admin_site_is_never_locked(self):
+        """Harbor itself, changed by its updates: Lock site is not on its page, and refused (1.0.194); one locked before
+        can still be unlocked"""
+        (self.sites / "admin.example.com").mkdir()
+        lock = lambda locked: self.client.post("/api/sites/admin.example.com/lock", json={"locked": locked, "confirmation": "admin.example.com"})
+        answer = lock(True)
+        self.assertEqual(answer.status_code, 400)
+        self.assertIn("Harbor itself", answer.json["error"])
+        self.assertFalse((self.sites / "admin.example.com/locked.json").exists())
+        (self.sites / "admin.example.com/locked.json").write_text(json.dumps({"by": "martin", "at": 1}))
+        self.assertIsNone(lock(False).json["locked"])
+        self.assertFalse((self.sites / "admin.example.com/locked.json").exists())
 
     def test_only_what_is_done_to_it_is_refused(self):
         self.lock(True, "test.shop.dk", "test")

@@ -2,6 +2,62 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.194] - Unreleased
+
+### Changes
+
+- A locked site says Locked wherever sites are listed, as its card does: Convert, Export, Usage, the sites given to a
+  user, the sites that use a tool under Tools, Needs attention, the members' sites on a master, Remove server's list and
+  Adopt's main sites. An environment locked alone says it beside its badge. A badge only says it, with who locked it and
+  when on hover; it is said once (a locked site's environments do not say their own locks as well). Convert's, Export's
+  and Users' filters find locked.
+- A lock is undone by a button: amber Locked, green Unlock under the pointer, its name typed as before, on the server
+  the site is on. By the site's title, among a locked environment's actions on its page, and in Convert.
+- The site's padlock button says Lock site, and the main site's card no longer has a Lock of its own (Lock site locks it):
+  the main site is never locked alone. Each environment keeps its own Lock site, at the right before Delete site, set
+  off from it by a thin line. The packages' Check below Lock site is teal, as Check service, not amber as the lock nor
+  blue as the versions it lists.
+- The admin site, Harbor itself, has no Lock site and is not locked (one locked before can still be unlocked).
+- Convert: a locked site or environment is not offered Convert… or Roll back…; Locked stands in Convert…'s place, a button
+  as large as it, and not by the site's name as well. A locked row is faded as a locked site's card is, all but Locked.
+- A locked site can be exported, so a customer moving away is given theirs: Export… is offered as before, without
+  deleting the site from Harbor, which waits until it is unlocked.
+- A button's colour says what kind of action it is, the same everywhere: green creates or starts (Publish, Add, Save,
+  Set up, Issue certificate), red removes or stops (Delete, Stop, Clear logs), orange interrupts what runs a moment
+  (Restart, Switch over), amber locks, teal checks and tests (Check, Test run, Send test), purple moves or copies data
+  (Sync settings, Copy site, Import, Export, Convert, Restore, Backup), blue opens something to look at or work in
+  (Shell, Files, Logs, Open, Download), gray is secondary (Back, Copy link) and changes settings (Edit service, Change
+  bindings, Rename, Sync setup). Its label decides it through one map in the admin.
+- Toned buttons are outlined everywhere alike, their colour in text and border, as the environment's actions were; only
+  a section's one main action is filled. Check by the packages was tinted and Check service outlined.
+- A confirmation's button has the colour of what it does, as the button that opened it: Clear logs asks with a red
+  Clear logs, not a green one; a filled button takes its kind of action's colour (Restart orange, Lock amber, Convert purple).
+- The links beside an environment's facts (Change bindings…, Backoffice login…, Convert…, Rename…) have one colour,
+  the page's link blue and plain weight, as the links among the facts.
+- The Database row of an environment's page has Convert… at its right, with its icon, as Rename… beside the folder: it
+  opens Convert DB's dialog for that database at once (an administrator's, not on a locked site), its icon a spinner
+  while the databases are read, and the page is drawn again when it is done.
+- Rename… always asks whether the binding becomes the new name too, whatever the binding is now (before only when it was
+  the site's name); it is off until chosen.
+- Blocking's "Those kept out get" cards have one short line each under their title, icon and text centred in the card.
+- Blocking asks what those kept out get last, once someone is kept out (a region, a country, an address, or these
+  addresses only), and nothing is chosen beforehand; Save without it brings it into view and says it. These addresses
+  only's list is under an Addresses heading as Everywhere's, and the address lists are three lines high, so the whole
+  window fits.
+- Blocking no longer says which address you are at above it: Add mine beside Always allowed still adds it.
+- Blocking's Save is off until something is changed that keeps someone out, or lets in those kept out before: an
+  address always allowed alone saves nothing.
+- Blocking has Reset beside Save on a site with rules saved: the form emptied (Everywhere, nothing kept out, no address),
+  saved by Save.
+- Blocking's Add mine is green, as every Add, so it does not blend into the page.
+- Blocking: a country ticked on its own stays where it was clicked, not moved to Kept out under the pointer; a region,
+  and a country let in from a chosen region, still moves its countries to their group.
+- Every field the browser finds not valid when a form is sent (one left empty that must be filled in, a pattern, an
+  address) has a red border, as a field the server refuses, until it is valid.
+- A chosen choice card has no focus ring on top of its border, as the dialog opens on it.
+- Blocking's list of countries is a lower box, about three rows, so the window fits without scrolling and only the list
+  scrolls, never one scroll caught in the other.
+
 ## [1.0.193] - 2026-12-04
 
 ### Fixes

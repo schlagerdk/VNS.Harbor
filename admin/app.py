@@ -5479,6 +5479,10 @@ def refuse_locked(data):
     Publish all and Sync settings to all leave them out instead. A user's is not stopped: a lock is the administrators'"""
     if not isinstance(data, dict) or data.get("kind") == "bulk" or not is_admin():
         return
+    # An export only reads the site, so a customer moving away can be given theirs while it is locked; deleting it with
+    # the export changes it, and waits until it is unlocked
+    if data.get("kind") == "site_export" and not data.get("delete"):
+        return
     names = [data.get("site")] + (data.get("sites") if isinstance(data.get("sites"), list) else [])
     for name in names:
         if site_lock(name):
@@ -7515,14 +7519,17 @@ def api_site_rename_check(name):
 @app.route("/api/sites/<name>/lock", methods=["POST"])
 def api_site_lock(name):
     """Lock a site, or unlock it (an administrator's): its name typed to confirm either. Locked, Harbor changes nothing
-    of it, by hand or by a multi action, until it is unlocked. With env, one environment of it alone (the main site,
-    or one of its environments), its binding typed"""
+    of it, by hand or by a multi action, until it is unlocked. With env, one of its environments alone, its binding
+    typed. The main site is never locked alone (the whole site is): one locked so before can still be unlocked"""
     require_admin()
     site = site_arg({"site": name})
     data = request.get_json(silent=True) or {}
     locked = data.get("locked")
     if not isinstance(locked, bool):
         abort(400, "Lock or unlock")
+    # The admin site is Harbor itself: updates change it, so it is never locked (one locked before can be unlocked)
+    if locked and site == ADMIN_SITE:
+        abort(400, "The admin site is Harbor itself and is not locked.")
     env = data.get("env")
     if env is None:
         if data.get("confirmation") != site:
@@ -7531,6 +7538,8 @@ def api_site_lock(name):
     else:
         if not isinstance(env, str) or not ENV_LOCK_RE.fullmatch(env):
             abort(400, "Unknown environment")
+        if locked and env == "main":
+            abort(400, "The main site is not locked alone: lock the whole site with Lock site.")
         found = next((item for item in site_info(site, {}).get("environments", [])
                       if (item.get("key") == "main" and env == "main") or (item.get("key") != "main" and (item.get("target") or "prod") == env)), None)
         if found is None:
