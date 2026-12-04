@@ -2,6 +2,21 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.195] - Unreleased
+
+### Changes
+
+- DNS Export shows the zone file in a window, as Import does: Copy puts it on the clipboard, Download (with a download icon) saves it as a file.
+  Both windows are of the usual width, not wide.
+- DNS Import has Fix domain above the zone file when it is another domain's (an export of one site pasted into another):
+  it changes that domain and every name under it to the open domain.
+- A filled blue button (Download) is a deeper blue without the light rim.
+- What an import makes and leaves out is shown in a dialog of the usual width, why a line is left out under it; Nothing
+  to import has no empty band.
+- Import shows the records the domain has already, faded with a green There, not only how many.
+- DNS Export leaves out the domain's own name servers: they are its DNS host's, and an import left them out anyway.
+  Name servers of a name under it stay.
+
 ## [1.0.194] - 2026-12-04
 
 ### Changes

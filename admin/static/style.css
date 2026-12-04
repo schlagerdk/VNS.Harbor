@@ -942,7 +942,9 @@ button.primary[data-tone="red"] { --tone-fill: #da3633; }
 button.primary[data-tone="orange"] { --tone-fill: #bd561d; }
 button.primary[data-tone="amber"] { --tone-fill: #9e6a03; }
 button.primary[data-tone="teal"] { --tone-fill: #1b7c83; }
-button.primary[data-tone="blue"] { --tone-fill: #1f6feb; }
+/* Blue filled: a deeper blue, as heavy as the other fills, without the light rim that made it glare (1.0.195) */
+button.primary[data-tone="blue"] { --tone-fill: #1858c4; border-color: #1858c4; }
+button.primary[data-tone="blue"]:hover:not(:where(:disabled, .disabled, .off)) { border-color: color-mix(in srgb, #1858c4 85%, #fff); }
 button.primary[data-tone="pink"] { --tone-fill: #bf4b8a; }
 button.primary[data-tone="purple"] { --tone-fill: #8957e5; }
 button.primary[data-tone="gray"] { --tone-fill: #484f58; }
@@ -3010,6 +3012,8 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .tool-actions .tool-danger { color: var(--red); border-color: rgba(248, 81, 73, .35); }
 .tool-actions .tool-danger:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(248, 81, 73, .1); border-color: rgba(248, 81, 73, .4); }
 .server-action-fields { display: grid; gap: 4px; }
+/* A dialog with nothing but its head and buttons (Nothing to import): no empty band between them */
+#form-dialog-fields:empty { display: none; }
 .server-action-fields .type-card { cursor: pointer; }
 .server-editions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 8px; padding: 0; border: 0; }
 .server-editions legend { margin-bottom: 8px; color: var(--muted); font-size: 13px; }
@@ -4080,17 +4084,26 @@ dialog .dns-proxy-row .switch:checked { border-color: #f0883e; background: #f088
 .cf-part-bar > button { margin-left: auto; }
 .cf-part-bar > .dns-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 /* Import: the zone file pasted or chosen, then the records it makes as rows (type, name, data, TTL), and what is left out */
-.dns-import-text { width: 100%; height: 260px; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; white-space: pre; overflow: auto; }
+/* A field's own heading row, its words and a small action at the right: as a label of the dialog looks */
+dialog div.dns-field { margin-bottom: 12px; color: var(--muted); font-size: 12.5px; }
+.dns-field-head { display: flex; align-items: center; gap: 10px; min-height: 18px; }
+.dns-import-text { width: 100%; height: 200px; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; white-space: pre; overflow: auto; }
 .dns-import-list, .dns-import-left { display: grid; max-height: 46vh; overflow-y: auto; border: 1px solid rgba(255, 255, 255, .1); border-radius: 12px; background: rgba(255, 255, 255, .025); }
 .dns-import-left { max-height: 26vh; }
 .dns-import-row { display: grid; grid-template-columns: 58px minmax(80px, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 10px; padding: 8px 12px; font-size: 12.5px; }
 .dns-import-row + .dns-import-row { border-top: 1px solid rgba(255, 255, 255, .05); }
-.dns-import-row.left { grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr); color: var(--muted); }
+/* Left out: its line, and why under it (a dialog of the usual width) */
+.dns-import-row.left { grid-template-columns: 18px minmax(0, 1fr); row-gap: 4px; color: var(--muted); }
+.dns-import-row.left small { grid-column: 2; }
 .dns-import-row.left .ico { width: 16px; height: 16px; color: #e3b341; }
 .dns-import-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dns-import-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; border-radius: 8px;
 	background: rgba(0, 0, 0, .25); color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .dns-import-chips { display: flex; gap: 6px; }
+/* There already: faded, its check green */
+.dns-import-row.there > :not(.dns-import-chips) { opacity: .6; }
+.dns-chip.there { background: rgba(63, 185, 80, .14); color: #56d364; }
+.dns-chip.there .ico { color: #56d364; }
 #cf-part-dns > #dns-records { min-width: 0; }
 .cf-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 24px; padding: 14px 16px;
 	border: 1px solid rgba(255, 255, 255, .1); border-radius: 12px; background: rgba(255, 255, 255, .025); }

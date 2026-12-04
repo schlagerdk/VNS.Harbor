@@ -11575,7 +11575,7 @@ function menuCard() {
 // A dialog of fields for a setting saved straight away (not a task): submit(form) saves, and closes it when it went well.
 // Without ok it only shows (a log): its one button closes it.
 const formDialog = $("#dlg-form");
-function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null, extra = [], wide = false, danger = false, closeOnly = false }) {
+function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "check", submit = null, extra = [], wide = false, danger = false, closeOnly = false }) {
 	showFormError("");
 	formDialog.classList.toggle("wide", wide);
 	// A delete looks as every other confirmation that deletes (ask with danger): no banner or icon at the top, its title
@@ -11601,7 +11601,7 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 	// Only to look at and copy from: one Close button, where the dialog's button stands, and no Cancel
 	$("#form-dialog-ok").hidden = !ok && !closeOnly;
 	$("#form-dialog-ok").classList.toggle("primary", !closeOnly);
-	$("#form-dialog-ok").replaceChildren(...(closeOnly ? ["Close"] : ok ? [...(danger ? [] : [svgIcon("check")]), ok] : []));
+	$("#form-dialog-ok").replaceChildren(...(closeOnly ? ["Close"] : ok ? [...(danger ? [] : [svgIcon(okIcon)]), ok] : []));
 	$("#form-dialog-ok").dataset.tone = closeOnly ? "gray" : toneFor(ok, danger ? "red" : "green");
 	$("#form-dialog-cancel").hidden = closeOnly;
 	$("#form-dialog-cancel").textContent = ok ? "Cancel" : "Close";
@@ -16985,24 +16985,57 @@ function editDnsRecord(record = null) {
 			await dnsReload();
 		} });
 }
-// Export: the domain's records as a zone file (BIND), downloaded, which Cloudflare, Simply.com and most DNS hosts import
+// Export: the domain's records as a zone file (BIND), which Cloudflare, Simply.com and most DNS hosts import. Shown in a
+// window as Import's (1.0.194): copied from there, or downloaded when a file is wanted
 async function exportDnsZone() {
 	const file = await api(`${dnsBase()}/export`);
-	const link = el("a", { href: URL.createObjectURL(new Blob([file.text], { type: "text/plain" })), download: file.name });
-	document.body.append(link);
-	link.click();
-	link.remove();
-	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-	toast(`${file.name} is downloaded.`, "ok");
+	const area = el("textarea", { className: "dns-import-text", readOnly: true, spellcheck: false, value: file.text });
+	const download = () => {
+		const link = el("a", { href: URL.createObjectURL(new Blob([file.text], { type: "text/plain" })), download: file.name });
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+		toast(`${file.name} is downloaded.`, "ok");
+	};
+	const copy = tonedButton("Copy", "copy", "pink", () => run(async () => {
+		await copyText(file.text, formDialog);
+		toast(`The records of ${dnsOpenName()} are copied.`, "ok");
+	}));
+	openFormDialog({ icon: "download", title: `Export ${dnsOpenName()}`, ok: "Download", okIcon: "download",
+		text: "Its records as a zone file (BIND), which Cloudflare, Simply.com and most DNS hosts import: copy it, or download it as a file.",
+		fields: [el("label", { className: "dns-field" }, "Zone file", area, el("small", { className: "hint", textContent: file.name }))],
+		extra: [copy],
+		submit: async () => { download(); } });
 }
 // Import: a zone file pasted or chosen, read first, then what it makes shown (what is there already and what is left
 // out said), and made only when that is confirmed. Nothing is changed or deleted: only records the domain has not
-const dnsImportLine = (record) => el("div", { className: "dns-import-row" },
+const dnsImportLine = (record, there = false) => el("div", { className: "dns-import-row" + (there ? " there" : "") },
 	el("span", { className: "badge dns-type dns-type-" + record.type.toLowerCase(), textContent: record.type }),
 	el("strong", { className: "dns-import-name", title: record.name, textContent: dnsShortName(record.name) }),
 	el("code", { className: "dns-import-content", title: record.content, textContent: record.content }),
 	el("span", { className: "dns-import-chips" }, el("span", { className: "dns-chip", title: "TTL" }, svgIcon("clock"), dnsTtl(record.ttl)),
-		...(record.proxied ? [el("span", { className: "dns-chip proxied" }, svgIcon("cloud"), "Proxied")] : [])));
+		...(record.proxied ? [el("span", { className: "dns-chip proxied" }, svgIcon("cloud"), "Proxied")] : []),
+		...(there ? [el("span", { className: "dns-chip there", title: "The domain has it already: it is not made again" }, svgIcon("check"), "There")] : [])));
+// The domain a zone file is of: its $ORIGIN, else its SOA's owner, else the name in the comment it starts with (Harbor's
+// and Cloudflare's exports say it there)
+function zoneFileDomain(text) {
+	const clean = (name) => (name || "").trim().replace(/\.$/, "").toLowerCase();
+	const origin = text.match(/^\$ORIGIN\s+(\S+)/im);
+	if (origin) return clean(origin[1]);
+	const soa = text.match(/^(\S+\.)\s+(?:\d+\s+)?(?:IN\s+)?SOA\s/im);
+	if (soa) return clean(soa[1]);
+	const said = text.match(/^;+\s*([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/im);
+	return said ? clean(said[1]) : "";
+}
+// Every name of one domain made another's: the domain and the names under it, never a longer name that ends the same
+// (x304.dk is not 304.dk's)
+function zoneFileRetarget(text, from, to) {
+	const name = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	let count = 0;
+	const changed = text.replace(new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "gi"), () => { count += 1; return to; });
+	return { text: changed, count };
+}
 function importDnsZone(text = "") {
 	const area = el("textarea", { name: "zone_file", rows: 12, spellcheck: false, required: true, className: "dns-import-text", value: text,
 		placeholder: `$ORIGIN ${dnsOpenName()}.\n@\t3600\tIN\tA\t203.0.113.10\nwww\t3600\tIN\tCNAME\t${dnsOpenName()}.` });
@@ -17014,10 +17047,27 @@ function importDnsZone(text = "") {
 		if (file.size > 1024 * 1024) throw new Error("The zone file is larger than 1 MB.");
 		area.value = await file.text();
 		chosen.textContent = file.name;
+		fixable();
 	});
-	openFormDialog({ icon: "upload", title: `Import records into ${dnsOpenName()}`, ok: "Read records", wide: true,
+	// Fix domain: a file of another domain (an export of one site pasted into another) made this one's. Shown only then
+	const fix = el("button", { type: "button", className: "meta-action", hidden: true, onclick: () => {
+		const from = zoneFileDomain(area.value), to = dnsOpenName().toLowerCase();
+		const done = zoneFileRetarget(area.value, from, to);
+		area.value = done.text;
+		fixable();
+		toast(`${from} changed to ${to} in ${done.count} place${done.count === 1 ? "" : "s"}.`, "ok");
+	} }, svgIcon("pencil"), "Fix domain");
+	const fixable = () => {
+		const found = zoneFileDomain(area.value);
+		fix.hidden = !found || found === dnsOpenName().toLowerCase();
+		fix.title = fix.hidden ? "" : `Change ${found} to ${dnsOpenName()} everywhere in it`;
+	};
+	area.addEventListener("input", fixable);
+	fixable();
+	openFormDialog({ icon: "upload", title: `Import records into ${dnsOpenName()}`, ok: "Read records",
 		text: `Records the file has and ${dnsOpenName()} has not are made in ${dnsKeeper()}; none is changed or deleted. You see what is made before it is.`,
-		fields: [el("label", { className: "dns-field" }, "Zone file", area, chosen), picker],
+		// Not a label: a click on its words would press Fix domain, the first control in it
+		fields: [el("div", { className: "dns-field" }, el("div", { className: "dns-field-head" }, el("span", { textContent: "Zone file" }), fix), area, chosen), picker],
 		extra: [tonedButton("Choose file…", "folder", "blue", () => picker.click())],
 		submit: async () => {
 			const plan = await api(`${dnsBase()}/import`, { method: "POST", json: { text: area.value, dry: true } });
@@ -17027,15 +17077,19 @@ function importDnsZone(text = "") {
 }
 function showDnsImport(text, plan) {
 	const count = plan.make.length;
-	const said = [`${count} record${count === 1 ? "" : "s"} to make`, ...(plan.there ? [`${plan.there} there already`] : []), ...(plan.left.length ? [`${plan.left.length} left out`] : [])];
+	const there = plan.there || [];
+	const said = [`${count} record${count === 1 ? "" : "s"} to make`, ...(there.length ? [`${there.length} there already`] : []), ...(plan.left.length ? [`${plan.left.length} left out`] : [])];
+	// Those the domain has already: shown, faded with a check, so it is seen what the file had (1.0.195)
+	const already = there.length ? [...(count ? [el("div", { className: "ns-section", textContent: "There already" })] : []),
+		el("div", { className: "dns-import-list" }, ...there.map((record) => dnsImportLine(record, true)))] : [];
 	const left = plan.left.length ? [el("div", { className: "ns-section", textContent: "Left out" }),
 		el("div", { className: "dns-import-left" }, ...plan.left.map((item) => el("div", { className: "dns-import-row left" }, svgIcon("alert"),
 			el("code", { className: "dns-import-content", title: item.text, textContent: (item.line ? `${item.line}: ` : "") + item.text }),
 			el("small", { textContent: item.why }))))] : [];
 	openFormDialog({ icon: "upload", title: count ? `Import ${count} record${count === 1 ? "" : "s"} into ${dnsOpenName()}?` : `Nothing to import into ${dnsOpenName()}`,
-		ok: count ? `Import ${count} record${count === 1 ? "" : "s"}` : "", closeOnly: !count, wide: true,
+		ok: count ? `Import ${count} record${count === 1 ? "" : "s"}` : "", closeOnly: !count,
 		text: said.join(", ") + (count ? `. They are made in ${dnsKeeper()} at once.` : "."),
-		fields: [...(count ? [el("div", { className: "dns-import-list" }, ...plan.make.map(dnsImportLine))] : []), ...left],
+		fields: [...(count ? [el("div", { className: "dns-import-list" }, ...plan.make.map((record) => dnsImportLine(record)))] : []), ...already, ...left],
 		extra: [tonedButton("Back", "undo", "amber", () => importDnsZone(text))],
 		submit: async () => {
 			const done = await api(`${dnsBase()}/import`, { method: "POST", json: { text, dry: false } });

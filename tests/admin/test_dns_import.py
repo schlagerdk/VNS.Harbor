@@ -77,7 +77,8 @@ class DnsImportTests(unittest.TestCase):
 		self.assertEqual(self.made, [], "a dry read makes nothing")
 		plan = answer.get_json()
 		self.assertEqual([item["type"] for item in plan["make"]], ["CNAME", "MX"])
-		self.assertEqual(plan["there"], 1)
+		# Those the domain has already are shown, each once
+		self.assertEqual([(item["type"], item["name"]) for item in plan["there"]], [("A", "shop.dk")])
 		answer, _ = self.post(text=FILE, dry=False)
 		self.assertEqual(answer.get_json()["made"], 2)
 		self.assertEqual([body["type"] for body in self.made], ["CNAME", "MX"])
@@ -90,12 +91,20 @@ class DnsImportTests(unittest.TestCase):
 		self.assertEqual(code, 400)
 		self.assertIn("Paste a zone file", answer.get_json()["error"])
 
-	def test_export_has_the_records_and_the_name_servers(self):
+	def test_export_has_the_records_and_not_the_domain_s_own_name_servers(self):
+		"""Its name servers are its DNS host's, set by the host it goes to and left out by an import (1.0.195)"""
 		with self.app.test_request_context():
 			file = self.ns["api_dns_export"](ZONE).get_json()
 		self.assertEqual(file["name"], "shop.dk.zone")
-		self.assertIn("a.ns.cloudflare.com.", file["text"])
+		self.assertNotIn("a.ns.cloudflare.com", file["text"])
 		self.assertIn("203.0.113.10 ; cf_tags=cf-proxied:true", file["text"])
+
+	def test_a_part_handed_elsewhere_keeps_its_name_servers(self):
+		records = [{"type": "NS", "name": "shop.dk", "content": "a.ns.cloudflare.com", "ttl": 86400},
+			{"type": "NS", "name": "lab.shop.dk", "content": "ns1.example.net", "ttl": 3600}]
+		text = self.ns["dns_zone_file"](records, "shop.dk")["text"]
+		self.assertNotIn("a.ns.cloudflare.com", text)
+		self.assertIn("ns1.example.net.", text)
 
 
 if __name__ == "__main__":

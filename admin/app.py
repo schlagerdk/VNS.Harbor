@@ -2653,14 +2653,18 @@ ZONE_FILE_RECORDS = 1000
 
 
 def dns_zone_file(records, zone_name):
-    """A domain's records as a zone file, for Export: {name (the file's), text}"""
+    """A domain's records as a zone file, for Export: {name (the file's), text}. Without the domain's own name servers
+    (NS on the domain itself): they are its DNS host's, which the host it is imported into sets itself and an import
+    leaves out (1.0.195). NS of a name under it, a part handed elsewhere, stays"""
     stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    own = zone_name.rstrip(".").lower()
+    records = [record for record in records if not (record.get("type") == "NS" and str(record.get("name") or "").rstrip(".").lower() in ("", "@", own))]
     return {"name": f"{zone_name}.zone", "text": _zonefile.export(records, zone_name, stamp)}
 
 
 def dns_import_plan(text, zone_name, existing, ttls=None):
-    """What an import makes: (bodies to make, as record_body checks them, how many are there already, [{line, text, why}]
-    left out). A record the file has twice is made once"""
+    """What an import makes: (bodies to make, as record_body checks them, those the domain has already, [{line, text,
+    why}] left out). A record the file has twice is made once, and said there once"""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Paste a zone file, or choose one.")
     if len(text) > ZONE_FILE_MAX:
@@ -2668,7 +2672,7 @@ def dns_import_plan(text, zone_name, existing, ttls=None):
     entries, left = _zonefile.parse(text, zone_name, ttls or _cloudflare.TTLS, _cloudflare.TYPES)
     if len(entries) > ZONE_FILE_RECORDS:
         raise ValueError(f"The zone file has more than {ZONE_FILE_RECORDS} records.")
-    make, there = [], 0
+    make, there = [], []
     for entry in entries:
         try:
             body = _cloudflare.record_body(entry, zone_name, True)
@@ -2676,7 +2680,8 @@ def dns_import_plan(text, zone_name, existing, ttls=None):
             left.append({"line": entry["line"], "text": entry["text"], "why": str(exc)})
             continue
         if any(_zonefile.same(body, item) for item in existing):
-            there += 1
+            if not any(_zonefile.same(body, item) for item in there):
+                there.append(body)
         elif not any(_zonefile.same(body, item) for item in make):
             make.append(body)
     return make, there, sorted(left, key=lambda item: item["line"])
@@ -2688,7 +2693,7 @@ def dns_import_shown(body):
 
 
 def dns_import_answer(make, there, left, made=None, failed=None):
-    answer = {"make": [dns_import_shown(body) for body in make], "there": there, "left": left}
+    answer = {"make": [dns_import_shown(body) for body in make], "there": [dns_import_shown(body) for body in there], "left": left}
     if made is not None:
         answer.update(made=made, failed=failed or [])
     return jsonify(answer)
@@ -2696,7 +2701,7 @@ def dns_import_answer(make, there, left, made=None, failed=None):
 
 @app.route("/api/dns/zones/<zone>/export")
 def api_dns_export(zone):
-    """A domain's records in Cloudflare as a zone file, its own name servers with them"""
+    """A domain's records in Cloudflare as a zone file"""
     settings = cloudflare_part_of("dns")
     try:
         found = dns_zone_of(settings, zone)
@@ -2705,9 +2710,8 @@ def api_dns_export(zone):
         return error(str(exc))
     except _cloudflare.CloudflareError as exc:
         return error(str(exc), 502)
-    servers = [{"type": "NS", "name": found["name"], "content": server, "ttl": 86400} for server in found.get("name_servers") or []]
     audit(f"DNS: exported {found['name']}")
-    return jsonify(dns_zone_file(servers + records, found["name"]))
+    return jsonify(dns_zone_file(records, found["name"]))
 
 
 @app.route("/api/dns/zones/<zone>/import", methods=["POST"])
