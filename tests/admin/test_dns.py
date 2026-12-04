@@ -93,6 +93,18 @@ class CloudflareTests(unittest.TestCase):
         self.assertEqual(cloudflare.record_body({"type": "TXT", "name": "www", "content": "203.0.113.11", "ttl": 1}, "shop.dk", False,
                                                 {"type": "A", "proxied": False})["type"], "A")
 
+    def test_a_name_with_danish_letters_as_cloudflare_gives_it(self):
+        # Proxied turned off on a record of a zone with æ, ø or å: its name came back as Cloudflare gives it, and was
+        # refused as not letters
+        current = {"type": "A", "proxied": True}
+        body = cloudflare.record_body({"type": "A", "name": "www.tømrer.dk", "content": "203.0.113.10", "ttl": 1, "proxied": False},
+                                      "tømrer.dk", True, current)
+        self.assertEqual((body["name"], body["proxied"]), ("www.tømrer.dk", False))
+        self.assertEqual(cloudflare.record_body({"type": "A", "name": "*", "content": "203.0.113.10", "ttl": 1}, "tømrer.dk", True)["name"], "*.tømrer.dk")
+        for name in ("a b", "x..y", "www/x"):
+            with self.assertRaises(ValueError, msg=name):
+                cloudflare.record_body({"type": "A", "name": name, "content": "203.0.113.10", "ttl": 1}, "tømrer.dk", True)
+
     def test_srv_and_caa_as_their_parts(self):
         body = cloudflare.record_body({"type": "SRV", "name": "_sip._tcp", "ttl": 1, "priority": 10, "weight": 5, "port": 5060, "target": "sip.shop.dk"}, "shop.dk", admin=True)
         self.assertEqual(body, {"type": "SRV", "name": "_sip._tcp.shop.dk", "ttl": 1, "data": {"priority": 10, "weight": 5, "port": 5060, "target": "sip.shop.dk"}})

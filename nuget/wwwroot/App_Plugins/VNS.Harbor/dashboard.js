@@ -219,6 +219,13 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		return nothing;
 	}
 
+	// Who the site saw, and in which groups, when it refused: the reason, also when it is not the one expected
+	#seenAs(state) {
+		if (!("groups" in state)) return nothing;
+		const groups = state.groups.length ? this.#list(state.groups) : this.#t("noGroups");
+		return html`<span class="seen-as">${state.user ? this.#t("seenAs", state.user, groups) : this.#t("seenAsNobody")}</span>`;
+	}
+
 	#notice(icon, title, text) {
 		return html`<uui-box class="notice"><div class="notice-body"><uui-icon name=${icon}></uui-icon>
 			<div><strong>${title}</strong><p>${text}</p></div></div></uui-box>`;
@@ -375,7 +382,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		if (!state) return html`<uui-loader-bar></uui-loader-bar>`;
 		let body;
 		if (state.failed) body = this.#notice("icon-alert", this.#t("failedTitle"), this.#t("failedText"));
-		else if (!state.allowed) body = this.#notice("icon-lock", this.#t("noAccessTitle"), this.#t("noAccessText"));
+		else if (!state.allowed) body = this.#notice("icon-lock", this.#t("noAccessTitle"), html`${this.#t("noAccessText")}${this.#seenAs(state)}`);
 		else if (!state.connected) body = this.#notice("icon-plug", this.#t("notConnectedTitle"), this.#t("notConnectedText"));
 		else if (!state.reachable) body = this.#notice("icon-wifi", this.#t("unreachableTitle"), html`${this.#t("unreachableBefore")} <code>${state.harbor}</code> ${this.#t("unreachableAfter")}${this.#unreachableWhy(state)}`);
 		else if (!state.site.destinations.length && !(state.site.sources || []).length) body = this.#notice("icon-settings", this.#t("noSyncTitle"), this.#t("noSyncText"));
@@ -502,6 +509,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.notice-body { display: flex; gap: var(--uui-size-space-4); align-items: flex-start; }
 		.notice-body uui-icon { font-size: 1.6rem; color: var(--uui-color-text-alt); margin-top: 2px; }
 		.notice-body p { margin: 4px 0 0; color: var(--uui-color-text-alt); }
+		.notice-body .seen-as { display: block; margin-top: 6px; }
 		.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 		.steps li { display: flex; align-items: center; gap: 10px; }
 		.steps li uui-icon { color: var(--uui-color-positive); }

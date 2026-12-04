@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.188] - unreleased
+
+### Fixes
+
+- A record in a zone with æ, ø or å could not be changed, not even proxied turned on or off: its name, as Cloudflare gives it (tømrer.dk), was refused as "The name may have letters, digits, - _ . and *". A name is now checked as DNS has it (punycode).
+
 ## [1.0.187] - 2026-12-04
 
 ### Changes

@@ -265,7 +265,13 @@ def record_body(data, zone_name, admin, current=None):
         name = zone_name
     elif not name.lower().endswith("." + zone_name.lower()) and name.lower() != zone_name.lower():
         name = f"{name}.{zone_name}"
-    if not re.fullmatch(r"[A-Za-z0-9*_.\-]{1,253}", name):
+    # Checked as DNS has it: Cloudflare gives a name with æ, ø and å as it reads (tømrer.dk), and a record there is
+    # changed with that name sent back
+    try:
+        ascii_name = name.encode("idna").decode("ascii")
+    except UnicodeError:
+        ascii_name = ""
+    if not re.fullmatch(r"[A-Za-z0-9*_.\-]{1,253}", ascii_name):
         raise ValueError("The name may have letters, digits, - _ . and * (for a wildcard).")
     # SRV and CAA are kept by Cloudflare as their parts (data), not as one line of content
     if kind in ("SRV", "CAA"):

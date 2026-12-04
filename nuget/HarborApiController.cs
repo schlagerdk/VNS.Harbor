@@ -26,7 +26,11 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 	public async Task<IActionResult> Status() {
 		var connection = HarborConnection.Read(host);
 		if (!Allowed) {
-			return Ok(new { allowed = false, connected = connection is not null });
+			// Who the site sees, and in which groups, so a refusal says why (an administrator was refused on a site where
+			// others got in)
+			var user = security.BackOfficeSecurity?.CurrentUser;
+			return Ok(new { allowed = false, connected = connection is not null, user = user?.Name,
+				groups = user?.Groups.Select(group => $"{group.Name} ({group.Alias})").ToArray() ?? [] });
 		}
 		if (connection is null || string.IsNullOrEmpty(connection.Harbor)) {
 			return Ok(new { allowed = true, connected = false });
