@@ -8,6 +8,12 @@
 
 The site's card offers it (Convert to Python…, Convert to C#…) where its folder holds one and it has no service yet.
 
+And back: a Python or C# site whose folder now holds HTML pages (an index.html) and no app, made an HTML site again
+(Convert to HTML…, harbor site convert-kind --to html): its service stopped and removed, its Apache config an HTML
+site's with the folder as its document root, its bindings, aliases, certificate and Blocking kept. What the app left in
+the folder (app/, venv/, harbor.json, its data) would be served as files then: it is moved out of the folder, to
+/var/lib/harbor/converted/<site>/<time>/, or deleted. A folder of static files only (css/, images/) stays.
+
 What Harbor would guess may be said in harbor.json in the site's folder, each key optional:
   {"kind": "python",                       python or csharp: what it is made, whatever else the folder holds
    "app": "app/app.py:app",                 the app's file and the object gunicorn runs (:app when left out)
@@ -47,6 +53,19 @@ def inside(root, relative):
     if not relative or path.is_absolute() or ".." in path.parts:
         raise ValueError(f"{SETTINGS}: {relative} is not a path in the site's folder")
     return Path(root) / path
+
+
+def requirements_file(root):
+    """The requirements.txt a Python site's packages come from, or None: what harbor.json says, else app/'s, else the
+    one in its folder (a site converted with its app there)"""
+    root = Path(root)
+    try:
+        given = settings(root).get("requirements")
+        path = inside(root, given) if given else None
+    except ValueError:
+        path = None
+    return next((candidate for candidate in (path, root / "app/requirements.txt", root / "requirements.txt")
+                 if candidate and candidate.is_file()), None)
 
 
 def settings(root):
@@ -277,9 +296,11 @@ def convert_python(system, site, app, https):
         system.run("chown", "-R", "www-data:www-data", site.site_root)
         as_site = ["sudo", "-u", "www-data", "-H", "--"]
         system.run(*as_site, "python3", "-m", "venv", venv)
+        # No cache: the site's user has none of its own (its home, /var/www, is root's), and pip warned of it each time
+        pip = [*as_site, f"{venv}/bin/pip", "install", "--no-cache-dir", "--disable-pip-version-check"]
         if app["requirements"]:
-            system.run(*as_site, f"{venv}/bin/pip", "install", "-r", app["requirements"])
-        system.run(*as_site, f"{venv}/bin/pip", "install", *packages)
+            system.run(*pip, "-r", app["requirements"])
+        system.run(*pip, *packages)
         system.step("Set up its service and Apache")
         site.doc_root = site.doc_root or f"{site.site_root}/wwwroot"
         for folder in (site.doc_root, f"/var/lib/vns-roots/{site.name}"):
@@ -303,3 +324,155 @@ def convert_python(system, site, app, https):
         raise Stop(str(error)) from None
     finally:
         reservation.release()
+
+
+# ---- back to HTML: a Python or C# site whose folder's root holds HTML pages again
+CONVERTED = "/var/lib/harbor/converted"
+LEFTOVERS = ("move", "delete")
+# Kept in the folder whatever they hold: Harbor's own, and what a certificate is issued through
+KEPT = {"scripts", ".well-known"}
+# A folder of more files than this is not looked through: it is taken for the app's
+STATIC_LIMIT = 5000
+
+
+def pages(root):
+    """The HTML pages in a site folder's root, by name"""
+    return [name for name in root_files(root) if Path(name).suffix.lower() in (".html", ".htm")]
+
+
+def static_only(folder):
+    """A folder of static files alone (css/, images/), which an HTML site serves as it is"""
+    count = 0
+    for path in Path(folder).rglob("*"):
+        count += 1
+        if count > STATIC_LIMIT or path.is_symlink() or path.name.startswith("."):
+            return False
+        if path.is_file() and (path.suffix.lower() not in STATIC or path.name.lower() in NOT_STATIC):
+            return False
+    return True
+
+
+def leftovers(root):
+    """What the app left in the folder, by name: all but the static files in its root and its folders of static files"""
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    static = set(root_files(root))
+    found = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name):
+        if path.name in KEPT or path.name in static:
+            continue
+        if path.is_dir() and not path.is_symlink() and not path.name.startswith(".") and static_only(path):
+            continue
+        found.append(path.name)
+    return found
+
+
+def holds_app(root):
+    """A Python app or a C# project or build still in the folder: then it is still that kind of site"""
+    try:
+        python = python_app(root)
+    except ValueError:
+        python = guessed_app(Path(root))
+    return bool(python or csharp_in(root))
+
+
+def html_convertible(root, config, service, environments=()):
+    """A Python or C# site (a service of its own) whose folder's root holds HTML pages and no app any more (its app
+    gone, only what it left: venv/, harbor.json, its data), and no environments: it can be made an HTML site again"""
+    root = Path(root)
+    return (Path(config).is_file() and Path(service).is_file() and root.is_dir() and not list(environments)
+            and bool(pages(root)) and not holds_app(root))
+
+
+def convert_to_html(system, name, rest="move"):
+    """rest: what is done with what the app left in the folder (LEFTOVERS)"""
+    from datetime import datetime
+    import shutil
+    from harbor.environments.settings import target_ids
+    from harbor.sites import gate
+    if rest not in LEFTOVERS:
+        raise Stop("What the app left in the folder is moved out of it or deleted: move or delete.")
+    try:
+        name = normalize_site_name(name)
+    except ValueError:
+        raise Stop("Invalid site name. Use a DNS name containing only letters, numbers, dots and hyphens.") from None
+    site = Site(name)
+    root, config, service = system.path(site.site_root), system.path(site.config_path), system.path(site.service_path)
+    if not html_convertible(root, config, service, target_ids(system, site.site_root)):
+        if not service.is_file():
+            raise Stop(f"{name} has no service: it is an HTML site already.")
+        if list(target_ids(system, site.site_root)):
+            raise Stop(f"{name} has environments: they are built from its project, so it stays what it is.")
+        if holds_app(root):
+            raise Stop(f"{name} still holds its app (a Python app, or a C# project or build): it stays what it is.")
+        raise Stop(f"{name} has no HTML page (an index.html) in its folder's root to serve.")
+    old = config.read_text()
+    binding = next((line.split()[1] for line in old.splitlines() if line.split()[:1] == ["ServerName"] and len(line.split()) > 1), name).lower()
+    https = bool(SSL_ON.search(old))
+    aliases = server_aliases_from_config(old, binding, not https)
+    gated = gate.gated(old)
+    site.binding = binding
+    site.doc_root = site.site_root
+    left = leftovers(root)
+    system.say(f"Its pages: {', '.join(pages(root))}")
+    system.plan(["Stop and remove its service", "Move out what the app left" if rest == "move" else "Delete what the app left", "Set up Apache"])
+    try:
+        system.step("Stop and remove its service")
+        system.run("systemctl", "disable", "--now", site.service_name, check=False)
+        service.unlink()
+        system.run("systemctl", "daemon-reload")
+        # The empty root the service ran in, as Delete site removes it
+        roots = system.path(f"/var/lib/vns-roots/{name}")
+        if roots.is_dir() and not roots.is_symlink():
+            shutil.rmtree(roots)
+        system.step("Move out what the app left" if rest == "move" else "Delete what the app left")
+        if not left:
+            system.say("Nothing but its pages and their files in the folder.")
+        elif rest == "move":
+            # Not served, root's alone: the app's settings and its users' data may be in it
+            target = system.path(f"{CONVERTED}/{name}/{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+            target.mkdir(parents=True, exist_ok=True)
+            for folder in (system.path(CONVERTED), target.parent, target):
+                folder.chmod(0o700)
+            for item in left:
+                shutil.move(str(root / item), str(target / item))
+            system.say(f"Moved to {CONVERTED}/{name}/{target.name}: {', '.join(left)}")
+        else:
+            for item in left:
+                path = root / item
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            system.say(f"Deleted: {', '.join(left)}")
+        system.step("Set up Apache")
+        # Apache serves it as www-data, which owns what it serves, as New site leaves an HTML site
+        system.run("chown", "-R", "www-data:www-data", site.site_root)
+        text = render(read_template(SITE_TEMPLATES / "html/apache.conf.tpl"), site)
+        text = text if https else http_only(text)
+        if aliases:
+            text = replace_server_aliases(text, aliases)
+        config.write_text(text)
+        try:
+            system.run("apache2ctl", "configtest")
+        except CommandFailed:
+            # Its old config back: a config Apache refuses would stop the next reload of every site
+            config.write_text(old)
+            raise
+        system.run("systemctl", "reload", "apache2")
+    except CommandFailed as error:
+        raise Stop(str(error)) from None
+    # Its scripts an HTML site's: the service's and the app's buttons go
+    from harbor.state.migrate import SITE_SCRIPTS
+    from harbor.state.store import read_json, site_state, write_json
+    state = site_state(system, name)
+    record = read_json(state / "site.json")
+    if isinstance(record, dict):
+        gone = {script for kind in ("service", "python", "csharp", "umbraco") for script in SITE_SCRIPTS[kind]}
+        record["scripts"] = sorted((set(record.get("scripts", [])) - gone) | set(SITE_SCRIPTS["common"]))
+        write_json(state / "site.json", record)
+    if gated:
+        # Kept to its Blocking rules, as it was
+        gate.apply(system, name)
+    system.say(f"{name} is an HTML site now: {'https' if https else 'http'}://{binding}/" + (f" (aliases: {' '.join(aliases)})" if aliases else ""))

@@ -10,7 +10,8 @@ _host=${1:-linux-01}
 _source=/tmp/vns-dev-source
 # The admin's update check needs the commit the copy is built on; that it is a test build is noted beside it
 _revision=$(git rev-parse HEAD)
-_label="dev $(git rev-parse --short HEAD)"
+# The version it has now with -dev: a test build never gets a version number of its own, only a release does
+_label="$(cat VERSION)-dev+$(git rev-parse --short HEAD)"
 [[ -z $(git status --porcelain 2>/dev/null) ]] || _label+="+changes"
 
 echo "Copy the working copy to ${_host}"

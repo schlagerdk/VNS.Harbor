@@ -158,8 +158,8 @@ class ConvertPythonTests(unittest.TestCase):
         self.assertTrue((site / "wwwroot/index.html").is_file(), "moved to wwwroot, as chosen")
         commands = system.commands
         self.assertIn("sudo -u www-data -H -- python3 -m venv /var/www/shop.example.com/venv", commands)
-        self.assertIn("sudo -u www-data -H -- /var/www/shop.example.com/venv/bin/pip install -r /var/www/shop.example.com/requirements.txt", commands)
-        self.assertIn("sudo -u www-data -H -- /var/www/shop.example.com/venv/bin/pip install gunicorn uvicorn", commands)
+        self.assertIn("sudo -u www-data -H -- /var/www/shop.example.com/venv/bin/pip install --no-cache-dir --disable-pip-version-check -r /var/www/shop.example.com/requirements.txt", commands)
+        self.assertIn("sudo -u www-data -H -- /var/www/shop.example.com/venv/bin/pip install --no-cache-dir --disable-pip-version-check gunicorn uvicorn", commands)
         service = (server.root / "etc/systemd/system").glob("*.service")
         text = next(service).read_text()
         self.assertIn("WorkingDirectory=/var/www/shop.example.com\n", text)
@@ -200,6 +200,76 @@ class ConvertCsharpTests(unittest.TestCase):
         self.assertIn("ServerName shop.example.com\n  ServerAlias www.shop.example.com", conf)
         self.assertIn("SSLEngine On", conf)
         self.assertIn("is a C# site now: https://shop.example.com/ (aliases: www.shop.example.com)", system.said[-1])
+
+
+class ConvertToHtmlTests(unittest.TestCase):
+    """A Python site whose folder's root holds HTML pages again, made an HTML site (dl.502.dk, its app moved elsewhere)"""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.server = Server(folder.name, "new")
+        self.site = self.server.root / "var/www/shop.example.com"
+        for name, text in (("index.html", "<h1>morse</h1>"), ("css/site.css", "h1{}"), ("app/settings.yml", "the app's settings"),
+                           ("venv/bin/python3", ""), ("data/links.json", "{}"), ("upload/a.png", ""), ("harbor.json", "{}"), ("wwwroot/robots.txt", "")):
+            path = self.site / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.config = self.server.root / "etc/apache2/sites-available/shop.example.com.conf"
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(CONFIG.replace("DocumentRoot /var/www/shop.example.com\n  SSLEngine", "DocumentRoot /var/www/shop.example.com/wwwroot\n  SSLEngine"))
+        self.service = self.server.root / "etc/systemd/system/shop.example.com.service"
+        self.service.parent.mkdir(parents=True, exist_ok=True)
+        self.service.write_text("[Service]\nExecStart=/var/www/shop.example.com/venv/bin/gunicorn --bind 127.0.0.1:4003 app:app\n")
+        (self.server.root / "var/lib/vns-roots/shop.example.com").mkdir(parents=True)
+
+    def test_offered_with_html_pages_and_what_the_app_left_listed(self):
+        self.assertTrue(convert_kind.html_convertible(self.site, self.config, self.service))
+        # A folder of static files alone stays (css/, upload/ of an image, wwwroot/); one with any other file is the app's (data/)
+        self.assertEqual(convert_kind.leftovers(self.site), ["app", "data", "harbor.json", "venv"])
+        self.assertFalse(convert_kind.html_convertible(self.site, self.config, self.service, ["prod"]), "not with environments")
+        # Its app still there: it is still a Python site, whatever pages lie beside it
+        (self.site / "app/app.py").write_text("from flask import Flask\napp = Flask(__name__)\n")
+        self.assertFalse(convert_kind.html_convertible(self.site, self.config, self.service))
+        (self.site / "app/app.py").unlink()
+        (self.site / "index.html").unlink()
+        self.assertFalse(convert_kind.html_convertible(self.site, self.config, self.service), "not without a page")
+
+    def test_made_an_html_site_its_app_moved_out_and_its_certificate_kept(self):
+        system = self.server.system()
+        convert_kind.convert_to_html(system, "shop.example.com", "move")
+        self.assertFalse(self.service.exists())
+        self.assertFalse((self.server.root / "var/lib/vns-roots/shop.example.com").exists(), "the root its service ran in")
+        self.assertIn("systemctl disable --now shop.example.com", system.commands)
+        conf = self.config.read_text()
+        self.assertIn("DocumentRoot /var/www/shop.example.com\n", conf)
+        self.assertIn("ServerName shop.example.com\n  ServerAlias www.shop.example.com", conf)
+        self.assertIn("SSLEngine On", conf)
+        self.assertNotIn("127.0.0.1:4003", conf)
+        self.assertNotIn("--issue", " ".join(system.commands), "no new certificate")
+        self.assertEqual(sorted(path.name for path in self.site.iterdir()), ["css", "index.html", "upload", "wwwroot"])
+        moved = next((self.server.root / "var/lib/harbor/converted/shop.example.com").iterdir())
+        self.assertEqual(sorted(path.name for path in moved.iterdir()), ["app", "data", "harbor.json", "venv"])
+        self.assertEqual(moved.stat().st_mode & 0o777, 0o700)
+        self.assertIn("is an HTML site now: https://shop.example.com/ (aliases: www.shop.example.com)", system.said[-1])
+
+    def test_deleted_when_chosen(self):
+        convert_kind.convert_to_html(self.server.system(), "shop.example.com", "delete")
+        self.assertFalse((self.site / "app").exists())
+        self.assertFalse((self.server.root / "var/lib/harbor/converted").exists())
+
+    def test_a_config_apache_refuses_is_put_back_as_it_was(self):
+        from harbor.core.system import Result
+        before = self.config.read_text()
+        system = self.server.system(answers={"apache2ctl configtest": Result(1, "", "Syntax error")})
+        with self.assertRaises(convert_kind.Stop):
+            convert_kind.convert_to_html(system, "shop.example.com", "move")
+        self.assertEqual(self.config.read_text(), before)
+        self.assertNotIn("systemctl reload apache2", system.commands)
+
+    def test_not_an_html_site_already_nor_one_without_pages(self):
+        self.service.unlink()
+        with self.assertRaises(convert_kind.Stop):
+            convert_kind.convert_to_html(self.server.system(), "shop.example.com")
 
 
 if __name__ == "__main__":

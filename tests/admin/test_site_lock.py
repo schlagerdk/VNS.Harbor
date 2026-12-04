@@ -13,7 +13,7 @@ from flask import Flask, abort, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMES = {"site_lock", "env_lock", "env_locks", "read_lock", "only_looks", "task_envs", "refuse_locked", "env_name",
+NAMES = {"site_lock", "env_lock", "env_locks", "read_lock", "task_envs", "write_lock", "lock_handed_over", "refuse_locked", "env_name",
          "refuse_changing_locked_site", "route_env", "api_site_lock", "allowed_targets"}
 CONSTANTS = {"SITE_NAME_RE", "LOCK_FILE", "ENV_LOCK_RE", "LOCKED_PATHS"}
 ENVIRONMENTS = [{"key": "main", "binding": "shop.dk"}, {"key": "prod", "target": "test", "binding": "test.shop.dk"},
@@ -40,12 +40,14 @@ class SiteLockTests(unittest.TestCase):
         self.sites = Path(folder.name)
         (self.sites / "shop.dk").mkdir()
         self.audited = []
+        self.admin = True
         self.app = Flask(__name__)
         self.ns = dict(re=re, os=os, json=json, time=time, tempfile=tempfile, abort=abort, jsonify=jsonify, request=request,
                        HARBOR_SITES=str(self.sites), audit=self.audited.append, me=lambda: {"username": "martin"},
                        require_admin=lambda: None, site_arg=lambda data: data["site"] if data["site"] in ("shop.dk", "other.dk") else abort(400, "Unknown site"),
                        error=lambda message, status=400: (jsonify(error=message), status),
                        site_info=lambda site, _: {"environments": ENVIRONMENTS}, WEB_ROOT=str(self.sites),
+                       is_admin=lambda: self.admin, ADMIN_SITE="admin.example.com", app=self.app,
                        target_ids=lambda root: ["test", "staging"], publishable_targets=lambda site, root: ["test", "staging"],
                        unit_env=lambda site, unit: "test" if unit == "test-shop.dk" else "main",
                        access=type("Access", (), {"can": staticmethod(lambda *args: True)}))
@@ -83,17 +85,16 @@ class SiteLockTests(unittest.TestCase):
         self.lock(False)
         self.assertEqual(self.client.post("/api/sites/shop.dk/service", json={}).status_code, 200)
 
-    def test_tasks_on_a_locked_site_only_look(self):
+    def test_tasks_on_a_locked_site_are_refused_also_its_shell_and_service_status(self):
         self.lock(True)
         refuse = self.ns["refuse_locked"]
         with self.app.test_request_context():
-            for allowed in ({"kind": "shell", "site": "shop.dk"}, {"kind": "remote_tool", "tool": "check_service", "site": "shop.dk"},
-                            {"kind": "remote_tool", "tool": "shell", "site": "shop.dk"}, {"kind": "unit_tool", "tool": "check_service", "site": "shop.dk"},
-                            {"kind": "script", "script": "check_service.sh", "site": "shop.dk"},
-                            # A multi action leaves it out itself
-                            {"kind": "bulk", "sites": ["shop.dk"]}, {"kind": "publish_both", "site": "other.dk"}):
+            # A multi action leaves it out itself
+            for allowed in ({"kind": "bulk", "sites": ["shop.dk"]}, {"kind": "publish_both", "site": "other.dk"}):
                 refuse(allowed)
-            for refused in ({"kind": "publish_both", "site": "shop.dk"}, {"kind": "script", "script": "publish.sh", "site": "shop.dk"},
+            for refused in ({"kind": "shell", "site": "shop.dk"}, {"kind": "remote_tool", "tool": "check_service", "site": "shop.dk"},
+                            {"kind": "unit_tool", "tool": "check_service", "site": "shop.dk"}, {"kind": "script", "script": "check_service.sh", "site": "shop.dk"},
+                            {"kind": "publish_both", "site": "shop.dk"}, {"kind": "script", "script": "publish.sh", "site": "shop.dk"},
                             {"kind": "remote_tool", "tool": "edit_service", "site": "shop.dk"}, {"kind": "change_binding", "site": "shop.dk"},
                             {"kind": "prod_action", "site": "shop.dk"}, {"kind": "delete_site", "site": "shop.dk"},
                             {"kind": "dotnet_package", "site": "shop.dk"}, {"kind": "delete_user_made", "sites": ["other.dk", "shop.dk"]}):
@@ -105,6 +106,33 @@ class SiteLockTests(unittest.TestCase):
         (self.sites / "shop.dk/locked.json").write_text("not json")
         self.assertTrue(self.ns["site_lock"]("shop.dk"))
         self.assertIsNone(self.ns["site_lock"]("../shop.dk"))
+
+
+class AdministratorsLockTests(SiteLockTests):
+    """A lock is the administrators': those the site is given to work on it as before"""
+    def test_a_user_is_not_stopped_by_it(self):
+        self.lock(True)
+        self.lock(True, "test.shop.dk", "test")
+        self.admin = False
+        self.assertEqual(self.client.post("/api/sites/shop.dk/service", json={}).status_code, 200)
+        with self.app.test_request_context():
+            self.ns["refuse_locked"]({"kind": "publish_both", "site": "shop.dk"})
+            self.assertEqual(self.ns["allowed_targets"]("shop.dk", ["test", "staging"], "publish"), ["test", "staging"])
+        self.admin = True
+        self.assertEqual(self.client.post("/api/sites/shop.dk/service", json={}).status_code, 423)
+
+    def test_a_site_handed_over_is_locked_once(self):
+        (self.sites / "made.dk").mkdir()
+        self.ns["lock_handed_over"](["made.dk", "nowhere.dk", "admin.example.com", "../etc"], "made by anna")
+        self.assertEqual(self.ns["site_lock"]("made.dk")["why"], "made by anna")
+        self.assertIsNone(self.ns["site_lock"]("nowhere.dk"))
+        # Unlocked by an administrator, it is not locked again until it is handed over again
+        self.lock(True)
+        self.ns["lock_handed_over"](["shop.dk"], "given to anna")
+        self.assertEqual(self.ns["site_lock"]("shop.dk")["by"], "martin", "an existing lock is kept as it is")
+
+    test_locked_and_unlocked_with_its_name_typed = test_a_change_is_refused_and_looking_is_not = None
+    test_tasks_on_a_locked_site_are_refused_also_its_shell_and_service_status = test_a_lock_file_that_cannot_be_read_still_locks = None
 
 
 class EnvironmentLockTests(SiteLockTests):
@@ -124,11 +152,12 @@ class EnvironmentLockTests(SiteLockTests):
         refuse = self.ns["refuse_locked"]
         with self.app.test_request_context():
             for allowed in ({"kind": "script", "script": "publish_prod.sh", "site": "shop.dk", "target": "staging"},
-                            {"kind": "script", "script": "publish.sh", "site": "shop.dk"}, {"kind": "remote_tool", "tool": "shell", "site": "shop.dk", "target": "test"},
+                            {"kind": "script", "script": "publish.sh", "site": "shop.dk"}, {"kind": "remote_tool", "tool": "shell", "site": "shop.dk", "target": "staging"},
                             {"kind": "publish_both", "site": "shop.dk"}, {"kind": "change_binding", "site": "shop.dk"}):
                 refuse(allowed)
             for refused in ({"kind": "script", "script": "publish_prod.sh", "site": "shop.dk", "target": "test"},
                             {"kind": "prod_action", "site": "shop.dk", "target": "test"}, {"kind": "change_binding", "site": "shop.dk", "scope": "prod", "target": "test"},
+                            {"kind": "remote_tool", "tool": "shell", "site": "shop.dk", "target": "test"},
                             {"kind": "sync_env", "site": "shop.dk", "source": "main", "destination": "staging,test"},
                             {"kind": "unit_tool", "tool": "edit_service", "site": "shop.dk", "unit": "test-shop.dk"},
                             {"kind": "delete_site", "site": "shop.dk"}):
@@ -159,13 +188,14 @@ class EnvironmentLockTests(SiteLockTests):
 
     # The site's own tests are run once, by SiteLockTests
     test_locked_and_unlocked_with_its_name_typed = test_a_change_is_refused_and_looking_is_not = None
-    test_tasks_on_a_locked_site_only_look = test_a_lock_file_that_cannot_be_read_still_locks = None
+    test_tasks_on_a_locked_site_are_refused_also_its_shell_and_service_status = test_a_lock_file_that_cannot_be_read_still_locks = None
 
 
 class NightlyPermissionsTests(unittest.TestCase):
-    def test_a_locked_site_is_left_as_it_is(self):
+    def test_a_locked_site_still_has_its_permissions_fixed(self):
         sys.path.insert(0, str(ROOT))
         from harbor.sites import permissions_auto
+        from harbor.core.system import Result
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -175,10 +205,10 @@ class NightlyPermissionsTests(unittest.TestCase):
         system = type("System", (), {"path": lambda self, value: root / str(value).lstrip("/"), "say": lambda self, text: said.append(text)})()
         from unittest.mock import patch
         with patch("harbor.server.users.site_folders", return_value=[Path("/var/www/shop.dk")]), \
-                patch.object(permissions_auto, "helper", side_effect=lambda system, site, check: checked.append(site)):
+                patch.object(permissions_auto, "helper", side_effect=lambda system, site, check: checked.append(site) or Result(0, '{"needed": false}', "")):
             permissions_auto.run(system, now=1)
-        self.assertEqual(checked, [])
-        self.assertIn("shop.dk: locked, left as it is", said)
+        # A lock keeps administrators from changing a site, not Harbor's own nightly job
+        self.assertEqual(checked, ["shop.dk"])
 
 
 if __name__ == "__main__":

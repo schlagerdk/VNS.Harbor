@@ -33,4 +33,16 @@
 		     site without uSync does not get it from this package, and the import says it has none. -->
 		<PackageReference Include="uSync.BackOffice" Version="18.2.1" PrivateAssets="all" ExcludeAssets="runtime" />
 	</ItemGroup>
+	<!-- The package manifest follows <Version> above: the version Umbraco lists it with, and the ?v= its scripts are
+	     loaded by, so a browser never keeps the ones before. Written before each build and pack, only when it differs;
+	     the version is changed above only. -->
+	<Target Name="HarborManifestVersion" BeforeTargets="PrepareForBuild">
+		<PropertyGroup>
+			<_HarborManifest>$(MSBuildProjectDirectory)/wwwroot/App_Plugins/VNS.Harbor/umbraco-package.json</_HarborManifest>
+			<_HarborManifestText>$([System.IO.File]::ReadAllText($(_HarborManifest)))</_HarborManifestText>
+			<_HarborManifestNew>$([System.Text.RegularExpressions.Regex]::Replace($(_HarborManifestText), '"version": "[^"]*"', '"version": "$(Version)"'))</_HarborManifestNew>
+			<_HarborManifestNew>$([System.Text.RegularExpressions.Regex]::Replace($(_HarborManifestNew), '\?v=[^"]*"', '?v=$(Version)"'))</_HarborManifestNew>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(_HarborManifest)" Lines="$([MSBuild]::Escape($(_HarborManifestNew.TrimEnd())))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+	</Target>
 </Project>

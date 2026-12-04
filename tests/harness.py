@@ -206,6 +206,8 @@ def as_frozen(script):
     script = script.replace(today + "\ndir=${ROOT}\n", "dir=${ROOT}\n").replace(today, "source /vns/apache/lib/common.sh").replace("Run harbor server init there first.", "Run apache/init.sh there first.")
     # The service's security settings (lib/harden_service.py) are a step harbor has that the script never did
     script = re.sub(r'(?m)^python3 "\$\{_apacheDir\}/lib/harden_service\.py" .*\n', "", script)
+    # As its service running the dll the build has now, after a project renamed (Rename…): another step it never did
+    script = re.sub(r"(?ms)^# The project renamed on the main site \(Rename…\).*?^fi\n", "", script)
     script = without_acme_folders(script)
     return re.sub(r'python3 "\$\{_apacheDir\}/lib/([\w.]+)"', r"python3 /vns/apache/lib/\1", script)
 

@@ -5382,8 +5382,10 @@ HARBOR_SCRIPTS = {
 HARBOR_TARGET_SCRIPTS = {"publish_prod.sh": ["env", "publish"], "clear_logs_prod.sh": ["env", "clear-logs"], "sync_prod.sh": ["env", "sync"]}
 
 
-# ---- a site locked (1.0.189): Harbor changes nothing of it, by hand or by a multi action, until it is unlocked. It
-# can still be looked at: its logs, files, shell and service status
+# ---- a site locked (1.0.189): an administrator changes nothing of it, by hand or by a multi action, until it is
+# unlocked; those it is given to work on it as before. A site a user made, or one given to a user as they are made or
+# changed, is locked so from the start: it is theirs now. It
+# is not opened from it either: no logs, files, shell or service status (1.0.189)
 SITE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 LOCK_FILE = "locked.json"
 # An environment locked alone: locked.<main or its id>.json beside the site's
@@ -5433,13 +5435,6 @@ def read_lock(path):
         return {"by": "", "at": 0} if os.path.lexists(path) else None
 
 
-def only_looks(data):
-    """A task that only looks at a site: its shell, and the status of its service"""
-    kind, tool = data.get("kind"), data.get("tool")
-    return (kind == "shell" or kind == "remote_tool" and tool in ("check_service", "shell")
-            or kind == "unit_tool" and tool == "check_service" or kind == "script" and data.get("script") == "check_service.sh")
-
-
 def task_envs(data):
     """The environments of its site a task changes, as authorize_task asks for them: "main" or an environment's id.
     Publish all, Sync settings to all and a multi action leave a locked environment out instead, so they are not here"""
@@ -5454,8 +5449,10 @@ def task_envs(data):
     if kind == "unit_tool":
         site, unit = data.get("site"), data.get("unit")
         return [unit_env(site, unit) if isinstance(site, str) and isinstance(unit, str) and SITE_NAME_RE.fullmatch(site) else "main"]
-    if kind in ("dotnet_package", "update_package", "create_prod", "copy_site"):
+    if kind in ("dotnet_package", "update_package", "create_prod", "copy_site", "convert_kind", "setup_site", "rename_site"):
         return ["main"]
+    if kind == "rename_env":
+        return [target]
     if kind == "publish_both":
         return [] if data.get("environments_only") else ["main"]
     if kind == "data_sync_settings":
@@ -5478,9 +5475,9 @@ def task_envs(data):
 
 
 def refuse_locked(data):
-    """Stop a task that would change a locked site, or a locked environment of one. A multi action, Publish all and
-    Sync settings to all leave them out instead"""
-    if not isinstance(data, dict) or only_looks(data) or data.get("kind") == "bulk":
+    """Stop an administrator's task that would change a locked site, or a locked environment of one. A multi action,
+    Publish all and Sync settings to all leave them out instead. A user's is not stopped: a lock is the administrators'"""
+    if not isinstance(data, dict) or data.get("kind") == "bulk" or not is_admin():
         return
     names = [data.get("site")] + (data.get("sites") if isinstance(data.get("sites"), list) else [])
     for name in names:
@@ -5515,6 +5512,8 @@ def refuse_changing_locked_site():
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     found = LOCKED_PATHS.fullmatch(request.path)
+    if found and not is_admin():
+        return None
     name = found and (found.group(1) or found.group(2))
     if name and site_lock(name):
         return error(f"{name} is locked: Harbor changes nothing of it until it is unlocked on its page.", 423)
@@ -6357,6 +6356,8 @@ def site_info(name, states):
         "display_name": display_dns_name(name),
         "kind": kind,
         "convertible": convertible,
+        # Back to HTML: a Python or C# site whose folder's root holds HTML pages, and what its app left there
+        "html_leftovers": site_html_convertible(name, [env for env in environments if env.get("key") != "main"]) if name != ADMIN_SITE and service_text and kind in ("python", "csharp") else None,
         # The static files in its folder's root, asked about as it is converted
         "root_files": site_root_files(name) if convertible else [],
         "has_project": bool(projects),
@@ -7436,7 +7437,9 @@ def api_sites():
             if environments:
                 # Whether they have all of it (Delete everything): every environment, the main site too
                 shown = {**site, "environments": environments, "adopt_into": [], "managed_by": site.get("managed_by"),
-                         "has_all": len(environments) == len(site["environments"])}
+                         "has_all": len(environments) == len(site["environments"]),
+                         # A lock is the administrators': those the site is given to work on it as before
+                         "locked": None, "env_locks": {}}
                 # The NuGet packages only to those who may see them
                 if not access.can(user, site["name"], "main", "packages_view"):
                     shown.update(packages=[], package_updates=[], package_errors=[], updates="", packages_hidden=True)
@@ -7454,6 +7457,59 @@ def api_sites():
             if maker:
                 site["made_by"] = maker
     return jsonify(sites=sites, defaults={"umbraco_version": default_umbraco_version()}, update_check=update_check)
+
+
+def write_lock(site, file, record):
+    folder = os.path.join(HARBOR_SITES, site)
+    os.makedirs(folder, mode=0o755, exist_ok=True)
+    handle, made = tempfile.mkstemp(dir=folder, prefix=".locked-")
+    with os.fdopen(handle, "w") as stream:
+        json.dump(record, stream)
+    os.chmod(made, 0o644)
+    os.replace(made, os.path.join(folder, file))
+
+
+def lock_handed_over(sites, why):
+    """Sites a user made or was given, locked for the administrators: they are the user's now. An administrator
+    unlocks one to work on it"""
+    for site in sites:
+        if isinstance(site, str) and SITE_NAME_RE.fullmatch(site) and site not in (".", "..", ADMIN_SITE) \
+                and os.path.isdir(os.path.join(WEB_ROOT, site)) and not site_lock(site):
+            try:
+                write_lock(site, LOCK_FILE, {"by": "", "at": int(time.time()), "why": why})
+                audit(f"Locked {site}: {why}")
+            except OSError:
+                app.logger.exception("Could not lock %s", site)
+
+
+@app.route("/api/sites/<name>/rename-check")
+def api_site_rename_check(name):
+    """Why a site cannot be given the name typed in its Rename… dialog, or "" when it can: its button is off until a
+    name it can have is typed (a name taken here, by a site or what one leaves). Nothing is changed."""
+    if not is_admin():
+        abort(403, "Only an administrator renames a site")
+    site = site_arg({"site": name})
+    new = request.args.get("to", "").strip().lower()
+    # An environment of it (env: its target), or the site
+    env = request.args.get("env")
+    target = target_arg(site, {"target": env}) if env else ""
+    if not NAME_RE.fullmatch(new) or new in (".", ".."):
+        return jsonify(problem="Letters, numbers, dots and hyphens.")
+    project = request.args.get("project", "").strip()
+    if project and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", project):
+        return jsonify(problem="A project name has letters, numbers, dots, hyphens and underscores.")
+    if new == site and not target and not project:
+        return jsonify(problem="")
+    argv = (with_target(["/usr/bin/python3", HARBOR_COMMAND, "env", "rename", site, new, "--check"], target) if target
+            else ["/usr/bin/python3", HARBOR_COMMAND, "site", "rename", site, new, *(["--project", project] if project else []), "--check"])
+    try:
+        result = subprocess.run(argv,
+                                capture_output=True, text=True, timeout=30, cwd=HARBOR_DIR)
+        return jsonify(problem=json.loads(result.stdout.strip().splitlines()[-1])["problem"])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError):
+        app.logger.exception("rename check")
+        # Not known: the rename itself says it, as before
+        return jsonify(problem="")
 
 
 @app.route("/api/sites/<name>/lock", methods=["POST"])
@@ -7483,16 +7539,9 @@ def api_site_lock(name):
         if data.get("confirmation") not in names:
             abort(400, f"Type {names[-1]} to confirm.")
         file, what = f"locked.{env}.json", f"{site} · {env}"
-    folder = os.path.join(HARBOR_SITES, site)
-    path = os.path.join(folder, file)
+    path = os.path.join(HARBOR_SITES, site, file)
     if locked:
-        os.makedirs(folder, mode=0o755, exist_ok=True)
-        record = {"by": (me() or {}).get("username") or "", "at": int(time.time())}
-        handle, made = tempfile.mkstemp(dir=folder, prefix=".locked-")
-        with os.fdopen(handle, "w") as file:
-            json.dump(record, file)
-        os.chmod(made, 0o644)
-        os.replace(made, path)
+        write_lock(site, file, {"by": (me() or {}).get("username") or "", "at": int(time.time())})
     else:
         try:
             os.unlink(path)
@@ -8929,8 +8978,6 @@ def harbor_api_setup(site, source):
 def harbor_api_sync():
     """Settings or data from this site to one of its environments: the same task as the admin's Sync"""
     site, source = g.harbor_site
-    if site_lock(site):
-        return error(f"{site} is locked in Harbor: nothing is synced from it until it is unlocked there.", 423)
     data = request.get_json(silent=True) or {}
     destination, what = data.get("destination"), data.get("what")
     allowed = {item["id"]: item for item in harbor_api_destinations(site, source)}
@@ -9116,7 +9163,9 @@ def python_outdated(site, refresh=False):
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         app.logger.warning("Could not list outdated packages of %s: %s", site, exc)
         return []
-    wanted = requirement_names(os.path.join(root, "app/requirements.txt"))
+    # Its requirements.txt in app/, or in its folder when it was converted with its app there
+    wanted = requirement_names(next((path for path in (os.path.join(root, "app/requirements.txt"), os.path.join(root, "requirements.txt"))
+                                     if os.path.isfile(path)), ""))
     found = [{"name": item.get("name", ""), "version": item.get("version", ""), "latest": item.get("latest_version", "")}
              for item in listed if isinstance(item, dict)
              and (not wanted or re.sub(r"[-_.]+", "-", str(item.get("name", ""))).lower() in wanted)]
@@ -10166,6 +10215,9 @@ def api_users():
         user["created_by"] = me()["id"]
         cfg.setdefault("users", []).append(user)
         save_config()
+    # The sites given them are handed over: locked for the administrators until one unlocks it
+    if not access.is_admin(user):
+        lock_handed_over(sorted(user.get("sites") or {}), f"given to {user['username']}")
     linux_users_changed()
     audit("Created user " + user["username"] + " (" + user["role"] + ")")
     # A size limit given or taken away: the hourly check runs while one is there
@@ -10217,6 +10269,9 @@ def api_user(user_id):
                 user[key] = existing[key]
         users[users.index(existing)] = user
         save_config()
+    # A site given them now is handed over: locked for the administrators (one given before keeps its lock as it is)
+    if not access.is_admin(user):
+        lock_handed_over(sorted(set(user.get("sites") or {}) - set(existing.get("sites") or {})), f"given to {user['username']}")
     linux_users_changed()
     audit("Changed user " + user["username"])
     # A size limit given or taken away: the hourly check runs while one is there
@@ -10308,6 +10363,8 @@ def terminal_auto_close(payload):
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
                 # A site's database converted (Settings, Convert); an HTML site made a Python or C# site
                 "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "site_export", "export_restore", "convert_kind",
+                # A site or an environment here given a new name (harbor site rename, harbor env rename)
+                "rename_site", "rename_env",
                 # A domain's DNS moved between Simply.com and Cloudflare (harbor dns move)
                 "dns_move"):
         return True
@@ -10917,12 +10974,14 @@ def build_command(data):
         tasks = []
         for name in sites:
             site = site_arg({"site": name})
-            if site_lock(site):
+            # Locked: an administrator's multi action leaves it out (a user's does not: a lock is the administrators')
+            admin = is_admin()
+            if admin and site_lock(site):
                 tasks.append({"site": site, "skip": "Locked: unlock it on its page first"})
                 continue
             # Its main site locked alone: what is done to it is left out, its environments are not
             act = action
-            if env_lock(site, "main") and action not in ("prod", "clear_logs_prod"):
+            if admin and env_lock(site, "main") and action not in ("prod", "clear_logs_prod"):
                 if action not in ("both", "clear_logs_all") or not target_ids(os.path.join(WEB_ROOT, site)):
                     tasks.append({"site": site, "skip": "Its main site is locked: unlock it on its card first"})
                     continue
@@ -11183,6 +11242,37 @@ def build_command(data):
     if kind == "release_site":
         site = site_arg(data)
         return "Move out: " + site, [*harbor_argv("adopt_site.sh --release"), site, target_arg(site, data)], HARBOR_DIR
+    if kind == "rename_site":
+        # A site's name a mistake: its folder, service, config and Harbor's records under a new one (harbor/sites/rename.py)
+        site = site_arg(data)
+        new = str(data.get("new_name") or "").strip().lower()
+        # Its C# project's new name too, when it is given one
+        project = str(data.get("project") or "").strip()
+        if project and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", project):
+            abort(400, "A project name has letters, numbers, dots, hyphens and underscores")
+        if not NAME_RE.fullmatch(new) or new in (".", "..") or (new == site and not project):
+            abort(400, "Give it a new name: letters, numbers, dots and hyphens")
+        if site == ADMIN_SITE:
+            abort(400, "The admin site keeps its name")
+        title = f"Rename {site} to {new}" if new != site else f"Rename the project of {site} to {project}"
+        return title, ["/usr/bin/python3", HARBOR_COMMAND, "site", "rename", site, new, *(["--project", project] if project else []),
+                       *(["--binding"] if data.get("binding") is True else [])], HARBOR_DIR
+    if kind == "rename_env":
+        # An environment here given a new name: its service, config and certificate's folder (harbor/sites/rename.py)
+        site = site_arg(data)
+        target = target_arg(site, data)
+        new = str(data.get("new_name") or "").strip().lower()
+        if not NAME_RE.fullmatch(new) or new in (".", ".."):
+            abort(400, "Give it a new name: letters, numbers, dots and hyphens")
+        return f"Rename {site} · {target} to {new}", with_target(["/usr/bin/python3", HARBOR_COMMAND, "env", "rename", site, new,
+                                                                  *(["--binding"] if data.get("binding") is True else [])], target), HARBOR_DIR
+    if kind == "convert_kind" and data.get("to") == "html":
+        # A Python or C# site whose folder's root holds HTML pages again, made an HTML site (harbor/sites/convert_kind.py)
+        site = site_arg(data)
+        rest = data.get("rest", "move")
+        if rest not in ("move", "delete"):
+            abort(400, "What the app left in the folder is moved out of it or deleted")
+        return "Convert to HTML: " + site, ["/usr/bin/python3", HARBOR_COMMAND, "site", "convert-kind", site, "--to", "html", "--rest", rest], HARBOR_DIR
     if kind == "convert_kind":
         # An HTML site whose folder now holds a Python app or a C# project or build (harbor/sites/convert_kind.py)
         site = site_arg(data)
@@ -11567,7 +11657,7 @@ def multi_sync_task(site, info, action):
 def allowed_targets(site, targets, action):
     """The environments of a site the logged-in user may do action on, and that are not locked (Publish all and the
     multi actions leave a locked one out)"""
-    locked = env_locks(site)
+    locked = env_locks(site) if is_admin() else {}
     return [target for target in targets if target not in locked and access.can(me(), site, target, action)]
 
 
@@ -11580,7 +11670,7 @@ def sees_session(s):
 ADMIN_TASKS = {"servers", "server_tool", "server_shell", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
                "setup_site", "convert_kind", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over", "convert_site", "convert_delete", "convert_rollback", "convert_move",
-               "sql_transfer", "site_export", "export_restore"}
+               "sql_transfer", "site_export", "export_restore", "rename_site", "rename_env"}
 
 
 def env_of(site, data, scope_key="scope"):
@@ -11626,6 +11716,25 @@ def forget_made_by(kind, name, connection=None):
             save_config()
     if changed and has_members():
         threading.Thread(target=push_master_users, daemon=True).start()
+
+
+def rename_site_records(old, new):
+    """A site renamed: the register of who made it, every user's and template's grant of it and their record of what
+    they made, under its new name"""
+    with CONFIG_LOCK:
+        place = (cfg.get("made_by") or {}).get("sites") or {}
+        if old in place:
+            place[new] = place.pop(old)
+        for item in [*cfg.get("users", []), *[template.get("access") or {} for template in cfg.get("user_templates", [])]]:
+            if isinstance(item.get("sites"), dict) and old in item["sites"]:
+                item["sites"][new] = item["sites"].pop(old)
+            made = (item.get("made") or {}).get("sites")
+            if isinstance(made, list) and old in made:
+                made[made.index(old)] = new
+        save_config()
+    if has_members():
+        threading.Thread(target=push_master_users, daemon=True).start()
+    return True
 
 
 def maker(kind, name, connection=None):
@@ -11853,8 +11962,16 @@ def authorize_task(data):
         if refused:
             abort(403, refused)
         before = set(site_dirs())
-        return lambda status: status == 0 and grant(uid, lambda target: [access.grant_site(target, made) | access.record_made(target, "sites", made)
-                                                                         for made in set(site_dirs()) - before])
+        username = user.get("username") or ""
+
+        def made(status):
+            if status != 0:
+                return
+            new = set(site_dirs()) - before
+            grant(uid, lambda target: [access.grant_site(target, item) | access.record_made(target, "sites", item) for item in new])
+            # Theirs: locked for the administrators from the start
+            lock_handed_over(sorted(new), f"made by {username}")
+        return made
     elif kind == "fix_permissions":
         need((data.get("target") or "prod") if data.get("scope") == "prod" else "main", "files")
     elif kind == "change_binding":
@@ -11905,6 +12022,10 @@ def api_term():
     # What the user made becomes theirs, and who made it is kept: both when it has ended
     # A domain moved between Simply.com and Cloudflare: Cloudflare's domains read again as it ends (one may have been added)
     moved = (lambda status: dns_zones_reread()) if payload.get("kind") == "dns_move" else None
+    # A site renamed: who it is given to and who made it follow its new name
+    if payload.get("kind") == "rename_site":
+        old, new = payload.get("site", ""), str(payload.get("new_name") or "").strip().lower()
+        moved = lambda status: status == 0 and new != old and os.path.isdir(os.path.join(WEB_ROOT, new)) and rename_site_records(old, new)
     after = (lambda status: [callback(status) for callback in (given, noted, moved) if callback]) if (given or noted or moved) else None
     title, argv, cwd = build_command(payload)
     extra_env = production_setup_env(payload, payload.get("site", "")) if payload.get("kind") == "create_prod" else None
@@ -13116,6 +13237,19 @@ def site_convertible(name):
         return convertible(os.path.join(WEB_ROOT, name), os.path.join(APACHE_SITES, name + ".conf"), os.path.join(SERVICE_DIR, service_name(name) + ".service"))
     except (ImportError, OSError):
         return ""
+
+
+def site_html_convertible(name, environments):
+    """A Python or C# site whose folder holds HTML pages and no app any more, with no environments: what the app left in its
+    folder (to be moved out or deleted as it is made an HTML site), or None when it cannot be made one"""
+    try:
+        from harbor.sites.convert_kind import html_convertible, leftovers
+        root = os.path.join(WEB_ROOT, name)
+        if not html_convertible(root, os.path.join(APACHE_SITES, name + ".conf"), os.path.join(SERVICE_DIR, service_name(name) + ".service"), environments):
+            return None
+        return leftovers(root)
+    except (ImportError, OSError):
+        return None
 
 
 def site_root_files(name):

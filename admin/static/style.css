@@ -654,11 +654,20 @@ span.site-lock, .site-locked-mark { display: inline-flex; align-items: center; g
 	border-radius: 999px; background: rgba(210, 153, 34, .12); color: #e3b341; font-size: 12.5px; font-weight: 600; line-height: 1.2; cursor: default; }
 span.site-lock { margin-left: auto; }
 span.site-lock .ico, .site-locked-mark .ico { width: 13px; height: 13px; margin: 0; }
-/* An environment locked alone: an amber edge round its card */
-.env.is-locked { border-right-color: rgba(210, 153, 34, .55); border-bottom-color: rgba(210, 153, 34, .55); border-left-color: rgba(210, 153, 34, .55); box-shadow: 0 0 0 1px rgba(210, 153, 34, .25); }
-/* A locked site's card: an amber edge and a padlock for its globe, apart from the open ones at a glance */
-.site.is-locked { border-color: rgba(210, 153, 34, .55); background: linear-gradient(135deg, rgba(210, 153, 34, .08), transparent 60%), var(--panel); }
-.site.is-locked .site-emblem { border-color: rgba(210, 153, 34, .4); background: linear-gradient(135deg, rgba(210, 153, 34, .18), rgba(210, 153, 34, .08)); color: #e3b341; }
+/* An environment locked alone: faded, all but its padlock and the row that unlocks it */
+.env.is-locked > :not(.actions, .env-head), .env.is-locked > .env-head > :not(.site-locked-mark) { opacity: .55; filter: saturate(.25); }
+/* A locked site's card: faded and grey as set aside, all but its padlocks (the one for its globe, and Locked by its
+   name), which keep their colour; a little clearer under the pointer */
+.site.is-locked { border-color: var(--line); }
+.site.is-locked > :not(.site-head), .site.is-locked .site-head > .dot, .site.is-locked .site-identity > :not(.site-title-row),
+.site.is-locked .site-title-row > :not(.site-locked-mark) { opacity: .55; filter: saturate(.25); transition: opacity .2s; }
+.site.is-locked:hover:not(:where(:disabled, .disabled, .off)) > :not(.site-head),
+.site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-head > .dot,
+.site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-identity > :not(.site-title-row),
+.site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-title-row > :not(.site-locked-mark) { opacity: .8; }
+/* A locked site's page: faded as its card, all but its padlock beside the title */
+.detail-title.is-locked > :not(.site-lock), #site-layout.is-locked, #site-targets.is-locked { opacity: .55; filter: saturate(.25); }
+.site.is-locked .site-emblem { border-color: rgba(210, 153, 34, .4); background: linear-gradient(135deg, rgba(210, 153, 34, .16), rgba(210, 153, 34, .06)); color: #e3b341; }
 .sql-heading { margin-bottom: 16px; }
 .sql-only-connection { margin-left: 8px; color: var(--muted); font-size: .7em; font-weight: 600; }
 .sql-only-connection > span:first-child::before { content: "· "; }

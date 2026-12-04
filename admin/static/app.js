@@ -60,7 +60,7 @@ function canSql(connection, database, action) {
 const buttonPermission = {
 	"Publish": "publish", "Publish all": "publish", "Publish environments": "publish",
 	"Clear logs": "clear_logs", "Sync data…": "sync_data", "Sync settings…": "sync_settings", "Sync setup…": "sync_setup",
-	"Fix permissions": "files", "Change bindings": "bindings", "Blocking…": "blocking", "Issue certificate": "certificate", "Change environment": "environment",
+	"Fix permissions": "files", "Change bindings": "bindings", "Change bindings…": "bindings", "Blocking…": "blocking", "Issue certificate": "certificate", "Change environment": "environment",
 	"Check service": "admin", "Edit service": "admin", "Edit config": "admin", "Edit web.config": "files", "Edit appsettings.json": "appsettings",
 	"Stop": "service", "Start": "service", "Restart": "service", "Logs": "logs", "Shell": "terminal", "Files": "files",
 	"Copy site": "copy_site", "Delete site": "delete", "Remove environment": "delete", "Delete everything": "delete_all",
@@ -76,9 +76,9 @@ function allowedButton(label, site, envKey) {
 	if (envKey) return can(site.name, envKey, need);
 	return canAnywhere(site, need);
 }
-// A locked site (1.0.189): Harbor changes nothing of it until it is unlocked; it is only looked at. What is left on its
-// page: its logs, files, shell and service status, the Umbraco login, and what folds and copies
-const LOCKED_LABELS = new Set(["Logs", "Files", "Shell", "Check service", "Backend"]);
+// A locked site (1.0.189): Harbor changes nothing of it until it is unlocked, and it is not opened from its page either
+// (no logs, files, shell or service status). What is left: its addresses, the Umbraco login, and what folds and copies
+const LOCKED_LABELS = new Set(["Backend"]);
 const LOCKED_KEEPS = ".site-lock, .env-row-toggle, .package-toggle, .package-copy, .dns-copy";
 function lockedButtons(root, keep = "") {
 	if (!root) return;
@@ -89,10 +89,12 @@ function lockedButtons(root, keep = "") {
 	}
 	for (const row of root.querySelectorAll(".actions")) if (!row.querySelector("button, a")) row.remove();
 }
+// A lock is the administrators' (those the site is given to never see one): set by an administrator, or as the site
+// was made by a user or given to one (handed over)
 function lockedText(site) {
-	const by = site.locked?.by ? ` by ${site.locked.by}` : "";
+	const by = site.locked?.why ? ` as it was ${site.locked.why}` : site.locked?.by ? ` by ${site.locked.by}` : "";
 	const at = site.locked?.at ? ` ${formatDate(site.locked.at * 1000)}` : "";
-	return `Locked${by}${at}: Harbor changes nothing of it until it is unlocked. Logs, Files, Shell and Check service still work.`;
+	return `Locked for administrators${by}${at}: nothing of it is changed from here until it is unlocked, and its logs, files, shell and service are closed. Those it is given to work on it as before.`;
 }
 // One environment locked alone (the main site, or one of its environments): its binding typed to lock or unlock it
 async function toggleEnvLock(site, env, locked) {
@@ -101,25 +103,25 @@ async function toggleEnvLock(site, env, locked) {
 	const what = isTarget(env) ? "environment" : "main site";
 	const confirmed = await ask({ title: `${locked ? "Unlock" : "Lock"} ${name}?`, match: name, ok: locked ? "Unlock" : "Lock",
 		message: locked
-			? `Harbor may then change this ${what} again, by hand, by Publish all and by the multi actions. Type ${name} to confirm.`
-			: `Harbor then changes nothing of this ${what} until it is unlocked: no publish, sync, bindings, certificate, service or config changes; Publish all and the multi actions pass it over. The rest of the site is not locked. Logs, Files, Shell and Check service still work. Type ${name} to confirm.` });
+			? `Administrators may then change this ${what} again, by hand, by Publish all and by the multi actions. Type ${name} to confirm.`
+			: `Administrators then change nothing of this ${what} until it is unlocked: no publish, sync, bindings, certificate, service or config changes; Publish all and the multi actions pass it over, and its logs, files, shell and service are closed. The rest of the site is not locked, and those it is given to work on it as before. Type ${name} to confirm.` });
 	if (!confirmed) return;
 	await api(`/api/sites/${encodeURIComponent(site.name)}/lock`, { json: { locked: !locked, env: key, confirmation: name } });
 	toast(`${name} is ${locked ? "unlocked" : "locked"}.`, "ok");
 	await loadSites();
 }
-// The padlock beside the site's name: an administrator locks and unlocks it, the name typed to confirm either; a user
-// sees it only when the site is locked
+// The padlock beside the site's name: an administrator locks and unlocks it, the name typed to confirm either. A user
+// has none: a lock is the administrators'
 function siteLockControl(site) {
 	const locked = Boolean(site.locked);
-	if (!currentUser.admin) return locked ? el("span", { className: "site-lock locked", title: lockedText(site) }, svgIcon("lock"), "Locked") : null;
-	// A toned button as Harbor's others: green and open until it is locked, then amber
-	const button = tonedButton(locked ? "Locked" : "Unlocked", locked ? "lock" : "unlock", locked ? "amber" : "green", async () => {
+	if (!currentUser.admin) return null;
+	// A toned button as Harbor's others, saying what it does: Lock in amber (the colour a locked site has), Unlock in green
+	const button = tonedButton(locked ? "Unlock" : "Lock", locked ? "unlock" : "lock", locked ? "green" : "amber", async () => {
 		const name = site.name;
 		const confirmed = await ask({ title: locked ? `Unlock ${siteLabel(site)}?` : `Lock ${siteLabel(site)}?`, match: name, ok: locked ? "Unlock" : "Lock",
 			message: locked
-				? `Harbor may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
-				: `Harbor then changes nothing of it, by hand or by a multi action, until it is unlocked: no publish, sync, bindings, certificates, packages, environments, service or config changes. Logs, Files, Shell and Check service still work. Type ${name} to confirm.` });
+				? `Administrators may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
+				: `Administrators then change nothing of it, by hand or by a multi action, until it is unlocked: no publish, sync, bindings, certificates, packages, environments, service or config changes, and its logs, files, shell and service are closed. Those it is given to work on it as before. Type ${name} to confirm.` });
 		if (!confirmed) return;
 		await api(`/api/sites/${encodeURIComponent(name)}/lock`, { json: { locked: !locked, confirmation: name } });
 		toast(`${siteLabel(site)} is ${locked ? "unlocked" : "locked"}.`, "ok");
@@ -127,7 +129,6 @@ function siteLockControl(site) {
 	});
 	button.classList.add("small", "toned-action", "site-lock", "detail-title-action");
 	button.title = locked ? lockedText(site) + " Click to unlock it." : "Click to lock the site, so Harbor changes nothing of it until it is unlocked";
-	button.ariaPressed = String(locked);
 	return button;
 }
 
@@ -1917,10 +1918,10 @@ const buttonStyles = {
 	"Migrate…": ["server", "purple"],
 	"Check outdated": ["download", "amber"], "Restart": ["restart", "amber"], "Restart Apache": ["restart", "amber"],
 	"Stop": ["stop", "red"], "Clear logs": ["eraser", "gray"], "Clear log": ["eraser", "amber"], "Run": ["play", "green"], "Logs": ["file", "gray"],
-	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
+	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Change bindings…": ["globe", "blue"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
 	"Apache error logs": ["file", "teal"],
-	"Copy site": ["file", "blue"], "Locked": ["lock", "amber"], "Unlocked": ["unlock", "green"],
+	"Copy site": ["file", "blue"], "Lock": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
 	"Publish from your machine…": ["upload", "green"],
 	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"], "Blocking…": ["shield", "red"],
 	"Check service": ["activity", "teal"], "Test Apache config": ["activity", "teal"], "Admin site": ["manage", "gray"],
@@ -2969,7 +2970,8 @@ function renderSite(name) {
 	}
 	// Update Python packages: beside the title, as Publish all, and only when pip says some are outdated
 	let pythonUpdates = null;
-	if (site.kind === "python" && site.scripts.includes("update_packages.sh")) {
+	// Not on one whose app is gone (Convert to HTML… stands there instead): it has no packages of its own to update
+	if (site.kind === "python" && site.scripts.includes("update_packages.sh") && !site.html_leftovers) {
 		pythonUpdates = el("button", { type: "button", textContent: "Update Python packages", className: "small env-head-action", hidden: true,
 			onclick: () => run(async () => {
 				// A pinned version (==) in requirements.txt moves too: said, as a new major version may change the app
@@ -3023,6 +3025,12 @@ function renderSite(name) {
 		button.classList.add("small", "env-head-action");
 		headActions.push(button);
 	}
+	// Back to HTML: a Python or C# site whose folder holds HTML pages and no app any more (harbor site convert-kind --to html)
+	if (site.html_leftovers && currentUser.admin) {
+		const button = tonedButton("Convert to HTML…", "sync", "purple", () => run(() => askConvertToHtml(site)));
+		button.classList.add("small", "env-head-action");
+		headActions.push(button);
+	}
 	if ((site.adopt_into || []).length) {
 		headActions.push(el("button", { type: "button", textContent: "Move under main site", className: "small env-head-action", onclick: () => run(() => openAdoptDialog(site)) }));
 	}
@@ -3046,7 +3054,9 @@ function renderSite(name) {
 		if (layoutOf(envLayoutChoice) === "list") envListRow(panel, site.name + "/" + (env.target || "prod"), site, env);
 		targets.append(panel);
 	}
-	const canAddEnvironment = site.has_project && !site.admin && (site.kind === "csharp" || site.kind === "umbraco") && canAnywhere(site, "create_env");
+	// Not on a locked site, nor one whose main site is locked: Harbor makes it no environment until it is unlocked (a
+	// user never sees the lock)
+	const canAddEnvironment = site.has_project && !site.admin && !site.locked && !site.env_locks?.main && (site.kind === "csharp" || site.kind === "umbraco") && canAnywhere(site, "create_env");
 	const noEnvironments = !targets.childElementCount;
 	if (canAddEnvironment && !noEnvironments) {
 		targetsAdd.append(el("button", { textContent: "Add environment", className: "desktop-only", onclick: () => run(() => openCreateProdDialog(site)) }));
@@ -3144,6 +3154,8 @@ function renderSite(name) {
 		[$("#site-danger"), null], [packagesPanel, "main"]]) pruneButtons(part, site, envKey);
 	// Locked: only what looks at it is left, for an administrator too
 	if (site.locked) for (const part of [head, envs, targets, targetsActions, targetsAdd, $("#site-danger"), packagesPanel]) lockedButtons(part);
+	// Faded as its card is, all but its padlock
+	for (const part of [title, $("#site-layout"), targetsSection]) part.classList.toggle("is-locked", Boolean(site.locked));
 	$("#site-danger").hidden ||= Boolean(site.locked);
 	updateSiteActivity();
 	decorate(packagesPanel);
@@ -3210,6 +3222,141 @@ function askConvertKind(site) {
 		submit: async (form) => {
 			const t = await openTask({ kind: "convert_kind", site: site.name, root_files: form.querySelector("input[name=root_files]:checked")?.value || "keep" });
 			if (t) t.afterTask = () => run(() => loadSites());
+		} });
+}
+
+// A Python or C# site made an HTML site again: what its app left in the folder would be served as files, so it is moved
+// out of the folder or deleted, chosen
+const LEFTOVER_CHOICES = [["move", "Move out of the folder", "Kept where Apache does not serve it, in /var/lib/harbor/converted", "folder", "blue"],
+	["delete", "Delete", "Gone for good", "trash", "red"]];
+function askConvertToHtml(site) {
+	const left = site.html_leftovers || [];
+	const choices = el("div", { className: "mail-relay-cards root-file-cards", role: "radiogroup", ariaLabel: "What the app left in the folder" },
+		...LEFTOVER_CHOICES.map(([value, title, text, icon, tone]) => el("label", { className: "mail-relay-card tone-" + tone },
+			// None chosen beforehand: what happens to them is chosen, not assumed
+			el("input", { type: "radio", name: "leftovers", value, required: true }),
+			el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
+			el("span", { className: "mail-relay-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")))));
+	openFormDialog({ icon: "sync", title: `Convert ${site.name} to HTML?`, ok: "Convert to HTML",
+		text: "Its folder holds HTML pages and no app any more: its service is stopped and removed, and Apache serves the folder as it is. Its bindings, aliases, certificate and Blocking stay.",
+		fields: left.length ? [el("div", { className: "ns-section", textContent: "What the app left in the folder" }),
+			el("div", { className: "root-file-list" }, ...left.map((name) => el("span", { className: "root-file-chip" }, svgIcon("file"), el("code", { textContent: name })))),
+			el("p", { className: "hint", textContent: `Apache would serve ${left.length === 1 ? "it" : "them"} as files: the app's code, its settings and its data. Choose what becomes of ${left.length === 1 ? "it" : "them"}.` }),
+			choices] : [],
+		submit: async (form) => {
+			const t = await openTask({ kind: "convert_kind", to: "html", site: site.name, rest: form.querySelector("input[name=leftovers]:checked")?.value || "move" });
+			if (t) t.afterTask = () => run(() => loadSites());
+		} });
+}
+
+// A site's name a mistake: its folder, service, Apache config, certificate's folder and Harbor's records under a new one.
+// Its binding stays: Change bindings changes it
+// A site, or an environment of it here (env: its service, config and certificate's folder get the new name). A C#
+// site's project can follow: asked when it has the site's name, a field of its own when it has another. A binding that
+// is the name can follow too: Change bindings opens with the new name once it is renamed
+function renameSite(site, env = null) {
+	// An environment by the name its service and config have (here its unit, on another server its folder)
+	const current = env ? env.unit || env.folder : site.name;
+	const name = el("input", { name: "new_name", value: current, required: true, autocomplete: "off", spellcheck: false, maxLength: 253, autocapitalize: "off",
+		pattern: "[A-Za-z0-9](?:[A-Za-z0-9.\\-]*[A-Za-z0-9])?", "data-focus": "", "data-1p-ignore": "", "data-lpignore": "true" });
+	const label = el("label", {}, env ? "New name" : "New folder name", name);
+	const project = env ? "" : site.project || "";
+	// Its project with another name than the folder: changed in a field of its own, the folder's name may stay
+	const projectField = project && project !== site.name ? el("input", { name: "project", value: project, autocomplete: "off", spellcheck: false, maxLength: 128,
+		autocapitalize: "off", pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", "data-1p-ignore": "", "data-lpignore": "true" }) : null;
+	const projectLabel = projectField ? el("label", {}, "Project name", projectField) : null;
+	const toggleCard = (fieldName, title, text, icon, tone) => el("label", { className: "mail-relay-card tone-" + tone },
+		el("input", { type: "checkbox", name: fieldName }),
+		el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
+		el("span", { className: "mail-relay-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+		el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")));
+	// Its project with the site's name: asked whether it follows
+	const projectCard = project && project === site.name ? toggleCard("rename_project", "Rename the project too",
+		`${project}.csproj takes the new name. Each publish then runs the new dll, here and on every environment: publish them afterwards.`, "package", "purple") : null;
+	// Its binding is its main site's (a site has none of its own on the page), or the environment's
+	const own = env || site.environments.find((item) => !isTarget(item));
+	const binding = (own?.binding || "").toLowerCase();
+	const bindingCard = binding && binding === current ? toggleCard("change_binding", "Change the binding too",
+		`${binding} is its name now: the new name becomes its binding as it is renamed${own?.https ? ", and its certificate is issued for it" : ""}.`, "globe", "blue") : null;
+	const cards = [projectCard, bindingCard].filter(Boolean);
+	const choices = cards.length ? el("div", { className: "mail-relay-cards root-file-cards" }, ...cards) : null;
+	const wanted = () => {
+		const value = name.value.trim().toLowerCase();
+		const renamedProject = projectField ? projectField.value.trim() : projectCard?.querySelector("input").checked ? value : "";
+		return { value, project: renamedProject && renamedProject !== project ? renamedProject : "" };
+	};
+	// Asked while it is typed: a name taken here (a site, or what one leaves) or one it cannot have keeps Rename off,
+	// said under the field, so the rename is never tried with it
+	let asked = 0, timer = 0;
+	const said = (problem) => {
+		label.querySelector(":scope > .field-error")?.remove();
+		name.classList.toggle("field-missing", Boolean(problem));
+		if (problem) label.append(el("small", { className: "field-error", role: "alert", textContent: problem }));
+	};
+	const changed = () => name.dispatchEvent(new Event("change", { bubbles: true }));
+	const check = () => {
+		const { value, project: renamedProject } = wanted();
+		const mine = ++asked;
+		clearTimeout(timer);
+		said("");
+		// Off while it is asked, so Enter cannot slip past the answer
+		name.dataset.blocked = "";
+		changed();
+		if (!value || (value === current && !renamedProject)) return;
+		const known = value !== current && (allSites.find((item) => item.name === value && item.harbor_server === site.harbor_server)
+			|| allSites.some((item) => item.harbor_server === site.harbor_server && item.environments.some((other) => other.unit === value)));
+		if (known) {
+			said(`${value} is taken here already.`);
+			return;
+		}
+		const query = `to=${encodeURIComponent(value)}${env ? `&env=${encodeURIComponent(env.target)}` : ""}${renamedProject ? `&project=${encodeURIComponent(renamedProject)}` : ""}`;
+		timer = setTimeout(() => api(`/api/sites/${encodeURIComponent(site.name)}/rename-check?${query}`).then((answer) => {
+			if (mine !== asked) return;
+			said(answer.problem || "");
+			if (!answer.problem) delete name.dataset.blocked;
+			changed();
+		}).catch(() => {
+			// Not known: the rename itself says it, as before
+			if (mine !== asked) return;
+			delete name.dataset.blocked;
+			changed();
+		}), 300);
+	};
+	name.addEventListener("input", check);
+	projectField?.addEventListener("input", check);
+	projectCard?.querySelector("input").addEventListener("change", check);
+	name.dataset.blocked = "";
+	const along = site.environments.some(isTarget) ? " Its environments keep their names and are told the site's new one." : "";
+	openFormDialog({ icon: "pencil", title: `Rename ${current}?`, ok: "Rename",
+		text: env
+			? env.mode === "remote"
+				? `On ${env.host}: its folder, its service, its Apache config and its certificate's folder get the new name. Its binding, port and data stay as they are. It is stopped a moment while it is renamed.`
+				: `Its service, its Apache config and its certificate's folder get the new name. Its binding, folder, port and data stay as they are. ${env.unit ? "It is stopped a moment while it is renamed." : ""}`.trim()
+			: `Its folder, its service, its Apache config, its certificate's folder and Harbor's records of it get the new name. Its binding, aliases, port and data stay as they are.${along} ${site.environments[0]?.unit ? "It is stopped a moment while it is renamed." : ""}`.trim(),
+		fields: [projectLabel ? el("div", { className: "ns-grid" }, label, projectLabel) : label,
+			el("p", { className: "hint", textContent: env ? (env.mode === "remote" ? `Now /var/www/${current} on ${env.host}.` : `Now the service ${current}.`) : `Now /var/www/${site.name}. Who it is given to keeps it under its new name.` }),
+			...(choices ? [choices] : [])],
+		submit: async (form) => {
+			const { value, project: renamedProject } = wanted();
+			if (value === current && !renamedProject) throw new Error("Give it another name.");
+			// Its binding the new name too: a step of the rename itself, as Change bindings does it
+			const binding = Boolean(form.elements.namedItem("change_binding")?.checked) && value !== current;
+			// To the site under its new name only when it was renamed: a failed one stays where it was
+			const after = async (t, siteName) => {
+				if (t.taskState === "failed") return;
+				await loadSites();
+				if (!allSites.some((item) => item.name === siteName && item.harbor_server === site.harbor_server)) return;
+				if (siteName !== site.name) go(siteLink(siteName));
+				else renderSite(siteName);
+			};
+			if (env) {
+				const t = await openTask({ kind: "rename_env", site: site.name, target: env.target, new_name: value, binding });
+				if (t) t.afterTask = () => run(() => after(t, site.name));
+				return;
+			}
+			const t = await openTask({ kind: "rename_site", site: site.name, new_name: value, binding, ...(renamedProject ? { project: renamedProject } : {}) });
+			if (t) t.afterTask = () => run(() => after(t, value));
 		} });
 }
 
@@ -3297,8 +3444,14 @@ function envPanel(site, env) {
 	// The main site's name is the page's title. An environment is headed by its folder, as the server it runs on names it
 	// (poda.dk); its binding, which can differ (www.poda.dk), is listed below
 	if (isTarget(env)) heading.prepend(el("h3", { className: "env-title", textContent: envFolderName(env) || bindingLabel(env) || address.hostname }));
-	const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), el("dd", {}, binding,
-		...(site.answers_any_name && !isTarget(env) ? [el("span", { className: "badge any-name", title: "Apache sends a request for a name that no other site has to this site", textContent: "any name" })] : [])));
+	const bindingRow = el("dd", { className: "meta-with-action" }, binding,
+		...(site.answers_any_name && !isTarget(env) ? [el("span", { className: "badge any-name", title: "Apache sends a request for a name that no other site has to this site", textContent: "any name" })] : []));
+	// Change bindings… at the right of the binding it changes, as Rename… beside the folder (those who may change it)
+	if ((!hasProd(site) || !site.admin) && env.mode !== "windows" && !missing) {
+		bindingRow.append(el("button", { type: "button", className: "meta-action", textContent: "Change bindings…", title: "Its binding and aliases",
+			onclick: () => run(() => changeBinding(site, isTarget(env) ? "prod" : "test", env)) }));
+	}
+	const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), bindingRow);
 	if (env.aliases && env.aliases.length) {
 		meta.append(el("dt", { textContent: "Aliases" }), el("dd", { className: "database-name aliases" },
 			...env.aliases.flatMap((alias, index) => [
@@ -3336,13 +3489,34 @@ function envPanel(site, env) {
 	const showFolder = can(site.name, envKeyOf(env), "files");
 	if (env.mode === "remote") {
 		if (currentUser.admin) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: `${env.user || "?"}@${env.host || "?"}:${env.ssh_port || 22}` }));
-		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), el("dd", { textContent: env.folder ? "/var/www/" + env.folder : "—" }));
+		// Rename… at the right of its folder, which is named after it there (an administrator's)
+		const folder = el("dd", { className: "meta-with-action" }, el("span", { textContent: env.folder ? "/var/www/" + env.folder : "—" }));
+		if (currentUser.admin && env.folder && !site.admin && !site.managed_by) {
+			folder.append(el("button", { type: "button", className: "meta-action", textContent: "Rename…", title: "Rename its folder, service and config on its server",
+				onclick: () => run(() => renameSite(site, env)) }));
+		}
+		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), folder);
 	} else if (env.mode === "windows") {
 		if (currentUser.admin) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: `${env.user || "?"}@${env.host || "?"} (Windows)` }));
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), el("dd", { textContent: env.folder || "—" }));
 	} else {
-		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), el("dd", { textContent: "/var/www/" + env.path }));
-		if (env.unit) meta.append(el("dt", { textContent: "Service" }), el("dd", { textContent: env.unit }));
+		const folder = el("dd", { className: "meta-with-action" }, el("span", { textContent: "/var/www/" + env.path }));
+		// A name that was a mistake: Rename… at the right of its folder, as Backoffice login… beside the backoffice (an
+		// administrator's; its environments are taken along)
+		if (currentUser.admin && !isTarget(env) && !site.admin && !site.managed_by) {
+			folder.append(el("button", { type: "button", className: "meta-action", textContent: "Rename…", title: "Rename its folder, service and config",
+				onclick: () => run(() => renameSite(site)) }));
+		}
+		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), folder);
+		// A C# site's project when it has another name than its folder (what Rename… renames with it)
+		if (!isTarget(env) && site.project && site.project !== site.name && currentUser.admin) meta.append(el("dt", { textContent: "Project" }), el("dd", { textContent: `${site.project}.csproj` }));
+		// An environment here: Rename… at the right of its service, the name it gives (its folder is the site's)
+		const service = el("dd", { className: "meta-with-action" }, el("span", { textContent: env.unit }));
+		if (currentUser.admin && isTarget(env) && env.mode === "local" && !site.admin && !site.managed_by) {
+			service.append(el("button", { type: "button", className: "meta-action", textContent: "Rename…", title: "Rename its service, config and certificate's folder",
+				onclick: () => run(() => renameSite(site, env)) }));
+		}
+		if (env.unit) meta.append(el("dt", { textContent: "Service" }), service);
 	}
 
 	const actions = el("div", { className: "actions" });
@@ -3394,9 +3568,6 @@ function envPanel(site, env) {
 				if (t) t.afterTask = () => { permissionsChecked.delete(site.name + "/" + envKeyOf(env)); renderSite(site.name); };
 			}
 		}) }));
-	}
-	if ((!hasProd(site) || !site.admin) && env.mode !== "windows" && !missing) {
-		settings.append(el("button", { textContent: "Change bindings", className: "small desktop-only", onclick: () => run(() => changeBinding(site, isTarget(env) ? "prod" : "test", env)) }));
 	}
 	let extraTools = null;
 	for (const [files, label, confirm, action] of quickActions(env)) {
@@ -3472,9 +3643,10 @@ function envPanel(site, env) {
 	// where it can also be migrated
 	if (!isTarget(env) && !site.admin && !site.managed_by) addManage("Copy site", () => copySite(site, env));
 	// Lock this one alone (an administrator's): not while the whole site is locked, which its title's padlock undoes.
-	// It says what it is, as the site's padlock beside its title: Unlocked green, Locked amber
-	if (currentUser.admin && !site.admin && !site.locked) {
-		addManage(envLocked ? "Locked" : "Unlocked", () => toggleEnvLock(site, env, Boolean(envLocked)), "env-lock");
+	// It says what it does, as the site's padlock beside its title: Lock amber, Unlock green
+	// The main site alone only beside environments: without them it is the whole site, which the padlock by its title locks
+	if (currentUser.admin && !site.admin && !site.locked && (isTarget(env) || site.environments.some(isTarget))) {
+		addManage(envLocked ? "Unlock" : "Lock", () => toggleEnvLock(site, env, Boolean(envLocked)), "env-lock");
 		manage.lastElementChild.title = envLocked ? lockedText({ locked: envLocked }) + " Click to unlock it." : "Click to lock it, so Harbor changes nothing of it until it is unlocked";
 	}
 	// Each environment has its own Umbraco users, also one on another server or on Windows (its connection is written there)
@@ -11295,7 +11467,8 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", submit = null
 	const confirm = form.querySelector("input[data-match]");
 	const choiceOpen = () => [...new Set([...form.querySelectorAll("input[type=radio][required]")].map((input) => input.name))]
 		.some((name) => !form.querySelector(`input[type=radio][name="${CSS.escape(name)}"]:checked`));
-	const syncConfirm = () => { $("#form-dialog-ok").disabled = (Boolean(confirm) && confirm.value !== confirm.dataset.match) || choiceOpen(); };
+	// A field its own check holds back (data-blocked, as Rename… while a name is taken): off until it lets go
+	const syncConfirm = () => { $("#form-dialog-ok").disabled = (Boolean(confirm) && confirm.value !== confirm.dataset.match) || choiceOpen() || Boolean(form.querySelector("[data-blocked]")); };
 	if (confirm) confirm.addEventListener("input", syncConfirm);
 	form.onchange = syncConfirm;
 	syncConfirm();

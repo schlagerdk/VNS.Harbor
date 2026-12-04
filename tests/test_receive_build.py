@@ -276,7 +276,7 @@ class ReceiveBuildTests(unittest.TestCase):
         self.build({"app.py": "v3", "requirements.txt": "flask==3.1"})
         system = self.system()
         self.assertEqual(main(["site", "receive-build", "shop.dk"], system), 0, system.said)
-        self.assertIn("sudo -u www-data ./venv/bin/pip install --upgrade -r app/requirements.txt", system.commands)
+        self.assertIn("sudo -u www-data ./venv/bin/pip install --no-cache-dir --disable-pip-version-check --upgrade -r app/requirements.txt", system.commands)
         self.build({"main.py": "x"})
         self.assertEqual(main(["site", "receive-build", "shop.dk"], self.system()), 1, "no app.py: not what the site runs")
 

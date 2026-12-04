@@ -8,13 +8,49 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 - Older backups again, ones that can be restored: each database's primary backup (<name>.bak, PostgreSQL's <name>.dump) is still replaced by each backup and is always the newest, and each backup, scheduled or made in the admin, now also leaves a copy in the backup folder's history (history/<name>/<time>.bak). The copies are thinned as Proxmox thins its backups: the last few, and the newest of each hour, day, week, month and year, as many of each as kept, Proxmox's own values to begin with (last 3, hourly 0, daily 7, weekly 4, monthly 6, yearly 2). Keep… on the Backups tab sets them per server; Older lists the copies, each restored and deleted as a backup is. A copy the disk has no room for is not made, and said.
 - A site can be locked: the padlock at the right of its title (an administrator's, with the site's name typed to lock
-  and to unlock it). A locked site and its environments are only looked at (Logs, Files, Shell, Check service): Harbor
-  refuses every change to them, multi actions pass them over, and the nightly Fix permissions leaves them as they are.
-  The site list shows it with an amber edge and Locked beside its name.
+  and to unlock it). A locked site and its environments are closed, also their Logs, Files, Shell and Check service: Harbor
+  refuses every change to them, multi actions pass them over. The nightly Fix permissions still fixes them, as it fixes every site.
+  The site list shows it faded and grey, its padlock and Locked beside its name in amber.
+  Its button says what it does: Lock in amber, Unlock in green, by the site's title and on each environment.
+  A locked site, or one whose main site is locked, does not offer Add environment.
+- A lock is the administrators': those a site is given to work on it as before and never see it. A site a user makes,
+  and one given to a user as they are made or changed, is locked for the administrators from the start, as it is
+  handed over; an administrator unlocks it to work on it, and locking it again does not lock it for the user. A locked
+  site's page is faded as its card is, all but its padlock.
 - One environment (or the main site alone) can be locked with the Unlocked button on its card, its binding typed: Harbor changes
   nothing of it, Publish all, Sync settings to all and the multi actions pass it over, and the rest of the site is
   not locked. Its card and the site's card say Locked.
 - The DNS record dialog has no more space under a field than between the others.
+- Rename… on a site's card (harbor site rename OLD NEW), for a name that was a mistake: its folder, service, Apache
+  config, the root its service runs in, its certificate's folder (acme.sh renews it there), Harbor's records of it, its
+  Blocking rules and who it is given to follow the new name; its binding, aliases, port and data stay. A site with
+  environments (a C# solution) takes them along: they keep their names, one on this server in its folder has its
+  service and Apache config pointed at the new folder, one on another server is noted there as the new name's, and
+  the VNS.Harbor package of each is told the site's new name (vns-harbor.json), also on a site without environments.
+  If a step fails, it runs as before under its old name. An environment on this server has Rename… beside its service:
+  its service, Apache config and certificate's folder get the new name, its binding and folder stay. One on another
+  Linux server has it beside its folder: there its folder, service, Apache config, root, certificate's folder and the
+  note that it is managed from here get the new name, over SSH, and a step that fails puts it all back there. A certificate
+  acme.sh keeps in its folder itself is left there, so it is still renewed.
+  A C# site's project can follow: Rename… asks when it has the site's name, and has a field of its own when it has
+  another (then shown as Project on the site), also to rename the project alone. Its file, the solution and the
+  scripts that name it take the new name, its namespace stays; each publish then runs the new dll, on the main site
+  and on every environment (its service here and on Linux servers, web.config on Windows). A binding that is the old
+  name can follow too, as a step of the rename that Change bindings' own command takes (its certificate issued for it
+  with HTTPS, its aliases kept); a binding that cannot change leaves the rename done and says why. Change bindings…
+  is a link at the right of the binding, no longer a button among the site's settings. A name it cannot have (one taken here
+  by a site or what one leaves) is said under the field as it is typed, and Rename stays off until another is typed.
+- Convert to HTML…: a Python or C# site whose folder holds HTML pages (an index.html) and no app any more (no Python app,
+  C# project or build), with no environments, is made an HTML site again (harbor site convert-kind SITE --to html): its service stopped and removed (and the root it ran in), the folder
+  its document root, its bindings, aliases, certificate and Blocking kept. What its app left in the folder (app/,
+  venv/, harbor.json, its data) is moved to /var/lib/harbor/converted/<site>/, which Apache does not serve, or
+  deleted, as chosen; folders of static files stay.
+- Convert to Python and a published Python site install their packages without pip's warning that /var/www/.cache/pip
+  cannot be written: the site's user has no cache of its own, so pip keeps none.
+- The VNS.Harbor package's manifest (umbraco-package.json) follows the version in its project by itself, at each build
+  and pack: Umbraco listed it with an older version when only the project's was changed.
+- Update Python packages works on a site converted with its app in its folder: it used app/requirements.txt, which
+  such a site does not have (python.linux-01.vns.dk), and now uses the site's own requirements.txt.
 
 ## [1.0.188] - 2026-12-04
 

@@ -108,6 +108,12 @@ EOF
 	systemctl daemon-reload
 	systemctl enable "${unit}"
 fi
+# The project renamed on the main site (Rename…): its service runs the dll the build has now
+if grep -qE '^ExecStart=[^ ]+ [^ ]+\.dll( |$)' "${service}" && ! grep -qE "^ExecStart=[^ ]+ ${root}/${PROJECT}\.dll( |\$)" "${service}"; then
+	echo "Run ${PROJECT}.dll"
+	sed -i -E "s#^(ExecStart=[^ ]+ )[^ ]+\.dll#\1${root}/${PROJECT}.dll#" "${service}"
+	systemctl daemon-reload
+fi
 
 server_aliases=()
 if [[ -f ${conf} ]]; then

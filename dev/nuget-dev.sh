@@ -18,12 +18,9 @@ _work=$(mktemp -d)
 trap 'rm -rf "${_work}"' EXIT
 
 echo "Pack VNS.Harbor ${_version}"
-# A copy of the package's folder, its manifest at the dev version too: the backoffice loads its scripts by that version,
-# so a browser does not keep the ones before
+# A copy of the package's folder: the build writes the dev version into the copy's manifest (HarborManifestVersion in
+# the project), as the backoffice loads its scripts by that version, so a browser does not keep the ones before
 rsync -a --exclude bin --exclude obj --exclude artifacts nuget/ "${_work}/nuget/"
-sed -i.bak -E -e "s/\"version\": \"[0-9.]+\"/\"version\": \"${_version}\"/" -e "s/\?v=[0-9.]+/?v=${_version}/g" \
-	"${_work}/nuget/wwwroot/App_Plugins/VNS.Harbor/umbraco-package.json"
-rm -f "${_work}/nuget/wwwroot/App_Plugins/VNS.Harbor/umbraco-package.json.bak"
 dotnet pack "${_work}/nuget/VNS.Harbor.csproj" -c Release -p:Version="${_version}" -o "${_work}/out" --nologo -v quiet
 
 echo "Put it in ${_feed} on ${_host}"

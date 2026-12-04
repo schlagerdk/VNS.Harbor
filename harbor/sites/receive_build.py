@@ -344,7 +344,7 @@ def restart(system, site, kind, folder, requirements_before, failed=""):
     if kind == "python" and (folder / "requirements.txt").is_file() and (folder / "requirements.txt").read_bytes() != requirements_before:
         system.plan(["Install the packages in requirements.txt"])
         system.step("Install the packages in requirements.txt")
-        system.run("sudo", "-u", "www-data", "./venv/bin/pip", "install", "--upgrade", "-r", "app/requirements.txt", cwd=site.site_root)
+        system.run("sudo", "-u", "www-data", "./venv/bin/pip", "install", "--no-cache-dir", "--disable-pip-version-check", "--upgrade", "-r", "app/requirements.txt", cwd=site.site_root)
     system.step(f"Restart {site.name}")
     if kind in ("csharp", "umbraco"):
         system.run("python3", f"{site.harbor_dir}/lib/harden_service.py", site.service_name, check=False)

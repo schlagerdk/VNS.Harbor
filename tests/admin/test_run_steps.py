@@ -40,7 +40,9 @@ class RunStepsTests(unittest.TestCase):
         tree = ast.parse(source)
         admin_tasks = next(node for node in tree.body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ADMIN_TASKS")
         self.assertIn("delete_user_made", ast.literal_eval(admin_tasks.value))
-        self.assertIn('"delete_login": True', source[source.index('if kind == "delete_user_made":'):source.index('if kind == "delete_site":')])
+        # Up to the next kind after it: another function may ask for delete_site before it
+        start = source.index('if kind == "delete_user_made":')
+        self.assertIn('"delete_login": True', source[start:source.index('if kind == "delete_site":', start)])
 
 
 if __name__ == "__main__":

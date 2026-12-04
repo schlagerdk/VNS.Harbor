@@ -120,19 +120,23 @@ def update_packages(system, name):
     import json
     site = site_named(system, name)
     pip = ["sudo", "-u", "www-data", "./venv/bin/pip"]
-    requirements = system.path(f"{site.site_root}/app/requirements.txt")
+    # Its own requirements.txt: in app/, or in its folder when it was converted with its app there
+    from harbor.sites.convert_kind import requirements_file
+    requirements = requirements_file(system.path(site.site_root))
+    if requirements is None:
+        raise Stop(f"{name} has no requirements.txt: no packages to update.")
     listed = system.run(*pip, "list", "--outdated", "--format=json", "--disable-pip-version-check", "--no-cache-dir",
                         check=False, capture=True, cwd=site.site_root)
     try:
         latest = {item["name"]: item["latest_version"] for item in json.loads(listed.stdout or "[]") if isinstance(item, dict)} if listed.ok else {}
     except (ValueError, KeyError, TypeError):
         latest = {}
-    if requirements.is_file() and latest:
+    if latest:
         text, changed = pinned_to_latest(requirements.read_text(), latest)
         if changed:
             requirements.write_text(text)
             system.say("requirements.txt moved to the latest versions: " + ", ".join(changed))
-    system.run(*pip, "install", "--upgrade", "--no-cache-dir", "-r", "app/requirements.txt", check=False, cwd=site.site_root)
+    system.run(*pip, "install", "--upgrade", "--no-cache-dir", "-r", str(requirements.relative_to(system.path(site.site_root))), check=False, cwd=site.site_root)
     system.run("systemctl", "restart", site.service_name, check=False)
     system.run("systemctl", "status", site.service_name, "--no-pager", check=False)
 
@@ -258,6 +262,7 @@ def publish(system, name, configuration="", folder="", environment_name=""):
                     system.path(f"{base}/{schema}").unlink(missing_ok=True)
             shutil.rmtree(system.path(f"{site.site_root}/App_Plugins"), ignore_errors=True)
         system.run("chown", "-R", "www-data:www-data", folder, cwd=site.site_root)
+        run_built_dll(system, site, working, project)
         system.run("python3", str(LIB / "sql_startup.py"), unit)
         # Harbor's image signing key from 1.0.46 taken off (harden_service.py)
         system.run("python3", str(LIB / "harden_service.py"), unit, check=False)
@@ -284,6 +289,22 @@ def publish(system, name, configuration="", folder="", environment_name=""):
         system.say(f"FAILED: {unit} is not running. Last log lines:")
         system.run("journalctl", "-u", unit, "-n", "20", "--no-pager", check=False)
         raise Stop("", 1)
+
+
+def run_built_dll(system, site, working, project):
+    """The project renamed (Rename…): its service runs the dll the build has now, its name the project's (or its
+    AssemblyName), when that is in the folder and the service runs another"""
+    service = system.path(site.service_path)
+    found = re.search(r"<AssemblyName>\s*([^<\s]+)\s*</AssemblyName>", project.read_text(errors="replace"))
+    dll = f"{working}/{found[1] if found else project.stem}.dll"
+    if not service.is_file() or not system.path(dll).is_file():
+        return
+    text = service.read_text()
+    changed = re.sub(r"(?m)^(ExecStart=\S+ )\S+\.dll(?=\s|$)", lambda match: match[1] + dll, text, count=1)
+    if changed != text:
+        system.say(f"Run {os.path.basename(dll)}")
+        service.write_text(changed)
+        system.run("systemctl", "daemon-reload")
 
 
 def keep_connection(system, site, environment):

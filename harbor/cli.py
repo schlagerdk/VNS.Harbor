@@ -152,8 +152,21 @@ def _setup_site(args, system):
 
 
 def _convert_kind(args, system):
-    from harbor.sites.convert_kind import convert
-    convert(system, args.site, args.root_files)
+    from harbor.sites.convert_kind import convert, convert_to_html
+    if args.to == "html":
+        convert_to_html(system, args.site, args.rest)
+    else:
+        convert(system, args.site, args.root_files)
+
+
+def _rename_site(args, system):
+    from harbor.sites.rename import problem, rename_site
+    if args.check:
+        # Asked by its Rename… dialog while a name is typed: nothing is changed
+        import json
+        print(json.dumps({"problem": problem(system, args.site, args.new_name, args.project)}))
+        return
+    rename_site(system, args.site, args.new_name, args.project, args.binding)
 
 
 def _create_external(args, system):
@@ -220,6 +233,16 @@ def _sync_environments(args, system):
 def _data_sync(args, system):
     from harbor.environments.data import data_sync
     data_sync(system, args.site, args.action, args.source, args.destinations, args.option[0] if args.option else "")
+
+
+def _rename_environment(args, system):
+    from harbor.sites.rename import environment_problem, rename_environment
+    if args.check:
+        # Asked by its Rename… dialog while a name is typed: nothing is changed
+        import json
+        print(json.dumps({"problem": environment_problem(system, args.site, target(), args.new_name)}))
+        return
+    rename_environment(system, args.site, target(), args.new_name, args.binding)
 
 
 def _move_environment(args, system):
@@ -1123,11 +1146,23 @@ def parser():
     command.add_argument("certificate", nargs="?", default="", help="y or n")
     command.add_argument("environment", nargs="?", default="")
     command.set_defaults(handler=_setup_site)
-    command = site.add_parser("convert-kind", help="an HTML site whose folder now holds a Python app or a C# project or build, made a site of that kind (its bindings and certificate kept)")
+    command = site.add_parser("convert-kind", help="an HTML site whose folder now holds a Python app or a C# project or build, made a site of that kind "
+                              "(its bindings and certificate kept); with --to html, a Python or C# site whose folder holds HTML pages made an HTML site again")
     command.add_argument("site")
+    command.add_argument("--to", choices=("html",), default="", help="html: a Python or C# site made an HTML site again")
+    command.add_argument("--rest", choices=("move", "delete"), default="move",
+                         help="with --to html, what the app left in the folder: moved to /var/lib/harbor/converted/<site>/, or deleted")
     command.add_argument("--root-files", choices=("move", "delete", "keep"), default="keep",
                          help="the static files in the folder's root (an index.html): moved to wwwroot, deleted, or kept")
     command.set_defaults(handler=_convert_kind)
+    command = site.add_parser("rename", help="a site given a new name here: its folder, service, Apache config, certificate's folder "
+                              "and Harbor's records of it follow, its environments are told (its binding stays)")
+    command.add_argument("site")
+    command.add_argument("new_name")
+    command.add_argument("--project", default="", help="its C# project's new name too (the dll follows at its next publish)")
+    command.add_argument("--binding", action="store_true", help="its binding the new name too, when it is the old name")
+    command.add_argument("--check", action="store_true", help="only say why it cannot be given that name (JSON), changing nothing")
+    command.set_defaults(handler=_rename_site)
     command = site.add_parser("create-external", help="a C# site published from an external source: made now from an empty "
                               "web project's build (the project is not kept), to be replaced by builds of PROJECT.dll")
     command.add_argument("site")
@@ -1645,6 +1680,13 @@ def parser():
                                      "environments, without a restart (Harbor has uSync import what it syncs or publishes); once")
     command.add_argument("site", nargs="*", help="only these sites, and again even when it was done")
     command.set_defaults(handler=_env_import_off)
+    command = environment.add_parser("rename", help="the environment in VNS_TARGET, on this server, given a new name: its service, "
+                                     "Apache config and certificate's folder follow (its binding and folder stay)")
+    command.add_argument("site")
+    command.add_argument("new_name")
+    command.add_argument("--binding", action="store_true", help="its binding the new name too, when it is the old name")
+    command.add_argument("--check", action="store_true", help="only say why it cannot be given that name (JSON), changing nothing")
+    command.set_defaults(handler=_rename_environment)
     command = environment.add_parser("move", help="migrate or copy an environment to another folder or server, "
                                      "the destination in VNS_PROD_* (was move_env.sh)")
     command.add_argument("site")

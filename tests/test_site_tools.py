@@ -166,6 +166,26 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class UpdatePackagesTests(unittest.TestCase):
+    def test_a_site_with_its_app_in_its_folder_updates_from_its_own_requirements(self):
+        """python.linux-01.vns.dk, converted with its app.py and requirements.txt in its folder: pip was given
+        app/requirements.txt, which it does not have"""
+        from harbor.sites.tools import update_packages
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        server = Server(folder.name, "new")
+        site = server.root / "var/www/py.example.com"
+        (site / "venv/bin").mkdir(parents=True)
+        (site / "requirements.txt").write_text("flask==3.0.0\n")
+        (server.root / "etc/systemd/system/py.example.com.service").write_text("[Service]\nWorkingDirectory=/var/www/py.example.com\n")
+        (server.root / "etc/apache2/sites-available/py.example.com.conf").write_text("<VirtualHost *:80>\n  ServerName py.example.com\n</VirtualHost>\n")
+        outdated = json.dumps([{"name": "flask", "version": "3.0.0", "latest_version": "3.1.2"}])
+        system = server.system(answers={"sudo -u www-data ./venv/bin/pip list": Result(0, outdated, "")})
+        update_packages(system, "py.example.com")
+        self.assertEqual((site / "requirements.txt").read_text(), "flask==3.1.2\n")
+        self.assertIn("sudo -u www-data ./venv/bin/pip install --upgrade --no-cache-dir -r requirements.txt", system.commands)
+
+
 class PinnedRequirementsTests(unittest.TestCase):
     def test_pinned_versions_move_to_the_latest(self):
         from harbor.sites.tools import pinned_to_latest

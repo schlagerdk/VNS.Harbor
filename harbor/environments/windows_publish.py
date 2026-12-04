@@ -8,6 +8,7 @@ publish. A dry run builds and shows what would change on the server.
 """
 from pathlib import Path
 import os
+import re
 import shutil
 import tempfile
 
@@ -24,6 +25,19 @@ def helper(system, name, *args):
     if result.stderr.strip():
         system.warn(result.stderr.rstrip("\n"))
     return result
+
+
+def runs_project(web_config, project):
+    """web.config's aspNetCore element made to start the project's dll (or exe) when it names another: True when it
+    was changed"""
+    text = web_config.read_text(errors="replace")
+    element = re.search(r"<aspNetCore\b[^>]*>", text)
+    named = re.search(r"([A-Za-z0-9_.-]+)\.(?:dll|exe)\b", element[0]) if element else None
+    if not named or named[1] == project:
+        return False
+    start = re.sub(rf"(?<![A-Za-z0-9_.-]){re.escape(named[1])}\.(dll|exe)\b", lambda match: f"{project}.{match[1]}", element[0])
+    web_config.write_text(text[:element.start()] + start + text[element.end():])
+    return True
 
 
 def publish_windows(system, site, environment, project, local_publish, dry_run=False):
@@ -102,6 +116,9 @@ def publish_windows(system, site, environment, project, local_publish, dry_run=F
             share.rclone("copyto", f"{share.target}/{web_config_name}", str(web_config))
             # A web.config that is not plain XML is left as it is, with the reason
             if helper(system, "windows_prod.py", "set-https", str(web_config), https).stdout.strip() == "changed":
+                update_web_config = True
+            # The project renamed on the main site (Rename…): IIS starts the dll (or exe) the build has now
+            if runs_project(web_config, project):
                 update_web_config = True
         else:
             umbraco = "y" if "Umbraco.Cms" in (system.path(f"{site.site_root}/{project}.csproj").read_text(errors="replace")
