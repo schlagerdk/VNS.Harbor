@@ -1638,6 +1638,9 @@ async function loadSites() {
 }
 // A master's members and their sites (phase 13): null until asked, then [{server, admin, reachable, error, sites}]
 let memberSites = [];
+// How many Windows servers' groups the overview shows now: the page is not empty with one of them, as the members' sites
+// are told after them
+let windowsListed = 0;
 let memberSitesAsked = null;
 async function loadMemberSites() {
 	if (memberSitesAsked) return memberSitesAsked;
@@ -1690,7 +1693,7 @@ function renderMemberSites() {
 				: member.reachable ? [el("p", { className: "muted member-none", textContent: "None that matches the search." })] : []));
 	}));
 	// Sites on the members: the page is not empty, though this server has none of its own; none there either, it is
-	$("#no-sites").hidden = shown > 0 || overviewSites().filter(matches).length > 0;
+	$("#no-sites").hidden = shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;
 	// Only the members' sites (none of this server's own): they stand at the top, where the SQL page has its members'
 	$("#view-sites").classList.toggle("only-members", shown > 0 && !listedSites().length);
 }
@@ -2128,6 +2131,7 @@ function renderSites() {
 	} else for (const site of visible) box.append(siteCard(site));
 	// The Windows servers' sites, listed where they are: a group each, after this server's and the members'
 	const windowsGroups = windowsSiteGroups();
+	windowsListed = windowsGroups.length;
 	if (windowsGroups.length) {
 		box.classList.add("grouped");
 		box.classList.remove("list");

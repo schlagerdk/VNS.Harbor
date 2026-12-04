@@ -39,6 +39,12 @@ class WindowsSitesAdminTests(unittest.TestCase):
 			with self.subTest(exclude=exclude), self.assertRaises(Exception):
 				command({"action": "windows_sites", "name": "iis", "on": True, "exclude": exclude})
 
+	def test_windows_sites_keep_the_page_from_being_empty_on_a_master(self):
+		source = (APP.parent / "static/app.js").read_text()
+		# The members' sites are told after the Windows servers' groups: the empty page is not shown over them
+		self.assertIn("windowsListed = windowsGroups.length;", source)
+		self.assertIn('$("#no-sites").hidden = shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;', source)
+
 	def test_binding_and_backend_noted_here(self):
 		with tempfile.TemporaryDirectory() as folder:
 			notes = os.path.join(folder, "windows-sites.json")

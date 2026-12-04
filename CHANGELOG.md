@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.190] - unreleased
+
+### Fixes
+
+- On a master, the sites of a Windows server listed under a filter (v7) no longer have the empty page's Make room for
+  your next idea below them: Harbor counts them as sites shown.
+
 ## [1.0.189] - 2026-12-04
 
 ### Changes
