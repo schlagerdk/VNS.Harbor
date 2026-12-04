@@ -13,6 +13,8 @@ All notable changes to VNS Harbor are listed here, newest first.
   The site list shows it faded and grey, its padlock and Locked beside its name in amber.
   Its button says what it does: Lock in amber, Unlock in green, by the site's title and on each environment.
   A locked site, or one whose main site is locked, does not offer Add environment.
+  Searching for locked lists the locked sites, and those with an environment locked; Multi action is offered only
+  where two or more of the sites in view can be chosen.
 - A lock is the administrators': those a site is given to work on it as before and never see it. A site a user makes,
   and one given to a user as they are made or changed, is locked for the administrators from the start, as it is
   handed over; an administrator unlocks it to work on it, and locking it again does not lock it for the user. A locked

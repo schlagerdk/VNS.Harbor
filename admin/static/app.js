@@ -1821,7 +1821,9 @@ function badgeWords(site, make) {
 }
 function matchesQuery(site) {
 	const haystack = site.name + " " + siteLabel(site) + " " + site.environments.map((e) => e.binding + " " + bindingLabel(e) + " " + (e.host || "")).join(" ")
-		+ " " + siteOwnerText(site) + " " + badgeWords(site, kindBadges);
+		+ " " + siteOwnerText(site) + " " + badgeWords(site, kindBadges)
+		// "locked" finds a locked site, and one with an environment locked (an administrator's: a user never sees a lock)
+		+ (site.locked || Object.keys(site.env_locks || {}).length ? " locked" : "");
 	return matchesSearch(haystack, query);
 }
 
@@ -2006,7 +2008,8 @@ function renderMultiSelection() {
 		multiSelecting = false;
 		multiSites.clear();
 	}
-	$("#btn-multi").hidden = multiSelecting || !multipleProjects;
+	// Only where two or more of the sites in view can be chosen (not all locked, or one, as a search can leave)
+	$("#btn-multi").hidden = multiSelecting || !multipleProjects || listedSites().filter((site) => canMultiSelect(site) && matches(site)).length < 2;
 	// Choose action appears once a site is chosen; Select all chooses every site shown, or none again
 	$("#btn-multi-action").hidden = !multiSelecting || multiSites.size === 0;
 	const shownSites = overviewSites().filter(matches);
