@@ -1654,13 +1654,14 @@ async function loadMemberSites() {
 function renderMemberSites() {
 	const box = $("#member-sites");
 	if (!currentUser?.master || serverContext) $("#view-sites").classList.remove("only-members");
-	if (memberSitesWaiting()) {
+	if (memberSitesWaiting() && !multiSelecting) {
 		box.hidden = false;
 		box.replaceChildren(askingMembers());
 		$("#no-sites").hidden = true;
 		return;
 	}
-	box.hidden = !currentUser?.master || !memberSites || Boolean(serverContext);
+	// While sites are chosen for a multi action only those that can be chosen are listed: a member's never can
+	box.hidden = !currentUser?.master || !memberSites || Boolean(serverContext) || multiSelecting;
 	if (box.hidden) return;
 	let shown = 0;
 	// A member's own admin site is never one of its sites here, as this server's is not
@@ -2165,9 +2166,10 @@ async function refreshWindowsSites(fresh = false, again = false) {
 	windowsSitesAsked = asked;
 	return asked;
 }
-// Each Windows server with its sites the search finds (none for a user, who is not shown them)
+// Each Windows server with its sites the search finds (none for a user, who is not shown them, nor while sites are chosen
+// for a multi action, which cannot choose one: the chips do not count them then either)
 function windowsSearched() {
-	if (!currentUser?.admin || !windowsSites.length) return [];
+	if (!currentUser?.admin || !windowsSites.length || multiSelecting) return [];
 	const words = searchWords($("#search").value);
 	// By its folder, binding and server, by whose it is (its domain's owner, as on the other sites), and by its badges
 	const found = (server, site) => matchesWords(words, (word) => [site.folder, site.binding, site.backend, server.name, siteOwnerText(windowsAsSite(site)),

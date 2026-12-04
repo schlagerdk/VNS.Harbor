@@ -45,6 +45,13 @@ class WindowsSitesAdminTests(unittest.TestCase):
 		self.assertIn("windowsListed = windowsGroups.length;", source)
 		self.assertIn('$("#no-sites").hidden = shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;', source)
 
+	def test_sites_that_cannot_be_chosen_are_not_listed_while_choosing(self):
+		source = (APP.parent / "static/app.js").read_text()
+		# Neither a Windows server's sites (nor counted in the chips) nor a member's, while sites are chosen for a multi action
+		self.assertIn("if (!currentUser?.admin || !windowsSites.length || multiSelecting) return [];", source)
+		self.assertIn("box.hidden = !currentUser?.master || !memberSites || Boolean(serverContext) || multiSelecting;", source)
+		self.assertIn("if (memberSitesWaiting() && !multiSelecting) {", source)
+
 	def test_binding_and_backend_noted_here(self):
 		with tempfile.TemporaryDirectory() as folder:
 			notes = os.path.join(folder, "windows-sites.json")

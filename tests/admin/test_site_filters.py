@@ -54,7 +54,7 @@ console.log(JSON.stringify([run([1, 2, 3], { search: false }), run([1], { search
 		start = text.index("const windowsMatches = ")
 		parts.append(text[start:text.index(";\n", start) + 2])
 		harness = """
-let filter = "all", umbracoMajor = null;
+let filter = "all", umbracoMajor = null, multiSelecting = false;
 const kindLabel = { umbraco: "Umbraco", csharp: "C# / .NET" };
 const currentUser = { admin: true };
 const $ = () => ({ value: "" });
@@ -67,12 +67,14 @@ filter = "umbraco"; out.umbraco = shown();
 umbracoMajor = 7; out.v7 = shown();
 filter = "csharp"; umbracoMajor = null; out.csharp = shown();
 filter = "running"; out.running = shown();
+// While sites are chosen for a multi action, which cannot choose them, they are not listed
+multiSelecting = true; out.choosing = windowsSearched().length; multiSelecting = false;
 out.majors = umbracoMajors([{ kind: "umbraco", umbraco_version: "13.1.0" }, ...windowsSites[0].sites]).map(([major]) => major);
 console.log(JSON.stringify(out));
 """ % "\n".join(parts)
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(json.loads(result.stdout), {"all": "abc", "umbraco": "ab", "v7": "a", "csharp": "c", "running": "", "majors": [18, 13, 7]})
+		self.assertEqual(json.loads(result.stdout), {"all": "abc", "umbraco": "ab", "v7": "a", "csharp": "c", "running": "", "choosing": 0, "majors": [18, 13, 7]})
 
 
 if __name__ == "__main__":

@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.191] - unreleased
+
+### Fixes
+
+- While sites are chosen for a multi action, only sites that can be chosen are listed: a Windows server's sites and the
+  members' sites are left out then, and the chips do not count them.
+
 ## [1.0.190] - 2026-12-04
 
 ### Fixes
