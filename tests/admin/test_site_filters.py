@@ -69,12 +69,15 @@ filter = "csharp"; umbracoMajor = null; out.csharp = shown();
 filter = "running"; out.running = shown();
 // While sites are chosen for a multi action, which cannot choose them, they are not listed
 multiSelecting = true; out.choosing = windowsSearched().length; multiSelecting = false;
+// A version chosen stays, also as the only one left (Multi action lists fewer sites); not chosen, one version has no chip
+out.kept = umbracoMajors([{ kind: "umbraco", umbraco_version: "18.3.2" }], 18).length;
+out.single = umbracoMajors([{ kind: "umbraco", umbraco_version: "18.3.2" }]).length;
 out.majors = umbracoMajors([{ kind: "umbraco", umbraco_version: "13.1.0" }, ...windowsSites[0].sites]).map(([major]) => major);
 console.log(JSON.stringify(out));
 """ % "\n".join(parts)
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(json.loads(result.stdout), {"all": "abc", "umbraco": "ab", "v7": "a", "csharp": "c", "running": "", "choosing": 0, "majors": [18, 13, 7]})
+		self.assertEqual(json.loads(result.stdout), {"all": "abc", "umbraco": "ab", "v7": "a", "csharp": "c", "running": "", "choosing": 0, "kept": 1, "single": 0, "majors": [18, 13, 7]})
 
 
 if __name__ == "__main__":

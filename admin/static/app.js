@@ -1761,7 +1761,7 @@ function renderStats() {
 		.filter(([, , n]) => n > 0);
 	if (![...usefulChips, ...pending].some(([key]) => key === filter)) filter = "all";
 	// The Umbraco filter splits into its major versions when the sites are on more than one
-	const majors = filter === "umbraco" ? umbracoMajors([...searched, ...windows]) : [];
+	const majors = filter === "umbraco" ? umbracoMajors([...searched, ...windows], umbracoMajor) : [];
 	if (!majors.some(([major]) => major === umbracoMajor)) umbracoMajor = null;
 	const box = $("#stats");
 	box.hidden = listedSites().length + windows.length <= 1 || (usefulChips.length <= 1 && !pending.length);
@@ -1788,13 +1788,14 @@ function renderStats() {
 
 const umbracoMajorOf = (site) => Number.parseInt(site.umbraco_version, 10);
 // [major, number of sites] for the Umbraco sites given, newest first; none when they are all on one version
-function umbracoMajors(sites) {
+function umbracoMajors(sites, chosen = null) {
 	const counts = new Map();
 	for (const site of sites) {
 		const major = umbracoMajorOf(site);
 		if (site.kind === "umbraco" && Number.isFinite(major)) counts.set(major, (counts.get(major) || 0) + 1);
 	}
-	return counts.size > 1 ? [...counts].sort((a, b) => b[0] - a[0]) : [];
+	// The version chosen stays shown while it has sites, also as the only one (Multi action lists fewer): a choice does not vanish
+	return counts.size > 1 || counts.has(chosen) ? [...counts].sort((a, b) => b[0] - a[0]) : [];
 }
 
 // Filters for sites that need something done

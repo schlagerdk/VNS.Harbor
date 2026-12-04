@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.192] - unreleased
+
+### Fixes
+
+- An Umbraco version chosen (v18) stays chosen and shown when Multi action is clicked, also when the sites that can be
+  chosen are all on that version.
+
 ## [1.0.191] - 2026-12-04
 
 ### Fixes
