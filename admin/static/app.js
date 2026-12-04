@@ -76,6 +76,61 @@ function allowedButton(label, site, envKey) {
 	if (envKey) return can(site.name, envKey, need);
 	return canAnywhere(site, need);
 }
+// A locked site (1.0.189): Harbor changes nothing of it until it is unlocked; it is only looked at. What is left on its
+// page: its logs, files, shell and service status, the Umbraco login, and what folds and copies
+const LOCKED_LABELS = new Set(["Logs", "Files", "Shell", "Check service", "Backend"]);
+const LOCKED_KEEPS = ".site-lock, .env-row-toggle, .package-toggle, .package-copy, .dns-copy";
+function lockedButtons(root, keep = "") {
+	if (!root) return;
+	root.querySelectorAll(".script-menu").forEach((menu) => menu.remove());
+	for (const button of root.querySelectorAll("button")) {
+		if (button.matches(keep ? `${LOCKED_KEEPS}, ${keep}` : LOCKED_KEEPS) || LOCKED_LABELS.has(button.textContent.trim())) continue;
+		button.remove();
+	}
+	for (const row of root.querySelectorAll(".actions")) if (!row.querySelector("button, a")) row.remove();
+}
+function lockedText(site) {
+	const by = site.locked?.by ? ` by ${site.locked.by}` : "";
+	const at = site.locked?.at ? ` ${formatDate(site.locked.at * 1000)}` : "";
+	return `Locked${by}${at}: Harbor changes nothing of it until it is unlocked. Logs, Files, Shell and Check service still work.`;
+}
+// One environment locked alone (the main site, or one of its environments): its binding typed to lock or unlock it
+async function toggleEnvLock(site, env, locked) {
+	const key = envKeyOf(env);
+	const name = bindingLabel(env) || key;
+	const what = isTarget(env) ? "environment" : "main site";
+	const confirmed = await ask({ title: `${locked ? "Unlock" : "Lock"} ${name}?`, match: name, ok: locked ? "Unlock" : "Lock",
+		message: locked
+			? `Harbor may then change this ${what} again, by hand, by Publish all and by the multi actions. Type ${name} to confirm.`
+			: `Harbor then changes nothing of this ${what} until it is unlocked: no publish, sync, bindings, certificate, service or config changes; Publish all and the multi actions pass it over. The rest of the site is not locked. Logs, Files, Shell and Check service still work. Type ${name} to confirm.` });
+	if (!confirmed) return;
+	await api(`/api/sites/${encodeURIComponent(site.name)}/lock`, { json: { locked: !locked, env: key, confirmation: name } });
+	toast(`${name} is ${locked ? "unlocked" : "locked"}.`, "ok");
+	await loadSites();
+}
+// The padlock beside the site's name: an administrator locks and unlocks it, the name typed to confirm either; a user
+// sees it only when the site is locked
+function siteLockControl(site) {
+	const locked = Boolean(site.locked);
+	if (!currentUser.admin) return locked ? el("span", { className: "site-lock locked", title: lockedText(site) }, svgIcon("lock"), "Locked") : null;
+	// A toned button as Harbor's others: green and open until it is locked, then amber
+	const button = tonedButton(locked ? "Locked" : "Unlocked", locked ? "lock" : "unlock", locked ? "amber" : "green", async () => {
+		const name = site.name;
+		const confirmed = await ask({ title: locked ? `Unlock ${siteLabel(site)}?` : `Lock ${siteLabel(site)}?`, match: name, ok: locked ? "Unlock" : "Lock",
+			message: locked
+				? `Harbor may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
+				: `Harbor then changes nothing of it, by hand or by a multi action, until it is unlocked: no publish, sync, bindings, certificates, packages, environments, service or config changes. Logs, Files, Shell and Check service still work. Type ${name} to confirm.` });
+		if (!confirmed) return;
+		await api(`/api/sites/${encodeURIComponent(name)}/lock`, { json: { locked: !locked, confirmation: name } });
+		toast(`${siteLabel(site)} is ${locked ? "unlocked" : "locked"}.`, "ok");
+		await loadSites();
+	});
+	button.classList.add("small", "toned-action", "site-lock", "detail-title-action");
+	button.title = locked ? lockedText(site) + " Click to unlock it." : "Click to lock the site, so Harbor changes nothing of it until it is unlocked";
+	button.ariaPressed = String(locked);
+	return button;
+}
+
 // Leave out the buttons in a part of the page the user cannot use, and rows that are empty then
 function pruneButtons(root, site, envKey = null) {
 	if (currentUser.admin || !root) return;
@@ -1865,7 +1920,7 @@ const buttonStyles = {
 	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
 	"Apache error logs": ["file", "teal"],
-	"Copy site": ["file", "blue"],
+	"Copy site": ["file", "blue"], "Locked": ["lock", "amber"], "Unlocked": ["unlock", "green"],
 	"Publish from your machine…": ["upload", "green"],
 	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"], "Blocking…": ["shield", "red"],
 	"Check service": ["activity", "teal"], "Test Apache config": ["activity", "teal"], "Admin site": ["manage", "gray"],
@@ -1940,7 +1995,8 @@ function decorate(root) {
 
 let multiSelecting = false;
 const multiSites = new Set();
-const canMultiSelect = (site) => !site.admin && site.has_project && (site.kind === "csharp" || site.kind === "umbraco");
+// A locked site is left out of a multi action: Harbor changes nothing of it until it is unlocked
+const canMultiSelect = (site) => !site.admin && !site.locked && site.has_project && (site.kind === "csharp" || site.kind === "umbraco");
 const overviewSites = () => listedSites().filter((site) => !multiSelecting || canMultiSelect(site));
 
 function renderMultiSelection() {
@@ -2391,12 +2447,19 @@ let siteEnvFocus = null;
 const expandedCards = new Set();
 
 // One line: the environment, a button with the binding that opens the site, and the backoffice
+// An environment locked alone: Locked beside its badge, wherever it is shown
+function envLockedMark(site, env) {
+	const lock = site.env_locks?.[envKeyOf(env)];
+	return lock ? el("span", { className: "site-locked-mark", title: lockedText({ locked: lock }) }, svgIcon("lock"), "Locked") : null;
+}
 function compactEnvironmentRow(site, env, environment) {
 	const row = el("div", { className: "site-link-group compact" + (isTarget(env) ? " production" : ""), role: "group", ariaLabel: environment + " · " + (bindingLabel(env) || siteLabel(site)) });
 	const address = environmentAddress(env);
 	const head = el("div", { className: "site-environment-head" },
 		httpsLock(env.https),
 		el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
+	const locked = envLockedMark(site, env);
+	if (locked) head.append(locked);
 	if (isRemoteEnv(env)) head.append(remoteIcon(env));
 	row.append(head);
 	// On a card beside the environment's badge; in the list in a column of its own
@@ -2548,6 +2611,9 @@ function siteCard(site) {
 		const heading = el("div", { className: "site-environment-head" },
 			httpsLock(env.https),
 			el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
+		// Locked alone: said beside its environment, as on the site's page
+		const locked = envLockedMark(site, env);
+		if (locked) heading.append(locked);
 		if (isRemoteEnv(env)) heading.append(remoteIcon(env));
 		const pending = publishBadge(env);
 		if (pending) heading.append(el("div", { className: "publish-status" }, pending));
@@ -2601,11 +2667,12 @@ function siteCard(site) {
 		box.checked = !box.checked;
 		box.dispatchEvent(new Event("change"));
 	};
-	return el("article", { className: "site " + state + (hasProd(site) ? " with-production" : "") + (site.admin ? " is-admin" : "") + (selection ? " selectable" : ""), onclick: open },
+	return el("article", { className: "site " + state + (hasProd(site) ? " with-production" : "") + (site.admin ? " is-admin" : "") + (site.locked ? " is-locked" : "") + (selection ? " selectable" : ""), onclick: open },
 		...(selection ? [selection] : []),
 		el("div", { className: "site-head" },
-			el("span", { className: "site-emblem" }, svgIcon("globe")),
+			el("span", { className: "site-emblem" }, svgIcon(site.locked ? "lock" : "globe")),
 			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: siteTitle(site), title: site.name }),
+				...(site.locked ? [el("span", { className: "site-locked-mark", title: lockedText(site) }, svgIcon("lock"), "Locked")] : []),
 				...(given ? [given] : [])), badges),
 			el("span", { className: "dot " + state, title: state || "Static site" })),
 		actions);
@@ -2940,6 +3007,9 @@ function renderSite(name) {
 	// Not given to anyone: whose its domain is, as Cloudflare and Mail say it
 	const domainOwner = currentUser.admin && !site.given_to?.length ? siteOwnerChip(site) : null;
 	if (domainOwner) title.append(domainOwner);
+	// The padlock at the right: open until the site is locked, and Harbor then changes nothing of it
+	const lock = siteLockControl(site);
+	if (lock) title.append(lock);
 	// Set up site… and Move under main site: at the right of the site's card head, as Publish all
 	const headActions = [];
 	if (site.not_set_up && site.setup_kind !== "python") {
@@ -3072,6 +3142,9 @@ function renderSite(name) {
 	// Publish all and the packages are the main site's; the environments' buttons follow their own panel
 	for (const [part, envKey] of [[head, "main"], [envs, null], [targets, null], [targetsActions, null], [targetsAdd, null],
 		[$("#site-danger"), null], [packagesPanel, "main"]]) pruneButtons(part, site, envKey);
+	// Locked: only what looks at it is left, for an administrator too
+	if (site.locked) for (const part of [head, envs, targets, targetsActions, targetsAdd, $("#site-danger"), packagesPanel]) lockedButtons(part);
+	$("#site-danger").hidden ||= Boolean(site.locked);
 	updateSiteActivity();
 	decorate(packagesPanel);
 	showFixPermissions(site);
@@ -3194,6 +3267,9 @@ function envPanel(site, env) {
 		el("span", { className: "badge " + (known ? "state-" + (env.state || "unknown") : ""), title: answered, textContent: known ? env.state || "unknown" : env.mode === "windows" ? "windows" : env.mode === "remote" ? "remote" : "static" }));
 	const environment = site.kind === "python" ? "Live" : env.environment;
 	if (environment) heading.append(el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
+	// Locked alone: said in its head, as a locked site's name is
+	const envLocked = site.env_locks?.[envKeyOf(env)];
+	if (envLocked) heading.append(envLockedMark(site, env));
 	heading.append(httpsLock(env.https));
 	if (isRemoteEnv(env)) heading.append(remoteIcon(env));
 	// Kept to its own Blocking rules: what they keep out (or the few addresses it is open to), at a glance
@@ -3395,6 +3471,12 @@ function envPanel(site, env) {
 	// The main site: to a new folder here, without its environments, or with them to another server (administrators),
 	// where it can also be migrated
 	if (!isTarget(env) && !site.admin && !site.managed_by) addManage("Copy site", () => copySite(site, env));
+	// Lock this one alone (an administrator's): not while the whole site is locked, which its title's padlock undoes.
+	// It says what it is, as the site's padlock beside its title: Unlocked green, Locked amber
+	if (currentUser.admin && !site.admin && !site.locked) {
+		addManage(envLocked ? "Locked" : "Unlocked", () => toggleEnvLock(site, env, Boolean(envLocked)), "env-lock");
+		manage.lastElementChild.title = envLocked ? lockedText({ locked: envLocked }) + " Click to unlock it." : "Click to lock it, so Harbor changes nothing of it until it is unlocked";
+	}
 	// Each environment has its own Umbraco users, also one on another server or on Windows (its connection is written there)
 	// Not on a site managed from another server: its Backoffice login is set where it is managed, and saving it here
 	// connected the site to this Harbor, which does not know it (aogtillon.dk lost its sync)
@@ -3461,6 +3543,11 @@ function envPanel(site, env) {
 	// is on the desktop; rows left without buttons are hidden by the stylesheet.
 	for (const node of panel.querySelectorAll(".actions > *")) {
 		if (!/^(Publish|Sync setup…|Sync data…|Sync settings…|Start|Stop|Restart|Logs|Clear logs|Check service|Issue certificate|Change environment|Remove environment)$/.test(node.textContent.trim())) node.classList.add("desktop-only");
+	}
+	// Locked alone: an amber edge, and only what looks at it left (and its padlock)
+	if (envLocked) {
+		panel.classList.add("is-locked");
+		lockedButtons(panel, ".env-lock");
 	}
 	return panel;
 }
@@ -8599,6 +8686,35 @@ function sqlBackupRow(backup, allowDelete = true, older = 0) {
 	return line;
 }
 
+// What the backup history keeps, as Proxmox says it: the last few, and the newest of each hour, day, week, month and year
+const KEEP_RULES = [["last", "Last"], ["hourly", "Hourly"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["yearly", "Yearly"]];
+function keepText(keep) {
+	const words = { last: "the last", hourly: "hourly", daily: "daily", weekly: "weekly", monthly: "monthly", yearly: "yearly" };
+	const parts = KEEP_RULES.filter(([key]) => keep[key]).map(([key]) => key === "last" ? `the last ${keep[key]}` : `${keep[key]} ${words[key]}`);
+	if (!parts.length) return "Every backup leaves a copy in the history, and all are kept.";
+	return `Every backup leaves a copy in the history, which keeps ${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts.at(-1) : parts[0]}.`;
+}
+function showBackupKeep(keep) {
+	$("#sql-backup-keep").hidden = !keep;
+	$("#sql-keep-summary").hidden = !keep;
+	if (!keep) return;
+	$("#sql-keep-summary").textContent = keepText(keep);
+	$("#sql-backup-keep").onclick = () => run(() => askBackupKeep(keep));
+}
+function askBackupKeep(keep) {
+	const fields = el("div", { className: "keep-grid" }, ...KEEP_RULES.map(([key, label]) =>
+		el("label", {}, label, el("input", { type: "number", name: key, min: 0, max: 1000, step: 1, inputMode: "numeric", required: true, value: keep[key] }))));
+	openFormDialog({ icon: "sliders", title: "Keep backups", ok: "Save",
+		text: "Each backup replaces the database's primary file and leaves a copy in the backup folder's history. The copies are thinned as Proxmox thins its backups: the last few, and the newest of each hour, day, week, month and year, as many of each as set here. 0 keeps none by that rule; all 0 keeps every copy.",
+		fields: [fields], submit: async (form) => {
+			const wanted = Object.fromEntries(KEEP_RULES.map(([key]) => [key, Number(form.querySelector(`input[name=${key}]`).value)]));
+			const saved = await api(`/api/sql/${encodeURIComponent(sqlSelected())}/keep`, { method: "POST", json: { keep: wanted } });
+			sqlSnapshot.keep = saved.keep;
+			showBackupKeep(saved.keep);
+			toast("The backup history's rules are saved: the next backup thins it by them.", "ok");
+		} });
+}
+
 function sqlSelected() {
 	const id = $("#sql-connection").value;
 	if (!id) throw new Error("Choose a SQL connection.");
@@ -8991,6 +9107,8 @@ async function refreshSql() {
 		$("#" + key).disabled = !id;
 	}
 	$("#sql-backups-panel").hidden = true;
+	$("#sql-backup-keep").hidden = true;
+	$("#sql-keep-summary").hidden = true;
 	$("#sql-logins-panel").hidden = true;
 	$("#sql-backup-all").hidden = true;
 	$("#sql-user-databases-table").hidden = true;
@@ -9027,6 +9145,8 @@ async function refreshSql() {
 		if (generation !== sqlLoadGeneration) return;
 		sqlSnapshot = { ...data, usage };
 		$("#sql-backups-panel").hidden = data.backups.length === 0;
+		// The history each backup leaves a copy in, and what it keeps: an administrator's, where Harbor keeps one
+		showBackupKeep(data.keep);
 		const hasUserDatabases = data.databases.some((database) => database.id > 4);
 		$("#sql-backup-all").hidden = !hasUserDatabases || !canSql(id, "*", "backup");
 		// With none yet, the dashed line under the heading makes the first: one button, not two
@@ -9735,7 +9855,7 @@ function decorateSql() {
 		"Install SQL tools": ["download", "blue"], "Microsoft SQL Server tools": ["download", "blue"], "PostgreSQL tools": ["download", "teal"],
 		"Edit connection": ["pencil", "amber"],
 		"Create database": ["server", "green"], "Add login": ["user", "green"], "Backup": ["download", "blue"],
-		"Backup all": ["download", "blue"], "Copy": ["sync", "purple"],
+		"Backup all": ["download", "blue"], "Copy": ["sync", "purple"], "Keep…": ["sliders", "purple"],
 		"Restore": ["upload", "amber"], "Refresh": ["sync", "blue"], "Connect…": ["link", "teal"], "Query": ["terminal", "pink"],
 	};
 	for (const button of $("#view-sql").querySelectorAll("button:not([data-tone], .card-menu-item)")) {

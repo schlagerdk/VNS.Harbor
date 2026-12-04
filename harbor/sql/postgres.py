@@ -376,6 +376,8 @@ def backup_everything(system):
                          f"{seconds:.1f} s", f"{megabytes / seconds:.1f} MB/s"])
         if rows:
             system.say(table(["Nr", "Database", "Size", "Time", "Speed"], rows, right={2, 3, 4}))
+            from harbor.sql.databases import keep_copies
+            keep_copies(system, BACKUPS, [f"{BACKUPS}/{row[1]}.dump" for row in rows])
         else:
             system.say("No databases of their own to back up.")
     except Exception:

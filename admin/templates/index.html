@@ -353,8 +353,13 @@
         <table><thead><tr><th>Name</th><th class="num">Size</th><th>State</th></tr></thead><tbody id="sql-system-rows"></tbody></table>
       </details>
     </div>
-    <div id="sql-backups-panel" class="panel sql-table" hidden><h3>Full backups</h3>
-      <p class="hint" id="sql-backups-hint">Latest 200 full disk backups from Microsoft SQL Server's history, plus .bak files in the connection's backup directory that are not in that history. The latest of each database first; Older shows the ones before it. Paths are on the SQL server; historical files may have been overwritten, moved or deleted.</p>
+    <div id="sql-backups-panel" class="panel sql-table" hidden>
+      <div class="sql-databases-header">
+        <h3>Full backups</h3>
+        <div class="sql-databases-actions"><button id="sql-backup-keep" type="button" hidden>Keep…</button></div>
+      </div>
+      <p class="hint" id="sql-backups-hint">The latest backup of each database first, its primary file that each backup replaces; Older shows the copies kept in the backup folder's history, and other backups found. Paths are on the SQL server.</p>
+      <p class="hint sql-keep-summary" id="sql-keep-summary" hidden></p>
       <table><thead><tr><th>Database</th><th>Finished</th><th class="num">Size</th><th id="sql-backups-path">Server path</th><th>Actions</th></tr></thead><tbody id="sql-backups"></tbody></table>
     </div>
     <!-- The server's SQL logins and the databases each reaches: an administrator's -->

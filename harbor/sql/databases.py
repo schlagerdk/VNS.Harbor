@@ -12,7 +12,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 from harbor.core.system import Stop
-from harbor.core.paths import SA_SCRIPTS, SQL
+from harbor.core.paths import LIB, SA_SCRIPTS, SQL
 
 SQL_DIR = SA_SCRIPTS
 TEMPLATES = SQL
@@ -214,6 +214,29 @@ def report(system, sql, *options, stop_on_error=True):
     return result, rows
 
 
+def keep_copies(system, folder, files):
+    """A copy of each backup just made kept in the backup folder's history, the history thinned by its rules (lib/
+    backup_files.py, 1.0.188): what it did said in one line. The backups are made whatever happens here."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vns_backup_files", LIB / "backup_files.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    present = [str(system.path(path)) for path in files if system.path(path).is_file()]
+    if not present:
+        return
+    try:
+        done = module.archive({"directory": str(system.path(folder)), "files": {path: None for path in present}})
+    except (OSError, ValueError) as error:
+        system.warn(f"No copies kept in the backup history: {error}")
+        return
+    for line in done["said"]:
+        system.warn(line)
+    rules = done["keep"]
+    kept = ", ".join(f"{key} {rules[key]}" for key in module.KEEP if rules[key])
+    system.say(f"History: {len(done['made'])} cop{'y' if len(done['made']) == 1 else 'ies'} kept, {len(done['removed'])} older removed"
+               f" (keeps {kept or 'all'})")
+
+
 def backup_everything(system):
     zone = "Europe/Copenhagen"
     try:
@@ -226,6 +249,7 @@ def backup_everything(system):
                              [[number, name, size(kilobytes), f"{float(seconds):.1f} s",
                                f"{float(kilobytes) / 1024 / max(float(seconds), 0.001):.1f} MB/s"]
                               for number, name, kilobytes, seconds in rows], right={2, 3, 4}))
+            keep_copies(system, BACKUPS, [f"{BACKUPS}/{name}.bak" for _, name, _, _ in rows])
         if not result.ok:
             raise Stop("", result.returncode)
     except Exception:

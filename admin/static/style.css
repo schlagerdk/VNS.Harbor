@@ -649,6 +649,16 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 .detail-title .detail-title-action { margin-left: auto; }
 /* Several actions beside the title: only the first is pushed right, the rest follow it */
 .detail-title .detail-title-action ~ .detail-title-action { margin-left: 0; }
+/* A site's padlock (1.0.189): a toned button (green open, amber locked); a user sees only the locked one, as a chip */
+span.site-lock, .site-locked-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 10px; border: 1px solid rgba(210, 153, 34, .45);
+	border-radius: 999px; background: rgba(210, 153, 34, .12); color: #e3b341; font-size: 12.5px; font-weight: 600; line-height: 1.2; cursor: default; }
+span.site-lock { margin-left: auto; }
+span.site-lock .ico, .site-locked-mark .ico { width: 13px; height: 13px; margin: 0; }
+/* An environment locked alone: an amber edge round its card */
+.env.is-locked { border-right-color: rgba(210, 153, 34, .55); border-bottom-color: rgba(210, 153, 34, .55); border-left-color: rgba(210, 153, 34, .55); box-shadow: 0 0 0 1px rgba(210, 153, 34, .25); }
+/* A locked site's card: an amber edge and a padlock for its globe, apart from the open ones at a glance */
+.site.is-locked { border-color: rgba(210, 153, 34, .55); background: linear-gradient(135deg, rgba(210, 153, 34, .08), transparent 60%), var(--panel); }
+.site.is-locked .site-emblem { border-color: rgba(210, 153, 34, .4); background: linear-gradient(135deg, rgba(210, 153, 34, .18), rgba(210, 153, 34, .08)); color: #e3b341; }
 .sql-heading { margin-bottom: 16px; }
 .sql-only-connection { margin-left: 8px; color: var(--muted); font-size: .7em; font-weight: 600; }
 .sql-only-connection > span:first-child::before { content: "· "; }
@@ -3695,6 +3705,11 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-limit-field { display: grid; gap: 4px; min-width: 0; }
 .health-limit-field small { margin: 0; }
 .health-percent { display: flex; align-items: center; gap: 6px; }
+/* The backup history's keep rules, side by side as Proxmox shows them: three a line on a phone */
+.keep-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 10px; }
+.keep-grid input { min-width: 0; }
+@media (max-width: 560px) { .keep-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.sql-keep-summary { margin-top: -4px; }
 .health-percent input { min-width: 0; }
 .health-percent span { color: var(--muted); }
 .health-updates-choice { display: flex; flex-wrap: wrap; margin-bottom: 12px; }
@@ -3962,6 +3977,8 @@ dialog .dns-type-list label.dns-type-item:has(input:focus-visible) { outline: 2p
 .dns-type-head-text small { color: var(--muted); font-size: 12.5px; }
 .dns-field { display: grid; gap: 6px; min-width: 0; }
 .dns-field .hint { margin: 0; }
+/* The grid's gap spaces the fields and option cards: not also the margin a dialog's label has */
+.dns-dialog label.dns-field, .dns-dialog .cf-options > label { margin-bottom: 0; }
 .dns-name-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
 #form-dialog .dns-dialog input:not([type=radio]):not([type=checkbox]) { box-sizing: border-box; height: 42px; }
 .dns-field > .pselect { width: 100%; }

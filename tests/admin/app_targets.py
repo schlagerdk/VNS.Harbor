@@ -20,9 +20,11 @@ FUNCTIONS = {"fs_full_path", "target_folder", "target_ids", "target_scope", "tar
              "file_response",
              "harbor_script_command", "publish_entry", "save_migrated_setting", "harbor_argv",
              # Publish all goes the way the work goes
-             "environment_order"}
+             "environment_order",
+             # A locked site (1.0.189): left out of a multi action, its tasks refused
+             "site_lock", "env_lock", "env_locks", "read_lock"}
 CONSTANTS = {"TARGET_RE", "TARGET_SCRIPTS", "MANAGED_DIR", "HARBOR_SCRIPTS", "HARBOR_TARGET_SCRIPTS", "HARBOR_WRAPPERS", "ENVIRONMENT_ORDER",
-             "PREVIEW_TYPES"}
+             "PREVIEW_TYPES", "SITE_NAME_RE", "LOCK_FILE", "ENV_LOCK_RE"}
 
 
 import importlib.util

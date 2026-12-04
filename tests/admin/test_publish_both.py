@@ -136,6 +136,8 @@ const phoneWidth = {matches: false};
 const svgIcon = () => el("svg");
 const unfoldedPackages = new Set();
 const pruneButtons = () => {};
+const siteLockControl = () => null;
+const lockedButtons = () => {};
 const showFixPermissions = () => {};
 const canAnywhere = () => true;
 const envKeyOf = env => env.key === "main" ? "main" : env.target || "prod";

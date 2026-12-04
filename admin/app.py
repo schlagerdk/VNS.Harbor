@@ -5382,6 +5382,170 @@ HARBOR_SCRIPTS = {
 HARBOR_TARGET_SCRIPTS = {"publish_prod.sh": ["env", "publish"], "clear_logs_prod.sh": ["env", "clear-logs"], "sync_prod.sh": ["env", "sync"]}
 
 
+# ---- a site locked (1.0.189): Harbor changes nothing of it, by hand or by a multi action, until it is unlocked. It
+# can still be looked at: its logs, files, shell and service status
+SITE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
+LOCK_FILE = "locked.json"
+# An environment locked alone: locked.<main or its id>.json beside the site's
+ENV_LOCK_RE = re.compile(r"main|[a-z0-9][a-z0-9-]{0,62}")
+# What a locked site may still have done: only looking at it
+LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|custom-scripts|data-sync|config/[a-z]+)|publish/([^/]+))$")
+
+
+def site_lock(name):
+    """Who locked the site and when ({"by", "at"}), or None when it is not locked. A lock file that cannot be read
+    still locks it: unlocking it writes it anew"""
+    if not isinstance(name, str) or not SITE_NAME_RE.fullmatch(name) or name in (".", ".."):
+        return None
+    return read_lock(os.path.join(HARBOR_SITES, name, LOCK_FILE))
+
+
+def env_lock(name, env):
+    """Who locked one environment of the site alone (the main site, or one of its environments) and when, or None"""
+    if not isinstance(env, str) or not ENV_LOCK_RE.fullmatch(env) or not isinstance(name, str) or not SITE_NAME_RE.fullmatch(name) or name in (".", ".."):
+        return None
+    return read_lock(os.path.join(HARBOR_SITES, name, f"locked.{env}.json"))
+
+
+def env_locks(name):
+    """The site's environments locked alone: {env: {"by", "at"}}"""
+    folder = os.path.join(HARBOR_SITES, name) if isinstance(name, str) and SITE_NAME_RE.fullmatch(name) and name not in (".", "..") else None
+    try:
+        files = os.listdir(folder) if folder else []
+    except OSError:
+        return {}
+    found = {}
+    for file in files:
+        env = file[len("locked."):-len(".json")] if file.startswith("locked.") and file.endswith(".json") else ""
+        if ENV_LOCK_RE.fullmatch(env):
+            found[env] = env_lock(name, env)
+    return {env: lock for env, lock in found.items() if lock}
+
+
+def read_lock(path):
+    try:
+        with open(path) as handle:
+            found = json.load(handle)
+        return found if isinstance(found, dict) else {"by": "", "at": 0}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {"by": "", "at": 0} if os.path.lexists(path) else None
+
+
+def only_looks(data):
+    """A task that only looks at a site: its shell, and the status of its service"""
+    kind, tool = data.get("kind"), data.get("tool")
+    return (kind == "shell" or kind == "remote_tool" and tool in ("check_service", "shell")
+            or kind == "unit_tool" and tool == "check_service" or kind == "script" and data.get("script") == "check_service.sh")
+
+
+def task_envs(data):
+    """The environments of its site a task changes, as authorize_task asks for them: "main" or an environment's id.
+    Publish all, Sync settings to all and a multi action leave a locked environment out instead, so they are not here"""
+    kind, target = data.get("kind"), data.get("target") or "prod"
+    scoped = target if data.get("scope") == "prod" else "main"
+    split = lambda value: [item.strip() for item in str(value or "").split(",") if item.strip()]
+    if kind == "script":
+        script = data.get("script", "")
+        return [target if script.endswith("_prod.sh") or data.get("target") else "main"]
+    if kind in ("env_script", "remote_tool"):
+        return [target]
+    if kind == "unit_tool":
+        site, unit = data.get("site"), data.get("unit")
+        return [unit_env(site, unit) if isinstance(site, str) and isinstance(unit, str) and SITE_NAME_RE.fullmatch(site) else "main"]
+    if kind in ("dotnet_package", "update_package", "create_prod", "copy_site"):
+        return ["main"]
+    if kind == "publish_both":
+        return [] if data.get("environments_only") else ["main"]
+    if kind == "data_sync_settings":
+        return [data.get("id") or "main"]
+    if kind == "data_sync":
+        return [data.get("source") or "main", *split(data.get("destination"))] + (["main"] if data.get("settings_first") is True else [])
+    if kind == "sync_env":
+        return [data.get("source") or "main", *([] if data.get("destination") == "all" else split(data.get("destination")))]
+    if kind in ("fix_permissions", "change_binding"):
+        return [scoped]
+    if kind == "prod_action":
+        return ["main" if data.get("scope") == "test" else target]
+    if kind == "delete_site":
+        scope = data.get("scope") or "all"
+        if scope == "all":
+            site = data.get("site")
+            return ["main", *(target_ids(os.path.join(WEB_ROOT, site)) if isinstance(site, str) and SITE_NAME_RE.fullmatch(site) else [])]
+        return ["main" if scope == "test" else target]
+    return []
+
+
+def refuse_locked(data):
+    """Stop a task that would change a locked site, or a locked environment of one. A multi action, Publish all and
+    Sync settings to all leave them out instead"""
+    if not isinstance(data, dict) or only_looks(data) or data.get("kind") == "bulk":
+        return
+    names = [data.get("site")] + (data.get("sites") if isinstance(data.get("sites"), list) else [])
+    for name in names:
+        if site_lock(name):
+            abort(423, f"{name} is locked: Harbor changes nothing of it until it is unlocked on its page.")
+    site = data.get("site")
+    if not isinstance(site, str) or not SITE_NAME_RE.fullmatch(site):
+        return
+    locked = env_locks(site)
+    if not locked:
+        return
+    for env in task_envs(data):
+        if env in locked:
+            abort(423, f"{env_name(env)} of {site} is locked: Harbor changes nothing of it until it is unlocked on its card.")
+    if data.get("kind") == "sync_env" and data.get("destination") == "all":
+        # To all: those not locked
+        data["destination"] = ",".join(env for env in target_ids(os.path.join(WEB_ROOT, site))
+                                       if env != data.get("source") and env not in locked) or abort(423, "Every environment it would sync to is locked.")
+    if data.get("kind") == "publish_both" and data.get("environments_only") \
+            and all(env in locked for env in publishable_targets(site, os.path.join(WEB_ROOT, site))):
+        abort(423, "Every environment of it is locked.")
+
+
+def env_name(env):
+    return "The main site" if env == "main" else f"The environment {env}"
+
+
+@app.before_request
+def refuse_changing_locked_site():
+    """A change to a locked site through its own routes (Blocking, its service, a publish from a machine, its Umbraco
+    login, custom scripts, data sync, its configs): refused. Reading them is not"""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    found = LOCKED_PATHS.fullmatch(request.path)
+    name = found and (found.group(1) or found.group(2))
+    if name and site_lock(name):
+        return error(f"{name} is locked: Harbor changes nothing of it until it is unlocked on its page.", 423)
+    env = name and route_env(name, request.path)
+    if env and env_lock(name, env):
+        return error(f"{env_name(env)} of {name} is locked: Harbor changes nothing of it until it is unlocked on its card.", 423)
+    return None
+
+
+def route_env(site, path):
+    """The environment a change through a site's own route is about, as the route itself finds it"""
+    data = request.get_json(silent=True) if request.is_json else None
+    data = data if isinstance(data, dict) else {}
+    target = request.args.get("target") or ""
+    if path.endswith("/service"):
+        if data.get("scope") == "prod":
+            return data.get("target") or "prod"
+        unit = data.get("unit") or site
+        return unit_env(site, unit) if isinstance(unit, str) else "main"
+    if path.endswith("/data-sync"):
+        return data.get("id") or "main"
+    if "/config/" in path:
+        if request.args.get("scope") == "remote":
+            return target or "prod"
+        unit = request.args.get("unit") or site
+        return unit_env(site, unit)
+    if path.startswith("/api/publish/"):
+        return "main"
+    return target or "main"
+
+
 def site_migrated(site):
     """Migrated (harbor migrate, phase 6): Harbor holds its settings and runs what its scripts did; its folder has none"""
     return os.path.isfile(os.path.join(HARBOR_SITES, site, "migrated.json"))
@@ -6219,6 +6383,8 @@ def site_info(name, states):
         # Its scripts folder root's alone, or its scripts are not run (an administrator can make it so)
         "custom_scripts_safe": scripts_safe(os.path.join(root, "scripts")) and scripts_safe(own_scripts_dir(name)),
         "admin": name == ADMIN_SITE,
+        # Locked: Harbor changes nothing of it until it is unlocked
+        "locked": site_lock(name), "env_locks": env_locks(name),
         "answers_any_name": default_site_name() == name,
         "not_set_up": not_set_up,
         "setup_kind": setup_kind(root) if not_set_up else "",
@@ -6724,10 +6890,36 @@ def api_sql_status(connection_id):
                        given_to={name: users for name, users in given.items() if users},
                        user_made=sorted(name for name, who in made.items() if who and who["user"]),
                        local_backup_access=_sql_module.local_backup_access(settings),
-                       backup_file_access=_sql_module.backup_file_access(settings))
+                       backup_file_access=_sql_module.backup_file_access(settings), keep=backup_keep_rules(settings))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         app.logger.error("SQL overview failed: %s", exc)
         return error(str(exc), 502)
+
+
+def backup_keep_rules(settings):
+    """The backup history's keep rules, for an administrator, where Harbor keeps a history: None where it does not"""
+    if not is_admin():
+        return None
+    try:
+        return _sql_module.backup_keep(settings)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+@app.route("/api/sql/<connection_id>/keep", methods=["POST"])
+def api_sql_keep(connection_id):
+    """The backup history's keep rules saved on the connection's server (an administrator's): each backup leaves a copy
+    there, thinned by them as Proxmox thins its backups"""
+    require_admin()
+    data = request.get_json(silent=True) or {}
+    try:
+        with SQL_LOCK:
+            settings = _sql_module.connection(SQL_CONNECTIONS, connection_id)
+        keep = _sql_module.backup_keep(settings, data.get("keep"))
+        audit(f"SQL backup history of {settings.get('name') or connection_id} keeps " + ", ".join(f"{key} {value}" for key, value in keep.items()))
+        return jsonify(keep=keep)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        return sql_failure(exc, locals().get("settings"))
 
 
 SYSTEM_UPDATE_LOCK = threading.Lock()
@@ -7262,6 +7454,52 @@ def api_sites():
             if maker:
                 site["made_by"] = maker
     return jsonify(sites=sites, defaults={"umbraco_version": default_umbraco_version()}, update_check=update_check)
+
+
+@app.route("/api/sites/<name>/lock", methods=["POST"])
+def api_site_lock(name):
+    """Lock a site, or unlock it (an administrator's): its name typed to confirm either. Locked, Harbor changes nothing
+    of it, by hand or by a multi action, until it is unlocked. With env, one environment of it alone (the main site,
+    or one of its environments), its binding typed"""
+    require_admin()
+    site = site_arg({"site": name})
+    data = request.get_json(silent=True) or {}
+    locked = data.get("locked")
+    if not isinstance(locked, bool):
+        abort(400, "Lock or unlock")
+    env = data.get("env")
+    if env is None:
+        if data.get("confirmation") != site:
+            abort(400, f"Type {site} to confirm.")
+        file, what = LOCK_FILE, site
+    else:
+        if not isinstance(env, str) or not ENV_LOCK_RE.fullmatch(env):
+            abort(400, "Unknown environment")
+        found = next((item for item in site_info(site, {}).get("environments", [])
+                      if (item.get("key") == "main" and env == "main") or (item.get("key") != "main" and (item.get("target") or "prod") == env)), None)
+        if found is None:
+            abort(400, "Unknown environment")
+        names = [value for value in (found.get("binding"), found.get("display_binding")) if value] or [env]
+        if data.get("confirmation") not in names:
+            abort(400, f"Type {names[-1]} to confirm.")
+        file, what = f"locked.{env}.json", f"{site} · {env}"
+    folder = os.path.join(HARBOR_SITES, site)
+    path = os.path.join(folder, file)
+    if locked:
+        os.makedirs(folder, mode=0o755, exist_ok=True)
+        record = {"by": (me() or {}).get("username") or "", "at": int(time.time())}
+        handle, made = tempfile.mkstemp(dir=folder, prefix=".locked-")
+        with os.fdopen(handle, "w") as file:
+            json.dump(record, file)
+        os.chmod(made, 0o644)
+        os.replace(made, path)
+    else:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    audit(f"{'Locked' if locked else 'Unlocked'} {what}")
+    return jsonify(locked=site_lock(site) if env is None else env_lock(site, env))
 
 
 @app.route("/api/sites/<name>/service", methods=["POST"])
@@ -8691,6 +8929,8 @@ def harbor_api_setup(site, source):
 def harbor_api_sync():
     """Settings or data from this site to one of its environments: the same task as the admin's Sync"""
     site, source = g.harbor_site
+    if site_lock(site):
+        return error(f"{site} is locked in Harbor: nothing is synced from it until it is unlocked there.", 423)
     data = request.get_json(silent=True) or {}
     destination, what = data.get("destination"), data.get("what")
     allowed = {item["id"]: item for item in harbor_api_destinations(site, source)}
@@ -10677,6 +10917,16 @@ def build_command(data):
         tasks = []
         for name in sites:
             site = site_arg({"site": name})
+            if site_lock(site):
+                tasks.append({"site": site, "skip": "Locked: unlock it on its page first"})
+                continue
+            # Its main site locked alone: what is done to it is left out, its environments are not
+            act = action
+            if env_lock(site, "main") and action not in ("prod", "clear_logs_prod"):
+                if action not in ("both", "clear_logs_all") or not target_ids(os.path.join(WEB_ROOT, site)):
+                    tasks.append({"site": site, "skip": "Its main site is locked: unlock it on its card first"})
+                    continue
+                act = {"both": "prod", "clear_logs_all": "clear_logs_prod"}[action]
             info = site_info(site, {})
             if info["kind"] not in ("csharp", "umbraco") or info.get("admin"):
                 abort(400, "Multi actions require non-admin C# sites")
@@ -10684,28 +10934,28 @@ def build_command(data):
                 abort(400, "Multi actions require a C# project file in the site root")
             scripts = info["scripts"]
             targets = target_ids(os.path.join(WEB_ROOT, site))
-            if action == "prod" and not targets:
+            if act == "prod" and not targets:
                 tasks.append({"site": site, "skip": "No production publish script"})
                 continue
             # Publish all on a site with only its main site publishes the main site
-            if action == "both" and not targets:
+            if act == "both" and not targets:
                 action_here = "local"
             else:
-                action_here = action
-            if action.startswith("clear_logs"):
+                action_here = act
+            if act.startswith("clear_logs"):
                 # Umbraco's logs: of the main site, of every environment, or all of them, each with its own script.
                 # Every environment is a task of its own, named after it in the output.
                 if info["kind"] != "umbraco":
                     tasks.append({"site": site, "skip": "Not an Umbraco site"})
                     continue
                 found = 0
-                if action in ("clear_logs", "clear_logs_all"):
+                if act in ("clear_logs", "clear_logs_all"):
                     script = next((name for name in ("clear_logs_local.sh", "clear_logs.sh") if name in scripts), "")
                     if script:
                         _, argv, cwd = build_command({"kind": "script", "site": site, "script": script})
                         tasks.append({"site": site, "argv": argv, "cwd": cwd})
                         found += 1
-                if action in ("clear_logs_prod", "clear_logs_all"):
+                if act in ("clear_logs_prod", "clear_logs_all"):
                     root = os.path.join(WEB_ROOT, site)
                     for target in allowed_targets(site, publishable_targets(site, root), "clear_logs"):
                         if "clear_logs_prod.sh" not in target_scripts(site, target, info["kind"]):
@@ -10714,28 +10964,28 @@ def build_command(data):
                         tasks.append({"site": f"{site} · {target}", "argv": argv, "cwd": cwd})
                         found += 1
                 if not found:
-                    tasks.append({"site": site, "skip": "No logs to clear" if action == "clear_logs" else "No environment with a clear_logs script"})
+                    tasks.append({"site": site, "skip": "No logs to clear" if act == "clear_logs" else "No environment with a clear_logs script"})
                 continue
-            if action.startswith("sync_"):
-                task = multi_sync_task(site, info, action)
+            if act.startswith("sync_"):
+                task = multi_sync_task(site, info, act)
                 tasks.append({"site": site, **task})
                 continue
-            if action in ("add", "remove"):
-                payload = {"kind": "dotnet_package", "site": site, "action": action,
+            if act in ("add", "remove"):
+                payload = {"kind": "dotnet_package", "site": site, "action": act,
                            "package": data.get("package"), "version": data.get("version", "")}
-            elif action in ("check", "outdated"):
+            elif act in ("check", "outdated"):
                 projects = sorted(glob.glob(os.path.join(WEB_ROOT, site, "*.csproj")))
                 if len(projects) != 1:
                     abort(400, "Expected exactly one C# project in this site")
                 # Update outdated: checked and updated as Update packages does (the project file changed as text, the
                 # restore the build user's), never dotnet outdated, which would restore the project as root
-                argv = [sys.executable, os.path.join(LIB_DIR, "publish_status.py"), "check" if action == "check" else "update", os.path.dirname(projects[0])]
+                argv = [sys.executable, os.path.join(LIB_DIR, "publish_status.py"), "check" if act == "check" else "update", os.path.dirname(projects[0])]
                 tasks.append({"site": site, "argv": argv,
                               "cwd": os.path.dirname(projects[0])})
                 continue
             elif action_here == "both":
                 payload = {"kind": "publish_both", "site": site}
-            elif action == "prod" and targets != ["prod"]:
+            elif act == "prod" and targets != ["prod"]:
                 # One environment at a time: they build in the same project folder
                 root = os.path.join(WEB_ROOT, site)
                 for target in targets:
@@ -10749,7 +10999,7 @@ def build_command(data):
                     *(publish_entry(site, target) for target in active)]})
                 continue
             else:
-                if action == "prod" and not allowed_targets(site, ["prod"], "publish"):
+                if act == "prod" and not allowed_targets(site, ["prod"], "publish"):
                     tasks.append({"site": site, "skip": "You have no access to its environment"})
                     continue
                 script = "publish_prod.sh" if action_here == "prod" else next(
@@ -11315,8 +11565,10 @@ def multi_sync_task(site, info, action):
 
 
 def allowed_targets(site, targets, action):
-    """The environments of a site the logged-in user may do action on"""
-    return [target for target in targets if access.can(me(), site, target, action)]
+    """The environments of a site the logged-in user may do action on, and that are not locked (Publish all and the
+    multi actions leave a locked one out)"""
+    locked = env_locks(site)
+    return [target for target in targets if target not in locked and access.can(me(), site, target, action)]
 
 
 def sees_session(s):
@@ -11648,6 +11900,7 @@ def api_term():
         with SESSIONS_LOCK:
             return jsonify(sessions=[describe(s) for s in SESSIONS.values() if sees_session(s)])
     payload = request.get_json(silent=True) or {}
+    refuse_locked(payload)
     given, noted = authorize_task(payload), remember_maker(payload)
     # What the user made becomes theirs, and who made it is kept: both when it has ended
     # A domain moved between Simply.com and Cloudflare: Cloudflare's domains read again as it ends (one may have been added)

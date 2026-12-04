@@ -705,7 +705,9 @@ class SqlAdminTests(unittest.TestCase):
         with patch.object(sql, "query_json", side_effect=[[record], []]), \
                 patch.object(sql, "file_operation", return_value={}) as operation:
             self.assertEqual(sql.backups(settings), [])
-        operation.assert_called_once_with(settings, "inspect", {"/backup/missing.bak": None}, skip_missing=True)
+        # First whether the file is there; then the copies in the backup folder's history (1.0.188)
+        self.assertEqual(operation.call_args_list[0], unittest.mock.call(settings, "inspect", {"/backup/missing.bak": None}, skip_missing=True))
+        self.assertEqual(operation.call_args_list[1], unittest.mock.call(settings, "history", {}))
 
     def test_drop_prevalidates_files_and_deletes_only_after_sql_success(self):
         data = dict(action="drop", database="Example", confirmation="Example", delete_backups=True)
@@ -804,7 +806,7 @@ class SqlApiTests(unittest.TestCase):
                        # Not a master: a master installs no SQL tools of its own (phase 13)
                        has_members=lambda: False)
         source = ROOT / "admin/app.py"
-        names = {"api_sql_connections", "api_sql_connection_test", "local_sa_password", "api_sql_status", "build_command",
+        names = {"api_sql_connections", "api_sql_connection_test", "local_sa_password", "api_sql_status", "backup_keep_rules", "build_command",
                  "note_made", "forget_made_by", "made_by", "maker", "given_to"}
         nodes = [node for node in ast.parse(source.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "sql API", "exec"), self.ns)

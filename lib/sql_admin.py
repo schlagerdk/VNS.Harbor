@@ -1,6 +1,7 @@
 """SQL Server admin operations using sqlcmd and server-side backup paths. A connection whose engine is postgres is
 handed to pg_admin.py, which does the same for PostgreSQL: the admin, its tasks and the usage call this module alone."""
 import argparse
+from datetime import datetime
 import hashlib
 import importlib.util
 import shlex
@@ -493,7 +494,7 @@ INSERT INTO @files EXEC master.sys.xp_dirtree {literal(settings["backup_director
             history.append({"id": "file-" + hashlib.sha256(path.encode("utf-8")).hexdigest(),
                             "database_name": filename, "finished": "", "size_mb": None, "path": path,
                             "position": 0, "media_count": 0, "source": "file", "error": str(exc)})
-    return history
+    return history + history_copies(settings)
 
 
 def backup_table(settings, query):
@@ -523,7 +524,58 @@ def backup(settings, name):
     execute(settings, f"BACKUP DATABASE {identifier(name)} TO DISK={literal(path)} WITH INIT;")
     # Where it lies is on the Backups tab for an administrator; a user running this is not told
     print(f"Backup complete: {name}", flush=True)
+    keep_copy(settings, path)
     return path
+
+
+def history_reachable(settings):
+    """Whether the backup folder's history is kept here: a folder on Linux that Harbor reaches, here or over SSH"""
+    folder = settings.get("backup_directory") or ""
+    return bool(folder) and "\\" not in folder and backup_file_access(settings)
+
+
+def keep_copy(settings, path):
+    """A copy of the backup just made in the folder's history, the history thinned by its rules (1.0.188). The backup
+    itself is made whatever happens here: what went wrong is said"""
+    if not history_reachable(settings):
+        return
+    try:
+        done = file_operation(settings, "archive", {path: None})
+        for line in done.get("said", []):
+            print(line, flush=True)
+        if done.get("removed"):
+            count = len(done["removed"])
+            print(f"{count} older cop{'y' if count == 1 else 'ies'} no longer kept removed from the history", flush=True)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"No copy kept in the backup history: {error}", file=sys.stderr, flush=True)
+
+
+def backup_keep(settings, rules=None):
+    """The backup folder's keep rules (last, hourly, daily, weekly, monthly, yearly): rules given saved"""
+    if postgres(settings):
+        return pg().backup_keep(settings, rules)
+    if not history_reachable(settings):
+        raise ValueError("Harbor reaches no backup folder of this connection to keep a history in")
+    return file_operation(settings, "keep", {}, keep=rules)["keep"]
+
+
+def history_copies(settings, with_primary=False):
+    """The copies in the backup folder's history, as backups() lists a backup: restored from (position 1) and deleted
+    as a .bak in the backup folder is. None where Harbor does not reach the folder"""
+    if not history_reachable(settings):
+        return []
+    try:
+        found = file_operation(settings, "history", {})["copies"]
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError) as error:
+        print(f"Cannot read the backup history: {error}", file=sys.stderr, flush=True)
+        return []
+    return [{"id": "file-" + hashlib.sha256((item["path"] + "\0" + "1").encode("utf-8")).hexdigest(),
+             "database_name": item["database"], "finished": item["finished"], "size_mb": round(item["bytes"] / 1048576, 1),
+             "path": item["path"], "position": 1, "media_count": 1, "source": "history"} for item in found
+            # The primary backup's own copy is the primary listed: once (all of them when a database's are deleted)
+            if with_primary or not item.get("primary")]
+
+
 
 
 def copy_backup(settings, name):
@@ -670,8 +722,13 @@ def backup_file_pipe(settings, path, write):
     return [*args, config["ssh_username"] + "@" + config["ssh_host"], command], env
 
 
-def file_operation(settings, operation, files, skip_missing=False):
+HISTORY_OPERATIONS = ("archive", "history", "keep")
+
+
+def file_operation(settings, operation, files, skip_missing=False, keep=None):
     data = dict(directory=settings["backup_directory"], operation=operation, files=files, skip_missing=skip_missing)
+    if keep is not None:
+        data["keep"] = keep
     if local_backup_access(settings):
         return _file_module.operate(data)
     config = ssh_settings(settings)
@@ -693,7 +750,7 @@ def file_operation(settings, operation, files, skip_missing=False):
         args += ["-o", "BatchMode=yes", *ssh_identity_args(config)]
     source = Path(__file__).with_name("backup_files.py").read_text()
     command = "python3 -c " + shlex.quote(source)
-    if operation.startswith("prepare_") and config["ssh_username"] != "root":
+    if (operation.startswith("prepare_") or operation in HISTORY_OPERATIONS) and config["ssh_username"] != "root":
         command = "sudo -n " + command
     args += [config["ssh_username"] + "@" + config["ssh_host"], command]
     result = subprocess.run(args, input=json.dumps(data), capture_output=True, text=True,
@@ -703,6 +760,10 @@ def file_operation(settings, operation, files, skip_missing=False):
     if result.stderr.strip():
         print(result.stderr, file=sys.stderr, end="", flush=True)
     response = json.loads(result.stdout)
+    if operation in HISTORY_OPERATIONS:
+        if not isinstance(response, dict):
+            raise ValueError("Invalid remote backup file response")
+        return response
     if not isinstance(response, dict) or any(
         not isinstance(path, str) or path not in files or not isinstance(identity, list)
         or len(identity) != 2 or any(type(value) is not int for value in identity)
@@ -725,11 +786,15 @@ def backup_files_for_deletion(settings, name, backup_id=None):
         if not records:
             raise ValueError("Backup no longer exists")
     else:
+        # Every one of the database's: its primary's own copy in the history too
+        records += [item for item in history_copies(settings, with_primary=True) if item["path"] not in {record["path"] for record in records}]
         records = [item for item in records if item["database_name"].casefold() == name.casefold()]
     paths = {}
     for item in records:
         path = Path(item["path"])
-        if path.suffix.casefold() != ".bak" or str(path.parent) != settings["backup_directory"].rstrip("/"):
+        folder = settings["backup_directory"].rstrip("/")
+        in_history = item.get("source") == "history" and str(path.parent.parent) == folder + "/history"
+        if path.suffix.casefold() != ".bak" or (str(path.parent) != folder and not in_history):
             raise ValueError("Backup deletion is restricted to regular .bak files in the backup directory")
         paths[str(path)] = None
     checked = file_operation(settings, "inspect", paths, skip_missing=backup_id is None)

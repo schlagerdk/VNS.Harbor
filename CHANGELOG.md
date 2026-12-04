@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.189] - unreleased
+
+### Changes
+
+- Older backups again, ones that can be restored: each database's primary backup (<name>.bak, PostgreSQL's <name>.dump) is still replaced by each backup and is always the newest, and each backup, scheduled or made in the admin, now also leaves a copy in the backup folder's history (history/<name>/<time>.bak). The copies are thinned as Proxmox thins its backups: the last few, and the newest of each hour, day, week, month and year, as many of each as kept, Proxmox's own values to begin with (last 3, hourly 0, daily 7, weekly 4, monthly 6, yearly 2). Keep… on the Backups tab sets them per server; Older lists the copies, each restored and deleted as a backup is. A copy the disk has no room for is not made, and said.
+- A site can be locked: the padlock at the right of its title (an administrator's, with the site's name typed to lock
+  and to unlock it). A locked site and its environments are only looked at (Logs, Files, Shell, Check service): Harbor
+  refuses every change to them, multi actions pass them over, and the nightly Fix permissions leaves them as they are.
+  The site list shows it with an amber edge and Locked beside its name.
+- One environment (or the main site alone) can be locked with the Unlocked button on its card, its binding typed: Harbor changes
+  nothing of it, Publish all, Sync settings to all and the multi actions pass it over, and the rest of the site is
+  not locked. Its card and the site's card say Locked.
+- The DNS record dialog has no more space under a field than between the others.
+
 ## [1.0.188] - 2026-12-04
 
 ### Fixes

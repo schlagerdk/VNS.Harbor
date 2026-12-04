@@ -64,6 +64,10 @@ def run(system, now=None):
     fixed, failed = [], []
     for folder in site_folders(system):
         site = folder.name
+        # A site locked in the admin (1.0.189): Harbor changes nothing of it, its permissions neither
+        if system.path(f"/var/lib/harbor/sites/{site}/locked.json").exists():
+            system.say(f"{site}: locked, left as it is")
+            continue
         result = helper(system, site, True)
         try:
             found = json.loads((result.stdout or "").strip().splitlines()[-1])

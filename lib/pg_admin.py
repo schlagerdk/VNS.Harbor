@@ -10,6 +10,7 @@ backslash commands (\\! runs a shell command, \\o writes a file, \\c logs in els
 is not an administrator runs it as a role made for it, a member of the database's owner only.
 """
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -147,7 +148,58 @@ def dump_header(path):
     return match.group(1).strip()
 
 
+def backup_files():
+    """backup_files.py, beside this file: the history of the backups (1.0.188)"""
+    spec = importlib.util.spec_from_file_location("vns_backup_files", Path(__file__).with_name("backup_files.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def keep_copy(settings, path):
+    """A copy of the dump just made in the folder's history, the history thinned by its rules: the dump itself is made
+    whatever happens here, and what went wrong is said"""
+    try:
+        done = backup_files().archive({"directory": str(backup_folder(settings)), "files": {str(path): None}})
+        for line in done["said"]:
+            print(line, flush=True)
+        if done["removed"]:
+            count = len(done["removed"])
+            print(f"{count} older cop{'y' if count == 1 else 'ies'} no longer kept removed from the history", flush=True)
+    except (OSError, ValueError) as error:
+        print(f"No copy kept in the backup history: {error}", file=sys.stderr, flush=True)
+
+
+def backup_keep(settings, rules=None):
+    """The backup folder's keep rules: rules given saved"""
+    folder = backup_folder(settings)
+    folder.mkdir(parents=True, exist_ok=True)
+    return backup_files().keep({"directory": str(folder), "keep": rules})["keep"]
+
+
+def history_copies(settings, with_primary=False):
+    """The copies in the folder's history, as a dump in the folder is listed: the database by its folder's name"""
+    folder = backup_folder(settings)
+    if not folder.is_dir():
+        return []
+    try:
+        found = backup_files().history({"directory": str(folder)})["copies"]
+    except (OSError, ValueError) as error:
+        print(f"Cannot read the backup history: {error}", file=sys.stderr, flush=True)
+        return []
+    return [{"id": "file-" + hashlib.sha256(item["path"].encode("utf-8")).hexdigest(), "database_name": item["database"],
+             "finished": item["finished"], "size_mb": round(item["bytes"] / 1048576, 1), "path": item["path"],
+             "position": 1, "media_count": 1, "source": "history"}
+            # The dump's own copy is the dump listed: once
+            for item in found if item["path"].endswith(".dump") and (with_primary or not item.get("primary"))]
+
+
 def backups(settings):
+    """The dumps in the connection's backup folder on this server, newest first, and the copies in its history"""
+    return backup_dumps(settings) + history_copies(settings)
+
+
+def backup_dumps(settings):
     """The dumps in the connection's backup folder on this server, newest first"""
     folder = backup_folder(settings)
     if not folder.is_dir():
@@ -202,6 +254,7 @@ def backup(settings, name):
     finally:
         part.unlink(missing_ok=True)
     print(f"Backup complete: {name}", flush=True)
+    keep_copy(settings, path)
     return str(path)
 
 
@@ -422,7 +475,9 @@ def selected_backup(settings, backup_id, name=None):
     if not found or found.get("error") or (name is not None and found["database_name"] != name):
         raise ValueError("Backup not found")
     path = Path(found["path"])
-    if path.parent.resolve() != backup_folder(settings).resolve() or path.suffix != ".dump" or path.is_symlink():
+    folder = backup_folder(settings).resolve()
+    in_history = found.get("source") == "history" and path.parent.parent.resolve() == folder / "history"
+    if (path.parent.resolve() != folder and not in_history) or path.suffix != ".dump" or path.is_symlink():
         raise ValueError("Only a dump in the connection's backup folder")
     return found
 
@@ -471,6 +526,12 @@ def run_action(settings, data):
         found = selected_backup(settings, data.get("backup_id"), name)
         Path(found["path"]).unlink()
         print("Deleted backup file: " + found["path"], flush=True)
+        # A database's history folder goes with its last copy
+        if found.get("source") == "history":
+            try:
+                Path(found["path"]).parent.rmdir()
+            except OSError:
+                pass
         return
     if action in ("backup", "drop", "copy") and not current:
         raise ValueError("Database no longer exists")
@@ -492,12 +553,20 @@ def run_action(settings, data):
             raise ValueError("Type the exact database name to confirm deletion")
         if not isinstance(data.get("delete_backups", False), bool) or not isinstance(data.get("delete_login", True), bool):
             raise ValueError("Invalid option")
-        dumps = [Path(item["path"]) for item in backups(settings) if item["database_name"] == name and not item.get("error")] if data.get("delete_backups") else []
+        # Every one of the database's: its dump's own copy in the history too
+        dumps = [Path(item["path"]) for item in backup_dumps(settings) + history_copies(settings, with_primary=True)
+                 if item["database_name"] == name and not item.get("error")] if data.get("delete_backups") else []
         logins = exclusive_logins(settings, name) if data.get("delete_login", True) else []
         drop_database(settings, name, logins)
         for path in dumps:
             path.unlink(missing_ok=True)
             print("Deleted backup file: " + str(path), flush=True)
+            # A database's history folder goes with its last copy
+            if path.parent.parent.name == "history":
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
     elif action in ("copy", "restore"):
         target = data.get("target", "")
         identifier(target)
