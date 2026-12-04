@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.193] - unreleased
+
+### Fixes
+
+- While sites are chosen for a multi action, the Umbraco filter shows its version chips also when every site there is on
+  one version, so it is plain which version is acted on.
+
 ## [1.0.192] - 2026-12-04
 
 ### Fixes
