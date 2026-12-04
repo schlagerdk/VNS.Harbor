@@ -17,6 +17,7 @@ from harbor.core.system import RecordingSystem, Result  # noqa: E402
 from tests.test_actions import legacy_script  # noqa: E402
 from tests.test_core_bindings import NEEDS_BASH_4  # noqa: E402
 from tests.test_environments import Fake, split_call  # noqa: E402
+from tests.harness import without_apache_lock  # noqa: E402
 
 SHOWN = ("SSHPASS", "R_APACHE_DIR", "VNS_PROD_MODAL", "VNS_PROD_NO_PUBLISH", "VNS_PROD_TARGET", "VNS_PROD_LOCAL_PATH", "VNS_PROD_FOLDER",
          "VNS_PROD_BINDING", "VNS_PROD_ENVIRONMENT", "VNS_PROD_HTTPS")
@@ -219,7 +220,7 @@ class CarrySnippetsTests(Base):
         self.assertEqual(code, 0, system.said)
         ssh = next(command for command in system.commands if command.startswith("sshpass "))
         self.assertEqual(ssh.split(" deploy@10.0.0.5 ", 1)[1], calls[0][1][-1])
-        self.assertEqual(system.inputs[system.commands.index(ssh)], sent)
+        self.assertEqual(without_apache_lock(system.inputs[system.commands.index(ssh)]), sent)
         snippets = calls[0][1][-1].split("SNIPPETS=", 1)[1].split(" ", 1)[0]
         self.assertEqual(json.loads(base64.b64decode(snippets))[0]["key"], "slash")
 

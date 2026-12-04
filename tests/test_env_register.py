@@ -15,6 +15,7 @@ from harbor.core.system import RecordingSystem, Result  # noqa: E402
 from tests.test_actions import legacy_script  # noqa: E402
 from tests.test_core_bindings import NEEDS_BASH_4  # noqa: E402
 from tests.test_environments import Fake, split_call  # noqa: E402
+from tests.harness import without_apache_lock  # noqa: E402
 
 SETTINGS = {"VNS_PROD_IP": "10.0.0.5", "VNS_PROD_USER": "deploy", "VNS_PROD_PASSWORD": "s3 cret", "VNS_PROD_SSH_PORT": "2222",
             "VNS_PROD_FOLDER": "shop-prod.dk"}
@@ -94,7 +95,8 @@ class RegisterEnvironmentTests(unittest.TestCase):
                 self.assertEqual(env, {key: value for key, value in variables.items() if key not in ("SSHPASS", "R_APACHE_DIR")})
             else:
                 self.assertEqual(command, " ".join(["sshpass", "-e", name, *argv]))
-        self.assertEqual(next((input for command, _, input in remote if command.endswith("bash -s")), None), read)
+        sent = next((input for command, _, input in remote if command.endswith("bash -s")), None)
+        self.assertEqual(sent and without_apache_lock(sent), read)
         self.assertEqual(next((input for command, _, input in remote if "vns-managed" in command), None), note)
         # The script ran create_prod.sh rendered with the site's values; harbor runs harbor env create with them
         self.assertEqual(harbor_created is None, created is None)

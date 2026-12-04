@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 
-from tests.harness import APACHE, Server, harbor_commands, sent_today
+from tests.harness import APACHE, Server, harbor_commands, sent_today, without_apache_lock
 from tests.test_core_bindings import NEEDS_BASH_4
 from tests.test_environments import Fake, split_call
 from harbor.cli import main
@@ -101,7 +101,7 @@ class DeleteSiteTests(unittest.TestCase):
             (server.folder / "old-bin/ssh").chmod(0o755)
         result, system = self.compare("shop.dk", "y", "prod", target="staging", environment="remote")
         # The script's paths point into its root in the test; on a server they are the same as harbor's
-        self.assertEqual(system.inputs[0], sent_today(open(stdin).read().replace(str(self.old.root), "")))
+        self.assertEqual(without_apache_lock(system.inputs[0]), sent_today(open(stdin).read().replace(str(self.old.root), "")))
 
     def test_a_server_that_cannot_be_reached_is_only_removed_here(self):
         """VNS_DELETE_ONLY_HERE: the environment goes from the site, nothing is sent to its server"""

@@ -23,6 +23,7 @@ from harbor.core.system import RecordingSystem, Result  # noqa: E402
 from tests.test_actions import legacy_script  # noqa: E402
 from tests.test_core_bindings import NEEDS_BASH_4  # noqa: E402
 from tests.test_environments import Fake  # noqa: E402
+from tests.harness import without_apache_lock  # noqa: E402
 
 SERVICE = ("[Unit]\nDescription=Running .NET Core [{name}]\n[Service]\nWorkingDirectory={root}\nExecStart=/usr/lib/dotnet/dotnet {root}/Shop.dll\n"
            "SyslogIdentifier={name}\nBindPaths={root}\nRootDirectory=/var/lib/vns-roots/{name}\n")
@@ -182,7 +183,7 @@ esac
         self.assertEqual(self.files(folder), legacy_files)
         self.assertEqual(self.calls(fake, folder), legacy_calls)
         harbor_sent = (folder / "remote.sent").read_text().replace(str(folder), "") if (folder / "remote.sent").exists() else ""
-        self.assertEqual(harbor_sent, legacy_sent)
+        self.assertEqual(without_apache_lock(harbor_sent), legacy_sent)
         if result.returncode:
             self.assertEqual(system.said[-1], result.stderr.strip().splitlines()[-1])
         return result, system, folder

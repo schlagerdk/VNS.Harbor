@@ -164,9 +164,17 @@ TEMPORARY = re.compile(r"/tmp/tmp[.\w]+")
 ACME_FOLDERS = re.compile(r"(?m)^[ \t]*# Its folders, as harbor server init installed it:.*\n[ \t]*_?acme_?[Ff]olders=\(.*\)\n")
 
 
+def without_apache_lock(text):
+    """A script of harbor's as the frozen scripts had it: without the shell guard that holds Apache's lock
+    (harbor/core/apache_lock.py, 1.0.187) before it, and acme.sh run as itself, not through harbor_apache"""
+    from harbor.core.apache_lock import SHELL
+    return text.replace(SHELL, "").replace("harbor_apache ", "")
+
+
 def without_acme_folders(text):
-    """A command or a script of harbor's as the frozen scripts had it: acme.sh without its folders"""
-    text = ACME_FOLDERS.sub("", text)
+    """A command or a script of harbor's as the frozen scripts had it: acme.sh without its folders (and without
+    Apache's lock)"""
+    text = ACME_FOLDERS.sub("", without_apache_lock(text))
     return text.replace(' "${acme_folders[@]}"', "").replace(' "${_acmeFolders[@]}"', "") \
         .replace("acme.sh --home /etc/acmesh --config-home /etc/ssl/data ", "acme.sh ")
 
