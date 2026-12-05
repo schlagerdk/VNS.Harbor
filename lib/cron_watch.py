@@ -422,6 +422,33 @@ def check(state=STATE, table=None, now=None, settings=None, sender=None, alive=N
 		alerts(state, found, ran=set(), now=now, settings=settings, sender=sender, table=table)
 
 
+def clear(command, lines=(), state=STATE, now=None):
+	"""A job's alert cleared by hand (the admin's Clear errors), without a mail: what is open for it is let go, a missed
+	run counts only from now, and the lines of its output that looked like errors are kept as seen, so they are not
+	shown as errors again. A run that fails after it opens the alert anew. True when the job was failing."""
+	now = int(now or time.time())
+	key = key_of(command)
+	with Locked(state):
+		path = Path(state) / "alerts.json"
+		saved = read_json(path, {})
+		open_ = saved.get("open") if isinstance(saved.get("open"), dict) else {}
+		watched = saved.get("watched") if isinstance(saved.get("watched"), dict) else {}
+		seen = saved.get("seen") if isinstance(saved.get("seen"), dict) else {}
+		was = open_.pop(key, None)
+		watched[key] = now
+		seen[key] = {"at": now, "lines": [str(line)[:500] for line in lines][-200:]}
+		saved.update(open=open_, watched=watched, seen=seen)
+		write_json(path, saved)
+	return was is not None
+
+
+def seen_of(command, state=STATE):
+	"""What was cleared of a job by hand: {at, lines} (the lines of its output then seen), or None"""
+	seen = read_json(Path(state) / "alerts.json", {}).get("seen")
+	found = seen.get(key_of(command)) if isinstance(seen, dict) else None
+	return found if isinstance(found, dict) and isinstance(found.get("lines"), list) else None
+
+
 def pid_alive(pid):
 	try:
 		os.kill(int(pid), 0)
@@ -466,6 +493,8 @@ def alerts(state, found, ran, now, settings=None, sender=None, table=None):
 		current = {key_of(command) for command, job in jobs(table).items() if job["watch"]}
 		open_ = {key: value for key, value in open_.items() if key in current}
 		watched = {key: value for key, value in watched.items() if key in current}
+		if isinstance(saved.get("seen"), dict):
+			saved["seen"] = {key: value for key, value in saved["seen"].items() if key in current}
 	saved.update(open=open_, watched=watched)
 	settings = settings or load_settings()
 	if (started or solved) and settings["enabled"] and settings["emails"]:

@@ -80,3 +80,36 @@ class TakenNameTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 pg.run_action(dict(settings, engine="postgres"), {"action": "create", "database": "shop", "private_names": True})
             self.assertEqual(str(caught.exception), "That name cannot be used. Choose another.")
+
+
+class DeleteBackupsTests(unittest.TestCase):
+    """Delete on a database's latest backup takes all of them, on an older one only that one (1.0.196)"""
+
+    def test_sql_server_deletes_every_backup_or_the_one_chosen(self):
+        rows = [{"name": "Shop", "id": 5, "state": "ONLINE"}]
+        settings = {"name": "Local", "host": "localhost", "port": 1433, "username": "sa", "password": "x", "trust_certificate": True}
+        with mock.patch.object(sql, "databases", return_value=rows), \
+                mock.patch.object(sql, "backup_files_for_deletion", return_value={"/b/Shop.bak": [1, 2]}) as found, \
+                mock.patch.object(sql, "delete_backup_files") as delete:
+            sql.run_action(settings, {"action": "delete_backup", "database": "Shop", "confirmation": "Shop", "delete_backups": True})
+            found.assert_called_once_with(settings, "Shop")
+            sql.run_action(settings, {"action": "delete_backup", "database": "Shop", "confirmation": "Shop", "backup_id": "file-x"})
+            found.assert_called_with(settings, "Shop", "file-x")
+            self.assertEqual(delete.call_count, 2)
+            with self.assertRaises(ValueError):
+                sql.run_action(settings, {"action": "delete_backup", "database": "Shop", "confirmation": "shop", "delete_backups": True})
+
+    def test_postgres_deletes_every_dump_and_the_empty_history_folder(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "history/shop").mkdir(parents=True)
+            own, copy, other = root / "shop.dump", root / "history/shop/2026-12-05_081502.dump", root / "blog.dump"
+            for path in (own, copy, other):
+                path.write_text("x")
+            dumps = [{"database_name": "shop", "path": str(own)}, {"database_name": "blog", "path": str(other)}]
+            with mock.patch.object(pg, "databases", return_value=[{"name": "shop", "id": 100, "state": "ONLINE", "owner": "shop"}]), \
+                    mock.patch.object(pg, "backup_dumps", return_value=dumps), \
+                    mock.patch.object(pg, "history_copies", return_value=[{"database_name": "shop", "path": str(copy), "source": "history"}]):
+                pg.run_action({"name": "Local", "host": "localhost"}, {"action": "delete_backup", "database": "shop", "confirmation": "shop", "delete_backups": True})
+            self.assertEqual((own.exists(), copy.exists(), (root / "history/shop").exists(), other.exists()), (False, False, False, True))

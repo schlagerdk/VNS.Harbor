@@ -507,12 +507,17 @@ def crontab_entries(system, text=None, with_runs=False):
     if with_runs:
         state = system.path(str(watcher.STATE))
         known = watcher.runs(state)
-        failing = watcher.read_json(state / "alerts.json", {}).get("open") or {}
+        alerts = watcher.read_json(state / "alerts.json", {})
+        failing = alerts.get("open") or {}
+        cleared = alerts.get("seen") if isinstance(alerts.get("seen"), dict) else {}
         for entry in entries:
             if entry["kind"] == "job":
                 key = watcher.key_of(entry["command"])
                 entry["last"] = (known.get(key, {}).get("runs") or [None])[0]
                 entry["failing"] = (failing.get(key) or {}).get("problems") or None
+                # Its last run's errors cleared by hand since: not shown as a failure
+                seen = (cleared.get(key) or {}).get("at") if isinstance(cleared.get(key), dict) else None
+                entry["cleared"] = bool(seen and entry["last"] and seen >= entry["last"].get("at", 0))
     return entries
 
 
@@ -581,14 +586,8 @@ def tail_text(path, lines=80, size=65536):
     return text.splitlines()[-lines:]
 
 
-def crontab_log(system, command, days=14):
-    """What is known of a job: when cron started it (its journal, the last days), and the end of its output with the
-    lines that look like errors. cron does not log how a job ended, so its output is what tells."""
-    command = str(command).strip()
-    found = system.run("journalctl", "-u", "cron", "--since", f"-{days}d", "-o", "short-iso", "--no-pager", "--case-sensitive=true",
-                       "-g", "CMD \\(" + re.escape(command[:900]), check=False, capture=True)
-    runs = [match.group(1) for match in map(RUN_LINE.match, (found.stdout if found.ok else "").splitlines())
-            if match and match.group(2) == command]
+def job_output_tail(system, command):
+    """The end of a job's output: {kind, where, modified, lines}, from its file (> or >>) or the journal (logger -t)"""
     output = {"kind": "", "where": "", "modified": None, "lines": []}
     target = job_output(command)
     if target and target[0] == "file":
@@ -601,14 +600,50 @@ def crontab_log(system, command, days=14):
     elif target:
         logged = system.run("journalctl", "-t", target[1], "-n", "80", "-o", "short-iso", "--no-pager", check=False, capture=True)
         output.update(kind="tag", where=target[1], lines=(logged.stdout if logged.ok else "").splitlines()[-80:])
+    return output
+
+
+def error_lines(lines):
     # SQL Server's line after every DBCC says "error" without being one
-    errors = [line for line in output["lines"] if ERROR_LINE.search(line) and not line.startswith("DBCC execution completed.")][-20:]
+    return [line for line in lines if ERROR_LINE.search(line) and not line.startswith("DBCC execution completed.")]
+
+
+def crontab_log(system, command, days=14):
+    """What is known of a job: when cron started it (its journal, the last days), and the end of its output with the
+    lines that look like errors, less those cleared by hand (Clear errors). cron does not log how a job ended, so its
+    output is what tells."""
+    command = str(command).strip()
+    found = system.run("journalctl", "-u", "cron", "--since", f"-{days}d", "-o", "short-iso", "--no-pager", "--case-sensitive=true",
+                       "-g", "CMD \\(" + re.escape(command[:900]), check=False, capture=True)
+    runs = [match.group(1) for match in map(RUN_LINE.match, (found.stdout if found.ok else "").splitlines())
+            if match and match.group(2) == command]
+    output = job_output_tail(system, command)
     state = cron_state(system)
     # How its last runs ended, as harbor-cron-shell noted them while the Email alerts are on
     watcher = cron_watch()
-    noted = watcher.runs(system.path(str(watcher.STATE))).get(watcher.key_of(command), {}).get("runs") or []
+    folder = system.path(str(watcher.STATE))
+    seen = watcher.seen_of(command, folder) or {}
+    known = set(seen.get("lines") or [])
+    errors = [line for line in error_lines(output["lines"]) if line[:500] not in known][-20:]
+    noted = watcher.runs(folder).get(watcher.key_of(command), {}).get("runs") or []
+    failing = (watcher.read_json(folder / "alerts.json", {}).get("open") or {}).get(watcher.key_of(command)) or {}
     return {"command": command, "days": days, "runs": runs[-50:][::-1], "runs_count": len(runs), "output": output, "errors": errors,
-            "saved": state["saved"].get(command), "by_hand": state["by_hand"].get(command) or [], "noted": noted[:10]}
+            "saved": state["saved"].get(command), "by_hand": state["by_hand"].get(command) or [], "noted": noted[:10],
+            "failing": failing.get("problems") or None, "cleared": seen.get("at")}
+
+
+def crontab_clear_errors(system, command):
+    """A job's errors cleared by hand: its alert let go (until a run fails again) and the lines of its output that look
+    like errors now kept as seen, so the log shows only new ones"""
+    command = str(command).strip()
+    if not any(entry.get("kind") == "job" and entry["command"] == command for entry in crontab_entries(system)):
+        raise Stop("That job is not in root's crontab.")
+    watcher = cron_watch()
+    folder = system.path(str(watcher.STATE))
+    noted = watcher.runs(folder).get(watcher.key_of(command), {}).get("errors") or []
+    lines = list(dict.fromkeys([*noted, *error_lines(job_output_tail(system, command)["lines"])]))
+    watcher.clear(command, lines, state=folder)
+    system.say("Its errors are cleared: only new ones are shown.")
 
 
 def crontab_clear_log(system, command):

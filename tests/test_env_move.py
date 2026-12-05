@@ -195,6 +195,36 @@ esac
         self.assertTrue((folder / "var/www/shop-test.dk/Shop.dll").is_file())
         self.assertIn("PROD_FOLDER='shop-test.dk'", (folder / "var/www/shop.dk/scripts/targets/staging/publish_prod.sh").read_text())
 
+    def test_into_a_subfolder_of_the_main_site_with_its_name_service_and_config(self):
+        """Move an environment in a folder of its own under its main site, as _production (1.0.196): its service and
+        Apache config keep their name, run and serve from there, and the main site's build leaves it out"""
+        folder = self.make("harbor")
+        fake = self.programs(folder)
+
+        def real(argv, stdin=None, variables=None):
+            done = subprocess.run(argv, capture_output=True, text=True, input=stdin, env=fake.env() | (variables or {}))
+            return Result(done.returncode, done.stdout, done.stderr)
+        answers = {name: real for name in ("rsync", "bash", "uname", "hostname", "systemctl", "a2ensite", "a2dissite", "apache2ctl")}
+        request = {"VNS_PROD_TARGET": "local", "VNS_PROD_LOCAL_PATH": "/var/www/shop.dk/_production", "VNS_PROD_FOLDER": "shop-staging.dk"}
+        saved = dict(os.environ)
+        os.environ.update(request)
+        try:
+            system = RecordingSystem(root=folder, answers=answers)
+            code = main(["env", "move", "shop.dk", "staging"], system)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        self.assertEqual(code, 0, system.said)
+        self.assertTrue((folder / "var/www/shop.dk/_production/Shop.dll").is_file())
+        self.assertFalse((folder / "var/www/shop-staging.dk").exists())
+        service = (folder / "etc/systemd/system/shop-staging.dk.service").read_text()
+        self.assertIn("WorkingDirectory=/var/www/shop.dk/_production", service)
+        self.assertNotIn("/var/www/shop-staging.dk", service)
+        self.assertIn("/var/www/shop.dk/_production", (folder / "etc/apache2/sites-available/shop-staging.dk.conf").read_text())
+        self.assertTrue((folder / "var/lib/vns-roots/shop-staging.dk").is_dir())
+        self.assertIn('<Compile Remove="_production/**" />', (folder / "var/www/shop.dk/Shop.csproj").read_text())
+        self.assertIn("PROD_LOCAL_PATH='/var/www/shop.dk/_production'", (folder / "var/www/shop.dk/scripts/targets/staging/publish_prod.sh").read_text())
+
     def test_a_copy_on_this_server_becomes_a_new_environment(self):
         for stop in ("", "y"):
             with self.subTest(stop=stop):

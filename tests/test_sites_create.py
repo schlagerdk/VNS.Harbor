@@ -214,5 +214,27 @@ class NewSiteDefaultTests(unittest.TestCase):
         self.assertIn("/var/www/shop.dk/_development", service)
 
 
+
+class NameCheckTests(unittest.TestCase):
+    """New site says a folder name is taken while it is typed (harbor site name-check, 1.0.196)"""
+
+    def test_a_name_a_site_or_an_environment_has(self):
+        from pathlib import Path
+        from harbor.core.system import RecordingSystem
+        from harbor.sites.create import name_problem
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        system = RecordingSystem(root=root)
+        self.assertEqual(name_problem(system, "new.example.com"), "")
+        # An environment's service only (its folder is in its main site's): taken
+        (root / "etc/systemd/system").mkdir(parents=True)
+        (root / "etc/systemd/system/test-shop.example.com.service").write_text("[Service]\n")
+        self.assertIn("is taken here already: /etc/systemd/system/test-shop.example.com.service", name_problem(system, "test-shop.example.com"))
+        (root / "var/www/shop.example.com").mkdir(parents=True)
+        self.assertIn("taken", name_problem(system, "shop.example.com"))
+        self.assertIn("not a valid", name_problem(system, "not valid"))
+
+
 if __name__ == "__main__":
     unittest.main()

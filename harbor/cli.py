@@ -159,6 +159,16 @@ def _convert_kind(args, system):
         convert(system, args.site, args.root_files)
 
 
+def _to_environment(args, system):
+    from harbor.sites.to_environment import convert, convert_back, from_project
+    if args.project_from:
+        # Sent from the server its main site is on (Remove…, Make it a main site, harbor/sites/adopt.py)
+        from harbor.state.migrate import server_migrated
+        from_project(system, args.site, args.project_from, args.publish_folder, [], args.made_from or "its main site", server_migrated(system))
+    else:
+        (convert_back if args.back else convert)(system, args.site)
+
+
 def _rename_site(args, system):
     from harbor.sites.rename import problem, rename_site
     if args.check:
@@ -167,6 +177,13 @@ def _rename_site(args, system):
         print(json.dumps({"problem": problem(system, args.site, args.new_name, args.project)}))
         return
     rename_site(system, args.site, args.new_name, args.project, args.binding)
+
+
+def _name_check(args, system):
+    # Asked by the New site dialog while a folder name is typed: nothing is changed
+    import json
+    from harbor.sites.create import name_problem
+    print(json.dumps({"problem": name_problem(system, args.site)}))
 
 
 def _create_external(args, system):
@@ -212,12 +229,12 @@ def _remote_action(args, system):
 
 def _adopt_site(args, system):
     from harbor.sites.adopt import adopt_site
-    adopt_site(system, args.site, args.main)
+    adopt_site(system, args.site, args.main, args.environment)
 
 
 def _release_site(args, system):
     from harbor.sites.adopt import release_site
-    release_site(system, args.main, args.environment)
+    release_site(system, args.main, args.environment, args.main_site)
 
 
 def _carry_snippets(args, system):
@@ -697,7 +714,7 @@ def _server_unattended(args, system):
 
 def _server_crontab(args, system):
     import json
-    from harbor.server.tools import crontab_clear_log, crontab_entries, crontab_log, crontab_run, crontab_save
+    from harbor.server.tools import crontab_clear_errors, crontab_clear_log, crontab_entries, crontab_log, crontab_run, crontab_save
     if args.action == "run":
         crontab_run(system, args.command)
     elif args.action in ("logrotate-on", "logrotate-off"):
@@ -705,13 +722,15 @@ def _server_crontab(args, system):
         logrotate(system, args.action == "logrotate-on")
     elif args.action == "list":
         print(json.dumps(crontab_entries(system, with_runs=True), indent=2))
-    elif args.action in ("log", "clear-log"):
+    elif args.action in ("log", "clear-log", "clear-errors"):
         try:
             command = json.loads(sys.stdin.read()).get("command", "")
         except (ValueError, AttributeError):
             raise Stop("The job's command comes as JSON on stdin.") from None
         if args.action == "log":
             print(json.dumps(crontab_log(system, command), indent=2))
+        elif args.action == "clear-errors":
+            crontab_clear_errors(system, command)
         else:
             crontab_clear_log(system, command)
     else:
@@ -974,8 +993,8 @@ def parser():
     command.add_argument("channel", help="such as 10.0")
     command.add_argument("--last", action="store_true", help="remove: the only version too (a master, which hosts nothing)")
     command.set_defaults(handler=_server_dotnet)
-    command = server.add_parser("crontab", help="root's crontab: its lines as JSON (list), saved from JSON on stdin (save), a job's runs and output (log), its output file emptied (clear-log), or a job run now (run --command)")
-    command.add_argument("action", choices=("list", "save", "log", "clear-log", "run", "logrotate-on", "logrotate-off"))
+    command = server.add_parser("crontab", help="root's crontab: its lines as JSON (list), saved from JSON on stdin (save), a job's runs and output (log), its output file emptied (clear-log), its errors cleared as seen (clear-errors), or a job run now (run --command)")
+    command.add_argument("action", choices=("list", "save", "log", "clear-log", "clear-errors", "run", "logrotate-on", "logrotate-off"))
     command.add_argument("--command", default="", help="run: the job's command, as it is in root's crontab")
     command.set_defaults(handler=_server_crontab)
     command = server.add_parser("os-update", help="install the OS updates now: the security updates, or all of them (none removed)")
@@ -1155,6 +1174,17 @@ def parser():
     command.add_argument("--root-files", choices=("move", "delete", "keep"), default="keep",
                          help="the static files in the folder's root (an index.html): moved to wwwroot, deleted, or kept")
     command.set_defaults(handler=_convert_kind)
+    command = site.add_parser("to-environment", help="a main site made an environment as it is laid out on a server: its publish folder its folder, "
+                              "its project and source kept in /var/lib/harbor/converted/<site>/; with --back, a main site again from that")
+    command.add_argument("site")
+    command.add_argument("--back", action="store_true", help="the project put back, what the site runs now in its publish folder")
+    command.add_argument("--project-from", default="", help="with --back: the project from this folder (sent from its main site's server)")
+    command.add_argument("--publish-folder", default="_publish", help="with --project-from: the folder the site runs from")
+    command.add_argument("--made-from", default="", help="with --project-from: the main site it was an environment of")
+    command.set_defaults(handler=_to_environment)
+    command = site.add_parser("name-check", help="only say why a new site cannot have this folder name (JSON), changing nothing")
+    command.add_argument("site")
+    command.set_defaults(handler=_name_check)
     command = site.add_parser("rename", help="a site given a new name here: its folder, service, Apache config, certificate's folder "
                               "and Harbor's records of it follow, its environments are told (its binding stays)")
     command.add_argument("site")
@@ -1208,10 +1238,13 @@ def parser():
     command = site.add_parser("adopt", help="make a published site an environment of its main site (was adopt_site.sh)")
     command.add_argument("site")
     command.add_argument("main")
+    command.add_argument("--environment", default="", choices=("", "Development", "Test", "Staging", "Production"),
+                         help="the environment its service runs as from its next start (else as it runs now)")
     command.set_defaults(handler=_adopt_site)
     command = site.add_parser("release", help="make an environment a separate site again (was adopt_site.sh --release)")
     command.add_argument("main")
     command.add_argument("environment", nargs="?", default="")
+    command.add_argument("--main-site", action="store_true", help="a main site of its own too, with this site's project (an environment here)")
     command.set_defaults(handler=_release_site)
     command = site.add_parser("move", help="migrate or copy a site with its environments here to another server, "
                               "the server in VNS_MOVE_* (was move_site.sh)")

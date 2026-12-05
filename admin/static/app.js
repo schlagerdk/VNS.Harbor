@@ -63,8 +63,8 @@ const buttonPermission = {
 	"Fix permissions": "files", "Change bindings": "bindings", "Change bindings…": "bindings", "Blocking…": "blocking", "Issue certificate": "certificate", "Change environment": "environment",
 	"Check service": "admin", "Edit service": "admin", "Edit config": "admin", "Edit web.config": "files", "Edit appsettings.json": "appsettings",
 	"Stop": "service", "Start": "service", "Restart": "service", "Logs": "logs", "Shell": "terminal", "Files": "files",
-	"Copy site": "copy_site", "Delete site": "delete", "Remove environment": "delete", "Delete everything": "delete_all",
-	"Migrate…": "admin", "Move out…": "admin", "Set up site…": "admin", "Move under main site": "admin", "Add environment": "create_env",
+	"Copy site": "copy_site", "Delete site": "delete", "Remove…": "delete", "Delete everything": "delete_all",
+	"Migrate…": "admin", "Set up site…": "admin", "Move under main site": "admin", "Add environment": "create_env",
 	"Check": "packages", "Update all": "packages", "Update": "packages", "Add": "packages", "Remove": "packages", "Run custom script": "scripts",
 };
 function allowedButton(label, site, envKey) {
@@ -1973,15 +1973,15 @@ const buttonStyles = {
 	"Move under main site": ["server", "purple"], "Set up site…": ["server", "green"],
 	"Migrate…": ["server", "purple"],
 	"Check outdated": ["download", "amber"], "Restart": ["restart", "amber"], "Restart Apache": ["restart", "amber"],
-	"Stop": ["stop", "red"], "Clear logs": ["eraser", "gray"], "Clear log": ["eraser", "amber"], "Run": ["play", "green"], "Logs": ["file", "gray"],
+	"Stop": ["stop", "red"], "Clear logs": ["eraser", "gray"], "Clear log": ["eraser", "amber"], "Clear errors": ["eraser", "red"], "Run": ["play", "green"], "Logs": ["file", "gray"],
 	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Change bindings…": ["globe", "blue"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
 	"Apache error logs": ["file", "teal"],
-	"Copy site": ["file", "blue"], "Lock": ["lock", "amber"], "Lock site": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
+	"Copy site": ["file", "blue"], "Convert to environment…": ["sync", "purple"], "Convert to main site…": ["sync", "purple"], "Lock": ["lock", "amber"], "Lock site": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
 	"Publish from your machine…": ["upload", "green"],
 	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"], "Blocking…": ["shield", "red"],
 	"Check service": ["activity", "teal"], "Test Apache config": ["activity", "teal"], "Admin site": ["manage", "gray"],
-	"Remove environment": ["server", "amber"], "Edit service": ["pencil", "amber"], "Edit config": ["pencil", "amber"], "Edit web.config": ["pencil", "amber"], "Edit appsettings.json": ["pencil", "amber"], "Delete*": ["trash", "red"],
+	"Remove…": ["trash", "red"], "Edit service": ["pencil", "amber"], "Edit config": ["pencil", "amber"], "Edit web.config": ["pencil", "amber"], "Edit appsettings.json": ["pencil", "amber"], "Delete*": ["trash", "red"],
 };
 
 // A server's own colour, the same wherever it is named (its sites, Health, Usage, Servers, a user's access, Convert,
@@ -3347,6 +3347,20 @@ function askConvertToHtml(site) {
 		} });
 }
 
+// Convert to environment…: the site's publish folder made its folder, as an environment on a server has it, its project
+// and source kept aside; Convert to main site…: back from what was kept. The site is stopped about as long as a publish
+function askToEnvironment(site, back) {
+	const text = back
+		? "Its project and source are put back in its folder from when it was made an environment, and what it runs now, with its data, goes in its publish folder again. It stops for as long as a publish takes. Move it out of the main site on the other server first."
+		: "Its publish folder becomes its folder, as an environment on a server has it, and its project and source are kept aside on this server, not deleted. It stops for as long as a publish takes. Then a main site on another server (a copy of this one) can add it as an environment.";
+	openFormDialog({ icon: "sync", title: back ? `Convert ${site.name} to a main site?` : `Convert ${site.name} to an environment?`,
+		ok: back ? "Convert to main site" : "Convert to environment", okIcon: "sync", text, fields: [],
+		submit: async () => {
+			const t = await openTask({ kind: "to_environment", site: site.name, ...(back ? { back: true } : {}) });
+			if (t) t.afterTask = () => run(() => loadSites());
+		} });
+}
+
 // A site's name a mistake: its folder, service, Apache config, certificate's folder and Harbor's records under a new one.
 // Its binding stays: Change bindings changes it
 // A site, or an environment of it here (env: its service, config and certificate's folder get the new name). A C#
@@ -3743,11 +3757,14 @@ function envPanel(site, env) {
 	}
 	// Copy site copies an environment, and migrates it with Remove it here afterwards where that can be done. Only administrators.
 	if (currentUser.admin && isTarget(env) && (env.mode === "local" && env.exists !== false || env.mode === "windows" || env.mode === "remote" && !missing)) addManage("Copy site", () => openCreateProdDialog(site, env, true));
-	// An environment in a folder of its own can become a separate site again
-	if (currentUser.admin && isTarget(env) && env.separate) addManage("Move out…", () => releaseEnvironment(site, env));
 	// The main site: to a new folder here, without its environments, or with them to another server (administrators),
 	// where it can also be migrated
 	if (!isTarget(env) && !site.admin && !site.managed_by) addManage("Copy site", () => copySite(site, env));
+	// A main site laid out as an environment, so a main site on another server can add it as one; and back
+	if (currentUser.admin && !isTarget(env) && !site.locked && (site.to_environment || site.to_main)) {
+		const back = !site.to_environment;
+		addManage(back ? "Convert to main site…" : "Convert to environment…", () => askToEnvironment(site, back));
+	}
 	// Lock one environment alone (an administrator's): not while the whole site is locked, which Lock site by its title
 	// undoes, and not on the main site, which Lock site locks. Locked, a button that says so and unlocks it: Locked,
 	// Unlock under the pointer, as by the site's title (its head's Locked is only said); also a main site locked alone
@@ -3786,14 +3803,9 @@ function envPanel(site, env) {
 		addManage("Refresh from Windows…", () => refreshFromWindows(site));
 		addManage("Take over…", () => takeOverFromWindows(site));
 	}
-	// An environment on Windows is only removed here: its IIS site and files stay on the server
-	if (hasProd(site) && !site.admin && env.mode === "windows") addManage("Remove environment", () => deleteSite(site, "prod", env), "push-right");
-	// One on another server Harbor cannot reach, or whose site there is gone, is only removed here too: nothing can be
-	// (or is left to be) deleted there
-	else if (hasProd(site) && !site.admin && env.mode === "remote" && (env.remote_error || isMissingEnv(env))) addManage("Remove environment", () => deleteSite(site, "prod", env, { onlyHere: true }), "push-right");
-	// An environment is deleted on its own card. The main site only when it has none left: they are built from its
-	// project (harbor refuses it too)
-	else if (hasProd(site) && !site.admin && isTarget(env)) addManage("Delete site", () => deleteSite(site, "prod", env), "danger");
+	// Remove… takes an environment off its site, on its own card (removeEnvironment says how). The main site is deleted
+	// only when it has none left: they are built from its project (harbor refuses it too)
+	if (hasProd(site) && !site.admin && isTarget(env)) addManage("Remove…", () => removeEnvironment(site, env), "danger");
 	if (!hasProd(site) && !site.admin) addManage("Delete site", () => deleteSite(site, "all"), "danger");
 	// Lock at the right, before Delete site or Remove environment and set off from it by a thin line: it takes the push to
 	// the right from that one
@@ -3811,7 +3823,7 @@ function envPanel(site, env) {
 	// Its edge in the colour of its environment, as its badge
 	const panel = el("section", { className: `env ${isTarget(env) ? "prod" : ""} tone-${environmentLabel(site, env).toLowerCase()}` }, heading, meta);
 	panel.dataset.env = envKeyOf(env);
-	if (missing) panel.append(el("p", { className: "package-error", textContent: `The site no longer exists on ${env.host}. Publish creates it again. Remove environment removes it here.` }));
+	if (missing) panel.append(el("p", { className: "package-error", textContent: `The site no longer exists on ${env.host}. Publish creates it again. Remove… removes it here.` }));
 	else if (env.exists === false) panel.append(el("p", { className: "muted", textContent: "Nothing published here yet." }));
 	if (env.remote_error) panel.append(el("p", { className: "package-error", textContent: "Remote status unavailable: " + env.remote_error }));
 	if (quick.children.length) panel.append(quick);
@@ -3841,7 +3853,7 @@ function envPanel(site, env) {
 	// service, a certificate, the environment's kind and Remove environment. A site is not deleted from a phone. The rest
 	// is on the desktop; rows left without buttons are hidden by the stylesheet.
 	for (const node of panel.querySelectorAll(".actions > *")) {
-		if (!/^(Publish|Sync setup…|Sync data…|Sync settings…|Start|Stop|Restart|Logs|Clear logs|Check service|Issue certificate|Change environment|Remove environment)$/.test(node.textContent.trim())) node.classList.add("desktop-only");
+		if (!/^(Publish|Sync setup…|Sync data…|Sync settings…|Start|Stop|Restart|Logs|Clear logs|Check service|Issue certificate|Change environment|Remove…)$/.test(node.textContent.trim())) node.classList.add("desktop-only");
 	}
 	// Locked alone: an amber edge, and only what looks at it left (and its padlock)
 	if (envLocked) {
@@ -5541,9 +5553,46 @@ siteForm.elements.temp_address.addEventListener("change", () => {
 	showTempDomains();
 	siteForm.binding.value = tempBinding();
 });
+// Asked while it is typed, as Rename… asks: a folder name a site or an environment there has already (by its folder,
+// service or config) is said under the field and keeps Create site off, so the site is never tried with it
+let siteNameAsked = 0, siteNameTimer = 0;
+// Create site is off while a name is asked about and while it is taken, as Rename… is
+const siteCreateButton = siteForm.querySelector(":scope > menu button[type=submit]");
+function siteNameSaid(problem, asking = false) {
+	siteCreateButton.disabled = Boolean(problem) || asking;
+	const label = siteForm.site.closest("label");
+	label.querySelector(":scope > .field-error")?.remove();
+	siteForm.site.classList.toggle("field-missing", Boolean(problem));
+	siteForm.site.setCustomValidity(problem);
+	if (problem) label.append(el("small", { className: "field-error", role: "alert", textContent: problem }));
+}
+function checkSiteName() {
+	const value = siteForm.site.value.trim();
+	const mine = ++siteNameAsked;
+	clearTimeout(siteNameTimer);
+	siteNameSaid("", Boolean(value));
+	if (!value) return;
+	siteNameTimer = setTimeout(() => api(`/api/sites/name-check?name=${encodeURIComponent(value)}`).then((answer) => {
+		if (mine !== siteNameAsked) return;
+		if (!answer.problem) return siteNameSaid("");
+		// Whose it is, when the page knows: the site or the environment that has it
+		const server = serverContext || "";
+		const lower = value.toLowerCase();
+		const site = allSites.find((item) => (item.harbor_server || "") === server && item.name.toLowerCase() === lower);
+		const owner = site ? null : allSites.find((item) => (item.harbor_server || "") === server && item.environments.some((env) => env.unit && env.unit.toLowerCase() === lower));
+		const env = owner?.environments.find((item) => item.unit && item.unit.toLowerCase() === lower);
+		siteNameSaid(site ? `${value} is taken here already: it is the site ${siteLabel(site)}.`
+			: env ? `${value} is taken here already: it is ${environmentLabel(owner, env)} of ${siteLabel(owner)}.`
+			: answer.problem);
+	}).catch(() => {
+		// Not known: creating it says it, as before
+		if (mine === siteNameAsked) siteNameSaid("");
+	}), 300);
+}
 siteForm.site.oninput = () => {
 	if (!siteForm.binding.dataset.edited || tempDomain) siteForm.binding.value = tempBinding();
 	if (tempDomain) showTempDomains();
+	checkSiteName();
 };
 siteForm.binding.oninput = () => { siteForm.binding.dataset.edited = "1"; };
 // HTTPS as an option card, sent as certificate y or n. It is shown only when the binding points here: the
@@ -5626,6 +5675,8 @@ function showSiteServerChoice() {
 }
 dialog.addEventListener("close", () => { if (siteServerChosen) userContext(); });
 $("#btn-new-site").addEventListener("click", () => {
+	siteNameAsked++;
+	siteNameSaid("");
 	siteHttps.reset();
 	siteDnsState = "empty";
 	showTempChoice();
@@ -6266,11 +6317,41 @@ prodForm.elements.remove_here.onchange = () => {
 	applyProdMoveMode();
 	syncProdForm();
 };
-// Move out: the environment becomes a separate site again, in the folder it has
-async function releaseEnvironment(site, env) {
-	if (!(await ask({ title: "Move out?", input: false, ok: "Move out",
-		message: `${bindingLabel(env) || env.folder} becomes a separate site again, in the folder it already has. Its files, service and Apache config are not touched, and it can no longer be published from ${siteLabel(site)} until it is moved back.` }))) return;
-	await openTask({ kind: "release_site", site: site.name, target: env.target });
+// Remove…: an environment taken off its site. On Windows, or on a server Harbor cannot reach or where its site is gone,
+// it is only removed here (nothing can be, or is left to be, deleted there). One that is a site of its own, in a folder
+// of its own here or on another server Harbor reaches, can be kept as that site (Move out: its files, service and
+// Apache config untouched) or deleted; one in a folder of the main site's can only be deleted
+const REMOVE_CHOICES = [["keep", "Keep it as a site of its own", "Its files, service and Apache config stay, and it is no longer published from here", "server", "purple"],
+	["main", "Make it a main site of its own", "As keep, with this site's project in its folder and what it runs now in _publish, on the server it is on: built and published there from now on", "dotnet", "blue"],
+	["delete", "Delete it", "Its files, service and Apache config, and what else you choose next", "trash", "red"]];
+async function removeEnvironment(site, env) {
+	if (env.mode === "windows") return deleteSite(site, "prod", env);
+	if (env.mode === "remote" && (env.remote_error || isMissingEnv(env))) return deleteSite(site, "prod", env, { onlyHere: true });
+	const name = bindingLabel(env) || env.folder || env.unit;
+	// One in a folder of the main site's is moved to a folder of its own first, /var/www/<its name>
+	const keeps = currentUser.admin && (env.mode === "local" && env.exists !== false || env.mode === "remote");
+	if (!keeps) return deleteSite(site, "prod", env);
+	const inside = env.mode === "local" && !env.separate;
+	const choices = el("div", { className: "mail-relay-cards root-file-cards", role: "radiogroup", ariaLabel: "What becomes of it" },
+		...REMOVE_CHOICES.map(([value, title, text, icon, tone]) => [value, title, value === "keep" && inside
+			? `Moved out of ${siteLabel(site)}'s folder to /var/www/${env.unit || env.folder}, its service, Apache config and binding as they are` : text, icon, tone]).map(([value, title, text, icon, tone]) => el("label", { className: "mail-relay-card tone-" + tone },
+			// None chosen beforehand: what becomes of it is chosen, not assumed
+			el("input", { type: "radio", name: "remove", value, required: true }),
+			el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
+			el("span", { className: "mail-relay-text" }, el("strong", { textContent: title }), el("small", { textContent: text })),
+			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")))));
+	openFormDialog({ title: `Remove ${name}?`, danger: true, ok: "Remove", fields: [choices],
+		text: `${name} is taken off ${siteLabel(site)}: publish, sync and the other tools for it are removed here.`,
+		submit: async (form) => {
+			if (form.querySelector("input[name=remove]:checked")?.value === "delete") {
+				formDialog.close();
+				await deleteSite(site, "prod", env);
+				return;
+			}
+			const choice = form.querySelector("input[name=remove]:checked")?.value;
+			const t = await openTask({ kind: "release_site", site: site.name, target: env.target, ...(choice === "main" ? { main_site: true } : {}) });
+			if (t) t.afterTask = () => run(() => loadSites());
+		} });
 }
 $("#prod-target-row").addEventListener("change", syncProdForm);
 // HTTPS is an option card; the form sends https y or n, as the select it replaced did
@@ -8962,8 +9043,8 @@ function sqlCell(label, props, ...children) {
 }
 
 // A backup's row: the latest of a database with its icon and, with older ones, Older to fold them out under it
-function sqlBackupRow(backup, allowDelete = true, older = 0) {
-	const name = allowDelete
+function sqlBackupRow(backup, latest = true, older = 0) {
+	const name = latest
 		? el("div", { className: "sql-database-name" }, el("span", { className: "sql-name-icon backup" }, svgIcon("archive")), el("span", { textContent: backup.database_name }))
 		: el("span", { className: "sql-older-name", textContent: backup.database_name });
 	const olderButton = older ? [el("button", { type: "button", className: "sql-older-toggle", ariaExpanded: "false",
@@ -8976,11 +9057,20 @@ function sqlBackupRow(backup, allowDelete = true, older = 0) {
 			textContent: "Restore", disabled: backup.media_count !== 1,
 			title: backup.error || (backup.media_count !== 1 ? "Striped or damaged backups are not supported" : "Restore this full backup"),
 			onclick: () => run(() => sqlRestore(backup)),
-		})]), ...(allowDelete && sqlSnapshot.backup_file_access && canSql(sqlSelected(), backup.database_name, "backup") ? [el("button", {
-			textContent: "Delete", onclick: () => run(async () => {
-				if (!(await ask({ title: "Delete backup file?", message: `Delete the entire ${backup.path ? "file " + backup.path : "backup file"}? All backup sets in this file will be removed. Type ${backup.database_name} to confirm.`, match: backup.database_name, danger: true, ok: "Delete" }))) return;
-				await openTask({ kind: "sql_action", action: "delete_backup", connection: sqlSelected(),
-					database: backup.database_name, backup_id: backup.id, confirmation: backup.database_name });
+		})]), ...(sqlSnapshot.backup_file_access && canSql(sqlSelected(), backup.database_name, "backup") ? [el("button", {
+			// The latest's Delete takes every backup of the database; an older one's only that one
+			textContent: "Delete", title: latest ? `Delete every backup of ${backup.database_name}` : "Delete this backup",
+			onclick: () => run(async () => {
+				const all = latest;
+				const count = older + 1;
+				if (!(await ask(all
+					? { title: count > 1 ? `Delete all ${count} backups?` : "Delete backup file?",
+						message: `Delete every backup of ${backup.database_name}${count > 1 ? `: the latest and the ${older} older one${older === 1 ? "" : "s"}` : ""}, its copies in the history too. Type ${backup.database_name} to confirm.`,
+						match: backup.database_name, danger: true, ok: count > 1 ? "Delete all" : "Delete" }
+					: { title: "Delete this backup?", message: `Delete ${backup.path ? "the file " + backup.path : "this backup file"} from ${formatDate(backup.finished)}? The other backups of ${backup.database_name} stay. Type ${backup.database_name} to confirm.`,
+						match: backup.database_name, danger: true, ok: "Delete" }))) return;
+				await openTask({ kind: "sql_action", action: "delete_backup", connection: sqlSelected(), database: backup.database_name,
+					...(all ? { delete_backups: true } : { backup_id: backup.id }), confirmation: backup.database_name });
 			}),
 		})] : []))));
 	line.dataset.search = [backup.database_name, sqlSnapshot.made_by?.[backup.database_name]].filter(Boolean).join(" ").toLowerCase();
@@ -20127,8 +20217,13 @@ async function showCronLog(row, entry, button) {
 		...((log.noted || []).length > 1 ? [el("p", { className: "crontab-log-runs muted", textContent: "Ended before: " + log.noted.slice(1, 6)
 			.map((noted) => `${formatDate(noted.at * 1000)} ${noted.code === 0 ? "well" : "exit code " + noted.code}`).join(" · ") })] : []),
 		...(log.runs.length > 1 ? [el("p", { className: "crontab-log-runs muted", textContent: "Before: " + log.runs.slice(1, 6).map(formatDate).join(" · ") })] : []),
-		...(log.errors.length ? [el("div", { className: "crontab-log-block" }, el("h4", { textContent: "What looks like errors" }),
-			el("pre", { className: "crontab-log-errors", textContent: log.errors.join("\n") }))] : []),
+		// Cleared by hand (Clear errors): its alert let go and these lines seen, so only new ones show again
+		...(log.errors.length || log.failing ? [el("div", { className: "crontab-log-block" },
+			el("div", { className: "crontab-log-head" },
+				el("h4", { textContent: log.errors.length ? "What looks like errors" : "Why it is failing" }),
+				Object.assign(toolButton("Clear errors", () => clearCronErrors(row, entry), "ghost crontab-clear-log"),
+					{ title: "Mark these as seen: the job counts as working until a run fails again" })),
+			el("pre", { className: "crontab-log-errors", textContent: log.errors.length ? log.errors.join("\n") : Object.values(log.failing).join("\n") }))] : []),
 		output.kind
 			? el("div", { className: "crontab-log-block" },
 				el("div", { className: "crontab-log-head" },
@@ -20198,6 +20293,21 @@ async function clearCronLog(row, entry, where) {
 	if (!await ask({ title: "Clear this log?", message: `${where} is emptied. What the job writes next starts a new log.`, input: false, ok: "Clear log", danger: true })) return;
 	await api("/api/server/crontab/log/clear", { json: { command: entry.command } });
 	toast("The log is cleared.");
+	const button = row.querySelector(".crontab-log-button");
+	row.querySelector(".crontab-log")?.remove();
+	await showCronLog(row, entry, button);
+}
+
+// A job's errors marked as seen: its alert let go until a run fails again, and the lines shown as errors now not
+// shown as errors again. The row's chips and the Settings badge follow
+async function clearCronErrors(row, entry) {
+	await api("/api/server/crontab/errors/clear", { json: { command: entry.command } });
+	toast("The errors are cleared. Only new ones are shown.");
+	entry.failing = null;
+	entry.cleared = true;
+	row.querySelector(".crontab-status")?.remove();
+	row.querySelector(".crontab-text")?.append(...cronStatus(entry));
+	refreshAttention();
 	const button = row.querySelector(".crontab-log-button");
 	row.querySelector(".crontab-log")?.remove();
 	await showCronLog(row, entry, button);
@@ -20282,7 +20392,8 @@ function cronStatus(entry) {
 		chips.push(el("span", { className: "crontab-chip bad", title: Object.values(entry.failing).join(" · ") }, svgIcon("alert"),
 			"Failing: " + Object.keys(entry.failing).map((key) => CRON_CONDITION_NAMES[key]).join(", ")));
 	} else if (entry.last) {
-		const fine = entry.last.code === 0 && !Object.keys(entry.last.failed || {}).length;
+		// Its errors cleared by hand since that run: not shown as a failure
+		const fine = entry.cleared || (entry.last.code === 0 && !Object.keys(entry.last.failed || {}).length);
 		chips.push(el("span", { className: "crontab-chip " + (fine ? "ok" : "warn") }, svgIcon(fine ? "check" : "alert"),
 			`Last run ${formatDate(entry.last.at * 1000)} · ${cronDuration(entry.last.seconds)}` + (entry.last.code === 0 ? "" : ` · exit code ${entry.last.code}`)));
 	}

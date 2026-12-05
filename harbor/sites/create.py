@@ -406,5 +406,19 @@ class Creation:
         raise Stop("", code)
 
 
+def name_problem(system, name):
+    """Why a new site cannot have the folder name typed, or "" when it can: one it cannot have, or one a site or an
+    environment here has already (its folder, service, Apache config or Harbor's records, by the name or the service
+    name made from it). Its New site dialog asks it while the name is typed (harbor site name-check)"""
+    from harbor.sites.rename import unit_taken
+    try:
+        name = normalize_site_name(name.strip())
+        unit = service_name(name)
+    except ValueError as error:
+        return str(error)
+    taken = unit_taken(system, name) or (unit_taken(system, unit) if unit != name else "")
+    return f"{name} is taken here already: {taken} exists." if taken else ""
+
+
 def create_site(system, arguments=()):
     Creation(system, arguments).run()

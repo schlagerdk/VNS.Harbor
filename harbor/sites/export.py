@@ -276,6 +276,14 @@ def clean_settings(folder):
 # ---- the parts
 def copy_source(system, site, target_folders, destination):
 	"""The project's files (no builds, environments, Harbor's or version control's own) into destination"""
+	project_files(system, site, target_folders, destination)
+	strip_project(destination)
+
+
+def project_files(system, site, target_folders, destination):
+	"""The project's files as an export takes them, Harbor's package and settings still in them: no builds, no
+	environments (target_folders, and any _folder), no version control, no links. Also what an environment made a main
+	site of its own gets (harbor/sites/to_environment.py)"""
 	root = system.path(site.site_root)
 	inside = {os.path.realpath(folder) for folder in target_folders}
 	def ignore(directory, names):
@@ -286,7 +294,6 @@ def copy_source(system, site, target_folders, destination):
 				left.add(name)
 		return left
 	shutil.copytree(root, destination, ignore=ignore, symlinks=False)
-	strip_project(destination)
 
 
 def build(system, source, work, os_name, configuration="Release"):
@@ -340,12 +347,10 @@ def own_files(live, destination):
 def fetch_remote(system, environment, destination):
 	"""An environment on another server, its whole folder copied here (rsync over its SSH)"""
 	from harbor.environments import settings as env_settings
-	argv, env = env_settings.ssh_command(environment)
-	sudo = "" if environment.USER == "root" else "sudo -n "
+	options, env, there = env_settings.rsync_ssh(environment)
 	destination.mkdir(parents=True, exist_ok=True)
-	result = system.run("rsync", "-a", "--exclude", "/umbraco/Logs/", "--exclude", "/umbraco/Data/TEMP/", "-e", " ".join(shlex.quote(part) for part in argv),
-	                    f"--rsync-path={sudo}rsync", f"{environment.USER}@{environment.IP}:/var/www/{environment.FOLDER}/", f"{destination}/",
-	                    env=env, check=False)
+	result = system.run("rsync", "-a", "--exclude", "/umbraco/Logs/", "--exclude", "/umbraco/Data/TEMP/", *options,
+	                    f"{there}:/var/www/{environment.FOLDER}/", f"{destination}/", env=env, check=False)
 	if not result.ok:
 		raise Stop(f"{environment.FOLDER} could not be copied from {environment.IP}.")
 

@@ -58,12 +58,16 @@ console.log(JSON.stringify(sortedEnvironments(input).map((env) => env.binding)))
         self.assertIn(".site-layout.with-packages { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);", css)
         self.assertIn(".env-targets { grid-template-columns: repeat(2, minmax(0, 1fr)); }", css)
 
-    def test_move_out_is_a_button_of_its_own_for_administrators(self):
+    def test_remove_keeps_an_environment_as_a_site_or_deletes_it(self):
+        """Remove… on an environment (1.0.196): kept as a site of its own (Move out, an administrator's) or deleted; only
+        removed here where nothing can be deleted there"""
         source = (APP / "static/app.js").read_text()
-        self.assertIn('if (currentUser.admin && isTarget(env) && env.separate) addManage("Move out…", () => releaseEnvironment(site, env));', source)
-        self.assertNotIn('targetCard("release"', source)
+        self.assertIn('if (hasProd(site) && !site.admin && isTarget(env)) addManage("Remove…", () => removeEnvironment(site, env), "danger");', source)
+        self.assertNotIn('addManage("Move out…"', source)
+        self.assertNotIn('addManage("Remove environment"', source)
+        self.assertIn('const keeps = currentUser.admin && (env.mode === "local" && env.exists !== false || env.mode === "remote");', source)
+        self.assertIn('if (env.mode === "remote" && (env.remote_error || isMissingEnv(env))) return deleteSite(site, "prod", env, { onlyHere: true });', source)
         self.assertIn('kind: "release_site"', source)
-        self.assertIn('"Move out…": "admin"', source)
 
     def test_package_list_keeps_the_scroll_to_itself(self):
         self.assertIn("overflow-y: auto; overscroll-behavior: contain;", (APP / "static/style.css").read_text())
@@ -81,7 +85,6 @@ console.log(JSON.stringify(sortedEnvironments(input).map((env) => env.binding)))
         self.assertIn('targetsActions.append(el("button", { textContent: "Sync settings…", title: "Sync settings from the main site", onclick: () => run(() => openSyncDialog(site, mainEnv)) }));', source)
         self.assertIn('danger.append(el("button", { textContent: "Delete everything"', source)
         # An environment on its own card; the main site only when it has none (they are built from its project)
-        self.assertIn('else if (hasProd(site) && !site.admin && isTarget(env)) addManage("Delete site", () => deleteSite(site, "prod", env), "danger");', source)
         self.assertIn('if (!hasProd(site) && !site.admin) addManage("Delete site", () => deleteSite(site, "all"), "danger");', source)
         page = (APP / "templates/index.html").read_text()
         self.assertLess(page.index('id="site-targets"'), page.index('id="site-danger"'))

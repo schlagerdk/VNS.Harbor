@@ -136,5 +136,24 @@ class CronWatchTests(unittest.TestCase):
 		self.assertNotIn("mail_error", json.loads((self.state / "alerts.json").read_text()))
 
 
+	def test_errors_cleared_by_hand_count_as_working_until_a_run_fails_again(self):
+		"""Clear errors (1.0.196): the alert let go without a mail, a missed run only from then, and the next failure mailed"""
+		self.record(1, ["Cannot open backup device"])
+		self.assertEqual(len(self.sent), 1)
+		cleared = datetime(2026, 11, 27, 9, 0).timestamp()
+		self.assertTrue(watch.clear(BACKUP, ["Cannot open backup device"], state=self.state, now=cleared))
+		saved = json.loads((self.state / "alerts.json").read_text())
+		self.assertEqual(saved["open"], {})
+		self.assertEqual(watch.seen_of(BACKUP, self.state), {"at": int(cleared), "lines": ["Cannot open backup device"]})
+		# The 08:15 run it missed before is not missed again; one after it is
+		check = lambda at: watch.check(self.state, TABLE, now=at, settings=ON, sender=self.send, alive=lambda pid: False)
+		check(datetime(2026, 11, 27, 9, 5).timestamp())
+		self.assertEqual(len(self.sent), 1, "no mail for the clearing, nor a missed run from before it")
+		self.record(1, ["Cannot open backup device"], at=datetime(2026, 11, 27, 12, 15).timestamp())
+		self.assertEqual(len(self.sent), 2)
+		self.assertIn("Job failed: Backup", self.sent[1][1])
+		self.assertFalse(watch.clear("/not/a/job", state=self.state), "nothing open for it")
+
+
 if __name__ == "__main__":
 	unittest.main()

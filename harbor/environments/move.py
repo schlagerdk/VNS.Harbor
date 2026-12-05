@@ -145,19 +145,32 @@ class Move:
     def local(self, path):
         return str(self.system.path(path))
 
+    def exclude_from_build(self, folder):
+        """A folder in the main site's left out of its project's build, as a publish to an environment there does"""
+        from harbor.core.bindings import exclude_from_build
+        relative = folder[len(self.site.site_root) + 1:]
+        for project in sorted(self.system.path(self.site.site_root).glob("*.csproj")):
+            project.write_text(exclude_from_build(project.read_text(), relative))
+
     # ---- to another folder on this server
     def move_local(self):
         system, site = self.system, self.site
         new_root = self.request["LOCAL_PATH"][:-1] if self.request["LOCAL_PATH"].endswith("/") else self.request["LOCAL_PATH"]
         new_name = os.path.basename(new_root)
-        if new_root != f"{site.root_path}/{new_name}":
+        # Into a subfolder of the main site's folder (_production, 1.0.196): its name, service and Apache config as they
+        # are, or the folder/service name asked for; else a folder of its own under /var/www, named as it
+        inside = os.path.dirname(new_root) == site.site_root
+        if inside:
+            new_name = self.request["FOLDER"] or self.old_name
+        elif new_root != f"{site.root_path}/{new_name}":
             raise Stop(f"The new folder must be {site.root_path}/<name>.")
         new_name = site_name(new_name)
         new_unit = service_name(new_name)
         new_service = f"/etc/systemd/system/{new_unit}.service"
         new_conf = f"/etc/apache2/sites-available/{new_name}.conf"
-        if any(os.path.lexists(system.path(path)) for path in (new_root, new_service, new_conf)):
-            raise Stop(f"{new_name} already exists on this server.")
+        renamed = new_name != self.old_name
+        if any(os.path.lexists(system.path(path)) for path in (new_root, *((new_service, new_conf) if renamed else ()))):
+            raise Stop(f"{os.path.basename(new_root) if inside else new_name} already exists on this server.")
         backup = Path(tempfile.mkdtemp())
         shutil.copy(system.path(self.old_service), backup / "service")
         shutil.copy(system.path(self.old_conf), backup / "conf")
@@ -173,13 +186,14 @@ class Move:
         def undo():
             system.warn(f"The move failed. Restoring {self.old_name}.")
             quiet("systemctl", "stop", new_unit)
-            quiet("systemctl", "disable", new_unit)
-            system.path(new_service).unlink(missing_ok=True)
-            quiet("a2dissite", f"{new_name}.conf")
-            system.path(new_conf).unlink(missing_ok=True)
+            if renamed:
+                quiet("systemctl", "disable", new_unit)
+                system.path(new_service).unlink(missing_ok=True)
+                quiet("a2dissite", f"{new_name}.conf")
+                system.path(new_conf).unlink(missing_ok=True)
             if system.path(new_root).is_dir() and not os.path.lexists(system.path(self.old_root)):
                 shutil.move(system.path(new_root), system.path(self.old_root))
-            if system.path(f"{ROOTS}/{new_name}").is_dir() and not os.path.lexists(system.path(f"{ROOTS}/{self.old_name}")):
+            if renamed and system.path(f"{ROOTS}/{new_name}").is_dir() and not os.path.lexists(system.path(f"{ROOTS}/{self.old_name}")):
                 shutil.move(system.path(f"{ROOTS}/{new_name}"), system.path(f"{ROOTS}/{self.old_name}"))
             shutil.copy(backup / "service", system.path(self.old_service))
             shutil.copy(backup / "conf", system.path(self.old_conf))
@@ -205,11 +219,15 @@ class Move:
             system.run("systemctl", "stop", self.old_unit)
             system.say(f"Move {self.old_root} to {new_root}")
             shutil.move(system.path(self.old_root), system.path(new_root))
-            if system.path(f"{ROOTS}/{self.old_name}").is_dir():
+            if renamed and system.path(f"{ROOTS}/{self.old_name}").is_dir():
                 shutil.move(system.path(f"{ROOTS}/{self.old_name}"), system.path(f"{ROOTS}/{new_name}"))
+            if inside:
+                # Its files are not the main site's: a build of it leaves them out
+                self.exclude_from_build(new_root)
             system.step("Update the service and the Apache config")
-            quiet("systemctl", "disable", self.old_unit)
-            quiet("a2dissite", f"{self.old_name}.conf")
+            if renamed:
+                quiet("systemctl", "disable", self.old_unit)
+                quiet("a2dissite", f"{self.old_name}.conf")
             # Only the folder and the name used for roots and logs change. The binding is left alone, also if it contains the name.
             old, new = re.escape(self.old_name), new_name
             service = (backup / "service").read_text().replace(self.old_root, new_root)
@@ -220,8 +238,9 @@ class Move:
             conf = (backup / "conf").read_text().replace(self.old_root, new_root)
             conf = re.sub(rf"(/var/log/apache2/){old}-", lambda match: f"{match[1]}{new}-", conf)
             system.path(new_conf).write_text(conf)
-            system.path(self.old_service).unlink(missing_ok=True)
-            system.path(self.old_conf).unlink(missing_ok=True)
+            if renamed:
+                system.path(self.old_service).unlink(missing_ok=True)
+                system.path(self.old_conf).unlink(missing_ok=True)
             system.run("systemctl", "daemon-reload")
             system.run("systemctl", "enable", new_unit, capture=True)
             system.run("a2ensite", f"{new_name}.conf", capture=True)

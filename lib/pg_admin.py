@@ -468,6 +468,24 @@ ACTION_STEPS = {"backup_all": "Back up every database", "create": "Create {name}
                 "copy": "Copy {name} to {target}", "restore": "Restore {target}", "delete_backup": "Delete the backup file of {name}"}
 
 
+def database_dumps(settings, name):
+    """Every dump of a database: its own in the backup folder and the copies in the history"""
+    return [Path(item["path"]) for item in backup_dumps(settings) + history_copies(settings, with_primary=True)
+            if item["database_name"] == name and not item.get("error")]
+
+
+def delete_dumps(paths):
+    for path in paths:
+        path.unlink(missing_ok=True)
+        print("Deleted backup file: " + str(path), flush=True)
+        # A database's history folder goes with its last copy
+        if path.parent.parent.name == "history":
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
+
+
 def selected_backup(settings, backup_id, name=None):
     if not isinstance(backup_id, str) or not re.fullmatch(r"file-[0-9a-f]{64}", backup_id):
         raise ValueError("Select a valid backup")
@@ -523,15 +541,12 @@ def run_action(settings, data):
     if action == "delete_backup":
         if data.get("confirmation") != name:
             raise ValueError("Confirm the database name and select a backup")
+        # Every backup of the database (Delete on its latest), or the one chosen (Delete on an older one)
+        if data.get("delete_backups") is True:
+            delete_dumps(database_dumps(settings, name))
+            return
         found = selected_backup(settings, data.get("backup_id"), name)
-        Path(found["path"]).unlink()
-        print("Deleted backup file: " + found["path"], flush=True)
-        # A database's history folder goes with its last copy
-        if found.get("source") == "history":
-            try:
-                Path(found["path"]).parent.rmdir()
-            except OSError:
-                pass
+        delete_dumps([Path(found["path"])])
         return
     if action in ("backup", "drop", "copy") and not current:
         raise ValueError("Database no longer exists")
@@ -553,20 +568,10 @@ def run_action(settings, data):
             raise ValueError("Type the exact database name to confirm deletion")
         if not isinstance(data.get("delete_backups", False), bool) or not isinstance(data.get("delete_login", True), bool):
             raise ValueError("Invalid option")
-        # Every one of the database's: its dump's own copy in the history too
-        dumps = [Path(item["path"]) for item in backup_dumps(settings) + history_copies(settings, with_primary=True)
-                 if item["database_name"] == name and not item.get("error")] if data.get("delete_backups") else []
+        dumps = database_dumps(settings, name) if data.get("delete_backups") else []
         logins = exclusive_logins(settings, name) if data.get("delete_login", True) else []
         drop_database(settings, name, logins)
-        for path in dumps:
-            path.unlink(missing_ok=True)
-            print("Deleted backup file: " + str(path), flush=True)
-            # A database's history folder goes with its last copy
-            if path.parent.parent.name == "history":
-                try:
-                    path.parent.rmdir()
-                except OSError:
-                    pass
+        delete_dumps(dumps)
     elif action in ("copy", "restore"):
         target = data.get("target", "")
         identifier(target)

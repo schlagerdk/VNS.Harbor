@@ -5453,7 +5453,7 @@ def task_envs(data):
     if kind == "unit_tool":
         site, unit = data.get("site"), data.get("unit")
         return [unit_env(site, unit) if isinstance(site, str) and isinstance(unit, str) and SITE_NAME_RE.fullmatch(site) else "main"]
-    if kind in ("dotnet_package", "update_package", "create_prod", "copy_site", "convert_kind", "setup_site", "rename_site"):
+    if kind in ("dotnet_package", "update_package", "create_prod", "copy_site", "convert_kind", "setup_site", "rename_site", "to_environment"):
         return ["main"]
     if kind == "rename_env":
         return [target]
@@ -6295,7 +6295,7 @@ def site_info(name, states):
             inside = full == WEB_ROOT or full.startswith(WEB_ROOT + os.sep)
             unit = prod["PROD_FOLDER"]
             # An environment with its own folder under the web root is a separate site that was moved here
-            separate = inside and target != "prod" and os.path.relpath(full, WEB_ROOT).split(os.sep)[0] != name
+            separate = inside and os.path.relpath(full, WEB_ROOT).split(os.sep)[0] != name
             environments.append(environment_info(key, "Production", unit, prod["PROD_BINDING"] or conf_binding(unit), prod["PROD_PORT_HTTP"] or service_port(unit),
                                                  rel(full) if inside else "", states, mode="local", exists=os.path.isdir(full), separate=separate,
                                                  custom_scripts=listed_scripts(os.path.join(full, "scripts")) if inside else [],
@@ -6369,6 +6369,8 @@ def site_info(name, states):
         # The static files in its folder's root, asked about as it is converted
         "root_files": site_root_files(name) if convertible else [],
         "has_project": bool(projects),
+        # Convert to environment… (a main site laid out as an environment) and Convert to main site… (back)
+        **site_layout_changes(name, kind, bool(service_text)),
         # Kept to its own Blocking rules: how many countries, regions and addresses, for its card
         "blocking": blocking_summary(name),
         # Imported from a live Windows server, and not taken over yet: Refresh from Windows and Take over
@@ -7490,6 +7492,25 @@ def lock_handed_over(sites, why):
                 app.logger.exception("Could not lock %s", site)
 
 
+@app.route("/api/sites/name-check")
+def api_site_name_check():
+    """Why a new site cannot have the folder name typed in New site, or "" when it can: its Create site is off until it
+    can (a name a site or an environment here has, by its folder, service or config). Nothing is changed."""
+    if not (is_admin() or (me() or {}).get("create_sites")):
+        abort(403, "You cannot create sites.")
+    name = request.args.get("name", "").strip()
+    if not name:
+        return jsonify(problem="")
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "site", "name-check", name],
+                                capture_output=True, text=True, timeout=30, cwd=HARBOR_DIR)
+        return jsonify(problem=json.loads(result.stdout.strip().splitlines()[-1])["problem"])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError):
+        app.logger.exception("name check")
+        # Not known: creating it says it, as before
+        return jsonify(problem="")
+
+
 @app.route("/api/sites/<name>/rename-check")
 def api_site_rename_check(name):
     """Why a site cannot be given the name typed in its Rename… dialog, or "" when it can: its button is off until a
@@ -8562,6 +8583,27 @@ def api_server_crontab_log_clear():
     if result.returncode:
         return error(said.splitlines()[-1] if said else "The job's log could not be cleared.")
     audit(f"Cleared the log of a scheduled job: {command}")
+    return jsonify(ok=True)
+
+
+@app.route("/api/server/crontab/errors/clear", methods=["POST"])
+def api_server_crontab_errors_clear():
+    """A job's errors cleared by hand (harbor server crontab clear-errors): its alert let go until a run fails again,
+    and the lines of its output that look like errors now not shown as errors again"""
+    require_admin()
+    command = str((request.get_json(silent=True) or {}).get("command", "")).strip()
+    if not command or "\n" in command or len(command) > 4000:
+        return error("No job to clear the errors of.")
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "crontab", "clear-errors"], input=json.dumps({"command": command}),
+                                capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        app.logger.error("harbor server crontab clear-errors: %s", exc)
+        return error("The job's errors could not be cleared.", 502)
+    said = (result.stderr or result.stdout).strip()
+    if result.returncode:
+        return error(said.splitlines()[-1] if said else "The job's errors could not be cleared.")
+    audit(f"Cleared the errors of a scheduled job: {command}")
     return jsonify(ok=True)
 
 
@@ -10375,7 +10417,7 @@ def terminal_auto_close(payload):
                 "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
                 # A site's database converted (Settings, Convert); an HTML site made a Python or C# site
-                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "site_export", "export_restore", "convert_kind",
+                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "site_export", "export_restore", "convert_kind", "to_environment",
                 # A site or an environment here given a new name (harbor site rename, harbor env rename)
                 "rename_site", "rename_env",
                 # A domain's DNS moved between Simply.com and Cloudflare (harbor dns move)
@@ -10591,6 +10633,26 @@ def windows_site_folder(base, folder):
     if base.rsplit("/", 1)[-1].lower() == folder.lower() and base.count("/") >= 4:
         return windows_share(base)
     return windows_share(base + "/" + folder)
+
+
+def adopt_instead(data):
+    """Add environment with a folder here that is a site already, one that runs the dll this site builds (made an
+    environment with Convert to environment…, or published before): it is adopted as it is (Move under main site), as a
+    folder on another server that holds a site is. An administrator's only, as Move under main site is"""
+    if not isinstance(data, dict) or data.get("kind") != "create_prod" or data.get("target", "local") != "local" or not is_admin():
+        return data
+    site, local_path = data.get("site"), data.get("local_path")
+    if not isinstance(site, str) or not SITE_NAME_RE.fullmatch(site) or not isinstance(local_path, str) or not os.path.isabs(local_path):
+        return data
+    path = os.path.realpath(local_path)
+    name = os.path.basename(path)
+    if os.path.dirname(path) != os.path.realpath(WEB_ROOT) or name == site or not os.path.isdir(path) or not SITE_NAME_RE.fullmatch(name):
+        return data
+    projects = glob.glob(os.path.join(glob.escape(os.path.join(WEB_ROOT, site)), "*.csproj"))
+    if (len(projects) != 1 or glob.glob(os.path.join(glob.escape(path), "*.csproj")) or managed_by(name) or target_ids(path)
+            or not service_dll(name) or service_dll(name) != project_assembly(projects[0])):
+        return data
+    return {"kind": "adopt_site", "site": name, "main": site, "environment": data.get("environment", "")}
 
 
 def production_setup_env(data, site, moving=False):
@@ -11251,10 +11313,14 @@ def build_command(data):
         main = data.get("main", "")
         if not isinstance(main, str) or main not in site_dirs() or main == site:
             abort(400, "Unknown main site")
-        return "Move under %s: %s" % (main, site), [*harbor_argv("adopt_site.sh"), site, main], HARBOR_DIR
+        environment = data.get("environment", "")
+        if environment not in ("", "Development", "Test", "Staging", "Production"):
+            abort(400, "Invalid environment")
+        return "Move under %s: %s" % (main, site), [*harbor_argv("adopt_site.sh"), site, main, *(["--environment", environment] if environment else [])], HARBOR_DIR
     if kind == "release_site":
         site = site_arg(data)
-        return "Move out: " + site, [*harbor_argv("adopt_site.sh --release"), site, target_arg(site, data)], HARBOR_DIR
+        return "Move out: " + site, [*harbor_argv("adopt_site.sh --release"), site, target_arg(site, data),
+                                     *(["--main-site"] if data.get("main_site") is True else [])], HARBOR_DIR
     if kind == "rename_site":
         # A site's name a mistake: its folder, service, config and Harbor's records under a new one (harbor/sites/rename.py)
         site = site_arg(data)
@@ -11279,6 +11345,12 @@ def build_command(data):
             abort(400, "Give it a new name: letters, numbers, dots and hyphens")
         return f"Rename {site} · {target} to {new}", with_target(["/usr/bin/python3", HARBOR_COMMAND, "env", "rename", site, new,
                                                                   *(["--binding"] if data.get("binding") is True else [])], target), HARBOR_DIR
+    if kind == "to_environment":
+        # A main site made an environment as it is laid out on a server, or back (harbor/sites/to_environment.py)
+        site = site_arg(data)
+        back = data.get("back") is True
+        return ("Convert to main site: " if back else "Convert to environment: ") + site, \
+            ["/usr/bin/python3", HARBOR_COMMAND, "site", "to-environment", site, *(["--back"] if back else [])], HARBOR_DIR
     if kind == "convert_kind" and data.get("to") == "html":
         # A Python or C# site whose folder's root holds HTML pages again, made an HTML site (harbor/sites/convert_kind.py)
         site = site_arg(data)
@@ -11681,7 +11753,7 @@ def sees_session(s):
 
 # Tasks that run as root by choice, or open a shell: only for administrators
 ADMIN_TASKS = {"servers", "server_tool", "server_shell", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
-               "setup_site", "convert_kind", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
+               "setup_site", "convert_kind", "to_environment", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over", "convert_site", "convert_delete", "convert_rollback", "convert_move",
                "sql_transfer", "site_export", "export_restore", "rename_site", "rename_env"}
 
@@ -12029,7 +12101,7 @@ def api_term():
         prune_sessions()
         with SESSIONS_LOCK:
             return jsonify(sessions=[describe(s) for s in SESSIONS.values() if sees_session(s)])
-    payload = request.get_json(silent=True) or {}
+    payload = adopt_instead(request.get_json(silent=True) or {})
     refuse_locked(payload)
     given, noted = authorize_task(payload), remember_maker(payload)
     # What the user made becomes theirs, and who made it is kept: both when it has ended
@@ -13241,6 +13313,21 @@ def managed_export_items(sites):
         return []
     with ThreadPoolExecutor(max_workers=4) as executor:
         return [item for found in executor.map(lambda pair: read(*pair), groups.items()) for item in found]
+
+
+def site_layout_changes(name, kind, has_service):
+    """{to_environment, to_main}: whether the site can be made an environment as it is laid out on a server, or a main
+    site again (harbor/sites/to_environment.py). Only files are read"""
+    if name == ADMIN_SITE or not has_service or kind not in ("csharp", "umbraco"):
+        return {"to_environment": False, "to_main": False}
+    try:
+        from harbor.core.system import System
+        from harbor.sites import to_environment
+        system = System()
+        return {"to_environment": not to_environment.problem(system, name), "to_main": not to_environment.back_problem(system, name)}
+    except (ImportError, OSError, ValueError) as exc:
+        app.logger.warning("Could not tell whether %s can be converted: %s", name, exc)
+        return {"to_environment": False, "to_main": False}
 
 
 def site_convertible(name):

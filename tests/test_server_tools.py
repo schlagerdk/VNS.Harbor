@@ -723,6 +723,30 @@ class CrontabLogTests(Server):
         self.assertEqual(found["output"]["lines"][-1], "done")
         self.assertEqual(found["errors"], ["rm: cannot remove '/tmp/x': Permission denied"])
 
+    def test_cleared_errors_are_not_shown_as_errors_again(self):
+        """Clear errors (1.0.196): the lines that looked like errors then are seen, a new one is shown, the alert goes"""
+        command = "/root/scripts/clean.sh >> /var/log/clean.log 2>&1"
+        self.crontab = "# Harbor watch: output\n0 3 * * * " + command + "\n"
+        (self.root / "var/log").mkdir(parents=True)
+        log = self.root / "var/log/clean.log"
+        log.write_text("[Sat Dec  5 07:02:02 CET 2026] Checking if there is an error in the Apache config file\ndone\n")
+        watcher = tools.cron_watch()
+        state = self.root / str(watcher.STATE).lstrip("/")
+        key = watcher.key_of(command)
+        watcher.write_json(state / "alerts.json", {"open": {key: {"command": command, "problems": {"output": "1 line like: error"}, "since": 1}}})
+        watcher.write_json(state / "jobs" / f"{key}.json", {"command": command, "runs": [{"at": 100, "seconds": 1, "code": 0, "failed": {"output": "x"}}]})
+        found = tools.crontab_log(self.system(journalctl=""), command)
+        self.assertEqual((len(found["errors"]), found["failing"]), (1, {"output": "1 line like: error"}))
+        with self.assertRaises(tools.Stop):
+            tools.crontab_clear_errors(self.system(), "/root/other.sh")
+        tools.crontab_clear_errors(self.system(), command)
+        found = tools.crontab_log(self.system(journalctl=""), command)
+        self.assertEqual((found["errors"], found["failing"]), ([], None))
+        self.assertTrue(tools.crontab_entries(self.system(), with_runs=True)[0]["cleared"])
+        with open(log, "a") as stream:
+            stream.write("rm: cannot remove '/tmp/x'\n")
+        self.assertEqual(tools.crontab_log(self.system(journalctl=""), command)["errors"], ["rm: cannot remove '/tmp/x'"])
+
     def test_where_the_output_goes(self):
         self.assertEqual(tools.job_output("x.py 2>&1 | /usr/bin/logger -t vns-keep-alive"), ("tag", "vns-keep-alive"))
         self.assertEqual(tools.job_output('x >> "/var/log/my.log"'), ("file", "/var/log/my.log"))

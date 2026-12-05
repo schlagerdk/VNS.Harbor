@@ -948,6 +948,12 @@ def run_action(settings, data):
     if current and current["id"] <= 4:
         raise ValueError("System databases cannot be changed here")
     if action == "delete_backup":
+        # Every backup of the database (Delete on its latest), or the one chosen (Delete on an older one)
+        if data.get("delete_backups") is True:
+            if data.get("confirmation") != name:
+                raise ValueError("Confirm the database name")
+            delete_backup_files(backup_files_for_deletion(settings, name), settings)
+            return
         if data.get("confirmation") != name or not isinstance(data.get("backup_id"), (int, str)) or isinstance(data.get("backup_id"), bool):
             raise ValueError("Confirm the database name and select a backup")
         delete_backup_files(backup_files_for_deletion(settings, name, data["backup_id"]), settings)

@@ -250,6 +250,14 @@ def ssh_command(environment, tty=False):
     return argv, env
 
 
+def rsync_ssh(environment):
+    """What rsync needs to reach an environment's server over its SSH as root there: its options, its variables, and
+    user@host to put before a path there (an export fetches an environment with it, Make it a main site sends one)"""
+    argv, env = ssh_command(environment)
+    sudo = "" if environment.USER == "root" else "sudo -n "
+    return ["-e", " ".join(shlex.quote(part) for part in argv), f"--rsync-path={sudo}rsync"], env, f"{environment.USER}@{environment.IP}"
+
+
 def remote_exec(system, environment, command, tty=False, input=None, check=True, capture=False):
     """Run a shell command as root where the environment is: here with bash, else over SSH (with sudo -n when not root).
     A script (bash -s) changes Apache there holding its lock, as Harbor does (harbor/core/apache_lock.py)"""

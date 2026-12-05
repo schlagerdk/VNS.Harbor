@@ -2,6 +2,39 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.196] - Unreleased
+
+### Changes
+
+- New site says a folder name is taken while it is typed, and whose it is (a site, or an environment whose service
+  has that name), so Create site is not tried with it.
+- Scheduled jobs: Clear errors in a job's log lets its alert go (no mail) and marks the lines that look like errors as
+  seen, so the Failing chip and the Settings badge go and those lines are no longer red. A run that fails after it
+  opens the alert anew, and only new error lines are shown.
+- SQL backups: an older backup (under Older) has a Delete of its own that deletes only that file. Delete on a
+  database's latest backup deletes every backup of it, its copies in the history too (SQL Server and PostgreSQL).
+- Convert to environment… on a main site's card: its publish folder (_publish) becomes its folder, as an environment
+  on a server has it, its service and Apache config run and serve from there, and its project, source and Harbor's
+  settings for it are kept in /var/lib/harbor/converted/<site>/. The site runs while it is copied and stops only about
+  as long as a publish. A main site on another server (a copy of it) can then add it as an environment, which adopts it
+  as it is. Convert to main site… undoes it: the project back, what the site runs now in its publish folder.
+- Add environment with a folder here that is already a site running the dll this site builds adopts it as it is, as a
+  folder on another server is (Move under main site), as the environment chosen in the dialog from its next start.
+  Any other folder that exists is still refused.
+- Copy site on an environment in a folder of its own, with Remove it here, can move it into a subfolder of its main
+  site (/var/www/<site>/_production): its service and Apache config keep their name and run and serve from there, and
+  the main site's project leaves the folder out of its build.
+- Remove… on an environment, in place of Delete site, Move out… and Remove environment: one in a folder of its own
+  here, or on another server Harbor reaches, is kept as a site of its own (its files, service and Apache config
+  untouched) or deleted; one on Windows, gone, or out of reach is only removed here, as before; one in a folder of the
+  main site's (_staging) is moved to /var/www/<its name> first, its service, config and binding as they are. Its first
+  environment can be kept as a site of its own too.
+- Remove… on an environment can also make it a main site of its own: as kept, then with its main site's project
+  in its folder as an export of that one environment takes it (no builds, environments' folders, scripts or version
+  control, and no blocks leaving the main site's environments out of its build), what it runs now in _publish, and its
+  own appsettings the project's. On another server the project is sent there, as an export fetches one, and that
+  server's Harbor makes it one; a Harbor there too old for it is told before anything changes.
+
 ## [1.0.195] - 2026-12-04
 
 ### Changes
