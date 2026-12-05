@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.198] - 2026-12-05
+
+### Other
+
+- Test: the site page test knows the site's layout changes (Convert to environment…), so CI passes again
+
 ## [1.0.197] - 2026-12-05
 
 ### Changes
