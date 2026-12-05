@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.197] - Unreleased
+
+### Changes
+
+- Convert to environment… and Convert to main site… ask for the site's name to be typed before they change it, as
+  the other confirmations do, so neither is done by a slip.
+
 ## [1.0.196] - 2026-12-05
 
 ### Changes

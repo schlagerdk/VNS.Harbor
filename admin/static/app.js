@@ -3354,9 +3354,11 @@ function askToEnvironment(site, back) {
 		? "Its project and source are put back in its folder from when it was made an environment, and what it runs now, with its data, goes in its publish folder again. It stops for as long as a publish takes. Move it out of the main site on the other server first."
 		: "Its publish folder becomes its folder, as an environment on a server has it, and its project and source are kept aside on this server, not deleted. It stops for as long as a publish takes. Then a main site on another server (a copy of this one) can add it as an environment.";
 	openFormDialog({ icon: "sync", title: back ? `Convert ${site.name} to a main site?` : `Convert ${site.name} to an environment?`,
-		ok: back ? "Convert to main site" : "Convert to environment", okIcon: "sync", text, fields: [],
-		submit: async () => {
-			const t = await openTask({ kind: "to_environment", site: site.name, ...(back ? { back: true } : {}) });
+		ok: back ? "Convert to main site" : "Convert to environment", okIcon: "sync", text,
+		// It changes the site itself: its name typed first, as the other confirmations ask, so it is never a slip
+		fields: [confirmField(site.name)],
+		submit: async (form) => {
+			const t = await openTask({ kind: "to_environment", site: site.name, confirmation: form.elements.confirmation.value, ...(back ? { back: true } : {}) });
 			if (t) t.afterTask = () => run(() => loadSites());
 		} });
 }

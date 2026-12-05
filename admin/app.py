@@ -11349,6 +11349,9 @@ def build_command(data):
         # A main site made an environment as it is laid out on a server, or back (harbor/sites/to_environment.py)
         site = site_arg(data)
         back = data.get("back") is True
+        # It changes the site itself: its name typed to confirm, so it is never done by a slip
+        if data.get("confirmation") != site:
+            abort(400, f"Type {site} to confirm.")
         return ("Convert to main site: " if back else "Convert to environment: ") + site, \
             ["/usr/bin/python3", HARBOR_COMMAND, "site", "to-environment", site, *(["--back"] if back else [])], HARBOR_DIR
     if kind == "convert_kind" and data.get("to") == "html":
