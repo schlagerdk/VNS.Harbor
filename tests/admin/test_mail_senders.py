@@ -179,3 +179,27 @@ class ServerPickerTests(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class SubjectSenderTests(unittest.TestCase):
+	"""Harbor's own mail named by the server its subject starts with (1.0.201): the master's test was shown as sql-02's,
+	whose public address Servers had as the one the master goes out on, and sql-02's own as the router's NAT address"""
+
+	def lifted(self):
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "sender_by_subject"]
+		ns = {"re": __import__("re")}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "sender by subject", "exec"), ns)
+		return ns["sender_by_subject"]
+
+	def test_by_the_subjects_server_where_harbor_sent_it(self):
+		named = self.lifted()
+		known = {"names": {"harbor": "harbor", "sql-02": "sql-02"}, "sender": "harbor@example.com"}
+		self.assertEqual(named({"subject": "[harbor] ✅ Test from Harbor", "from": "harbor@example.com"}, known), "harbor")
+		self.assertEqual(named({"subject": "[sql-02] TEST: server health", "from": "Harbor <harbor@example.com>"}, known), "sql-02")
+		self.assertEqual(named({"subject": "[SQL-02.example.com] Usage", "from": "harbor@example.com"}, known), "sql-02")
+		# Not Harbor's: another sender, a server Harbor does not have, no tag
+		self.assertEqual(named({"subject": "[sql-02] hello", "from": "someone@example.org"}, known), "")
+		self.assertEqual(named({"subject": "[shop] Order 12", "from": "harbor@example.com"}, known), "")
+		self.assertEqual(named({"subject": "Order 12", "from": "harbor@example.com"}, known), "")
+		self.assertEqual(named({"subject": "[harbor] x", "from": "harbor@example.com"}, {**known, "sender": ""}), "")

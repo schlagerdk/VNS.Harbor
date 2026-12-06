@@ -583,10 +583,18 @@ def api_mail_rspamd():
         found = _mailcow.rspamd(settings, action=action)
         # Which of Harbor's servers sent each, by its address; one Servers does not have by its reverse DNS name
         names = {**cloudflare_names(), **sender_names()}
+        # This server's own public address: another server said to have it too (one behind the same NAT) is not its
+        # only one, so it names none of them
+        me = socket.gethostname().split(".")[0]
+        public = detected_public_address()
+        if public and names.get(public) not in (None, "", me):
+            names[public] = ""
         others = reverse_names({item.get("ip") or "" for item in found["history"]} - set(names))
         systems = server_systems()
+        known = harbor_senders(me)
         for item in found["history"]:
-            item["server"] = names.get(item.get("ip") or "", "") or others.get(item.get("ip") or "", "")
+            item["server"] = (sender_by_subject(item, known) or names.get(item.get("ip") or "", "")
+                              or others.get(item.get("ip") or "", ""))
             # Windows or Linux: a server in Servers by its kind, this one, else as its web server says
             item["os"] = systems.get(item["server"], "")
         told = systems_by_answer({item["ip"] for item in found["history"] if item.get("server") and not item["os"] and item.get("ip")})
@@ -598,6 +606,29 @@ def api_mail_rspamd():
 
 HARBOR_SERVERS = "/var/lib/harbor/servers.json"
 SENDER_NAMES = {"until": 0, "names": {}}
+
+
+def harbor_senders(me):
+    """Harbor's servers by name (this one and those in Servers), and the address Harbor's own mail is sent from"""
+    try:
+        with open(HARBOR_SERVERS, encoding="utf-8") as stream:
+            known = json.load(stream)
+    except (OSError, ValueError):
+        known = {}
+    names = {name.casefold(): name for name in (known if isinstance(known, dict) else {})}
+    names[me.casefold()] = me
+    sender = str(_keep_alive_module.report.load_mail().get("sender") or "").casefold()
+    return {"names": names, "sender": sender}
+
+
+def sender_by_subject(item, known):
+    """Harbor's own mail names the server that sent it first in its subject ([sql-02] …): that server, where the mail is
+    from Harbor's sender, also when its address is a NAT's that many go out through"""
+    tag = re.match(r"\s*\[([A-Za-z0-9][A-Za-z0-9.-]{0,62})\]", item.get("subject") or "")
+    sender = (item.get("from") or "").casefold()
+    if not tag or not known.get("sender") or known["sender"] not in sender:
+        return ""
+    return known["names"].get(tag[1].split(".")[0].casefold(), "")
 
 
 def server_systems():

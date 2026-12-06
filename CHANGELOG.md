@@ -10,6 +10,9 @@ All notable changes to VNS Harbor are listed here, newest first.
   recipients; it names them now
 - Notifications: the mail server card has Send test, also on a member that takes the master's, so each server's own way
   to the mail server can be tried; the test in its dialog is sent from the server chosen too, not from the master
+- Mail: Rspamd's messages name Harbor's own mail by the server its subject starts with ([sql-02] …), so one sent
+  through a NAT many servers share is no longer shown as another server's or as the router's address; this server's
+  own public address is no longer taken as another server's alone
 
 ## [1.0.200] - 2026-12-06
 
