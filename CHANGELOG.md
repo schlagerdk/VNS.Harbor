@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.205] - Unreleased
+
+### Changed
+
+- Install updates: what it restarts says "No service is restarted: the sites keep running while it installs" (mail,
+  on the mail server), in place of "Nothing the sites need is restarted"
+
 ## [1.0.204] - 2026-12-06
 
 ### Changed
