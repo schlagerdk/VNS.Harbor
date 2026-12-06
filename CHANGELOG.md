@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.202] - Unreleased
+## [1.0.202] - 2026-12-06
 
 ### Changed
 
