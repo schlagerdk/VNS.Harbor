@@ -59,6 +59,25 @@ class MasterTests(unittest.TestCase):
         master.keep_hosts(system)
         self.assertEqual(system.commands, [])
 
+    def test_other_names_are_kept_in_the_block(self):
+        """A server that is not a member (the mail server) at its internal address, after the members; kept when the
+        names are turned off, checked as /etc/hosts lines"""
+        self.servers({"test-01": {"host": "10.0.0.19", "user": "root", "port": 22, "member": True}})
+        system = self.system()
+        with mock.patch.object(master, "sync_hosts", return_value=[]) as sync:
+            master.hosts(system, "on", ["10.0.0.25   mail.example.com mail  # the mail server", "", "# only a comment"])
+        sync.assert_called_once()
+        self.assertEqual(master.hosts_block(system), "# --- BEGIN SERVERS ---\n10.0.0.19 test-01 test01\n10.0.0.25 mail.example.com mail\n# --- END SERVERS ---\n")
+        master.hosts(system, "off")
+        self.assertEqual(master.hosts_setting(system), {"on": False, "names": ["10.0.0.25 mail.example.com mail"]})
+        with mock.patch.object(master, "sync_hosts", return_value=[]):
+            master.hosts(system, "on", [""])
+        self.assertEqual(master.hosts_setting(system)["names"], [])
+        for wrong in (["mail.example.com 10.0.0.25"], ["10.0.0.256 mail"], ["10.0.0.25"], ["10.0.0.25 bad_name"],
+                      ["10.0.0.25 test-01"], ["10.0.0.25 mail", "10.0.0.26 MAIL"]):
+            with self.assertRaises(master.Stop, msg=wrong):
+                master.hosts(system, "sync", wrong)
+
     def test_the_block_replaces_the_one_there_and_leaves_the_rest(self):
         with tempfile.TemporaryDirectory() as folder:
             hosts = Path(folder) / "hosts"

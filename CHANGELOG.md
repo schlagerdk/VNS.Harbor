@@ -2,6 +2,22 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.200] - Unreleased
+
+### Changed
+
+- The members' names: Other names, servers that are not members (such as the mail server) at their internal address,
+  are kept in the same block of every member's /etc/hosts, so mail to the mail server's public name goes straight to it
+  from the member's own address instead of through the router's NAT
+- A mail server in Harbor (Set up… as a mail server, Use for Mail, and Set up Harbor's mail on its card) is made ready for
+  every server: its name at its internal address among the members' names (written on the master too), the servers'
+  addresses added to its relay where they are missing, and Harbor's mail (Notifications) sent through it where no mail
+  server is set up yet, the members told so
+- Notifications: the mail server takes default recipients, mailed by Site problems, Usage, Job and Server health alerts
+  when they name no one of their own
+- Keep backups: until rules are set, the backup history keeps only the newest copy (Last 1) on SQL Server and PostgreSQL,
+  in place of Proxmox's values; a server without rules of its own thins its history to that at its next backup
+
 ## [1.0.199] - 2026-12-06
 
 ### Changed

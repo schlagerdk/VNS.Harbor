@@ -146,6 +146,11 @@ class UseForMailTests(unittest.TestCase):
 		runner = patch.object(mail_server, "_run", run)
 		runner.start()
 		self.addCleanup(runner.stop)
+		# Made ready for Harbor's servers after: ConnectTests
+		self.connected = []
+		connect = patch.object(mail_server, "connect", lambda system, name, hostname=None: self.connected.append((name, hostname)))
+		connect.start()
+		self.addCleanup(connect.stop)
 
 	def test_mailcows_own_key_is_used_and_harbor_may_use_it(self):
 		self.existing = "ABCDEF-123456-ABCDEF-123456-ABCDEF\t192.168.88.10\t0\n"
@@ -155,12 +160,89 @@ class UseForMailTests(unittest.TestCase):
 		self.assertEqual(self.saved["server"], "mail-01")
 		self.assertIn("UPDATE api SET allow_from = '192.168.88.10,10.0.0.5,203.0.113.41'", self.sql[-1])
 		self.assertFalse(any("INSERT" in item for item in self.sql))
+		self.assertEqual(self.connected, [("mail-01", "mail.example.com")])
 
 	def test_a_key_of_harbors_own_when_mailcow_has_none(self):
 		mail_server.link(self.system, "mail-01")
 		self.assertRegex(self.saved["key"], r"^[0-9A-F]{6}(-[0-9A-F]{6}){4}$")
 		self.assertIn("INSERT INTO api", self.sql[-1])
 		self.assertIn("'10.0.0.5,203.0.113.41'", self.sql[-1])
+
+
+class ConnectTests(unittest.TestCase):
+	"""A mail server in Harbor made ready for its servers (1.0.199): sql-02's mail went to the mail server's public name,
+	came in through the router as the router's address and was refused as a stranger's. Its name at its internal
+	address in /etc/hosts, the servers' addresses in its relay, and Harbor's mail through it where none is set up"""
+
+	def setUp(self):
+		import json
+		import tempfile
+		from pathlib import Path
+		from unittest.mock import patch
+		from harbor.core.system import RecordingSystem
+		from harbor.server import master
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		root = Path(folder.name)
+		(root / "var/lib/harbor").mkdir(parents=True)
+		(root / "var/lib/harbor/servers.json").write_text(json.dumps({
+			"mail-01": {"host": "10.0.0.100", "user": "root", "port": 22, "mail": True},
+			"sql-02": {"host": "172.23.3.22", "user": "root", "port": 22, "member": True},
+			"web-09": {"host": "192.0.2.9", "user": "root", "port": 22, "member": True}}))
+		(root / "var/lib/harbor/hosts-names.json").write_text(json.dumps({"on": True, "names": ["10.0.0.99 mail.example.com old"]}))
+		self.root = root
+
+		def ssh(argv, input=None):
+			command = argv[-1]
+			if "SSH_CLIENT" in command:
+				return "172.23.3.5"
+			if "mailcow.conf" in command:
+				return CONF
+			if "extra.cf" in command and command.startswith("cat"):
+				return EXTRA
+			if "options.inc" in command and command.startswith("cat"):
+				return OPTIONS
+			return ""
+		self.system = RecordingSystem(root=root, answers={"ssh": ssh})
+		self.system.plan(mail_server.CONNECT_STEPS)
+		self.mail = {}
+		self.saved_mail = []
+		report = type("Report", (), {"load_mail": staticmethod(lambda: dict(self.mail)),
+		                             "save_mail": staticmethod(lambda settings: (self.saved_mail.append(settings), self.mail.update(settings)))})
+		self.asked = []
+		self.relays = []
+		self.mailcow = {"host": "mail.example.com", "labels": {}}
+		fake = type("Mailcow", (), {"load": staticmethod(lambda: dict(self.mailcow)), "save": staticmethod(self.mailcow.update)})
+		for target, name, value in ((mail_server, "_site_report", lambda: report), (mail_server, "_mailcow_settings", lambda: fake),
+		                            (mail_server, "_read", lambda system, entry, path: CONF if path.endswith("mailcow.conf") else EXTRA if path.endswith("extra.cf") else OPTIONS),
+		                            (mail_server, "set_relay", lambda system, name, networks=None, planned=True: self.relays.append(networks)),
+		                            (master, "ask", lambda system, name, entry, method, path, body=None: self.asked.append((name, path, body)) or {"status": 200})):
+			patcher = patch.object(target, name, value)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+
+	def test_its_name_its_relay_and_harbors_mail(self):
+		from harbor.server import master
+		mail_server.connect(self.system, "mail-01", "mail.example.com")
+		# Its name at its internal address, in place of the line it had, written on the members and here
+		self.assertEqual(master.hosts_setting(self.system)["names"], ["10.0.0.100 mail.example.com"])
+		block = master.hosts_block(self.system)
+		self.assertIn("10.0.0.100 mail.example.com\n", block)
+		writes = [index for index, line in enumerate(self.system.commands) if "BEGIN SERVERS" in line]
+		self.assertEqual(len(writes), 3, "on both members and on this server")
+		# 172.23.0.0/16 holds sql-02 and this server; web-09 is added, by its name
+		self.assertEqual(self.relays, [["192.168.88.0/24", "172.23.0.0/16", "203.0.113.32/28", "198.51.100.7/32", "192.0.2.9/32"]])
+		self.assertEqual(self.mailcow["labels"], {"192.0.2.9/32": "web-09"})
+		# No mail server yet: this one, without a login, and the members told
+		self.assertEqual(self.saved_mail, [{"host": "mail.example.com", "port": 587, "security": "starttls", "user": "", "password": "",
+		                                    "sender": "harbor@example.com", "to": []}])
+		self.assertEqual(sorted(name for name, path, body in self.asked if path == "/api/notifications/inherit"), ["sql-02", "web-09"])
+
+	def test_a_mail_server_set_up_already_is_kept(self):
+		self.mail.update(host="smtp.example.org", port=465, security="ssl", user="u", sender="ops@example.org")
+		mail_server.connect(self.system, "mail-01", "mail.example.com")
+		self.assertEqual(self.saved_mail, [])
+		self.assertEqual(self.asked, [])
 
 
 class RemoveMailServerTests(unittest.TestCase):

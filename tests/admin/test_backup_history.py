@@ -26,7 +26,7 @@ class KeptTests(unittest.TestCase):
     def test_proxmox_values_over_a_year_of_backups_every_four_hours(self):
         now = datetime(2026, 12, 4, 12, 15)
         times = every(now, timedelta(hours=4), 6 * 400)
-        keep = files.kept(times, files.DEFAULT_KEEP)
+        keep = files.kept(times, {"last": 3, "hourly": 0, "daily": 7, "weekly": 4, "monthly": 6, "yearly": 2})
         newest = sorted(times, reverse=True)
         # The last 3
         self.assertTrue(set(newest[:3]) <= keep)
@@ -43,6 +43,11 @@ class KeptTests(unittest.TestCase):
         # Last 1 keeps today's newest: daily 2 then keeps yesterday's and the day before's newest, not today's again
         keep = files.kept(times, {"last": 1, "hourly": 0, "daily": 2, "weekly": 0, "monthly": 0, "yearly": 0})
         self.assertEqual(sorted(keep), [datetime(2026, 12, 2, 20, 0), datetime(2026, 12, 3, 20, 0), now])
+
+    def test_only_the_newest_copy_until_rules_are_set(self):
+        self.assertEqual(files.DEFAULT_KEEP, {"last": 1, "hourly": 0, "daily": 0, "weekly": 0, "monthly": 0, "yearly": 0})
+        times = [datetime(2026, 12, 4, hour) for hour in (1, 5, 9)]
+        self.assertEqual(files.kept(times, files.DEFAULT_KEEP), {datetime(2026, 12, 4, 9)})
 
     def test_all_zero_keeps_every_one(self):
         times = every(datetime(2026, 12, 4), timedelta(hours=4), 10)
@@ -121,7 +126,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_the_history_listed_and_the_rules_saved(self):
         for when in (datetime(2026, 12, 4, 8, 15), datetime(2026, 12, 4, 12, 15)):
-            files.archive({"directory": str(self.root), "files": {str(self.backup("shop.dk.bak", when)): None}})
+            files.archive({"directory": str(self.root), "files": {str(self.backup("shop.dk.bak", when)): None}, "keep": dict.fromkeys(files.KEEP, 0)})
         # A file there that is not a copy is left alone and not listed
         (self.root / "history" / "shop.dk" / "notes.txt").write_text("x")
         found = files.history({"directory": str(self.root)})
@@ -166,7 +171,7 @@ class ScheduledJobTests(unittest.TestCase):
         # A database whose backup failed has no file: it is passed over
         keep_copies(system, "/var/opt/mssql/backup", ["/var/opt/mssql/backup/shop.dk.bak", "/var/opt/mssql/backup/gone.dk.bak"])
         self.assertEqual(len(list((root / "var/opt/mssql/backup/history/shop.dk").iterdir())), 1)
-        self.assertEqual(said, ["History: 1 copy kept, 0 older removed (keeps last 3, daily 7, weekly 4, monthly 6, yearly 2)"])
+        self.assertEqual(said, ["History: 1 copy kept, 0 older removed (keeps last 1)"])
         self.assertEqual(warned, [])
 
 
@@ -181,7 +186,7 @@ class ListedTests(unittest.TestCase):
             primary.write_bytes(b"backup")
             stamp = datetime(2026, 12, 4, 12, 15, second).timestamp()
             os.utime(primary, (stamp, stamp))
-            files.archive({"directory": str(root), "files": {str(primary): None}})
+            files.archive({"directory": str(root), "files": {str(primary): None}, "keep": dict.fromkeys(files.KEEP, 0)})
         found = files.history({"directory": str(root)})["copies"]
         self.assertEqual([(item["finished"], item["primary"]) for item in found], [("2026-12-04T12:15:13", True), ("2026-12-04T12:15:10", False)])
         settings = {"host": ".", "backup_directory": str(root)}

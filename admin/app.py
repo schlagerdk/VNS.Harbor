@@ -3085,7 +3085,7 @@ def api_mail():
             app.logger.exception("Could not save the mail server")
             return error("The mail server could not be saved.", 500)
         audit("Changed the mail server")
-    return jsonify(**{key: current.get(key, default) for key, default in (("host", ""), ("port", 587), ("security", "starttls"), ("user", ""), ("sender", ""))},
+    return jsonify(**{key: current.get(key, default) for key, default in (("host", ""), ("port", 587), ("security", "starttls"), ("user", ""), ("sender", ""), ("to", []))},
                    password_set=bool(current.get("password")), **pushed_notification("mail"))
 
 
@@ -8032,8 +8032,15 @@ def servers_command(data):
         state = data.get("state")
         if state not in ("on", "off", "sync"):
             abort(400, "Choose whether the names are kept")
+        # The other names kept in the block (a mail server's at its internal address), each a line as /etc/hosts has it;
+        # harbor checks them: here only that they are lines
+        names = data.get("names")
+        if names is not None and (not isinstance(names, list) or len(names) > 100
+                                  or any(not isinstance(line, str) or len(line) > 1000 or not line.isprintable() for line in names)):
+            abort(400, "Give the other names as lines: an address and its names")
         titles = {"on": "Keep the members' names in their /etc/hosts", "off": "No longer keep the members' names", "sync": "Write the members' names again"}
-        return titles[state], ["/usr/bin/python3", HARBOR_COMMAND, "master", "hosts", state], {}
+        lines = [] if names is None else [part for line in (names or [""]) for part in ("--name", line)]
+        return titles[state], ["/usr/bin/python3", HARBOR_COMMAND, "master", "hosts", state, *lines], {}
     if action == "mail_setup":
         # mailcow on an empty server: its name, time zone, admin's password (in the task's environment) and the networks
         # that may send without a login, each with its name
@@ -8050,6 +8057,8 @@ def servers_command(data):
             {"HARBOR_MAILCOW_PASSWORD": password}
     if action == "mail_link":
         return f"Use {name} for Mail", harbor + ["mail-link", name], {}
+    if action == "mail_connect":
+        return f"Set up Harbor's mail through {name}", harbor + ["mail-connect", name], {}
     if action == "mail_update":
         return f"Update mailcow on {name}", harbor + ["mail-update", name], {}
     if action == "mail_relay":
@@ -8428,6 +8437,7 @@ def notification_settings():
     mail = _keep_alive_module.report.load_mail()
     if mail.get("host"):
         found["mail"] = {key: mail.get(key) for key in ("host", "port", "security", "user", "password", "sender")}
+        found["mail"]["to"] = mail.get("to") or []
     try:
         report = _keep_alive_module.load().get("report")
         if report:

@@ -130,6 +130,14 @@ class ServerToolCommandTests(unittest.TestCase):
             self.assertEqual(self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": state})[1][2:], ["master", "hosts", state])
         with self.assertRaises(BadRequest):
             self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": "show; id"})
+        # Other names: each line one --name, none given keeps none, and only lines of text
+        command = self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": "sync", "names": ["10.0.0.25 mail.example.com mail"]})[1]
+        self.assertEqual(command[2:], ["master", "hosts", "sync", "--name", "10.0.0.25 mail.example.com mail"])
+        command = self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": "on", "names": []})[1]
+        self.assertEqual(command[2:], ["master", "hosts", "on", "--name", ""])
+        for wrong in ("10.0.0.25 mail", [1], ["10.0.0.25 mail\n10.0.0.26 x"]):
+            with self.assertRaises(BadRequest, msg=wrong):
+                self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": "on", "names": wrong})
 
     def test_only_administrators_start_them(self):
         source = (APP / "app.py").read_text()

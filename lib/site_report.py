@@ -58,7 +58,8 @@ def validate_report(report):
     if not isinstance(emails, list) or len(emails) > 20 or not all(isinstance(item, str) and EMAIL.fullmatch(item) for item in emails):
         raise ValueError("Each recipient must be an e-mail address")
     if enabled and not emails:
-        raise ValueError("Give at least one e-mail address for the report")
+        if not default_recipients():
+            raise ValueError("Give at least one e-mail address for the report, or default recipients on the mail server")
     if when not in WHEN:
         raise ValueError("The report goes out on change, daily or both")
     if not isinstance(checks, list) or not checks or any(item not in CHECKS for item in checks):
@@ -73,8 +74,26 @@ def load_mail(path=MAIL):
         return {}
 
 
+def default_recipients(settings=None):
+    """Who is mailed where a notification names no one: the mail server's default recipients"""
+    found = (load_mail() if settings is None else settings).get("to")
+    return [item for item in found if isinstance(item, str) and EMAIL.fullmatch(item)] if isinstance(found, list) else []
+
+
+def recipients(emails, settings=None):
+    """Who a mail goes to: the addresses given, else the mail server's default recipients"""
+    return list(emails) if emails else default_recipients(settings)
+
+
+def checked_emails(value, what="recipient"):
+    if not isinstance(value, list) or len(value) > 20 or not all(isinstance(item, str) and EMAIL.fullmatch(item.strip()) for item in value):
+        raise ValueError(f"Each {what} must be an e-mail address")
+    return list(dict.fromkeys(item.strip() for item in value))
+
+
 def validate_mail(data, current=None):
-    """{host, port, security, user, password, sender}; an empty password keeps the one saved"""
+    """{host, port, security, user, password, sender, to}; an empty password keeps the one saved; to: the default
+    recipients, mailed where a notification names no one"""
     current = current or {}
     if not isinstance(data, dict):
         raise ValueError("Expected the mail server's settings")
@@ -94,8 +113,9 @@ def validate_mail(data, current=None):
     sender = str(data.get("sender", "")).strip()
     if not EMAIL.fullmatch(sender):
         raise ValueError("The sender must be an e-mail address")
+    to = checked_emails(data.get("to", current.get("to", [])), "default recipient")
     return {"host": host, "port": port, "security": security, "user": user,
-            "password": password or (current.get("password", "") if user else ""), "sender": sender}
+            "password": password or (current.get("password", "") if user else ""), "sender": sender, "to": to}
 
 
 def save_mail(settings, path=MAIL):
@@ -466,11 +486,12 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
     keep = checked | {key.split("|", 1)[0] for key in opened}
     urls = saved["urls"] = {name: url for name, url in sorted(known.items()) if name in keep}
     report = report or {}
-    if report.get("enabled") and report.get("emails"):
+    settings = (load_mail() if mail is None else mail) if report.get("enabled") else {}
+    to = recipients(report.get("emails"), settings) if report.get("enabled") else []
+    if to:
         wanted = set(report.get("checks") or CHECKS)
         host = hostname or socket.gethostname()
         try:
-            settings = load_mail() if mail is None else mail
             if report.get("when") in ("change", "both"):
                 # What is wrong and not told yet (it broke now, or before the report took it in: turned on, or the
                 # check chosen later), and what was told and is solved now. Told once each.
@@ -481,7 +502,7 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
                 changed += [{"at": value["since"], "name": k.split("|", 1)[0], "check": k.split("|", 1)[1], "event": "failed", "message": value["message"]}
                             for k, value in sorted(opened.items()) if k.split("|", 1)[1] in wanted and k not in mailed and k not in fresh]
                 if changed:
-                    sender(settings, report["emails"], change_subject(changed, host, urls), change_body(changed, opened, wanted, host, now, urls),
+                    sender(settings, to, change_subject(changed, host, urls), change_body(changed, opened, wanted, host, now, urls),
                            html=change_html(changed, opened, wanted, host, now, urls))
                 saved["mailed"] = sorted(k for k in opened if k.split("|", 1)[1] in wanted)
             if report.get("when") in ("daily", "both"):
@@ -491,7 +512,7 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
                     day = [item for item in events(state, now - 86400) if item["check"] in wanted and item["event"] == "failed"]
                     still = {key: value for key, value in opened.items() if key.split("|", 1)[1] in wanted}
                     if day or still:
-                        sender(settings, report["emails"], f"[{host}] Daily site report: {plural(len(still), 'problem')}"
+                        sender(settings, to, f"[{host}] Daily site report: {plural(len(still), 'problem')}"
                                + ("" if still else ", all fine now"),
                                daily_body(day, still, host, now, urls), html=daily_html(day, still, host, now, urls))
             saved.pop("mail_error", None)
@@ -658,7 +679,7 @@ def test_report(results, report, host, mail=None, sender=send, now=None):
     markup = page(host, "blue", f"Test: {plural(len(wrong), 'problem')} on {plural(len(results), 'site')}",
                   "A test run of keep-alive: this is how its reports look. Nothing was logged.", sections,
                   footer_text(host, now), "Test report")
-    to = (report or {}).get("emails") or []
+    to = recipients((report or {}).get("emails") or [], load_mail() if mail is None else mail)
     error = ""
     if not to:
         error = "No recipients yet: set up the email report to have the test sent."

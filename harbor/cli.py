@@ -473,6 +473,10 @@ def _servers(args, system):
     elif args.command == "mail-link":
         from harbor.server import mail_server
         mail_server.link(system, args.name)
+    elif args.command == "mail-connect":
+        from harbor.server import mail_server
+        system.plan(mail_server.CONNECT_STEPS)
+        mail_server.connect(system, args.name)
     elif args.command == "trust-key":
         servers.trust_key(system, args.name)
     elif args.command == "new-vm":
@@ -594,7 +598,7 @@ def _master(args, system):
     elif args.command == "introduce":
         master.introduce(system)
     elif args.command == "hosts":
-        master.hosts(system, args.state)
+        master.hosts(system, args.state, args.names)
     else:
         print(json.dumps(master.sites(system), indent=2))
 
@@ -1481,6 +1485,9 @@ def parser():
     command = other.add_parser("mail-link", help="a server that runs mailcow marked as the mail server")
     command.add_argument("name")
     command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-connect", help="the mail server made ready for Harbor's servers: its name in their /etc/hosts at its internal address, them in its relay, and Harbor's mail through it where none is set up")
+    command.add_argument("name")
+    command.set_defaults(handler=_servers)
     command = other.add_parser("trust-key", help="a server whose SSH host key changed is trusted with the one it shows now (and forgotten where a move copies to it)")
     command.add_argument("name")
     command.set_defaults(handler=_servers)
@@ -1546,6 +1553,8 @@ def parser():
         dest="command", required=True, metavar="<command>")
     command = master.add_parser("hosts", help="the members' names in each member's /etc/hosts: on (and kept up to date), off, sync, show")
     command.add_argument("state", choices=("on", "off", "sync", "show"))
+    command.add_argument("--name", dest="names", action="append", metavar="'ADDRESS NAME…'",
+                         help="another line kept in the block, as /etc/hosts has it; the ones given replace those kept (--name '' keeps none)")
     command.set_defaults(handler=_master)
     command = master.add_parser("call", help="(on a member) ask the admin here as the master: METHOD PATH, the body as JSON on stdin with --body")
     command.add_argument("method")

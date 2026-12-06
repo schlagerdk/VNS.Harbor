@@ -255,3 +255,24 @@ class SiteReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DefaultRecipientsTests(unittest.TestCase):
+    """The mail server's default recipients (1.0.199): mailed by a notification that names no one of its own"""
+
+    def test_kept_with_the_mail_server_and_used_where_none_are_named(self):
+        from unittest import mock
+        settings = report.validate_mail({"host": "mail.example.com", "port": 587, "security": "starttls", "sender": "harbor@example.com",
+                                         "to": [" ops@example.com", "ops@example.com", "dev@example.com"]})
+        self.assertEqual(settings["to"], ["ops@example.com", "dev@example.com"])
+        with self.assertRaises(ValueError):
+            report.validate_mail({**settings, "to": ["not an address"]})
+        self.assertEqual(report.recipients(["own@example.com"], settings), ["own@example.com"])
+        self.assertEqual(report.recipients([], settings), ["ops@example.com", "dev@example.com"])
+        self.assertEqual(report.recipients([], {}), [])
+        # A report on with no one of its own: refused without default recipients, taken with them
+        with mock.patch.object(report, "load_mail", return_value={}):
+            with self.assertRaises(ValueError):
+                report.validate_report({"enabled": True, "emails": []})
+        with mock.patch.object(report, "load_mail", return_value=settings):
+            self.assertEqual(report.validate_report({"enabled": True, "emails": []})["emails"], [])

@@ -142,9 +142,10 @@ def relay(system, name):
     return {"base": base, "networks": others, "differ": sorted(set(postfix) ^ set(rspamd)), "extra": extra, "options": options}
 
 
-def set_relay(system, name, networks=None, extra=None, options=None):
+def set_relay(system, name, networks=None, extra=None, options=None, planned=True):
     """New networks (written in both files), or the files as given: the old kept as .harbor-bak, postfix and rspamd
-    restarted, and put back when postfix does not start with them"""
+    restarted, and put back when postfix does not start with them. planned=False: a step of another command's, which
+    planned its own steps"""
     entry = _entry(system, name)
     now = relay(system, name)
     if networks is not None:
@@ -159,16 +160,19 @@ def set_relay(system, name, networks=None, extra=None, options=None):
     for network in networks_in_extra(extra):
         if network.endswith("/0"):
             raise Stop("mynetworks may not hold everyone (/0): that is an open relay.")
-    system.plan([f"Keep the files as they are on {name}", f"Write the new files on {name}", "Restart postfix and rspamd", "Check that postfix runs"])
-    system.step(f"Keep the files as they are on {name}")
+    # Its own steps, or lines said within another command's step
+    step = system.step if planned else system.say
+    if planned:
+        system.plan([f"Keep the files as they are on {name}", f"Write the new files on {name}", "Restart postfix and rspamd", "Check that postfix runs"])
+    step(f"Keep the files as they are on {name}")
     for path in (EXTRA, OPTIONS):
         _run(system, entry, f"test -f {path} && cp -p {path} {path}.harbor-bak || true")
-    system.step(f"Write the new files on {name}")
+    step(f"Write the new files on {name}")
     _write(system, entry, EXTRA, extra)
     _write(system, entry, OPTIONS, options)
-    system.step("Restart postfix and rspamd")
+    step("Restart postfix and rspamd")
     _run(system, entry, f"cd {MAILCOW} && docker compose restart postfix-mailcow rspamd-mailcow >/dev/null")
-    system.step("Check that postfix runs")
+    step("Check that postfix runs")
     time.sleep(5)
     fatal = _run(system, entry, f"cd {MAILCOW} && docker compose logs --since 1m postfix-mailcow 2>&1 | grep -i fatal | tail -3", check=False).stdout.strip()
     if fatal:
@@ -266,7 +270,7 @@ def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), lab
     if found(system, entry)["mailcow"]:
         raise Stop(f"{name} has mailcow already: add it to Mail instead.")
     system.plan([f"Install Docker on {name}", "Get mailcow", f"Configure mailcow as {hostname}", "Write who may send without a login",
-                 "Start mailcow (this takes a while)", "Wait for mailcow to answer", "Set the admin's password", "Give Harbor an API key", "Use it under Mail"])
+                 "Start mailcow (this takes a while)", "Wait for mailcow to answer", "Set the admin's password", "Give Harbor an API key", "Use it under Mail", *CONNECT_STEPS])
     system.step(f"Install Docker on {name}")
     _run(system, entry, "bash -s", input=DOCKER)
     system.step("Get mailcow")
@@ -304,6 +308,7 @@ def setup(system, name, hostname, timezone="Europe/Copenhagen", networks=(), lab
     known[name] = {**known[name], "mail": True}
     write_json(system.path(SERVERS), known)
     mail(system, name, hostname, key, labels or {}, entry["host"], pin_of(system, entry))
+    connect(system, name, hostname)
     system.say(f"mailcow runs on {name} as {hostname}, and Mail uses it. Its own admin: https://{hostname}/admin, user admin with the password given.")
 
 
@@ -340,6 +345,8 @@ def link(system, name):
     entry = _entry(system, name)
     if not found(system, entry)["mailcow"]:
         raise Stop(f"{name} has no mailcow ({MAILCOW}).")
+    system.plan(["Use it under Mail", *CONNECT_STEPS])
+    system.step("Use it under Mail")
     mailcow = _mailcow_settings()
     settings = mailcow.load()
     if not settings:
@@ -355,7 +362,98 @@ def link(system, name):
     write_json(system.path(SERVERS), known)
     pin = pin_of(system, entry)
     mailcow.save({**settings, "server": name, "address": entry["host"], **({"pins": [pin]} if pin else {})})
+    connect(system, name, settings["host"])
     system.say(f"Mail's mailcow ({settings['host']}) runs on {name}: its relay is edited under Mail.")
+
+
+# ---- the mail server made ready for Harbor's own servers
+
+def _site_report():
+    import importlib.util
+    from harbor.core.paths import LIB
+    spec = importlib.util.spec_from_file_location("vns_mail_site_report", LIB / "site_report.py")
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+    return report
+
+
+def harbor_mail(hostname):
+    """Harbor's own mail through the mail server, as its servers send it: its name, STARTTLS without a login (they are
+    in its relay), from harbor@ the domain it is named in"""
+    return {"host": hostname, "port": 587, "security": "starttls", "user": "", "password": "",
+            "sender": "harbor@" + hostname.split(".", 1)[1], "to": []}
+
+
+CONNECT_STEPS = ["Name it in the servers' /etc/hosts", "Let Harbor's servers send through it", "Send Harbor's mail through it"]
+
+
+def connect(system, name, hostname=None):
+    """The mail server made ready for every server in Harbor: its name at its internal address in the members' (and
+    this server's) /etc/hosts, so their mail goes straight to it from their own address and not round through the
+    router's public one; their addresses in its relay where they are not yet; and Harbor's mail (Notifications) sent
+    through it where no mail server is set up yet, the members told so. Nothing set up already is changed."""
+    import ipaddress
+    from harbor.server import master
+    entry = _entry(system, name)
+    if not hostname:
+        found_name = re.search(r"(?m)^MAILCOW_HOSTNAME=([^\s#]+)", _read(system, entry, f"{MAILCOW}/mailcow.conf"))
+        hostname = found_name[1].strip("'\"").lower() if found_name else ""
+    if not HOSTNAME.fullmatch(hostname or ""):
+        raise Stop(f"mailcow on {name} has no name in its mailcow.conf (MAILCOW_HOSTNAME).")
+    system.step("Name it in the servers' /etc/hosts")
+    address = master.reached_at(entry["host"])
+    if not master.IPV4.fullmatch(address):
+        system.warn(f"{name} is reached at {entry['host']}, not an IPv4 address: its name is not put in /etc/hosts.")
+    elif master.keep_name(system, address, [hostname]):
+        system.say(f"{hostname} is {address} on every server now.")
+    else:
+        system.say(f"{hostname} at {address} is kept among the other names: it is written once the members' names are kept (Servers, The members' names).")
+    system.step("Let Harbor's servers send through it")
+    members = master.members(system)
+    # This server as the mail server sees it: the address its SSH login comes from
+    seen = _run(system, entry, "echo ${SSH_CLIENT%% *}", check=False).stdout.strip()
+    wanted = {"this server": [seen]}
+    for member, item in members.items():
+        wanted[member] = [master.reached_at(item.get("host", ""))]
+    now = relay(system, name)
+    held = [ipaddress.ip_network(item, strict=False) for item in now["networks"] + now["base"]]
+    missing = {}
+    for server, addresses in wanted.items():
+        for each in addresses:
+            try:
+                ip = ipaddress.ip_address(each)
+            except ValueError:
+                continue
+            if not any(ip.version == network.version and ip in network for network in held):
+                missing[clean_network(each)] = server
+    if missing:
+        mailcow = _mailcow_settings()
+        settings = mailcow.load()
+        if settings:
+            mailcow.save({**settings, "labels": {**settings.get("labels", {}), **missing}})
+        set_relay(system, name, now["networks"] + list(missing), planned=False)
+        system.say("Added to its relay: " + ", ".join(f"{network} ({server})" for network, server in missing.items()))
+    else:
+        system.say("Every server in Harbor may send through it already.")
+    system.step("Send Harbor's mail through it")
+    report = _site_report()
+    current = report.load_mail()
+    if current.get("host") and current["host"] != hostname:
+        system.say(f"Harbor's mail goes through {current['host']}: Notifications, Mail server changes it to {hostname}.")
+        return
+    if not current.get("host"):
+        current = harbor_mail(hostname)
+        report.save_mail(current)
+        system.say(f"Harbor's mail goes through {hostname} now, from {current['sender']}.")
+    else:
+        system.say(f"Harbor's mail goes through {hostname} already.")
+    for member, item in members.items():
+        try:
+            answer = master.ask(system, member, item, "PUT", "/api/notifications/inherit", body={"mail": current})
+            if answer.get("status") != 200:
+                system.warn(f"{member} did not take the mail server: {(answer.get('body') or {}).get('error') or answer.get('status')}")
+        except Stop as error:
+            system.warn(f"{member} did not take the mail server: {error}")
 
 
 # ---- how the server is (Mail's Status)

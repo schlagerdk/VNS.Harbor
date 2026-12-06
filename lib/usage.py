@@ -241,8 +241,8 @@ def validate_settings(data):
         raise ValueError("The alerts are on or off")
     if not isinstance(emails, list) or len(emails) > 20 or not all(isinstance(item, str) and report.EMAIL.fullmatch(item) for item in emails):
         raise ValueError("Each recipient must be an e-mail address")
-    if enabled and not emails:
-        raise ValueError("Give at least one e-mail address for the alerts")
+    if enabled and not emails and not report.default_recipients():
+        raise ValueError("Give at least one e-mail address for the alerts, or default recipients on the mail server")
     return {"enabled": enabled, "emails": emails}
 
 
@@ -753,7 +753,7 @@ def mail_html(new, solved, everything=None, host=None, now=None, test=False):
 def test_report(data_dir, emails, mail=None, sender=None, now=None, **measure):
     """A test of the alerts, from their dialog: everything measured now, and the mail they give, with what is over now,
     sent to the addresses typed (not saved). Nothing is kept. Returned as {subject, body, to, error}."""
-    emails = validate_settings({"enabled": True, "emails": emails})["emails"]
+    emails = report.recipients(validate_settings({"enabled": True, "emails": emails})["emails"], mail)
     everything = []
     over = check(data_dir, everything=everything, **measure)
     host = socket.gethostname()
@@ -804,9 +804,10 @@ def run(data_dir, mail=True, now=None, **measure):
     mail_error_at = state.get("mail_error_at")
     if mail:
         settings = load_settings(data_dir)
-        if settings["enabled"] and settings["emails"] and (new or solved):
+        to = report.recipients(settings["emails"]) if settings["enabled"] and (new or solved) else []
+        if to:
             try:
-                report.send(report.load_mail(), settings["emails"], f"[{socket.gethostname()}] " + ("\U0001F534 " if new else "\u2705 ") + "Usage limits: "
+                report.send(report.load_mail(), to, f"[{socket.gethostname()}] " + ("\U0001F534 " if new else "\u2705 ") + "Usage limits: "
                             + (f"{len(new)} over" if new else "") + (", " if new and solved else "") + (f"{len(solved)} under again" if solved else ""),
                             mail_body(new, solved, everything), html=mail_html(new, solved, everything, now=now))
                 mail_error = mail_error_at = None

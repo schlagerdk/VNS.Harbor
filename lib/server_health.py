@@ -96,8 +96,8 @@ def validate_settings(data):
 	emails = data["emails"]
 	if not isinstance(emails, list) or len(emails) > 20 or not all(isinstance(item, str) and EMAIL.fullmatch(item) for item in emails):
 		raise ValueError("Each recipient must be an e-mail address")
-	if data["enabled"] and not emails:
-		raise ValueError("Give at least one e-mail address for the alerts")
+	if data["enabled"] and not emails and not mailer().default_recipients():
+		raise ValueError("Give at least one e-mail address for the alerts, or default recipients on the mail server")
 	for key in ("disk", "memory", "swap"):
 		value = data[key]
 		# 0: not watched
@@ -246,11 +246,12 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 		solved = {key: value for key, value in opened.items() if key not in wrong}
 		opened = {key: {"why": why, "since": opened.get(key, {}).get("since", now)} for key, why in wrong.items()}
 		saved["open"] = opened
-		if (started or solved) and settings["enabled"] and settings["emails"]:
+		to = mailer().recipients(settings["emails"]) if (started or solved) and settings["enabled"] else []
+		if to:
 			try:
 				mail = mailer()
 				host = socket.gethostname()
-				(sender or mail.send)(mail.load_mail(), settings["emails"], subject(started, solved, host),
+				(sender or mail.send)(mail.load_mail(), to, subject(started, solved, host),
 									  text_body(started, solved, opened, host), html=html_body(started, solved, opened, host, now, current))
 				saved.pop("mail_error", None)
 			except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
@@ -333,12 +334,13 @@ def test_mail(emails, state=STATE, sender=None, now=None, current=None):
 	subject_text = f"[{host}] TEST: server health, {len(wrong)} thing{'' if len(wrong) == 1 else 's'} past its limit"
 	body = "A test of the health alerts: this is how they look.\n\n" + text_body(wrong, {}, opened, host)
 	error = ""
+	to = mail.recipients(settings["emails"])
 	try:
-		(sender or mail.send)(mail.load_mail(), settings["emails"], subject_text, body, html=html)
+		(sender or mail.send)(mail.load_mail(), to, subject_text, body, html=html)
 	except Exception as exc:  # noqa: BLE001
 		error = f"Not sent: {mail.failure(exc)}"
 	mail_tried(Path(state) / "alerts.json", now, error)
-	return {"subject": subject_text, "body": body, "to": settings["emails"] if not error else [], "error": error}
+	return {"subject": subject_text, "body": body, "to": to if not error else [], "error": error}
 
 
 def mail_tried(path, now, error):

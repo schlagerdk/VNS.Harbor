@@ -5070,6 +5070,7 @@ input.taken, input.taken:focus { border-color: color-mix(in srgb, var(--red) 70%
 .proxmox-node { padding: 10px 12px; }
 .proxmox-node .sync-option-icon { width: 30px; height: 30px; }
 /* The members' names as they are written in /etc/hosts */
+dialog.newsite textarea.hosts-names { display: block; width: 100%; height: 84px; resize: none; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow-x: auto; }
 .hosts-block { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .18); color: var(--text); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
 /* A field shown, never changed (one's own username beside the password asked): the dashed box is the field, its lock
    and text side by side in it, muted, so it does not look like one more field to fill in */

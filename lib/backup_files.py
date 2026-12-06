@@ -15,9 +15,10 @@ import sys
 
 HISTORY = "history"
 KEEP_FILE = "keep.json"
-# What is kept, in Proxmox's order and with its words; Proxmox's own values the first time
+# What is kept, in Proxmox's order and with its words; until rules are set only the newest copy (1.0.199: Proxmox's own
+# values before, last 3, daily 7, weekly 4, monthly 6, yearly 2)
 KEEP = ("last", "hourly", "daily", "weekly", "monthly", "yearly")
-DEFAULT_KEEP = {"last": 3, "hourly": 0, "daily": 7, "weekly": 4, "monthly": 6, "yearly": 2}
+DEFAULT_KEEP = {"last": 1, "hourly": 0, "daily": 0, "weekly": 0, "monthly": 0, "yearly": 0}
 MOST = 1000
 # A copy's name: the time its backup was finished, the server's time
 STAMP = "%Y-%m-%d_%H%M%S"
@@ -142,7 +143,7 @@ def checked_keep(value):
 
 
 def read_keep(root):
-    """The folder's rules, Proxmox's values until some are set (or when the file cannot be read)"""
+    """The folder's rules, the newest copy only until some are set (or when the file cannot be read)"""
     try:
         return checked_keep(json.loads((root / HISTORY / KEEP_FILE).read_text()))
     except (OSError, ValueError, TypeError):

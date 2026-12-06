@@ -576,11 +576,13 @@ def sites(system):
 # The members' names in each member's /etc/hosts (and cloud-init's template of it, which a VM's is written from at every
 # boot), so they reach one another by name at their internal addresses where DNS gives others (a public one). Off
 # until it is turned on: it changes a file on every server. Kept up to date when a member joins, leaves, is renamed
-# or moved, once it is on.
+# or moved, once it is on. Other names (a mail server's, at its internal address) may be kept in the block too.
 HOSTS_SETTING = "/var/lib/harbor/hosts-names.json"
 HOSTS_BEGIN = "# --- BEGIN SERVERS ---"
 HOSTS_END = "# --- END SERVERS ---"
 IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+HOST_NAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
+MOST_NAMES = 50
 # Run on each server with the block on its stdin: the block put in place of the one there, or after the file
 HOSTS_WRITE = r'''
 import json, os, re, sys
@@ -603,12 +605,41 @@ print(json.dumps(changed))
 '''
 
 
+def hosts_setting(system):
+    return read_json(system.path(HOSTS_SETTING)) or {}
+
+
 def hosts_on(system):
-    return bool((read_json(system.path(HOSTS_SETTING)) or {}).get("on"))
+    return bool(hosts_setting(system).get("on"))
 
 
-def hosts_block(system):
-    """The block: each member by its name and its name without dashes, at the address the master reaches it by"""
+def checked_names(lines, taken=()):
+    """Other names for the block, each a line as /etc/hosts has it: an IPv4 address and one or more names. Empty lines and
+    # comments are left out; a name a member has, or one given twice, is refused"""
+    found, seen = [], {name.casefold() for name in taken}
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        address, *names = line.split()
+        if not IPV4.fullmatch(address) or any(int(part) > 255 for part in address.split(".")):
+            raise Stop(f"Other names: {address} is not an IPv4 address")
+        if not names:
+            raise Stop(f"Other names: give {address} at least one name")
+        for name in names:
+            if not HOST_NAME.fullmatch(name):
+                raise Stop(f"Other names: {name} is not a host name")
+            if name.casefold() in seen:
+                raise Stop(f"Other names: {name} is there already")
+            seen.add(name.casefold())
+        found.append(" ".join([address, *names]))
+    if len(found) > MOST_NAMES:
+        raise Stop(f"Other names: at most {MOST_NAMES} lines")
+    return found
+
+
+def member_lines(system):
+    """Each member by its name and its name without dashes, at the address the master reaches it by"""
     lines = []
     for name, entry in sorted(members(system).items()):
         address = reached_at(entry.get("host", ""))
@@ -616,7 +647,17 @@ def hosts_block(system):
             continue
         alias = name.replace("-", "")
         lines.append(f"{address} {name}" + (f" {alias}" if alias != name else ""))
-    return "\n".join([HOSTS_BEGIN, *lines, HOSTS_END]) + "\n"
+    return lines
+
+
+def member_names(lines):
+    return [name for line in lines for name in line.split()[1:]]
+
+
+def hosts_block(system):
+    """The block: the members, then the other names kept"""
+    lines = member_lines(system)
+    return "\n".join([HOSTS_BEGIN, *lines, *hosts_setting(system).get("names", []), HOSTS_END]) + "\n"
 
 
 def sync_hosts(system, quiet=False):
@@ -634,24 +675,47 @@ def sync_hosts(system, quiet=False):
         result = remote(system, entry, "python3 -c " + shlex.quote(HOSTS_WRITE), input=block, check=False)
         if not result.ok:
             said.append(f"{name}: the names could not be written ({((result.stderr or result.stdout).strip().splitlines() or ['no answer'])[-1]})")
+    # This server too: Harbor's own mail goes from here as well (to the mail server among the other names)
+    here = system.run("python3", "-c", HOSTS_WRITE, input=block, capture=True, check=False)
+    if not here.ok:
+        said.append(f"this server: the names could not be written ({((here.stderr or here.stdout).strip().splitlines() or ['no answer'])[-1]})")
     for line in said:
         system.warn(line)
     return said
 
 
-def hosts(system, state):
-    """harbor master hosts on|off|sync|show"""
+def keep_name(system, address, names):
+    """Another name kept in the block (a mail server's, at its internal address), in place of a line that has any of
+    the names already; written where the names are kept. Returns whether they are written now"""
+    setting = hosts_setting(system)
+    wanted = {name.casefold() for name in names}
+    kept = [line for line in setting.get("names", []) if not wanted & {name.casefold() for name in line.split()[1:]}]
+    setting["names"] = checked_names([*kept, " ".join([address, *names])], member_names(member_lines(system)))
+    write_json(system.path(HOSTS_SETTING), setting)
+    if setting.get("on") and members(system):
+        sync_hosts(system, quiet=True)
+        return True
+    return False
+
+
+def hosts(system, state, names=None):
+    """harbor master hosts on|off|sync|show; names: the other names kept in the block, saved in place of those there"""
+    setting = hosts_setting(system)
     if state == "show":
-        print(json.dumps({"on": hosts_on(system), "block": hosts_block(system), "members": sorted(members(system))}))
+        lines = member_lines(system)
+        print(json.dumps({"on": hosts_on(system), "block": hosts_block(system), "members": sorted(members(system)),
+                          "member_lines": lines, "names": setting.get("names", [])}))
         return
+    if names is not None:
+        setting["names"] = checked_names(names, member_names(member_lines(system)))
     if state == "off":
-        write_json(system.path(HOSTS_SETTING), {"on": False})
+        write_json(system.path(HOSTS_SETTING), {**setting, "on": False})
         system.say("The members' names are no longer kept in their /etc/hosts. What is written there stays.")
         return
     if not members(system):
         raise Stop("This server has no members.")
-    if state == "on":
-        write_json(system.path(HOSTS_SETTING), {"on": True})
+    if state == "on" or names is not None:
+        write_json(system.path(HOSTS_SETTING), {**setting, "on": True})
     said = sync_hosts(system)
     system.say("The members' names are in each member's /etc/hosts" + (", but not on all of them." if said else ".")
                + (" They are kept up to date from now on." if state == "on" else ""))

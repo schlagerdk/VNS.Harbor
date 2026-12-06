@@ -12038,7 +12038,7 @@ function healthAlertsCard(alerts) {
 		alerts.updates !== "off" && (alerts.updates === "security" ? "security updates" : "updates"), alerts.reboot && "restart needed"].filter(Boolean);
 	const open = Object.keys(alerts.open || {}).length;
 	const card = toolCard({ icon: "activity", tone: "blue", attention: "notify:health", title: "Server health",
-		detail: alerts.enabled ? `Mailed to ${alerts.emails.join(", ")}` + (alerts.mail ? "" : " · no mail server yet") : alerts.emails.length ? `Off · set up for ${alerts.emails.join(", ")}` : "Not set up",
+		detail: alerts.enabled ? `Mailed to ${toWhom(alerts.emails)}` + (alerts.mail ? "" : " · no mail server yet") : alerts.emails.length ? `Off · set up for ${alerts.emails.join(", ")}` : "Not set up",
 		state: alerts.enabled ? (open ? `${open} past a limit` : "On") : "Off", stateClass: alerts.enabled ? (open ? "bad" : "ok") : "",
 		text: `A mail when the server needs someone, and when it is fine again: ${watched.join(", ") || "nothing chosen"}. Its charts are under Health.`,
 		actions: alerts.enabled
@@ -12083,8 +12083,8 @@ function askHealthAlerts(alerts) {
 			for (const other of segments) other.setAttribute("aria-pressed", String(other.textContent === label));
 		} }));
 	const fields = [
-		el("label", {}, "To", el("input", { name: "emails", value: alerts.emails.join(", "), placeholder: "ops@example.com, another@example.com", autocomplete: "off", spellcheck: false, required: true })),
-		el("p", { className: "hint", textContent: "One address or more, with commas between them. Saved, the alerts are on: Turn off on the card stops them." }),
+		toField(alerts.emails),
+		toHint("Saved, the alerts are on: Turn off on the card stops them."),
 		el("div", { className: "ns-section", textContent: "Limits" }),
 		el("div", { className: "health-limit-fields" },
 			percent("disk", "Disk", alerts.disk, "A disk used past it"),
@@ -12100,7 +12100,7 @@ function askHealthAlerts(alerts) {
 		swap: parseInt(form.elements.swap.value, 10) || 0, updates, reboot: form.elements.reboot.checked });
 	openFormDialog({ icon: "activity", title: "Server health", text: "A mail when the server needs someone, and when it is fine again", fields, ok: "Save",
 		extra: alerts.mail ? [Object.assign(tonedButton("Send test", "send", "purple", async () => {
-			const emails = typedEmails($("#form-dialog"));
+			const emails = testRecipients(typedEmails($("#form-dialog")));
 			if (!emails.length) return toast("Enter the address to send the test to.", "error");
 			showMailPreview(await api("/api/health/alerts/test", { method: "POST", json: { emails } }), "The test is sent.");
 		}), { title: "Mail how the server is now, by the limits saved, to the addresses above" })] : [],
@@ -12206,7 +12206,7 @@ function siteReportCard(keepAlive) {
 	const report = keepAlive.report;
 	const when = report ? { change: "when something breaks", daily: "once a day", both: "when something breaks, and once a day" }[report.when] : "";
 	const card = toolCard({ icon: "activity", tone: "green", attention: "notify:site", title: "Site problems",
-		detail: report?.enabled ? `Mailed to ${report.emails.join(", ")} · ${when}` + (keepAlive.mail ? "" : " · no mail server yet")
+		detail: report?.enabled ? `Mailed to ${toWhom(report.emails)} · ${when}` + (keepAlive.mail ? "" : " · no mail server yet")
 			: report?.emails?.length ? `Off · set up for ${report.emails.join(", ")}, ${when}` : "Not set up",
 		state: report?.enabled ? "On" : "Off", stateClass: report?.enabled ? "ok" : "",
 		text: "What keep-alive finds wrong with the sites and environments: not answering, a certificate error or one about to expire, a failed service or a site stopped. A mail when it breaks and when it works again, once a day, or both.",
@@ -12237,8 +12237,8 @@ const REPORT_CHECKS = [["down", "Not answering", "No answer, or a server error",
 function askReport(keepAlive) {
 	const report = keepAlive.report || { enabled: false, emails: [], when: "change", checks: REPORT_CHECKS.map(([key]) => key) };
 	const fields = [
-		el("label", {}, "To", el("input", { name: "emails", value: report.emails.join(", "), placeholder: "ops@example.com, another@example.com", autocomplete: "off", spellcheck: false })),
-		el("p", { className: "hint", textContent: "One address or more, with commas between them." }),
+		toField(report.emails, false),
+		toHint(),
 		el("div", { className: "ns-section", textContent: "When" }),
 		el("fieldset", { className: "report-when" }, el("legend", { className: "visually-hidden", textContent: "When" }),
 			...REPORT_WHEN.map(([value, title, sub]) => el("label", { className: "type-card" },
@@ -12279,7 +12279,7 @@ function usageLines(over, members = null) {
 }
 function usageCard(usage) {
 	const card = toolCard({ icon: "archive", tone: "amber", attention: "notify:usage", title: "Usage alerts",
-		detail: usage.enabled ? `Mailed to ${usage.emails.join(", ")}` + (usage.mail ? "" : " · no mail server yet") : usage.emails.length ? `Off · set up for ${usage.emails.join(", ")}` : "Not set up",
+		detail: usage.enabled ? `Mailed to ${toWhom(usage.emails)}` + (usage.mail ? "" : " · no mail server yet") : usage.emails.length ? `Off · set up for ${usage.emails.join(", ")}` : "Not set up",
 		state: usage.enabled ? "On" : "Off", stateClass: usage.enabled ? "ok" : "",
 		text: "A mail when a site or database a user made grows past the size their limits allow, and when it is under again. The limits are set on each user, under Users. Checked once an hour.",
 		actions: [...(usage.enabled
@@ -12298,8 +12298,8 @@ function usageCard(usage) {
 }
 function askUsage(usage) {
 	openFormDialog({ icon: "archive", title: "Usage alerts", text: "Who is mailed when a user's site or database grows past its limit", ok: "Save",
-		fields: [el("label", {}, "To", el("input", { name: "emails", value: usage.emails.join(", "), placeholder: "ops@example.com, another@example.com", autocomplete: "off", spellcheck: false, required: true })),
-			el("p", { className: "hint", textContent: "One address or more, with commas between them. Saved, the alerts are on: Turn off on the card stops them." }),
+		fields: [toField(usage.emails),
+			toHint("Saved, the alerts are on: Turn off on the card stops them."),
 			...(usage.mail ? [] : [el("p", { className: "server-action-note", textContent: "No mail server is set up yet: the alerts are sent once one is (Mail server, under Notifications)." })])],
 		// A test mail to the addresses typed, with what is over its limit now: shown over the dialog, which stays as typed
 		extra: usage.mail ? [Object.assign(tonedButton("Send test", "send", "purple", () => testUsage(typedEmails($("#form-dialog")))),
@@ -12314,6 +12314,7 @@ function askUsage(usage) {
 const typedEmails = (form) => form.elements.emails.value.split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean);
 // As keep-alive's test run: the mail as it was sent, shown over the dialog
 async function testUsage(emails) {
+	emails = testRecipients(emails);
 	if (!emails.length) return toast("Enter the address to send the test to.", "error");
 	toast("Measuring the sites and databases…");
 	const result = await api("/api/usage/test", { method: "POST", json: { emails } });
@@ -13027,9 +13028,24 @@ function showMailPreview(result, sent) {
 	if (result.error) toast(result.error, "error"); else toast(sent, "ok");
 }
 
+// The mail server's default recipients: mailed where a notification names no one (read with the mail server's card,
+// which the Notifications page reads first)
+let mailDefaultTo = [];
+// Who a notification goes to, as its card says it
+const toWhom = (emails) => emails?.length ? emails.join(", ") : mailDefaultTo.length ? `${mailDefaultTo.join(", ")} (the default)` : "no one yet";
+// A notification's To: empty, the mail server's default recipients are mailed
+function toField(emails, required = true) {
+	return el("label", {}, "To", el("input", { name: "emails", value: (emails || []).join(", "), autocomplete: "off", spellcheck: false,
+		placeholder: mailDefaultTo.length ? `The default: ${mailDefaultTo.join(", ")}` : "ops@example.com, another@example.com", required: required && !mailDefaultTo.length }));
+}
+const toHint = (rest = "") => el("p", { className: "hint", textContent: "One address or more, with commas between them" + (mailDefaultTo.length ? "; empty, the mail server's default recipients." : ".") + (rest ? " " + rest : "") });
+// A test goes to the addresses typed, else to the default recipients
+const testRecipients = (emails) => emails.length ? emails : mailDefaultTo;
+
 async function mailCard() {
 	const mail = await api("/api/mail").catch(() => ({}));
-	const card = toolCard({ icon: "send", tone: "blue", title: "Mail server", detail: mail.host ? `${mail.host}:${mail.port} · from ${mail.sender}` : "SMTP, for the mail Harbor sends",
+	mailDefaultTo = mail.to || [];
+	const card = toolCard({ icon: "send", tone: "blue", title: "Mail server", detail: mail.host ? `${mail.host}:${mail.port} · from ${mail.sender}` + (mailDefaultTo.length ? ` · to ${mailDefaultTo.join(", ")}` : "") : "SMTP, for the mail Harbor sends",
 		state: mail.host ? "Set up" : "Not set up", stateClass: mail.host ? "ok" : "",
 		text: mail.host ? "All mail from Harbor goes through it, such as keep-alive's reports." : "Set one up so Harbor can send mail, such as keep-alive's reports of what is wrong with the sites.",
 		// Its test is in its dialog, with what is typed there
@@ -13056,7 +13072,8 @@ function askMail(mail) {
 	}));
 	choose(mail.security || "starttls");
 	const typed = (form) => ({ host: form.elements.host.value.trim(), port: Number(form.elements.port.value), security: security.dataset.value,
-		user: form.elements.user.value.trim(), password: form.elements.password.value, sender: form.elements.sender.value.trim() });
+		user: form.elements.user.value.trim(), password: form.elements.password.value, sender: form.elements.sender.value.trim(),
+		to: form.elements.default_to.value.split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean) });
 	const testTo = el("input", { type: "email", placeholder: "Send a test to ops@example.com", autocomplete: "off", ariaLabel: "Send a test to" });
 	const testSaid = el("p", { className: "hint mail-test-said" });
 	const testButton = tonedButton("Send test", "send", "blue", async () => {
@@ -13078,7 +13095,10 @@ function askMail(mail) {
 			el("div", { className: "ns-section", textContent: "Security" }), security,
 			el("div", { className: "ns-grid" }, el("label", {}, "User", el("input", { name: "user", value: mail.user || "", autocomplete: "off", spellcheck: false })),
 				el("label", {}, "Password", el("input", { name: "password", type: "password", autocomplete: "new-password", placeholder: mail.password_set ? "Kept: type to change it" : "" }))),
-			el("label", {}, "From", el("input", { name: "sender", type: "email", value: mail.sender || "", placeholder: "harbor@example.com", required: true })),
+			el("div", { className: "ns-grid" },
+				el("label", {}, "From", el("input", { name: "sender", type: "email", value: mail.sender || "", placeholder: "harbor@example.com", required: true })),
+				el("label", {}, "Default recipients", el("input", { name: "default_to", value: (mail.to || []).join(", "), placeholder: "ops@example.com", autocomplete: "off", spellcheck: false }))),
+			el("p", { className: "hint", textContent: "Mailed by every notification that names no one of its own: Site problems, Usage, Job and Server health alerts. Commas between more." }),
 			// A test with what is typed, before it is saved
 			el("div", { className: "ns-section", textContent: "Try it" }),
 			el("div", { className: "mail-test-row" }, testTo, testButton),
@@ -20411,7 +20431,7 @@ function cronAlertsCard() {
 	const spread = masterSettings() && joinedMembers().length > 0;
 	const edit = () => askCronAlerts(spread ? "recipients" : "all");
 	const card = toolCard({ icon: "clock", tone: "pink", attention: "notify:jobs", title: "Job alerts",
-		detail: alerts.enabled ? `${watched} job${watched === 1 ? "" : "s"} watched · mailed to ${alerts.emails.join(", ")}` + (alerts.mail ? "" : " · no mail server yet")
+		detail: alerts.enabled ? `${watched} job${watched === 1 ? "" : "s"} watched · mailed to ${toWhom(alerts.emails)}` + (alerts.mail ? "" : " · no mail server yet")
 			: alerts.emails.length ? `Off · set up for ${alerts.emails.join(", ")}` : "Not set up",
 		state: alerts.enabled ? (alerts.failing ? `${alerts.failing} failing` : "On") : "Off", stateClass: alerts.enabled ? (alerts.failing ? "bad" : "ok") : "",
 		text: "A mail when a job you watch fails, and when it works again: choose the jobs, and what is a failure for each.",
@@ -20464,8 +20484,8 @@ function askCronAlerts(mode = "all") {
 		return { entry, index, box, chips, minutes, node: el("div", { className: "cron-watch-job" }, option, conditions) };
 	});
 	const fields = [
-		...(jobsOnly ? [] : [el("label", {}, "To", el("input", { name: "emails", value: alerts.emails.join(", "), placeholder: "ops@example.com, another@example.com", autocomplete: "off", spellcheck: false, required: true })),
-			el("p", { className: "hint", textContent: "One address or more, with commas between them. Saved, the alerts are on: Turn off on the card stops them." }),
+		...(jobsOnly ? [] : [toField(alerts.emails),
+			toHint("Saved, the alerts are on: Turn off on the card stops them."),
 			...(recipientsOnly ? [] : [el("div", { className: "ns-section", textContent: "Jobs to watch" })])]),
 		...(recipientsOnly ? [el("p", { className: "server-action-note", textContent: `Sent to ${joinedMembers().join(", ")} too. The jobs watched are each server's own: Jobs to watch… on the card for this server's, and on each member's.` })]
 			: [jobs.length ? el("div", { className: "cron-watch-list" }, ...choices.map((choice) => choice.node)) : el("p", { className: "hint", textContent: "No scheduled jobs yet: add one first." }),
@@ -20510,6 +20530,7 @@ function askCronAlerts(mode = "all") {
 }
 
 async function testCronAlerts(emails) {
+	emails = testRecipients(emails);
 	if (!emails.length) return toast("Enter the address to send the test to.", "error");
 	showMailPreview(await api("/api/server/cron-alerts/test", { method: "POST", json: { emails } }), "The test is sent.");
 }
@@ -21140,8 +21161,10 @@ function serverCard(item, release) {
 	// A mail server (mailcow there): the version it runs, and whether Mail uses it; its relay is edited under Mail
 	if (item.mailcow) {
 		rows.push(toolRow("Mail", [`mailcow${item.mailcow === "yes" ? "" : " " + item.mailcow}`, item.mail ? "used by Mail" : "not used by Mail yet"].join(" · "), { on: Boolean(item.mail) }));
-		actions.push(item.mail ? tonedButton("Relay", "send", "teal", () => { location.hash = "#mail/relay"; })
-			: tonedButton("Use for Mail", "mail", "teal", () => runServers({ action: "mail_link", name: item.name })));
+		actions.push(...(item.mail ? [tonedButton("Relay", "send", "teal", () => { location.hash = "#mail/relay"; }),
+			// Its name at its internal address on every server, them in its relay, Harbor's mail through it (again)
+			tonedButton("Set up Harbor's mail", "mail", "green", () => runServers({ action: "mail_connect", name: item.name }))]
+			: [tonedButton("Use for Mail", "mail", "teal", () => runServers({ action: "mail_link", name: item.name }))]));
 	}
 	// Nothing on it yet: a new Harbor of its own, another server moved there, or a mail server
 	if (item.empty) actions.push(tonedButton("Set up…", "play", "green", () => askSetupServer(item)));
@@ -21915,20 +21938,35 @@ async function askMemberHosts() {
 		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon(icon)),
 		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: title }),
 			el("span", { className: "sync-option-sub", textContent: sub })));
+	// Other names kept in the block, as /etc/hosts has them (a mail server at its internal address, so the members do
+	// not reach it through the router's public address); what is written follows them as they are typed
+	const saved = (found.names || []).join("\n");
+	const names = el("textarea", { name: "hosts_names", className: "hosts-names", rows: 3, spellcheck: false, autocomplete: "off",
+		placeholder: "10.0.0.25 mail.example.com mail", value: saved });
+	const block = el("pre", { className: "hosts-block" });
+	const typed = () => names.value.split("\n").map((line) => line.trim().split(/\s+/).filter(Boolean).join(" ")).filter(Boolean);
+	const draw = () => { block.textContent = ["# --- BEGIN SERVERS ---", ...(found.member_lines || []), ...typed(), "# --- END SERVERS ---"].join("\n"); };
+	names.addEventListener("input", draw);
+	draw();
 	openFormDialog({ icon: "link", title: "The members' names", ok: "Save",
 		text: "Each member's /etc/hosts gets every member by its name, at the address Harbor reaches it by, so they reach one another inside the network where DNS gives a public address.",
 		fields: [el("div", { className: "sync-options-row", role: "radiogroup", ariaLabel: "Kept" },
 			option("on", "Kept", "Written now, and again when a member joins, leaves, is renamed or moves", "check", "green"),
 			option("off", "Not kept", "Nothing is written; what is there stays", "x", "amber")),
+		el("div", { className: "ns-section", textContent: "Other names" }),
+		names,
+		el("p", { className: "hint", textContent: "Servers that are not members, such as the mail server, one per line: the internal address and its names. Mail sent to its public name then goes straight to it, from the member's own address." }),
 		el("div", { className: "ns-section", textContent: "What is written" }),
-		el("pre", { className: "hosts-block", textContent: found.block }),
+		block,
 		el("p", { className: "hint", textContent: "Only this block is changed, in /etc/hosts and in cloud-init's template of it (a VM's file is written from it at every boot). The rest of the file is left as it is." })],
 		submit: async (form) => {
 			const state = form.querySelector("input[name=hosts_state]:checked")?.value;
 			if (!state) throw new Error("Choose whether the names are kept.");
+			const lines = typed();
+			const changed = lines.join("\n") !== saved;
 			formDialog.close();
-			// Turned on, or on already: written now
-			await runServers({ action: "member_hosts", name: "all", state: state === "on" ? (found.on ? "sync" : "on") : "off" });
+			// Turned on, or on already: written now; the other names sent only when they were changed
+			await runServers({ action: "member_hosts", name: "all", state: state === "on" ? (found.on ? "sync" : "on") : "off", ...(changed ? { names: lines } : {}) });
 		} });
 }
 

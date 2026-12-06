@@ -248,8 +248,8 @@ def validate_settings(data):
 		raise ValueError("The alerts are on or off")
 	if not isinstance(emails, list) or len(emails) > 20 or not all(isinstance(item, str) and EMAIL.fullmatch(item) for item in emails):
 		raise ValueError("Each recipient must be an e-mail address")
-	if enabled and not emails:
-		raise ValueError("Give at least one e-mail address for the alerts")
+	if enabled and not emails and not mailer().default_recipients():
+		raise ValueError("Give at least one e-mail address for the alerts, or default recipients on the mail server")
 	return {"enabled": enabled, "emails": emails}
 
 
@@ -497,11 +497,12 @@ def alerts(state, found, ran, now, settings=None, sender=None, table=None):
 			saved["seen"] = {key: value for key, value in saved["seen"].items() if key in current}
 	saved.update(open=open_, watched=watched)
 	settings = settings or load_settings()
-	if (started or solved) and settings["enabled"] and settings["emails"]:
+	to = mailer().recipients(settings["emails"]) if (started or solved) and settings["enabled"] else []
+	if to:
 		try:
 			mail = mailer()
 			host = socket.gethostname()
-			(sender or mail.send)(mail.load_mail(), settings["emails"], subject(started, solved, host), text_body(started, solved, open_, host),
+			(sender or mail.send)(mail.load_mail(), to, subject(started, solved, host), text_body(started, solved, open_, host),
 								  html=html_body(started, solved, open_, host, now))
 			saved.pop("mail_error", None)
 		except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
@@ -603,6 +604,7 @@ def test_mail(emails, state=STATE, table=None, now=None, sender=None):
 	now = now or time.time()
 	host = socket.gethostname()
 	mail = mailer()
+	emails = mail.recipients(emails)
 	esc, row, section = mail.esc, mail.row, mail.section
 	open_ = read_json(Path(state) / "alerts.json", {}).get("open") or {}
 	known = runs(state)
