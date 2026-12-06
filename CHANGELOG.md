@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.199] - Unreleased
+
+### Changed
+
+- Keep backups: saving the rules deletes the copies in the backup history they no longer keep at once, for every
+  database, instead of waiting for the next backup; the toast says how many were deleted
+
 ## [1.0.198] - 2026-12-05
 
 ### Other

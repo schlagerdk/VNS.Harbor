@@ -6912,7 +6912,7 @@ def backup_keep_rules(settings):
     if not is_admin():
         return None
     try:
-        return _sql_module.backup_keep(settings)
+        return _sql_module.backup_keep(settings)["keep"]
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return None
 
@@ -6920,15 +6920,17 @@ def backup_keep_rules(settings):
 @app.route("/api/sql/<connection_id>/keep", methods=["POST"])
 def api_sql_keep(connection_id):
     """The backup history's keep rules saved on the connection's server (an administrator's): each backup leaves a copy
-    there, thinned by them as Proxmox thins its backups"""
+    there, thinned by them as Proxmox thins its backups, and the copies they no longer keep are deleted at once"""
     require_admin()
     data = request.get_json(silent=True) or {}
     try:
         with SQL_LOCK:
             settings = _sql_module.connection(SQL_CONNECTIONS, connection_id)
-        keep = _sql_module.backup_keep(settings, data.get("keep"))
-        audit(f"SQL backup history of {settings.get('name') or connection_id} keeps " + ", ".join(f"{key} {value}" for key, value in keep.items()))
-        return jsonify(keep=keep)
+        saved = _sql_module.backup_keep(settings, data.get("keep"))
+        keep, removed = saved["keep"], saved.get("removed") or []
+        audit(f"SQL backup history of {settings.get('name') or connection_id} keeps " + ", ".join(f"{key} {value}" for key, value in keep.items())
+              + (f"; {len(removed)} cop{'y' if len(removed) == 1 else 'ies'} deleted" if removed else ""))
+        return jsonify(keep=keep, removed=len(removed))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         return sql_failure(exc, locals().get("settings"))
 

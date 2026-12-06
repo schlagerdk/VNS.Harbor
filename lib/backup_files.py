@@ -285,10 +285,11 @@ def history(data):
 
 
 def keep(data):
-    """The folder's rules: those given saved (history/keep.json), and the ones in force returned"""
+    """The folder's rules: those given saved (history/keep.json) and every database's copies thinned by them at once,
+    and the ones in force returned with the copies deleted"""
     root = Path(data["directory"]).resolve(strict=True)
     if data.get("keep") is None:
-        return {"keep": read_keep(root)}
+        return {"keep": read_keep(root), "removed": []}
     rules = checked_keep(data["keep"])
     folder = root / HISTORY
     if folder.is_symlink():
@@ -299,7 +300,11 @@ def keep(data):
     part = folder / ("." + KEEP_FILE + ".part")
     part.write_text(json.dumps(rules, indent=2) + "\n")
     os.replace(part, folder / KEEP_FILE)
-    return {"keep": rules}
+    removed = []
+    for each in sorted(folder.iterdir()):
+        if each.is_dir() and not each.is_symlink():
+            removed += prune(each, rules)
+    return {"keep": rules, "removed": removed}
 
 
 if __name__ == "__main__":

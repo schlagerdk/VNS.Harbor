@@ -551,12 +551,13 @@ def keep_copy(settings, path):
 
 
 def backup_keep(settings, rules=None):
-    """The backup folder's keep rules (last, hourly, daily, weekly, monthly, yearly): rules given saved"""
+    """The backup folder's keep rules (last, hourly, daily, weekly, monthly, yearly): rules given saved and the history
+    thinned by them at once ({"keep", "removed"})"""
     if postgres(settings):
         return pg().backup_keep(settings, rules)
     if not history_reachable(settings):
         raise ValueError("Harbor reaches no backup folder of this connection to keep a history in")
-    return file_operation(settings, "keep", {}, keep=rules)["keep"]
+    return file_operation(settings, "keep", {}, keep=rules)
 
 
 def history_copies(settings, with_primary=False):

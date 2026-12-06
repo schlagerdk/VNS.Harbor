@@ -171,10 +171,10 @@ def keep_copy(settings, path):
 
 
 def backup_keep(settings, rules=None):
-    """The backup folder's keep rules: rules given saved"""
+    """The backup folder's keep rules: rules given saved and the history thinned by them ({"keep", "removed"})"""
     folder = backup_folder(settings)
     folder.mkdir(parents=True, exist_ok=True)
-    return backup_files().keep({"directory": str(folder), "keep": rules})["keep"]
+    return backup_files().keep({"directory": str(folder), "keep": rules})
 
 
 def history_copies(settings, with_primary=False):

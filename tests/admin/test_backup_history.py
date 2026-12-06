@@ -81,6 +81,20 @@ class ArchiveTests(unittest.TestCase):
         # The primary is never touched
         self.assertEqual(path.read_bytes(), b"backup 3")
 
+    def test_saved_rules_thin_every_database_s_history_at_once(self):
+        start = datetime(2026, 12, 4, 0, 15)
+        for name in ("shop.dk.bak", "blog.dk.bak"):
+            for index in range(4):
+                files.archive({"directory": str(self.root), "files": {str(self.backup(name, start + timedelta(hours=index))): None},
+                               "keep": dict.fromkeys(files.KEEP, 0)})
+        done = files.keep({"directory": str(self.root), "keep": {"last": 2, "hourly": 0, "daily": 0, "weekly": 0, "monthly": 0, "yearly": 0}})
+        self.assertEqual(len(done["removed"]), 4)
+        for name in ("shop.dk", "blog.dk"):
+            folder = self.root / "history" / name
+            self.assertEqual(sorted(item.name for item in folder.iterdir()), ["2026-12-04_021500.bak", "2026-12-04_031500.bak"])
+        # Only reading the rules deletes nothing
+        self.assertEqual(files.keep({"directory": str(self.root)})["removed"], [])
+
     def test_the_same_backup_is_copied_once(self):
         path = self.backup("shop.dk.bak", datetime(2026, 12, 4, 12, 15))
         files.archive({"directory": str(self.root), "files": {str(path): None}})

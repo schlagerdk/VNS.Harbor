@@ -9098,13 +9098,15 @@ function askBackupKeep(keep) {
 	const fields = el("div", { className: "keep-grid" }, ...KEEP_RULES.map(([key, label]) =>
 		el("label", {}, label, el("input", { type: "number", name: key, min: 0, max: 1000, step: 1, inputMode: "numeric", required: true, value: keep[key] }))));
 	openFormDialog({ icon: "sliders", title: "Keep backups", ok: "Save",
-		text: "Each backup replaces the database's primary file and leaves a copy in the backup folder's history. The copies are thinned as Proxmox thins its backups: the last few, and the newest of each hour, day, week, month and year, as many of each as set here. 0 keeps none by that rule; all 0 keeps every copy.",
+		text: "Each backup replaces the database's primary file and leaves a copy in the backup folder's history. The copies are thinned as Proxmox thins its backups: the last few, and the newest of each hour, day, week, month and year, as many of each as set here. 0 keeps none by that rule; all 0 keeps every copy. Saving deletes the copies the rules no longer keep at once.",
 		fields: [fields], submit: async (form) => {
 			const wanted = Object.fromEntries(KEEP_RULES.map(([key]) => [key, Number(form.querySelector(`input[name=${key}]`).value)]));
 			const saved = await api(`/api/sql/${encodeURIComponent(sqlSelected())}/keep`, { method: "POST", json: { keep: wanted } });
 			sqlSnapshot.keep = saved.keep;
 			showBackupKeep(saved.keep);
-			toast("The backup history's rules are saved: the next backup thins it by them.", "ok");
+			toast(saved.removed ? `The backup history's rules are saved, and ${saved.removed} cop${saved.removed === 1 ? "y" : "ies"} they no longer keep ${saved.removed === 1 ? "was" : "were"} deleted.`
+				: "The backup history's rules are saved: every copy there is kept by them.", "ok");
+			if (saved.removed) await refreshSql();
 		} });
 }
 
