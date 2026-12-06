@@ -1209,6 +1209,7 @@ a.btn-link .ico { width: 13px; height: 13px; flex: none; }
 	border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--line)); background: color-mix(in srgb, var(--tone) 9%, var(--panel2)); color: var(--tone); }
 /* The table designer: a line a column, the SQL shown before it runs */
 dialog#dlg-form.wide { width: min(1180px, 96vw); }
+dialog#dlg-form.narrow { width: min(520px, 92vw); }
 .design-names { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .design-names.single { grid-template-columns: minmax(0, 1fr); }
 .design-schema { display: grid; gap: 4px; align-content: start; margin-bottom: 12px; }

@@ -3370,7 +3370,7 @@ function askToEnvironment(site, back) {
 		? "Its project and source are put back in its folder from when it was made an environment, and what it runs now, with its data, goes in its publish folder again. It stops for as long as a publish takes. Move it out of the main site on the other server first."
 		: "Its publish folder becomes its folder, as an environment on a server has it, and its project and source are kept aside on this server, not deleted. It stops for as long as a publish takes. Then a main site on another server (a copy of this one) can add it as an environment.";
 	openFormDialog({ icon: "sync", title: back ? `Convert ${site.name} to a main site?` : `Convert ${site.name} to an environment?`,
-		ok: back ? "Convert to main site" : "Convert to environment", okIcon: "sync", text,
+		ok: back ? "Convert to main site" : "Convert to environment", okIcon: "sync", text, narrow: true,
 		// It changes the site itself: its name typed first, as the other confirmations ask, so it is never a slip
 		fields: [confirmField(site.name)],
 		submit: async (form) => {
@@ -11685,9 +11685,11 @@ function menuCard() {
 // A dialog of fields for a setting saved straight away (not a task): submit(form) saves, and closes it when it went well.
 // Without ok it only shows (a log): its one button closes it.
 const formDialog = $("#dlg-form");
-function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "check", submit = null, extra = [], wide = false, danger = false, closeOnly = false }) {
+function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "check", submit = null, extra = [], wide = false, narrow = false, danger = false, closeOnly = false }) {
 	showFormError("");
 	formDialog.classList.toggle("wide", wide);
+	// narrow: a confirmation (a name typed and one button), as wide as the other confirmations (ask)
+	formDialog.classList.toggle("narrow", narrow && !wide);
 	// A delete looks as every other confirmation that deletes (ask with danger): no banner or icon at the top, its title
 	// red, its button the plain one made red, without an icon; any other has the banner and a green button with a check
 	formDialog.classList.toggle("danger", danger);
