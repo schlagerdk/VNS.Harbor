@@ -485,6 +485,61 @@ def health(system, name):
         raise Stop(f"{name} could not be measured: {(result.stderr or result.stdout).strip().splitlines()[-1:] or 'no answer'}") from None
 
 
+# ---- the OS on the mail server: its updates installed, and a restart, as Updates does on a Harbor server
+
+OS_ENV = "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a"
+APT = "apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+
+
+def os_update(system, name, scope):
+    """The OS updates installed on the mail server over SSH: the security updates (security) or all of them (all), a
+    changed config file kept as it is, apt waiting while unattended-upgrades holds its lock, nothing removed. Docker
+    among them restarts mailcow's containers, which start again by themselves"""
+    from harbor.server.servers import remote
+    if scope not in ("security", "all"):
+        raise Stop("Install the security updates or all of them.")
+    entry = _entry(system, name)
+    steps = ["Finish an update that was stopped", "Read the package lists", "Install the security updates" if scope == "security" else "Install the updates",
+             "Read what waits now"]
+    system.plan(steps)
+    system.step(steps[0])
+    # In one shell, so sudo (a login that is not root's) runs it all with its variables
+    apt = lambda command: remote(system, entry, "bash -c " + shlex.quote(f"{OS_ENV}; {command}"), capture=False)
+    apt("dpkg --force-confdef --force-confold --configure -a")
+    system.step(steps[1])
+    apt("apt-get -o DPkg::Lock::Timeout=600 update")
+    system.step(steps[2])
+    names = None
+    if scope == "security":
+        names = [item["name"] for item in (health(system, name).get("updates") or {}).get("packages", []) if item.get("security")]
+        if names:
+            apt(f"{APT} install --only-upgrade " + " ".join(shlex.quote(item) for item in names))
+    else:
+        apt(f"{APT} upgrade --with-new-pkgs")
+    system.step(steps[3])
+    found = health(system, name).get("updates") or {}
+    done = "No security update waited." if names == [] else f"{len(names)} security update{'' if len(names) == 1 else 's'} installed." if names else "The updates are installed."
+    left = f" {found.get('count')} update{'' if found.get('count') == 1 else 's'} still wait." if found.get("count") else " Nothing waits now."
+    system.say(done + left + (" The server asks to be restarted." if found.get("reboot") else ""))
+
+
+def reboot(system, name):
+    """The mail server restarted: mailcow's containers start again with Docker. Mail sent meanwhile waits at the sender"""
+    from harbor.server.servers import remote
+    entry = _entry(system, name)
+    system.plan([f"Restart {name}", "Wait for it to answer"])
+    system.step(f"Restart {name}")
+    remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
+    system.step("Wait for it to answer")
+    time.sleep(20)
+    for _ in range(36):
+        if _run(system, entry, "true", check=False).ok:
+            system.say(f"{name} is back. mailcow's containers start with Docker: Status shows when they run.")
+            return
+        time.sleep(5)
+    raise Stop(f"{name} did not answer within three minutes of its restart: look at it in Proxmox.")
+
+
 # ---- mailcow's own update (update.sh), run on its server
 
 def update_check(system, name):

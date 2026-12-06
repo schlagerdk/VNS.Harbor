@@ -245,6 +245,41 @@ class ConnectTests(unittest.TestCase):
 		self.assertEqual(self.asked, [])
 
 
+class OsUpdateTests(unittest.TestCase):
+	"""The mail server's OS updates installed from Mail's Status (1.0.203): it said Updates waiting, with nowhere to
+	install them. Over SSH, in one shell (sudo runs it all), the security ones by name"""
+
+	def setUp(self):
+		import json
+		import tempfile
+		from pathlib import Path
+		from unittest.mock import patch
+		from harbor.core.system import RecordingSystem
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		root = Path(folder.name)
+		(root / "var/lib/harbor").mkdir(parents=True)
+		(root / "var/lib/harbor/servers.json").write_text(json.dumps({"mail-01": {"host": "10.0.0.100", "user": "admin", "port": 22, "mail": True}}))
+		self.system = RecordingSystem(root=root, answers={})
+		measured = {"updates": {"count": 2, "reboot": False, "packages": [{"name": "openssl", "security": True}, {"name": "vim", "security": False}]}}
+		patcher = patch.object(mail_server, "health", lambda system, name: measured)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def test_the_security_updates_by_name(self):
+		mail_server.os_update(self.system, "mail-01", "security")
+		commands = [line for line in self.system.commands if "apt-get" in line or "dpkg" in line]
+		self.assertTrue(all("admin@10.0.0.100 sudo -n bash -c" in line for line in commands), commands)
+		self.assertIn("install --only-upgrade openssl", commands[-1])
+		self.assertNotIn("vim", commands[-1])
+
+	def test_all_of_them(self):
+		mail_server.os_update(self.system, "mail-01", "all")
+		self.assertIn("upgrade --with-new-pkgs", [line for line in self.system.commands if "apt-get" in line][-1])
+		with self.assertRaises(mail_server.Stop):
+			mail_server.os_update(self.system, "mail-01", "everything")
+
+
 class RemoveMailServerTests(unittest.TestCase):
 	"""Remove server on the mail server asks whether Mail keeps its mailcow: kept, only the server is no longer named
 	(Relay and Update need it); forgotten, Mail's address and API key go too"""

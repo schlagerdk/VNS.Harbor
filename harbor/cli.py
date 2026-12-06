@@ -473,6 +473,12 @@ def _servers(args, system):
     elif args.command == "mail-link":
         from harbor.server import mail_server
         mail_server.link(system, args.name)
+    elif args.command == "mail-os-update":
+        from harbor.server import mail_server
+        mail_server.os_update(system, args.name, args.scope)
+    elif args.command == "mail-reboot":
+        from harbor.server import mail_server
+        mail_server.reboot(system, args.name)
     elif args.command == "mail-connect":
         from harbor.server import mail_server
         system.plan(mail_server.CONNECT_STEPS)
@@ -1476,6 +1482,13 @@ def parser():
     command.add_argument("--set", action="store_true")
     command.set_defaults(handler=_servers)
     command = other.add_parser("mail-health", help="how the server is now (memory, swap, load, disks, OS updates, uptime), as JSON")
+    command.add_argument("name")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-os-update", help="the OS updates installed on the mail server: the security updates, or all of them (none removed)")
+    command.add_argument("name")
+    command.add_argument("scope", choices=("security", "all"))
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-reboot", help="the mail server restarted, and waited for until it answers")
     command.add_argument("name")
     command.set_defaults(handler=_servers)
     command = other.add_parser("mail-update", help="mailcow on the server updated by its own update.sh, or (--check) whether it has an update, as JSON")

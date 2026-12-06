@@ -8095,6 +8095,14 @@ def servers_command(data):
         return f"Set up Harbor's mail through {name}", harbor + ["mail-connect", name], {}
     if action == "mail_update":
         return f"Update mailcow on {name}", harbor + ["mail-update", name], {}
+    if action == "mail_os_update":
+        # The OS on the mail server: its security updates, or all of them
+        scope = data.get("scope")
+        if scope not in ("security", "all"):
+            abort(400, "Install the security updates or all of them")
+        return (f"Install the security updates on {name}" if scope == "security" else f"Install the OS updates on {name}"), harbor + ["mail-os-update", name, scope], {}
+    if action == "mail_reboot":
+        return f"Restart {name}", harbor + ["mail-reboot", name], {}
     if action == "mail_relay":
         # Who may send without a login: the networks (their names kept here, with Mail's settings), or the two files
         # as typed (Advanced)

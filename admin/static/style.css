@@ -5103,6 +5103,8 @@ dialog.newsite .locked-field > input.locked-field-input:focus { outline: none; }
 .relay-list { display: grid; }
 .relay-row { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 16px; }
 .relay-row + .relay-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.mail-os-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.mail-os-actions:empty { display: none; }
 .relay-add { border-top: 1px dashed var(--line); background: rgba(255, 255, 255, .015); }
 .relay-network { min-width: 0; }
 .relay-row input { min-width: 0; height: 34px; }

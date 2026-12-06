@@ -12013,8 +12013,10 @@ function healthUpdatesCard(updates) {
 // What an update restarts, by the packages it takes: said before it is installed
 const OS_UPDATE_RESTARTS = [[/^apache2/, "Apache: every site is away for a moment"], [/^mssql-server/, "Microsoft SQL Server: the sites on it wait until it is back"],
 	[/^postgresql/, "PostgreSQL: the sites on it wait until it is back"], [/^(dotnet|aspnetcore)-/, "The .NET sites that use it, once they are restarted"],
-	[/^(linux-image|linux-generic|linux-modules)/, "A new kernel: the server asks to be restarted afterwards"], [/^openssh-server/, "SSH"]];
-function askOsUpdate(updates) {
+	[/^(linux-image|linux-generic|linux-modules)/, "A new kernel: the server asks to be restarted afterwards"], [/^openssh-server/, "SSH"],
+	[/^(docker-ce|containerd)/, "Docker: its containers (mailcow's) are away for a moment"]];
+// start: how the scope chosen is installed (the mail server's, over SSH); without, on this server
+function askOsUpdate(updates, start = null) {
 	const security = updates.packages.filter((item) => item.security);
 	let scope = security.length ? "security" : "all";
 	const restarts = el("ul", { className: "os-update-restarts" });
@@ -12038,6 +12040,7 @@ function askOsUpdate(updates) {
 			el("div", { className: "ns-section", textContent: "What it restarts" }), restarts,
 			el("p", { className: "hint", textContent: "A config file changed here is kept as it is. apt waits if unattended-upgrades is installing just now." })],
 		submit: async () => {
+			if (start) return start(scope);
 			const t = await openTask({ kind: "server_tool", tool: "os_update", scope });
 			if (t) t.afterTask = afterOsUpdate;
 		} });
@@ -15550,7 +15553,15 @@ async function mailServerHealth(box, note) {
 			el("div", { className: "relay-row mail-update-row" },
 				el("span", { className: "dns-chip mail-state " + (!updates ? "unknown" : updates.reboot ? "bad" : waiting ? "warn" : "ok"),
 					textContent: !updates ? "Unknown" : updates.reboot ? "Restart needed" : waiting ? "Updates waiting" : "Up to date" }),
-				el("span", { className: "relay-label-text", textContent: said, title: (updates?.packages || []).map((item) => item.name).join(", ") })));
+				el("span", { className: "relay-label-text", textContent: said, title: (updates?.packages || []).map((item) => item.name).join(", ") }),
+				// Installed and restarted from here, as Updates does on a Harbor server: over SSH, in the step window
+				el("span", { className: "mail-os-actions" },
+					...(updates?.count ? [tonedButton("Install updates…", "download", "green", () => askOsUpdate(updates,
+						async (scope) => afterServers(await runServers({ action: "mail_os_update", name: found.server, scope }), () => run(showMailStatus))))] : []),
+					...(updates?.reboot ? [tonedButton("Restart…", "restart", "orange", async () => {
+						if (!await ask({ title: `Restart ${found.server}?`, message: `The mail server restarts: mail waits at its senders for the minute or two it is away, and mailcow's containers start again with Docker.`, input: false, ok: "Restart" })) return;
+						afterServers(await runServers({ action: "mail_reboot", name: found.server }), () => run(showMailStatus));
+					})] : []))));
 	} catch (failure) {
 		box.replaceChildren(el("p", { className: "muted relay-none", textContent: failure.message }));
 	}

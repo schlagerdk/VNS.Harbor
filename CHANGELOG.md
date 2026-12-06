@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.204] - Unreleased
+
+### Changed
+
+- Mail, Status: the mail server's OS updates are installed from there (Install updates…, the security ones or all, as
+  Updates does on a Harbor server, over SSH in the step window), and it is restarted there when it asks (Restart…); it
+  said Updates waiting with nowhere to install them
+
 ## [1.0.203] - 2026-12-06
 
 ### Changed

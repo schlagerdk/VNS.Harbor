@@ -139,6 +139,12 @@ class ServerToolCommandTests(unittest.TestCase):
             with self.assertRaises(BadRequest, msg=wrong):
                 self.ns["servers_command"]({"action": "member_hosts", "name": "all", "state": "on", "names": wrong})
 
+    def test_the_mail_servers_os(self):
+        self.assertEqual(self.ns["servers_command"]({"action": "mail_os_update", "name": "mail-01", "scope": "security"})[1][2:], ["servers", "mail-os-update", "mail-01", "security"])
+        self.assertEqual(self.ns["servers_command"]({"action": "mail_reboot", "name": "mail-01"})[1][2:], ["servers", "mail-reboot", "mail-01"])
+        with self.assertRaises(BadRequest):
+            self.ns["servers_command"]({"action": "mail_os_update", "name": "mail-01", "scope": "everything"})
+
     def test_only_administrators_start_them(self):
         source = (APP / "app.py").read_text()
         self.assertRegex(source, r'ADMIN_TASKS = \{"servers", "server_tool"')
