@@ -13048,10 +13048,23 @@ async function mailCard() {
 	const card = toolCard({ icon: "send", tone: "blue", title: "Mail server", detail: mail.host ? `${mail.host}:${mail.port} · from ${mail.sender}` + (mailDefaultTo.length ? ` · to ${mailDefaultTo.join(", ")}` : "") : "SMTP, for the mail Harbor sends",
 		state: mail.host ? "Set up" : "Not set up", stateClass: mail.host ? "ok" : "",
 		text: mail.host ? "All mail from Harbor goes through it, such as keep-alive's reports." : "Set one up so Harbor can send mail, such as keep-alive's reports of what is wrong with the sites.",
-		// Its test is in its dialog, with what is typed there
-		actions: [mail.host ? tonedButton("Edit…", "pencil", "amber", () => askMail(mail)) : toolButton("Set up…", () => askMail(mail), "primary")] });
+		// Its test with what is typed is in its dialog; Send test sends one from this server as saved (also one that takes
+		// the master's, so each server's own way to the mail server is tried)
+		actions: [...(mail.host ? [tonedButton("Send test", "send", "teal", () => run(() => sendMailTest(mail)))] : []),
+			mail.host ? tonedButton("Edit…", "pencil", "amber", () => askMail(mail)) : toolButton("Set up…", () => askMail(mail), "primary")] });
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
 	return card;
+}
+
+// A test mail from the server chosen, through the mail server as saved there: to the address typed, its default first
+async function sendMailTest(mail) {
+	const server = pickedServer || "this server";
+	const to = await ask({ title: `Send a test from ${server}`, message: `A test mail from ${server} through ${mail.host}, as its own mail goes: it shows that ${server} can send.`,
+		value: (mail.to || [])[0] || "", placeholder: "ops@example.com", ok: "Send test" });
+	if (!to) return;
+	// /api/mail/ is the master's (mailcow's): the test is asked of the server chosen by name
+	await api("/api/mail/test", { json: { to: to.trim() }, server: pickedServer || "" });
+	toast(`Sent from ${server} to ${to.trim()}: see that it arrives.`, "ok");
 }
 
 function askMail(mail) {
@@ -13080,7 +13093,8 @@ function askMail(mail) {
 		testSaid.className = "hint mail-test-said";
 		testSaid.textContent = "Sending…";
 		try {
-			await api("/api/mail/test", { json: { to: testTo.value.trim(), settings: typed($("#form-dialog")) } });
+			// From the server chosen, not the master (/api/mail/ is the master's)
+			await api("/api/mail/test", { json: { to: testTo.value.trim(), settings: typed($("#form-dialog")) }, server: pickedServer || "" });
 			testSaid.classList.add("ok");
 			testSaid.textContent = `Sent to ${testTo.value.trim()}: see that it arrives, then save.`;
 		} catch (error) {
@@ -13199,7 +13213,7 @@ function keepAliveCard(keepAlive) {
 		card.append(el("div", { className: "keep-alive-report" },
 			el("span", { className: "keep-alive-report-icon" }, svgIcon("bell")),
 			el("div", { className: "keep-alive-report-text" }, el("strong", { textContent: "Email report" }),
-				el("small", { textContent: (report?.enabled ? `On · mailed to ${report.emails.join(", ")}` : "Off") + " · under Notifications" })),
+				el("small", { textContent: (report?.enabled ? `On · mailed to ${report.emails.length ? report.emails.join(", ") : keepAlive.mail_to?.length ? `${keepAlive.mail_to.join(", ")} (the default)` : "no one yet"}` : "Off") + " · under Notifications" })),
 			el("div", { className: "keep-alive-report-actions" },
 				tonedButton("Log", "file", "blue", showKeepAliveLog),
 				tonedButton("Notifications", "bell", "pink", () => go("#server/notifications")))));

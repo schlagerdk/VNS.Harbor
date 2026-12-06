@@ -237,6 +237,7 @@ class KeepAliveTests(unittest.TestCase):
         api_helper = Mock(load=lambda: helper.load(config),
                           save=lambda data: helper.save(data, config), validate=helper.validate)
         api_helper.report.load_mail.return_value = {}
+        api_helper.report.default_recipients.return_value = ["ops@example.com"]
         api_helper.STATE = self.root / "state"
         ns = {"app": app, "request": request, "jsonify": jsonify, "os": os, "require_admin": lambda: None,
               "is_admin": lambda: True, "audit": lambda message: None, "_keep_alive_module": api_helper,
@@ -244,6 +245,8 @@ class KeepAliveTests(unittest.TestCase):
         exec(compile(ast.Module(body=[node], type_ignores=[]), "keep alive api", "exec"), ns)
         client = app.test_client()
         self.assertEqual(client.get("/api/keep-alive").json["interval_minutes"], 5)
+        # Who the report goes to where it names no one, for General's line
+        self.assertEqual(client.get("/api/keep-alive").json["mail_to"], ["ops@example.com"])
         response = client.put("/api/keep-alive", json={"enabled": False, "interval_minutes": 7})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(helper.load(config), {"enabled": False, "interval_minutes": 7})

@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.201] - Unreleased
+
+### Fixed
+
+- General: Site keep-alive's Email report said "mailed to" with no one when the report uses the mail server's default
+  recipients; it names them now
+- Notifications: the mail server card has Send test, also on a member that takes the master's, so each server's own way
+  to the mail server can be tried; the test in its dialog is sent from the server chosen too, not from the master
+
 ## [1.0.200] - 2026-12-06
 
 ### Changed

@@ -192,7 +192,10 @@ def api_keep_alive():
         except (OSError, ValueError):
             last_run = None
         return jsonify(**settings, installed=os.path.isfile("/etc/cron.d/vns-keep-alive"), last_run=last_run,
-                       mail=bool(_keep_alive_module.report.load_mail().get("host")) if is_admin() else None, **(pushed if request.method == "PUT" and "report" in changes else {}))
+                       mail=bool(_keep_alive_module.report.load_mail().get("host")) if is_admin() else None,
+                       # Who the report goes to where it names no one: the mail server's default recipients
+                       mail_to=_keep_alive_module.report.default_recipients() if is_admin() else None,
+                       **(pushed if request.method == "PUT" and "report" in changes else {}))
     except FileNotFoundError:
         return error("Keep-alive is not installed. Run harbor server init on this server.", 503)
     except ValueError as exc:
