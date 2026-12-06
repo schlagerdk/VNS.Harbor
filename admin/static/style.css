@@ -3806,6 +3806,13 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .site-attention-row small { color: var(--muted); white-space: nowrap; }
 .site-attention-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .site-attention-row button { padding: 4px 11px; font-size: 12.5px; }
+/* Clear all at the end of the head; a part's own list (Settings): dot, whose, what, Clear */
+.attention-clear-all { margin-left: auto; }
+.site-attention-head .attention-clear-all button { padding: 4px 11px; font-size: 12.5px; }
+.attention-strip-row { grid-template-columns: 10px auto minmax(0, 1fr) auto; }
+.site-attention-server { justify-self: start; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--server-tone, var(--muted)) 16%, transparent);
+	color: var(--server-tone, var(--muted)); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.site-attention-server:empty { display: none; }
 .site-attention-more { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 12px; }
 @media (max-width: 700px) {
 	.site-attention-row { grid-template-columns: 10px minmax(0, 1fr) auto auto; row-gap: 4px; }
@@ -3813,6 +3820,11 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.site-attention-actions { grid-row: 1; grid-column: 4; }
 	.site-attention-why { grid-column: 2 / -1; white-space: normal; }
 	.site-attention-row small { grid-column: 2 / -1; }
+	/* A part's own list: whose and Clear on the first line, what under them */
+	.attention-strip-row { grid-template-columns: 10px minmax(0, 1fr) auto; }
+	.attention-strip-row .site-attention-server { grid-row: 1; grid-column: 2; }
+	.attention-strip-row .site-attention-actions { grid-row: 1; grid-column: 3; }
+	.attention-strip-row .site-attention-why { grid-row: 2; grid-column: 2 / -1; }
 }
 /* A card in the grid of environments is never wider than its column */
 .envs > .env, .env-targets > .env { min-width: 0; }

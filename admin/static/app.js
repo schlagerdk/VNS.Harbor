@@ -1637,6 +1637,8 @@ async function loadSites() {
 	// What keep-alive finds wrong now, for Needs attention and each card's state (an administrator's view)
 	if (currentUser.admin) {
 		keepAliveProblems = await api("/api/keep-alive/log").then((log) => log.problems || []).catch(() => []);
+		// What an administrator cleared of them: left out while it says the same
+		attentionDismissed = await api("/api/attention/dismiss").then((data) => data.dismissed || {}).catch(() => ({}));
 		// On the master: each member's too, each said by its server (a member that does not answer is left out)
 		if (onMasterItself()) {
 			const found = await Promise.all(joinedMembers().map((server) => api(viaPath(server, "/api/keep-alive/log"))
@@ -2603,6 +2605,8 @@ function compactEnvironmentRow(site, env, environment) {
 
 // ---- Needs attention on the overview: what keep-alive finds wrong, a failed service, an environment gone from its server
 let keepAliveProblems = [];
+// The badges cleared ({key: what it said then}), the sites' problems among them (Clear in Needs attention)
+let attentionDismissed = {};
 const KEEP_ALIVE_WORDS = { down: "Not answering", certificate: "Certificate error", certificate_soon: "Certificate expires soon", service: "Service failed", stopped: "Site stopped" };
 
 // The environment keep-alive means by a name: the site itself, site/target for one on another server, or its folder
@@ -2629,7 +2633,7 @@ function siteProblems(site) {
 		// Started since keep-alive last looked: not said as stopped any more (it clears it at its next run)
 		if (problem.check === "stopped" && env.state === "active") continue;
 		found.push({ env, tone: problem.check === "certificate_soon" ? "warn" : "bad", why: `${KEEP_ALIVE_WORDS[problem.check] || problem.check}: ${problem.message}`,
-			since: problem.since, check: problem.check });
+			since: problem.since, check: problem.check, key: `site:${problem.server || ""}|${problem.name}|${problem.check}`, seen: String(problem.since || "") });
 	}
 	// Past a size limit (Usage): the site's, an environment's, or its user's
 	// A part past its own share is what is wrong: the site past its limit then is not said as well
@@ -2639,15 +2643,20 @@ function siteProblems(site) {
 		if (partOver && item.kind === "site" && item.name === site.name) continue;
 		const env = item.kind === "site" && item.name === site.name ? site.environments.find((other) => !isTarget(other))
 			: item.kind === "environment" && item.site === site.name ? site.environments.find((other) => envKeyOf(other) === item.target) : null;
-		if (env) found.push({ env, tone: "warn", check: "usage", usage: item, why: `Uses ${usageSize(item.size_mb)} of the ${usageSize(item.limit_mb)} it may` + (item.user_id ? ` (${item.user}'s limit)` : "") });
+		if (env) found.push({ env, tone: "warn", check: "usage", usage: item, why: `Uses ${usageSize(item.size_mb)} of the ${usageSize(item.limit_mb)} it may` + (item.user_id ? ` (${item.user}'s limit)` : ""),
+			key: `site-usage:${item.server || ""}|${item.kind}|${item.site || item.name}|${item.target || ""}`, seen: String(item.limit_mb) });
 	}
+	// As the list reads it now, said once more when keep-alive finds it again later (its since)
+	const state = (env, kind) => ({ key: `site-state:${site.harbor_server || ""}|${site.name}|${envKeyOf(env)}|${kind}`,
+		seen: String(keepAliveProblems.find((problem) => here(problem) && problemEnvironment(site, problem.name) === env && problem.check === kind)?.since || kind) });
 	for (const env of site.environments) {
-		if (env.state === "failed" && !found.some((item) => item.env === env && item.check === "service")) found.push({ env, tone: "bad", why: "Its service has failed" });
+		if (env.state === "failed" && !found.some((item) => item.env === env && item.check === "service")) found.push({ env, tone: "bad", why: "Its service has failed", ...state(env, "service") });
 		// Stopped as the list of sites reads it now: said at once, not first at keep-alive's next run
-		if (env.state === "inactive" && !found.some((item) => item.env === env && item.check === "stopped")) found.push({ env, tone: "bad", check: "stopped", why: `${KEEP_ALIVE_WORDS.stopped}: its service is stopped` });
-		if (isMissingEnv(env)) found.push({ env, tone: "bad", why: `Not found on ${env.host || "its server"}` });
+		if (env.state === "inactive" && !found.some((item) => item.env === env && item.check === "stopped")) found.push({ env, tone: "bad", check: "stopped", why: `${KEEP_ALIVE_WORDS.stopped}: its service is stopped`, ...state(env, "stopped") });
+		if (isMissingEnv(env)) found.push({ env, tone: "bad", why: `Not found on ${env.host || "its server"}`, ...state(env, "missing") });
 	}
-	return found;
+	// One cleared (Clear in Needs attention) is not said while it says the same
+	return found.filter((item) => !item.key || attentionDismissed[item.key] !== item.seen);
 }
 
 // Needs attention, above the cards: each problem of the sites shown, the worst first, with a way straight to it
@@ -2658,8 +2667,13 @@ function renderSiteAttention(sites) {
 	rows.sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1) || (a.since || 0) - (b.since || 0));
 	box.hidden = !rows.length;
 	if (!rows.length) return box.replaceChildren();
+	const clear = async (cleared) => {
+		await clearAttention(cleared.filter((row) => row.key).map((row) => ({ key: row.key, seen: row.seen })));
+		renderSites();
+	};
 	box.replaceChildren(el("div", { className: "site-attention-head" }, svgIcon("alert"), el("strong", { textContent: "Needs attention" }),
-		el("span", { className: "site-attention-count", textContent: String(rows.length) })),
+		el("span", { className: "site-attention-count", textContent: String(rows.length) }),
+		el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(rows))))),
 		...rows.slice(0, 8).map((row) => {
 			const label = environmentLabel(row.site, row.env);
 			const open = () => { siteEnvFocus = { site: row.site.name, env: envKeyOf(row.env) }; go(siteLink(row.site.name)); };
@@ -2673,7 +2687,9 @@ function renderSiteAttention(sites) {
 				...(row.since ? [el("small", { textContent: "since " + formatDate(row.since * 1000) })] : []),
 				el("span", { className: "site-attention-actions" },
 					...(row.usage ? [tonedButton("Change limit…", "sliders", "amber", () => changeUsageLimit(row.usage))] : []),
-					tonedButton("Open", "chevron", "blue", open)));
+					tonedButton("Open", "chevron", "blue", open),
+					// Taken off the list and its badges while it says the same: back when something new happens
+					...(row.key ? [tonedButton("Clear", "x", "red", () => run(() => clear([row])))] : [])));
 		}),
 		...(rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${rows.length - 8} more: the Problem filter shows the sites` })] : []));
 }
@@ -11760,9 +11776,19 @@ $("#form-dialog-ok").addEventListener("click", () => {
 // ---- Health: how the server is (lib/server_health.py samples it every 5 minutes, and keeps 7 days), and its OS updates
 let healthData = null;
 let healthDays = 1;
-// Each measure its own hue, the same in every chart and tile; past a limit is told by the dashed line, not by colour
+// Each measure its own hue in the charts over time; a tile now is coloured by how it is (healthLevel)
 const HEALTH_NAMES = { disk: "Disk almost full", memory: "Memory almost full", swap: "Swap in use", updates: "Updates waiting", reboot: "Restart needed" };
-const HEALTH_TONES = { memory: "var(--blue)", swap: "var(--purple)", load: "#39c5bb", disk: "#db61a2" };
+const HEALTH_TONES = { memory: "var(--blue)", swap: "var(--purple)", load: "#8b93f8", disk: "#39c5bb" };
+// How a measure is now, as its tile's colour: green with room to spare, amber from 85 % of its limit, red at its limit
+// (without a limit, 75 % and 90 %); past: its alert is open, red whatever the number
+const HEALTH_LEVELS = { ok: "var(--green)", near: "#d29922", over: "var(--red)" };
+function healthLevel(value, limit, past = false) {
+	const at = parseFloat(value) || 0;
+	const top = limit || 90, near = limit ? limit * 0.85 : 75;
+	return past || at >= top ? "over" : at >= near ? "near" : "ok";
+}
+// Load by each CPU's share: under 0.7 room to spare, up to 1 busy, over 1 more than the CPUs keep up with
+const loadLevel = (load, cpus) => load / Math.max(1, cpus) >= 1 ? "over" : load / Math.max(1, cpus) >= 0.7 ? "near" : "ok";
 
 // The master's own Health: this server's and every member's, each its Now, and the charts of the one chosen
 let healthOf = null;
@@ -11825,18 +11851,23 @@ function drawHealth() {
 // What each measure is now, a tile each (the disks one each), the bar filled as far as it is used and the limit marked;
 // past: the keys past their limit. Health's Now, and Mail's Status for the mail server
 function healthTiles(now, limits = {}, past = new Set()) {
-	const tile = (key, title, value, detail, limit, tone) => el("div", { className: "health-tile" + (past.has(key) ? " past" : "") },
-		el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${tone}` }), title),
-		el("strong", { className: "health-tile-value", textContent: value }),
-		el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, parseFloat(value) || 0))}%;background:${tone}` }),
-			...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : [])),
-		el("small", { textContent: detail }));
+	// Coloured by how it is, not by what it measures: 10 % and 90 % memory do not look alike
+	const tile = (key, title, value, detail, limit) => {
+		const level = healthLevel(value, limit, past.has(key)), tone = HEALTH_LEVELS[level];
+		return el("div", { className: `health-tile level-${level}` + (past.has(key) ? " past" : "") },
+			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${tone}` }), title),
+			el("strong", { className: "health-tile-value", textContent: value }),
+			el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, parseFloat(value) || 0))}%;background:${tone}` }),
+				...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : [])),
+			el("small", { textContent: detail }));
+	};
+	const load = loadLevel(now.load, now.cpus);
 	return [
-		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory, HEALTH_TONES.memory),
-		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap, HEALTH_TONES.swap)]),
-		...Object.entries(now.disks || {}).map(([mount, disk]) => tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk, HEALTH_TONES.disk)),
-		el("div", { className: "health-tile" },
-			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${HEALTH_TONES.load}` }), "Load"),
+		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
+		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
+		...Object.entries(now.disks || {}).map(([mount, disk]) => tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk)),
+		el("div", { className: `health-tile level-${load}` },
+			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${HEALTH_LEVELS[load]}` }), "Load"),
 			el("strong", { className: "health-tile-value", textContent: now.load.toFixed(2) }),
 			el("small", { textContent: `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
 	];
@@ -19551,8 +19582,9 @@ function withMembers(own, members) {
 		for (const tab of MEMBER_PARTS) {
 			const item = found?.[tab];
 			if (!item) continue;
-			const into = merged[tab] ||= { count: 0, tone: "amber", title: "", focus: [] };
+			const into = merged[tab] ||= { count: 0, tone: "amber", title: "", focus: [], items: [] };
 			into.count += item.count || 0;
+			into.items = [...(into.items || []), ...(item.items || []).map((each) => ({ ...each, server: name }))];
 			if (item.tone === "red") into.tone = "red";
 			into.title = [into.title, `${name}: ${item.title}`].filter(Boolean).join("\n");
 			into.focus = [...(into.focus || []), ...(item.focus || []).map((key) => `${key}@${name}`)];
@@ -19619,18 +19651,53 @@ async function drawPickerBadges(own, server, shown) {
 	pick.setBadge("", badge(own));
 	for (const name of currentUser.members || []) pick.setBadge(name, badge(members[name]));
 }
+// Badges cleared: each on the server whose it is (a member's on the member), then every badge read again
+async function clearAttention(items) {
+	const byServer = {};
+	for (const item of items) (byServer[item.server || ""] ||= []).push({ key: item.key, seen: item.seen });
+	for (const [server, list] of Object.entries(byServer)) {
+		const saved = await api(viaPath(server, "/api/attention/dismiss"), { json: { items: list } });
+		if (!server) attentionDismissed = saved.dismissed || {};
+	}
+	membersAttentionAt = 0;
+	await refreshAttention();
+}
+// What waits on the part open, above its cards, each with Clear (and Clear all): the same list as its badge
+function drawAttentionStrip() {
+	for (const strip of document.querySelectorAll(".attention-strip")) strip.remove();
+	if (currentView !== "server") return;
+	const items = attentionFound[serverTab]?.items || [];
+	if (!items.length) return;
+	const pane = $("#server-pane-" + paneOf(serverTab));
+	if (!pane) return;
+	const box = el("div", { className: "site-attention attention-strip" },
+		el("div", { className: "site-attention-head" }, svgIcon("alert"), el("strong", { textContent: "Needs attention" }),
+			el("span", { className: "site-attention-count", textContent: String(items.reduce((sum, item) => sum + (item.count || 1), 0)) }),
+			el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clearAttention(items))))),
+		...items.map((item) => el("div", { className: "site-attention-row attention-strip-row " + (item.tone === "red" ? "bad" : "warn") },
+			el("i", { className: "site-attention-dot" }),
+			// Whose it is, on the master's own (its members' Health and Usage with its own); empty where it is this server's
+			item.server ? toneServer(el("span", { className: "site-attention-server", textContent: item.server }), item.server) : el("span"),
+			el("span", { className: "site-attention-why", textContent: item.title, title: item.title }),
+			el("span", { className: "site-attention-actions" }, tonedButton("Clear", "x", "red", () => run(() => clearAttention([item])))))));
+	const head = pane.querySelector(":scope > .server-pane-head");
+	head ? head.after(box) : pane.prepend(box);
+}
 async function refreshAttention() {
 	if (!currentUser?.admin) return;
 	const asked = ++attentionAsked;
 	const server = pickedServer;
 	let found = {};
 	try { found = await api(viaPath(server, "/api/attention")); } catch (error) { found = {}; }
+	// Whose each is: Clear sends it there
+	for (const item of Object.values(found)) for (const each of item.items || []) each.server = server;
 	const own = server ? null : found;
 	// The master's own with its members' (Health and Usage), where the master's Settings are shown
 	const members = !server && currentUser.master ? await membersAttention().catch(() => ({})) : {};
 	if (!server && currentUser.master) found = withMembers(found, members);
 	if (asked !== attentionAsked) return;
 	attentionFound = found;
+	drawAttentionStrip();
 	// This server's, on Settings in the top menu: how many wait in all, red when any of it is wrong. A member's shown in
 	// Settings does not change it
 	if (!server) {
@@ -21687,10 +21754,12 @@ async function askProxmoxGuest(item) {
 		line, el("strong", { className: "proxmox-row-value", textContent: value }), el("small", { textContent: detail }));
 	const bar = (value, tone) => el("div", { className: "health-bar proxmox-row-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, value))}%;background:${tone}` }));
 	const rows = el("div", { className: "proxmox-rows" },
-		row("CPU", "activity", `${now.cpu} %`, `of ${now.cpus} CPU${now.cpus === 1 ? "" : "s"}`, HEALTH_TONES.load, sparkline(history.cpu, HEALTH_TONES.load)),
-		row("Memory", "rows", `${percent(now.mem, now.maxmem)} %`, `${bytesText(now.mem)} of ${bytesText(now.maxmem)}`, HEALTH_TONES.memory, sparkline(history.memory, HEALTH_TONES.memory)),
-		...(now.maxdisk && guest.kind === "lxc" ? [row("Disk", "archive", `${percent(now.disk, now.maxdisk)} %`, `${bytesText(now.disk)} of ${bytesText(now.maxdisk)}`, HEALTH_TONES.disk,
-			bar(percent(now.disk, now.maxdisk), HEALTH_TONES.disk))] : []),
+		// Coloured by how each is, as Health's tiles are
+		row("CPU", "activity", `${now.cpu} %`, `of ${now.cpus} CPU${now.cpus === 1 ? "" : "s"}`, HEALTH_LEVELS[healthLevel(now.cpu)], sparkline(history.cpu, HEALTH_LEVELS[healthLevel(now.cpu)])),
+		row("Memory", "rows", `${percent(now.mem, now.maxmem)} %`, `${bytesText(now.mem)} of ${bytesText(now.maxmem)}`, HEALTH_LEVELS[healthLevel(percent(now.mem, now.maxmem))],
+			sparkline(history.memory, HEALTH_LEVELS[healthLevel(percent(now.mem, now.maxmem))])),
+		...(now.maxdisk && guest.kind === "lxc" ? [row("Disk", "archive", `${percent(now.disk, now.maxdisk)} %`, `${bytesText(now.disk)} of ${bytesText(now.maxdisk)}`, HEALTH_LEVELS[healthLevel(percent(now.disk, now.maxdisk))],
+			bar(percent(now.disk, now.maxdisk), HEALTH_LEVELS[healthLevel(percent(now.disk, now.maxdisk))]))] : []),
 		row(node.name, "server", `${node.cpu} %`, `node CPU · ${bytesText(node.mem)} used`, "var(--purple)", sparkline(history.node, "var(--purple)")));
 	// The nodes to move it to as option cards, each with how busy it is now: none chosen, Migrate off until one is
 	const target = el("input", { type: "hidden", name: "proxmox_node" });

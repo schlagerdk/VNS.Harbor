@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.202] - Unreleased
+
+### Changed
+
+- Every badge can be cleared: a part of Settings with a badge lists what waits there above its cards, each with Clear
+  and Clear all (a member's on the master's Health and Usage cleared on the member), and Needs attention on the sites
+  has Clear on each problem. One cleared stays away while it says the same, and comes back when something new happens
+  (another release, a job that fails again, a site that goes down again)
+- Health: a measure's tile (and a Proxmox guest's row) is coloured by how it is, not by what it measures: green with
+  room to spare, amber from 85 % of its limit, red at it (load by its share of the CPUs); the pink disk looked like a
+  warning when nothing was wrong
+
 ## [1.0.201] - 2026-12-06
 
 ### Fixed

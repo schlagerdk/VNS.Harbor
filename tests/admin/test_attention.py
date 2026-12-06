@@ -26,16 +26,22 @@ def read_json(path, default):
 
 def lifted(state, update=None, auto=None, servers=None, release="1.0.123-abc"):
 	tree = ast.parse(APP.read_text())
-	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention", "mail_error_shown", "servers_behind", "release_numbers")]
+	nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention", "mail_error_shown", "servers_behind", "release_numbers", "attention_dismissed")]
 	health = types.SimpleNamespace(read_json=read_json, STATE=state / "health", UNATTENDED_GRACE=2 * 24 * 3600)
 	jobs = types.SimpleNamespace(read_json=read_json, STATE=state / "cron-watch")
 	keep_alive = types.SimpleNamespace(report=types.SimpleNamespace(read_json=read_json, MAIL=state / "mail.json"), STATE=state / "keep-alive")
 	namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda data: data, "Path": Path, "DATA": str(state / "data"),
 				 "_health": health, "_cron_watch": jobs, "_keep_alive_module": keep_alive,
 				 "system_update_status": lambda: update or {"status": "current"}, "os": __import__("os"),
-				 "servers_status_kept": lambda: servers, "this_release": lambda: release, "time": __import__("time")}
+				 "servers_status_kept": lambda: servers, "this_release": lambda: release, "time": __import__("time"), "json": json,
+				 "ATTENTION_DISMISSED": str(state / "data" / "attention-dismissed.json")}
 	exec(compile(ast.Module(body=nodes, type_ignores=[]), "attention", "exec"), namespace)
-	return namespace["api_attention"]
+
+	# Each part as its badge says it; items: what is in it, each with Clear (raw: with them)
+	def attention(raw=False):
+		found = namespace["api_attention"]()
+		return found if raw else {tab: {key: value for key, value in item.items() if key != "items"} for tab, item in found.items()}
+	return attention
 
 
 class AttentionTests(unittest.TestCase):
@@ -141,3 +147,58 @@ class AttentionTests(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+class ClearedTests(unittest.TestCase):
+	"""Every badge can be cleared (1.0.201): it stays away while it says the same, and comes back when it says
+	something new"""
+
+	def setUp(self):
+		self.folder = tempfile.TemporaryDirectory()
+		self.addCleanup(self.folder.cleanup)
+		self.state = Path(self.folder.name)
+		for name in ("health", "cron-watch", "keep-alive", "data"):
+			(self.state / name).mkdir()
+
+	def write(self, path, data):
+		(self.state / path).write_text(json.dumps(data))
+
+	def test_cleared_while_it_says_the_same(self):
+		self.write("cron-watch/alerts.json", {"open": {"a": {"name": "Backup", "command": "/usr/local/bin/backup", "since": 100}}})
+		self.write("health/updates.json", {"security": 3})
+		attention = lifted(self.state, update={"status": "available", "mode": "release", "latest_version": "9.9.9"})
+		found = attention(raw=True)
+		items = {item["key"]: item for tab in found.values() for item in tab["items"]}
+		self.assertEqual(sorted(items), ["jobs:failing", "updates:harbor", "updates:os-updates"])
+		# The job and the new release cleared: only the OS's updates are left
+		self.write("data/attention-dismissed.json", {key: items[key]["seen"] for key in ("jobs:failing", "updates:harbor")})
+		found = attention(raw=True)
+		self.assertNotIn("jobs", found)
+		self.assertEqual(found["updates"]["count"], 1)
+		self.assertEqual([item["key"] for item in found["updates"]["items"]], ["updates:os-updates"])
+		# It fails again later, and another release is out: both are back
+		self.write("cron-watch/alerts.json", {"open": {"a": {"name": "Backup", "command": "/usr/local/bin/backup", "since": 900}}})
+		found = lifted(self.state, update={"status": "available", "mode": "release", "latest_version": "9.9.10"})(raw=True)
+		self.assertEqual(found["jobs"]["count"], 1)
+		self.assertIn("updates:harbor", [item["key"] for item in found["updates"]["items"]])
+
+	def test_clear_saves_what_it_said_and_refuses_what_is_not_one(self):
+		import os
+		import threading
+		from flask import Flask, jsonify, request
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_attention_dismiss", "attention_dismissed")]
+		app = Flask("attention-clear")
+
+		def write_json(path, value):
+			Path(path).write_text(json.dumps(value))
+		namespace = {"app": FakeApp(), "request": request, "jsonify": jsonify, "json": json, "os": os, "require_admin": lambda: None,
+					 "audit": lambda message: None, "error": lambda message, status=400: (jsonify(error=message), status),
+					 "ATTENTION_DISMISSED": str(self.state / "data" / "attention-dismissed.json"), "ATTENTION_LOCK": threading.Lock(),
+					 "_usage": types.SimpleNamespace(write_json=write_json)}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "attention clear", "exec"), namespace)
+		app.add_url_rule("/clear", "clear", namespace["api_attention_dismiss"], methods=["GET", "POST"])
+		client = app.test_client()
+		self.assertEqual(client.post("/clear", json={"items": [{"key": "jobs:failing", "seen": "a@100"}]}).json["dismissed"], {"jobs:failing": "a@100"})
+		self.assertEqual(client.get("/clear").json["dismissed"], {"jobs:failing": "a@100"})
+		for wrong in ({}, {"items": []}, {"items": [{"key": 1, "seen": "x"}]}, {"items": [{"key": "a"}]}):
+			self.assertEqual(client.post("/clear", json=wrong).status_code, 400, wrong)
