@@ -108,5 +108,66 @@ class ServerHealthTests(unittest.TestCase):
 		self.assertEqual(health.validate_settings({"disk": 0})["disk"], 0, "0: not watched")
 
 
+class SiteUsageTests(unittest.TestCase):
+	"""What each site uses, read from its service's cgroup and kept with the samples (1.0.206)"""
+	def setUp(self):
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		self.root = Path(folder.name)
+		(self.root / "www/shop.dk").mkdir(parents=True)
+		(self.root / "www/blog.dk").mkdir(parents=True)
+
+	def service(self, name, anon, file, shmem, usec):
+		folder = self.root / f"cgroup/{name}.service"
+		folder.mkdir(parents=True)
+		mib = 1024 * 1024
+		(folder / "memory.stat").write_text(f"anon {anon * mib}\nfile {file * mib}\nkernel 4096\nshmem {shmem * mib}\n")
+		(folder / "cpu.stat").write_text(f"usage_usec {usec}\nuser_usec 1\nsystem_usec 1\n")
+
+	def test_a_sites_own_memory_is_told_from_its_cache(self):
+		"""Harbor's admin held 77 MB and had 6.5 GB of files in the page cache: the cache is not its memory"""
+		self.service("shop.dk", anon=500, file=2400, shmem=100, usec=12_500_000)
+		self.service("cron", anon=5, file=1, shmem=0, usec=1)
+		found = health.sites_now(self.root / "www", self.root / "cgroup")
+		self.assertEqual(found, {"shop.dk": [600, 2300, 12.5]}, "only a site's service; shared memory its own, not cache")
+
+	def test_cpu_is_the_share_of_the_server_between_two_samples(self):
+		first = health.site_sample(None, {"shop.dk": [500, 0, 100.0]}, 1000, 4)
+		self.assertIsNone(first["sites"]["shop.dk"][3], "nothing to compare the first with")
+		second = health.site_sample(first, {"shop.dk": [500, 0, 400.0]}, 1300, 4)
+		self.assertEqual(second["sites"]["shop.dk"][3], 100.0, "300 CPU seconds in 300 seconds is one CPU in full, as top tells it")
+		restarted = health.site_sample(second, {"shop.dk": [500, 0, 2.0]}, 1600, 4)
+		self.assertIsNone(restarted["sites"]["shop.dk"][3], "restarted: its count began again")
+		later = health.site_sample(second, {"shop.dk": [500, 0, 900.0]}, 1300 + health.SITE_GAP + 1, 4)
+		self.assertIsNone(later["sites"]["shop.dk"][3], "samples too far apart")
+
+	def test_the_overview_has_now_the_days_most_and_each_hour(self):
+		now = 100_000
+		samples = [health.site_sample(None, {"shop.dk": [400, 0, 0.0]}, now - 7200, 2)]
+		samples.append(health.site_sample(samples[-1], {"shop.dk": [900, 0, 60.0]}, now - 7200 + 300, 2))
+		samples.append(health.site_sample(samples[-1], {"shop.dk": [700, 0, 66.0]}, now - 300, 2))
+		samples.append(health.site_sample(samples[-1], {"shop.dk": [700, 0, 72.0]}, now - 100, 2))
+		found = health.site_overview(samples, {"shop.dk": [650, 50, 80.0], "blog.dk": [800, 0, 1.0]}, now)
+		self.assertEqual([item["unit"] for item in found], ["blog.dk", "shop.dk"], "the most memory first")
+		shop = found[1]
+		self.assertEqual((shop["ram_mb"], shop["cache_mb"], shop["cpu"]), (650, 50, 3.0))
+		self.assertEqual((shop["ram_peak_day"], shop["cpu_peak_day"]), (900, 20.0))
+		self.assertEqual(len(shop["hours"]), 24)
+		self.assertEqual(shop["hours"][22], [900, 20.0], "the hour that ended an hour ago")
+		self.assertEqual(shop["hours"][21], [400, None], "the first sample: no CPU yet")
+		self.assertIsNone(shop["hours"][0], "nothing sampled then")
+		self.assertIsNone(found[0]["cpu"], "not sampled yet")
+
+	def test_each_run_keeps_the_sites_with_the_sample(self):
+		state = self.root / "state"
+		readings = iter([{"shop.dk": [500, 10, 10.0]}, {"shop.dk": [520, 10, 40.0]}])
+		for at in (1000, 1300):
+			health.run(state, now=at, settings=health.DEFAULTS, current=sample(at), read_updates=lambda now: {**UPDATES, "checked": now},
+					   read_sites=lambda: next(readings))
+		kept = json.loads((state / "sites.json").read_text())
+		self.assertEqual([item["at"] for item in kept], [1000, 1300])
+		self.assertEqual(json.loads((state / "sites-latest.json").read_text())["sites"]["shop.dk"], [520, 10, 40.0, 10.0])
+
+
 if __name__ == "__main__":
 	unittest.main()

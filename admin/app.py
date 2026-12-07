@@ -7502,7 +7502,22 @@ def api_sites():
             maker = made_by("sites", site["name"])
             if maker:
                 site["made_by"] = maker
+    site_usage(sites)
     return jsonify(sites=sites, defaults={"umbraco_version": default_umbraco_version()}, update_check=update_check)
+
+
+def site_usage(sites):
+    """Each environment running here, what it uses: its memory and cache now, and its CPU over the last 5 minutes
+    (lib/server_health.py samples it); none where it is not read"""
+    try:
+        found = {unit.lower(): usage for unit, usage in _health.sites_latest().items()}
+    except (OSError, ValueError):
+        return
+    for site in sites:
+        for env in site.get("environments") or []:
+            usage = found.get(str(env.get("unit") or "").lower())
+            if usage:
+                env["usage"] = usage
 
 
 def write_lock(site, file, record):

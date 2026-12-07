@@ -461,7 +461,8 @@ def mailbox_item(item):
 	        "active": int(item.get("active_int", item.get("active", 1)) or 0), "quota_mb": mib(item.get("quota")),
 	        "used_mb": mib(item.get("quota_used")), "messages": int(item.get("messages") or 0),
 	        "percent": item.get("percent_in_use") if isinstance(item.get("percent_in_use"), int) else None,
-	        "last_login": max(int(item.get(key) or 0) for key in ("last_imap_login", "last_smtp_login", "last_pop3_login", "last_sso_login"))}
+	        # Its last login by any way mailcow keeps: a mail program (IMAP, SMTP, POP3), single sign-on, or webmail (SOGo)
+	        "last_login": max(int(item.get(key) or 0) for key in ("last_imap_login", "last_smtp_login", "last_pop3_login", "last_sso_login", "last_sogo_login"))}
 
 
 def mailboxes(settings, name, opener=None):

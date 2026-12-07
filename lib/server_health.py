@@ -3,6 +3,7 @@
 needs someone (Settings, Health and Notifications).
 
 cron runs it every 5 minutes (/etc/cron.d/vns-health, installed with keep-alive): each run adds a sample (kept 7 days),
+with each site's memory and CPU (its service's cgroup, sites.json),
 reads the OS updates once an hour, and, while the alerts are on, mails what crossed its limit and what is fine again:
 
   disk      a disk used past its percent
@@ -43,6 +44,12 @@ APT_CHECK = Path("/usr/lib/update-notifier/apt-check")
 KEEP = 7 * 86400
 UPDATES_EVERY = 3600
 FILESYSTEMS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs"}
+# Each site's service is a cgroup of systemd's: what it uses is read there (a site a folder in /var/www, its service of
+# its name)
+CGROUP = Path("/sys/fs/cgroup/system.slice")
+WEB_ROOT = Path("/var/www")
+# A site's CPU between two samples further apart than this is not told (the job did not run in between)
+SITE_GAP = 15 * 60
 DEFAULTS = {"enabled": False, "emails": [], "disk": 85, "memory": 90, "swap": 50, "updates": "security", "reboot": True}
 CHECKS = {
 	"disk": "Disk almost full",
@@ -152,6 +159,102 @@ def sample(now=None):
 	return {"at": int(now or time.time()), "load": float(load[0]), "cpus": os.cpu_count() or 1, **memory(), "disks": disks()}
 
 
+# ---- each site's memory and CPU
+def site_cgroups(web_root=WEB_ROOT, cgroup=CGROUP):
+	"""{unit: its cgroup folder}: each running service here that is a site's (named as its folder in /var/www)"""
+	try:
+		folders = {path.name.lower() for path in Path(web_root).iterdir() if path.is_dir()}
+		found = list(Path(cgroup).glob("*.service"))
+	except OSError:
+		return {}
+	return {path.name.removesuffix(".service"): path for path in found if path.name.removesuffix(".service").lower() in folders}
+
+
+def site_reading(path):
+	"""[memory MB, cache MB, CPU seconds] of a service's cgroup: what it holds itself (anon and shared memory, which the
+	kernel cannot drop), the files it read kept in the page cache (given back whenever a program needs the room), and
+	the CPU time it has used since it started"""
+	memory = {}
+	for line in (Path(path) / "memory.stat").read_text().splitlines():
+		key, _, value = line.partition(" ")
+		if key in ("anon", "file", "shmem"):
+			memory[key] = int(value)
+	cpu = 0
+	for line in (Path(path) / "cpu.stat").read_text().splitlines():
+		if line.startswith("usage_usec "):
+			cpu = int(line.split()[1])
+	mib = 1024 * 1024
+	return [round((memory.get("anon", 0) + memory.get("shmem", 0)) / mib), round(max(0, memory.get("file", 0) - memory.get("shmem", 0)) / mib),
+			round(cpu / 1e6, 1)]
+
+
+def sites_now(web_root=WEB_ROOT, cgroup=CGROUP):
+	"""{unit: [memory MB, cache MB, CPU seconds]} of every site running here"""
+	found = {}
+	for unit, path in site_cgroups(web_root, cgroup).items():
+		try:
+			found[unit] = site_reading(path)
+		except (OSError, ValueError, IndexError):
+			continue
+	return found
+
+
+def cpu_percent(before, after, seconds):
+	"""The CPU a site used between two readings of its CPU seconds, as top tells it: 100 is one CPU in full (a share of
+	the whole server would be 0 on one of 128); None where it cannot be told (restarted in between, which starts its
+	count again, or too long between them)"""
+	if before is None or seconds <= 0 or seconds > SITE_GAP or after < before:
+		return None
+	return round(100 * (after - before) / seconds, 1)
+
+
+def site_sample(previous, readings, now, cpus):
+	"""A sample of the sites: each [memory MB, cache MB, CPU seconds, CPU percent since the sample before]"""
+	before = previous.get("sites", {}) if isinstance(previous, dict) else {}
+	seconds = now - previous.get("at", 0) if isinstance(previous, dict) else 0
+	sites = {}
+	for unit, (ram, cache, cpu) in readings.items():
+		old = before.get(unit)
+		sites[unit] = [ram, cache, cpu, cpu_percent(old[2] if isinstance(old, list) and len(old) > 2 else None, cpu, seconds)]
+	return {"at": now, "cpus": cpus, "sites": sites}
+
+
+def site_overview(samples, readings, now):
+	"""Each site: its memory and cache now, its CPU over the last 5 minutes (100 is one CPU), and the most of each (and its average CPU)
+	over the last 24 hours and 7 days, with the most of each hour of the last 24 for a small chart. The most memory first"""
+	samples = sorted((item for item in samples if isinstance(item, dict) and isinstance(item.get("sites"), dict)), key=lambda item: item.get("at", 0))
+	latest = samples[-1] if samples else {}
+	found = []
+	for unit, (ram, cache, _) in readings.items():
+		points = [(item["at"], item["sites"][unit]) for item in samples if isinstance(item["sites"].get(unit), list) and len(item["sites"][unit]) > 3]
+		day = [(at, value) for at, value in points if at > now - 86400]
+		cpus_day = [value[3] for _, value in day if value[3] is not None]
+		cpus_week = [value[3] for _, value in points if value[3] is not None]
+		hours = []
+		for hour in range(24):
+			start = now - (24 - hour) * 3600
+			within = [value for at, value in day if start < at <= start + 3600]
+			cpu = [value[3] for value in within if value[3] is not None]
+			hours.append([max(value[0] for value in within), max(cpu) if cpu else None] if within else None)
+		last = latest.get("sites", {}).get(unit) if latest else None
+		found.append({"unit": unit, "ram_mb": ram, "cache_mb": cache,
+					  "cpu": last[3] if isinstance(last, list) and len(last) > 3 and now - latest.get("at", 0) <= SITE_GAP else None,
+					  "ram_peak_day": max([value[0] for _, value in day] + [ram]), "ram_peak_week": max([value[0] for _, value in points] + [ram]),
+					  "cpu_peak_day": max(cpus_day) if cpus_day else None, "cpu_avg_day": round(sum(cpus_day) / len(cpus_day), 1) if cpus_day else None,
+					  "cpu_peak_week": max(cpus_week) if cpus_week else None, "since": points[0][0] if points else None, "hours": hours})
+	return sorted(found, key=lambda item: (-item["ram_mb"], item["unit"]))
+
+
+def sites_latest(state=STATE, web_root=WEB_ROOT, cgroup=CGROUP):
+	"""{unit: {ram_mb, cache_mb, cpu}}: each site's memory now and its CPU over the last 5 minutes, for its card (light:
+	the last sample's CPU alone, not the 7 days)"""
+	latest = read_json(Path(state) / "sites-latest.json", {})
+	fresh = isinstance(latest, dict) and time.time() - latest.get("at", 0) <= SITE_GAP
+	return {unit: {"ram_mb": ram, "cache_mb": cache,
+				   "cpu": latest["sites"].get(unit, [None] * 4)[3] if fresh and isinstance(latest.get("sites"), dict) else None}
+			for unit, (ram, cache, _) in sites_now(web_root, cgroup).items()}
+
+
 # ---- the OS updates
 def package_installed(name):
 	found = subprocess.run(["dpkg-query", "-W", "-f=${Status}", name], capture_output=True, text=True)
@@ -214,8 +317,9 @@ def check_of(key):
 	return key.split(":", 1)[0]
 
 
-def run(state=STATE, now=None, settings=None, sender=None, current=None, read_updates=None):
-	"""A sample (kept 7 days), the updates once an hour, and a mail of what crossed its limit or is fine again"""
+def run(state=STATE, now=None, settings=None, sender=None, current=None, read_updates=None, read_sites=None):
+	"""A sample (kept 7 days), the sites' memory and CPU, the updates once an hour, and a mail of what crossed its limit
+	or is fine again"""
 	now = int(now or time.time())
 	Path(state).mkdir(parents=True, exist_ok=True)
 	with open(Path(state) / "lock", "w") as lock:
@@ -224,6 +328,15 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 		samples = [item for item in read_json(Path(state) / "samples.json", []) if isinstance(item, dict) and item.get("at", 0) > now - KEEP]
 		samples.append(current)
 		write_json(Path(state) / "samples.json", samples)
+		# The sites' own: kept apart, as the overview's samples are read every time Health is opened
+		try:
+			kept = [item for item in read_json(Path(state) / "sites.json", []) if isinstance(item, dict) and item.get("at", 0) > now - KEEP]
+			taken = site_sample(kept[-1] if kept else None, (read_sites or sites_now)(), now, current.get("cpus") or os.cpu_count() or 1)
+			kept.append(taken)
+			write_json(Path(state) / "sites.json", kept)
+			write_json(Path(state) / "sites-latest.json", taken)
+		except OSError as exc:
+			print(f"The sites' memory and CPU could not be read: {exc}", file=sys.stderr)
 		found = read_json(Path(state) / "updates.json", None)
 		if not isinstance(found, dict) or now - found.get("checked", 0) >= UPDATES_EVERY:
 			try:
@@ -362,6 +475,7 @@ def mail_tried(path, now, error):
 def overview(state=STATE):
 	saved = read_json(Path(state) / "alerts.json", {})
 	return {"now": sample(), "samples": read_json(Path(state) / "samples.json", []), "updates": read_json(Path(state) / "updates.json", None),
+			"sites": site_overview(read_json(Path(state) / "sites.json", []), sites_now(), int(time.time())),
 			"open": saved.get("open") or {}, "mail_error": saved.get("mail_error"), "installed": CRON.is_file(), "settings": load_settings()}
 
 

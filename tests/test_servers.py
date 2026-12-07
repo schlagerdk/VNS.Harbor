@@ -390,6 +390,44 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.root / "opt/harbor/current"), "releases/1.2.0-abc")
         self.assertEqual(main(["self", "use", "../etc"], RecordingSystem(root=self.root)), 1)
 
+    def test_the_masters_windows_servers_are_made_known_to_its_members(self):
+        """A Windows server added on the master was its own only: an environment of a member's site could not run on
+        it until it was added on that member too (1.0.206). The password goes on stdin, never in a command line"""
+        from harbor.server import master
+        state = self.root / "var/lib/harbor"
+        state.mkdir(parents=True)
+        (state / "servers.json").write_text(json.dumps({
+            "test-01": {"host": "10.0.0.2", "user": "root", "port": 22, "member": True},
+            "prod-01": {"host": "10.0.0.3", "user": "root", "port": 22, "member": True},
+            "old-prod-01": {"kind": "windows", "share": "//10.0.0.9/d$/web", "user": "administrator", "domain": ""}}))
+        secrets = self.root / "etc/harbor/secrets/servers"
+        secrets.mkdir(parents=True)
+        (secrets / "old-prod-01.json").write_text(json.dumps({"password": "s3cret pw"}))
+
+        def remote(argv):
+            if argv[-1].endswith("servers list"):
+                # prod-01 has it already, under another name
+                return json.dumps({"w": {"kind": "windows", "share": "//10.0.0.9/D$/web/"}} if "root@10.0.0.3" in argv else {})
+            return ""
+        system = self.system(ssh=remote)
+        self.assertEqual(master.share_windows(system), [])
+        added = [(command, given) for command, given in zip(system.commands, system.inputs) if "add-windows" in command]
+        self.assertEqual(len(added), 1, system.commands)
+        command, given = added[0]
+        self.assertIn("root@10.0.0.2", command)
+        import shlex
+        there = shlex.split(command.split("root@10.0.0.2 ", 1)[1])[-1]
+        self.assertTrue(there.endswith("servers add-windows old-prod-01 '//10.0.0.9/d$/web' --user administrator"), there)
+        self.assertNotIn("s3cret", command)
+        self.assertEqual(given, "s3cret pw")
+        # Only the member just joined, or only the server just added
+        system = self.system(ssh=remote)
+        master.share_windows(system, only="prod-01")
+        self.assertFalse(any("add-windows" in command for command in system.commands))
+        system = self.system(ssh=remote)
+        master.share_windows(system, server="other")
+        self.assertFalse(any("servers list" in command for command in system.commands))
+
 
 class StatusScriptTests(unittest.TestCase):
     def test_the_environments_it_runs_for_other_servers_are_counted_apart_from_its_own_sites(self):

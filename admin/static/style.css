@@ -3729,6 +3729,36 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-servers.odd > .member-pane[data-harbor-server=""] .health-tiles { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 @media (max-width: 900px) { .health-servers { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .health-chart-grid { grid-template-columns: minmax(0, 1fr); } .health-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Each site's memory and CPU as a table: its name, a column a number (the one sorted by marked), its CPU by the hour */
+.health-site-rows { display: grid; min-width: 0; }
+.health-site { display: grid; grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr); align-items: center; gap: 16px; min-width: 0; padding: 10px 4px; }
+.health-site + .health-site { border-top: 1px solid rgba(255, 255, 255, .05); }
+.health-site-columns { padding-top: 4px; padding-bottom: 8px; color: var(--muted); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.health-site-columns > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.health-site-columns > span.sorted { color: #39c5bb; }
+.health-site-name, .health-site-cell { display: grid; gap: 2px; min-width: 0; }
+.health-site-name strong { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.health-site-name small, .health-site-cell small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.health-site-cell strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.health-site-cell strong.none { color: var(--muted); font-weight: 600; }
+.health-site-cell.sorted strong { color: #39c5bb; }
+/* Its CPU hour by hour: the most of each of the last 24 hours */
+.health-site-hours { min-width: 0; }
+.health-site-spark { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+.health-site-spark > span { flex: 1; min-width: 0; border-radius: 2px 2px 0 0; background: #8b93f8; opacity: .8; }
+.health-site-spark > span:hover:not(:where(:disabled, .disabled, .off)) { opacity: 1; }
+/* Nothing sampled yet: a dashed line where its hours will be */
+.health-site-spark.unsampled { height: 4px; border-radius: 999px; background: repeating-linear-gradient(90deg, var(--hover) 0 6px, transparent 6px 10px); }
+@media (max-width: 900px) {
+	.health-site { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
+	.health-site-name, .health-site-hours { grid-column: 1 / -1; }
+	.health-site-columns { display: none; }
+}
+/* An environment's memory and CPU on its card */
+.meta dd.usage-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-variant-numeric: tabular-nums; }
+.usage-line > span { display: inline-flex; align-items: center; gap: 6px; }
+.usage-line .ico { width: 13px; height: 13px; margin: 0; color: var(--muted); }
+.usage-sep { color: var(--muted); }
 .health-chart { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .14); }
 .health-chart figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 13px; }
 .health-chart-now { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -4516,6 +4546,13 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .site-server-count { padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--muted); font-size: 11.5px; font-weight: 600; }
 /* Each server's own grid or list, at the end of its head */
 .site-server-head .site-server-layout { margin-left: auto; }
+/* A server's sites folded away under its name: the head, with its count, all that is left; the chevron before its icon */
+.site-server-head.foldable { cursor: pointer; user-select: none; }
+.site-server-fold { flex: none; width: 26px; height: 26px; margin-right: -4px; }
+.site-server-group.folded { gap: 0; }
+.site-server-group.folded > :not(.site-server-head), .site-server-group.folded .site-server-layout { display: none; }
+.site-server-group.folded .site-server-head { opacity: .75; }
+.site-server-group.folded .site-server-head:hover:not(:where(:disabled, .disabled, .off)) { opacity: 1; }
 /* A Windows server's sites, listed where they are: its logo, its share, and Read again at the right */
 .winlist-group .site-server-icon { background: rgba(76, 194, 255, .12); }
 .site-server-icon.os-icon svg { width: 15px; height: 15px; }
@@ -5134,11 +5171,17 @@ textarea.relay-file { width: 100%; height: 170px; resize: none; font-family: ui-
    log line a row, and the forms of Bans and Rate limits side by side */
 .mail-server-tabs { max-width: 100%; }
 .mail-server-empty { padding-top: 24px; }
-.mail-row { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; }
-.mail-row + .mail-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+/* Only a message's row: a mailbox's and an alias's are the grid of their own, their buttons in its last column */
+.mail-row.mail-message { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; }
 .mail-row-main { display: grid; gap: 4px; flex: 1; min-width: 0; }
 .mail-row-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mail-row-line strong { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+/* From whom to whom: one line, the sender and the recipients each shortened; the whole on hover */
+.mail-route { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.mail-route-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mail-route-arrow { flex: none; color: var(--muted); font-weight: 400; }
+.mail-route-to { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mail-row-main > .mail-route { font-size: 13px; font-weight: 500; }
 .mail-row-meta { color: var(--muted); font-size: 12px; }
 .mail-row-subject { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .mail-row-reason { margin: 2px 0 0; padding: 6px 10px; border-left: 2px solid #d29922; border-radius: 0 6px 6px 0; background: rgba(210, 153, 34, .07); color: #e6d3a3; font-size: 12.5px; line-height: 1.45; word-break: break-word; }
@@ -5177,7 +5220,12 @@ textarea.relay-file { width: 100%; height: 170px; resize: none; font-family: ui-
 .mail-container .dot.active { box-shadow: 0 0 6px rgba(63, 185, 80, .7); }
 .mail-container.off { border-color: rgba(248, 81, 73, .45); color: #ff8a82; }
 @media (max-width: 720px) {
-	.mail-row { flex-direction: column; }
+	.mail-row.mail-message { flex-direction: column; }
+	/* On a phone the sender on its own line and the recipients under it, each whole, wrapped where it must */
+	.mail-row-line { flex-wrap: wrap; row-gap: 6px; }
+	.mail-route { display: grid; grid-template-columns: 16px minmax(0, 1fr); flex-basis: 100%; row-gap: 2px; white-space: normal; }
+	.mail-route-from { grid-column: 1 / -1; }
+	.mail-route-from, .mail-route-to { overflow: visible; overflow-wrap: anywhere; }
 	.mail-row-actions { justify-content: flex-start; }
 	.mail-log-row { grid-template-columns: minmax(0, 1fr) auto; }
 	.mail-log-message { grid-column: 1 / -1; }

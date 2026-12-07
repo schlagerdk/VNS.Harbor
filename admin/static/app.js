@@ -2116,6 +2116,35 @@ function serverLayoutToggle(server) {
 			return button;
 		}));
 }
+// Each server's sites folded away under its name, its own choice kept in this browser (a Windows server's as
+// "windows:<name>"); a search shows what it finds on a folded server too
+let foldedServers = new Set();
+try { foldedServers = new Set(JSON.parse(localStorage.getItem("vns-site-servers-folded") || "[]")); } catch (error) { foldedServers = new Set(); }
+function serverFold(key, section, head) {
+	const searching = !!query.trim();
+	const toggle = el("button", { type: "button", className: "env-row-toggle site-server-fold" }, svgIcon("chevron"));
+	const show = (open) => {
+		section.classList.toggle("folded", !open);
+		toggle.setAttribute("aria-expanded", String(open));
+		toggle.title = toggle.ariaLabel = open ? "Fold away" : "Show the sites";
+	};
+	const flip = () => {
+		const open = foldedServers.has(key);
+		if (open) foldedServers.delete(key); else foldedServers.add(key);
+		try { localStorage.setItem("vns-site-servers-folded", JSON.stringify([...foldedServers])); } catch (error) { /* none */ }
+		show(open);
+	};
+	toggle.onclick = (event) => { event.stopPropagation(); flip(); };
+	toggle.hidden = searching;
+	head.prepend(toggle);
+	if (!searching) {
+		head.classList.add("foldable");
+		// The whole head folds it, except its own buttons
+		head.onclick = (event) => { if (!event.target.closest("a, button, input, label")) flip(); };
+	}
+	show(searching || !foldedServers.has(key));
+	return section;
+}
 function renderSites() {
 	// On a master, its members' sites are found by the search too
 	const memberCount = currentUser?.master && !serverContext ? (memberSites || []).reduce((all, member) => all + member.sites.filter((site) => !site.admin).length, 0) : 0;
@@ -2171,12 +2200,12 @@ function renderSites() {
 				const here = visible.filter((site) => (site.harbor_server || "") === server);
 				if (!here.length) continue;
 				siteLayout = serverLayout(server);
-				box.append(el("section", { className: "site-server-group" },
-					el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
-						el("strong", { textContent: server || "This server" }), el("span", { className: "site-server-count", textContent: String(here.length) }),
-						// On a phone every list is a list: no choice there
-						...(phoneWidth.matches ? [] : [serverLayoutToggle(server)])),
-					el("div", { className: "cards" + (siteLayout === "list" ? " list" : "") }, ...here.map(siteCard))));
+				const head = el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
+					el("strong", { textContent: server || "This server" }), el("span", { className: "site-server-count", textContent: String(here.length) }),
+					// On a phone every list is a list: no choice there
+					...(phoneWidth.matches ? [] : [serverLayoutToggle(server)]));
+				box.append(serverFold(server, el("section", { className: "site-server-group" }, head,
+					el("div", { className: "cards" + (siteLayout === "list" ? " list" : "") }, ...here.map(siteCard))), head));
 			}
 		} finally {
 			siteLayout = overall;
@@ -2240,13 +2269,13 @@ function windowsSiteGroups() {
 		if (!sites.length && !(server.error && filter === "all")) return null;
 		const icon = el("span", { className: "site-server-icon os-icon" });
 		icon.innerHTML = osLogos.windows;
-		return el("section", { className: "site-server-group winlist-group" },
-			el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name }),
-				el("span", { className: "site-server-count", textContent: String(sites.length) }),
-				el("span", { className: "winlist-share", textContent: server.share, title: server.share }),
-				Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" })),
+		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name }),
+			el("span", { className: "site-server-count", textContent: String(sites.length) }),
+			el("span", { className: "winlist-share", textContent: server.share, title: server.share }),
+			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }));
+		return serverFold("windows:" + server.name, el("section", { className: "site-server-group winlist-group" }, head,
 			server.error ? el("p", { className: "muted winlist-error", textContent: server.error })
-				: el("div", { className: "cards" }, ...sites.map((site) => windowsSiteCard(server, site))));
+				: el("div", { className: "cards" }, ...sites.map((site) => windowsSiteCard(server, site)))), head);
 	}).filter(Boolean);
 }
 // A Windows site's card: its folder, Windows, where it is reached (as noted here), and its files a click away
@@ -3531,6 +3560,18 @@ function actionRow(group) {
 	return row;
 }
 
+// Memory in MB as it reads best: MB up to a GB, then GB
+const memoryText = (mb) => mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+// CPU as top tells it: 100 % is one CPU in full; none yet until the next sample
+const cpuText = (cpu) => cpu === null || cpu === undefined ? "–" : `${cpu < 10 ? Number(cpu.toFixed(1)) : Math.round(cpu)} %`;
+// An environment's memory and CPU on its card, its cache said on hover
+function usageLine(usage) {
+	return el("dd", { className: "usage-line", title: `${memoryText(usage.ram_mb)} its own memory${usage.cache_mb ? `, and ${memoryText(usage.cache_mb)} of files it read in the page cache (given back whenever a program needs the room)` : ""}. `
+		+ (usage.cpu === null ? "Its CPU is told from the next sample, within 5 minutes." : "CPU over the last 5 minutes: 100 % is one CPU in full.") },
+		el("span", {}, svgIcon("activity"), `${memoryText(usage.ram_mb)} memory`), el("span", { className: "usage-sep", ariaHidden: "true", textContent: "·" }),
+		el("span", { textContent: `${cpuText(usage.cpu)} CPU` }));
+}
+
 function envPanel(site, env) {
 	const missing = isMissingEnv(env);
 	// IIS has no service to ask: keep-alive tells whether a Windows environment answered on its address
@@ -3582,6 +3623,8 @@ function envPanel(site, env) {
 			onclick: () => run(() => changeBinding(site, isTarget(env) ? "prod" : "test", env)) }));
 	}
 	const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), bindingRow);
+	// What it uses, where it runs here: its memory now and its CPU over the last 5 minutes (Health has each site's day)
+	if (env.usage) meta.append(el("dt", { textContent: "Uses" }), usageLine(env.usage));
 	if (env.aliases && env.aliases.length) {
 		meta.append(el("dt", { textContent: "Aliases" }), el("dd", { className: "database-name aliases" },
 			...env.aliases.flatMap((alias, index) => [
@@ -11839,7 +11882,7 @@ function drawHealth() {
 			el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server), el("strong", { textContent: label(server) })), body);
 	});
 	const chosen = healthOf[healthServer];
-	const charts = chosen && !chosen.error ? healthCards(chosen, healthServer)[1] : null;
+	const [, charts, sitesCard] = chosen && !chosen.error ? healthCards(chosen, healthServer) : [];
 	// Which server's charts: chosen beside the time shown
 	const pick = el("div", { className: "crontab-output health-range health-server", role: "group", ariaLabel: "Server shown" },
 		...names.filter((server) => !healthOf[server].error).map((server) => el("button", { type: "button", className: "crontab-seg", textContent: label(server),
@@ -11847,7 +11890,8 @@ function drawHealth() {
 	charts?.querySelector(".tool-head .tool-actions")?.prepend(pick);
 	// The servers two by two, each its tiles two by two; with an odd number, this server the whole row above them, its
 	// tiles four in a row; the charts the whole row under them
-	$("#server-health-list").replaceChildren(el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows), ...(charts ? [el("section", { className: "member-pane" }, charts)] : []));
+	$("#server-health-list").replaceChildren(el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows),
+		...(charts ? [el("section", { className: "member-pane" }, charts, sitesCard)] : []));
 }
 
 // What each measure is now, a tile each (the disks one each), the bar filled as far as it is used and the limit marked;
@@ -11907,7 +11951,57 @@ function healthCards(data, server = "") {
 				...(now.swap === null ? [] : [healthChart("Swap", samples, (item) => item.swap, { max: 100, unit: " %", limit: limits.swap, tone: HEALTH_TONES.swap })]),
 				healthChart(`Load (${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.load, { max: Math.max(1, ...samples.map((item) => item.load)) * 1.25, unit: "", digits: 2, tone: HEALTH_TONES.load }),
 				...disks.map(([mount]) => healthChart(`Disk ${mount}`, samples, (item) => item.disks?.[mount]?.used, { max: 100, unit: " %", limit: limits.disk, tone: HEALTH_TONES.disk }))));
-	return [overview, charts];
+	return [overview, charts, healthSites(data, server)];
+}
+
+// Each site's memory and CPU (its service, sampled with the server), as a table: its memory and CPU now, the most of each
+// in 24 hours, and its CPU hour by hour; the most memory or the most CPU first, that column marked
+let healthSitesSort = "ram";
+function healthSites(data, server = "") {
+	const list = data.sites;
+	const card = el("section", { className: "tool-card tool-card-wide tone-teal health-sites" });
+	const head = (text) => el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("globe")),
+		el("div", { className: "tool-title" }, el("strong", { textContent: server ? `Sites on ${server}` : "Sites" }), el("small", { textContent: text })));
+	// An older Harbor there does not sample its sites
+	if (!Array.isArray(list)) return card.append(head("Update Harbor there to see what each site uses")), card;
+	const total = data.now?.memory_mb || 0;
+	const sampled = list.some((item) => item.cpu != null || item.cpu_peak_day != null);
+	const spark = (hours) => {
+		if (!hours.some((hour) => hour?.[1] != null)) return el("div", { className: "health-site-spark unsampled", title: "Its CPU is told from the next sample" });
+		const most = Math.max(5, ...hours.map((hour) => hour?.[1] ?? 0));
+		return el("div", { className: "health-site-spark", role: "img", ariaLabel: "CPU hour by hour, the last 24 hours" },
+			...hours.map((hour, index) => el("span", { title: hour?.[1] == null ? "Not sampled" : `${24 - index} hour${24 - index === 1 ? "" : "s"} ago: up to ${cpuText(hour[1])}`,
+				style: `height:${hour?.[1] == null ? 0 : Math.max(8, hour[1] / most * 100)}%` })));
+	};
+	// A number in its column, what it means under it
+	const cell = (key, value, note, title = "") => el("div", { className: "health-site-cell" + (key === healthSitesSort ? " sorted" : ""), title },
+		el("strong", { className: value === "–" ? "none" : "", textContent: value }), el("small", { textContent: note }));
+	const row = (item) => el("div", { className: "health-site" },
+		el("div", { className: "health-site-name" }, el("strong", { textContent: item.unit, title: item.unit }),
+			el("small", { textContent: item.cache_mb ? `+ ${memoryText(item.cache_mb)} page cache` : "No page cache",
+				title: "Files it read, kept in memory: given back whenever a program needs the room, so not counted as its memory" })),
+		cell("ram", memoryText(item.ram_mb), total ? `${Math.max(item.ram_mb / total * 100, 0).toFixed(item.ram_mb / total < 0.1 ? 1 : 0)} % of the server` : "now", "Its own memory now"),
+		cell("ram-peak", memoryText(item.ram_peak_day), "most in 24 hours"),
+		cell("cpu", cpuText(item.cpu), item.cpu == null ? "next sample" : "last 5 minutes", "100 % is one CPU in full"),
+		cell("cpu-peak", cpuText(item.cpu_peak_day), item.cpu_avg_day == null ? "most in 24 hours" : `most · avg ${cpuText(item.cpu_avg_day)}`),
+		el("div", { className: "health-site-hours" }, spark(item.hours || [])));
+	const columns = el("div", { className: "health-site health-site-columns", ariaHidden: "true" },
+		...["Site", "Memory", "Most", "CPU", "Most", "CPU by the hour"].map((text, index) => el("span", {
+			className: (index === 1 && healthSitesSort === "ram") || (index === 3 && healthSitesSort === "cpu") ? "sorted" : "", textContent: text })));
+	const draw = () => {
+		const byCpu = healthSitesSort === "cpu";
+		const sorted = [...list].sort(byCpu ? (a, b) => (b.cpu ?? -1) - (a.cpu ?? -1) || b.ram_mb - a.ram_mb : (a, b) => b.ram_mb - a.ram_mb);
+		const sort = el("div", { className: "crontab-output health-range", role: "group", ariaLabel: "Most first" },
+			...[["ram", "Most memory"], ["cpu", "Most CPU"]].map(([key, label]) => el("button", { type: "button", className: "crontab-seg", textContent: label,
+				ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(data, server)); } })));
+		const top = head(`Its own memory now, and its CPU: 100 % is one CPU in full${data.now?.cpus ? ` (the server has ${data.now.cpus})` : ""}`);
+		if (list.length > 1) top.append(el("div", { className: "tool-actions" }, sort));
+		card.replaceChildren(top,
+			...(byCpu && !sampled ? [el("p", { className: "hint", textContent: "No CPU yet: it is told from the second sample, within 10 minutes. Until then by memory." })] : []),
+			list.length ? el("div", { className: "health-site-rows" }, columns, ...sorted.map(row)) : el("p", { className: "hint", textContent: "No site runs here." }));
+	};
+	draw();
+	return card;
 }
 
 // One measure over time: a line with its area, the limit dashed, a crosshair and the value where the pointer is.
@@ -15279,10 +15373,10 @@ async function showMailQueue(found = null) {
 			narrow();
 		};
 		// Why each waits under the whole row, its buttons too: the server's answer is often long
-		const queueRow = (item) => el("div", { className: "mail-row queued" },
+		const queueRow = (item) => el("div", { className: "mail-row mail-message queued" },
 			el("div", { className: "mail-row-main" },
 				el("div", { className: "mail-row-line" }, el("span", { className: "dns-chip mail-state " + (item.queue === "deferred" ? "warn" : item.queue === "hold" ? "grey" : "ok"), textContent: item.queue }),
-					el("strong", { textContent: `${item.sender || "(no sender)"} → ${item.recipients.map((rcpt) => rcpt.address).join(", ")}` })),
+					mailRoute(item.sender || "(no sender)", item.recipients.map((rcpt) => rcpt.address).join(", "))),
 				// What it is about, read from the mail itself (none when it could not be read)
 				...(item.subject ? [el("span", { className: "mail-row-subject", textContent: item.subject, title: item.subject })] : []),
 				el("small", { className: "mail-row-meta", textContent: [mailWhen(item.arrived), bytesText(item.size), item.id].join(" · ") })),
@@ -15298,6 +15392,13 @@ async function showMailQueue(found = null) {
 	});
 }
 
+// From whom to whom a mail goes: on one line, each part shortened, where there is room; on a phone the sender on a line
+// of its own and the recipients under it, each whole
+function mailRoute(from, to) {
+	return el("span", { className: "mail-route", title: `${from} → ${to}` }, el("span", { className: "mail-route-from", textContent: from }),
+		el("span", { className: "mail-route-arrow", ariaHidden: "true", textContent: "→" }), el("span", { className: "mail-route-to", textContent: to }));
+}
+
 // Quarantine: what Rspamd held back; each released to its recipient, taught to Rspamd as not spam, or deleted
 async function showMailQuarantine() {
 	await mailPart("quarantine", "Reading the quarantine…", async () => {
@@ -15310,11 +15411,12 @@ async function showMailQuarantine() {
 			const head = mailPartHead("Quarantine", [mailChip("lock", `${items.length} held back`)], tonedButton("Read again", "sync", "teal", showMailQuarantine));
 			if (!items.length) return mailPanel("quarantine", head, mailEmpty("lock", "Nothing held back", "Mail Rspamd holds back as likely spam or with a virus waits here, to be released or deleted."));
 			mailPanel("quarantine", head, mailGroup("lock", "Held back", "Newest first",
-				...items.map((item) => el("div", { className: "mail-row" },
+				...items.map((item) => el("div", { className: "mail-row mail-message" },
 					el("div", { className: "mail-row-main" },
 						el("div", { className: "mail-row-line" }, el("span", { className: "dns-chip mail-state " + (item.virus ? "bad" : "warn"), textContent: item.virus ? "virus" : `${item.score ?? "?"}` }),
 							el("strong", { textContent: item.subject || "(no subject)" })),
-						el("small", { className: "mail-row-meta", textContent: [`${item.sender} → ${item.recipient}`, mailWhen(item.created)].join(" · ") })),
+						mailRoute(item.sender, item.recipient),
+						el("small", { className: "mail-row-meta", textContent: mailWhen(item.created) })),
 					el("div", { className: "mail-row-actions" },
 						...(item.virus ? [] : [tonedButton("Release", "send", "green", act("release", [item.id], "Released to its recipient")),
 							tonedButton("Not spam", "check", "blue", act("learnham", [item.id], "Rspamd learns it is not spam"))]),

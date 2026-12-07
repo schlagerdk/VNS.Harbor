@@ -539,6 +539,10 @@ def _servers(args, system):
         master.leave(system, args.name)
     elif args.command == "add-windows":
         servers.add_windows(system, args.name, args.share, args.user, os.environ.get("VNS_SMB_PASSWORD", ""), args.domain)
+        # On a master, its members know it at once, as they know each other (none on a member, which has no members)
+        from harbor.server import master
+        if master.members(system):
+            master.share_windows(system, server=args.name)
     elif args.command == "install":
         # One after another (Update all): one that fails is said, and the rest are still updated
         failed = []
@@ -1585,7 +1589,7 @@ def parser():
     command.set_defaults(handler=_master)
     command = master.add_parser("sql", help="(on the master) every member's SQL connections, as JSON (never a password)")
     command.set_defaults(handler=_master)
-    command = master.add_parser("introduce", help="(on the master) the members made known to each other in their own Servers")
+    command = master.add_parser("introduce", help="(on the master) the members made known to each other in their own Servers, and its Windows servers to them")
     command.set_defaults(handler=_master)
     command = other.add_parser("status", help="the version handshake with a server, or every server, as JSON")
     command.add_argument("name", nargs="?", default="")

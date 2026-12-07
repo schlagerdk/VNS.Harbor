@@ -86,6 +86,13 @@ class ServerTests(unittest.TestCase):
 			mailcow.domain_limits({"mailboxes": 5, "aliases": 0, "quota_mb": 100, "mailbox_quota_mb": 200})
 
 
+class MailboxTests(unittest.TestCase):
+	def test_a_webmail_login_is_a_login(self):
+		"""A mailbox used in webmail (SOGo) alone said Never logged in (1.0.206)"""
+		item = mailcow.mailbox_item({"username": "a@shop.dk", "last_imap_login": 0, "last_smtp_login": 0, "last_sogo_login": 1796638000})
+		self.assertEqual(item["last_login"], 1796638000)
+
+
 class DnsTests(unittest.TestCase):
 	def wanted(self):
 		return mailcow.wanted_records("mail.example.com", "shop.dk", {"selector": "dkim", "txt": "v=DKIM1;k=rsa;t=s;s=email;p=ABC"})

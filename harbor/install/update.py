@@ -186,6 +186,12 @@ def after_update(system):
     # it must not hold the rest of the update)
     attempt(system, "The servers the environments run on were not all put in Servers: sudo harbor servers adopt tells why.", "python3", harbor, "servers", "adopt")
     move_sql_ready(system)
+    # On a master, the members know each other and its Windows servers (1.0.206: one added before then was the master's
+    # only); its own step, as a member not reached must not hold the rest of the update
+    from harbor.server import master
+    if master.members(system):
+        attempt(system, "The members were not all told of each other and the Windows servers: sudo harbor master introduce tells why.",
+                "python3", harbor, "master", "introduce")
     # VNS 1.x stays in /vns (its custom scripts are there), but its harbor is the one in use: anything that still calls
     # /vns/bin/harbor runs this release
     legacy = system.path("/vns/bin/harbor")

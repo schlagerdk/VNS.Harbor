@@ -318,6 +318,47 @@ def introduce(system, only=None):
                 remote(system, entry, f"{REMOTE_HARBOR} servers sql {shlex.quote(other)} closed --here", check=False)
     for line in said:
         system.warn(line)
+    return said + share_windows(system, only=only)
+
+
+def share_windows(system, only=None, server=None):
+    """The master's Windows servers made known to its members, as the other members are: each member gets them in its
+    own Servers (share, login and password), so an environment of a site there runs on one, and Copy from Windows reaches
+    it, without adding it on every member. One a member knows already (by name or share) is left as it is; one it cannot
+    log in to from there is said. only: a member just joined; server: a Windows server just added here"""
+    from harbor.server.servers import remote, same_share, servers, windows_login
+    windows = {name: entry for name, entry in servers(system, "windows").items() if server is None or name == server}
+    found = {name: entry for name, entry in members(system).items() if only is None or name == only}
+    said = []
+    if not windows or not found:
+        return said
+    for member, entry in sorted(found.items()):
+        listed = remote(system, entry, f"{REMOTE_HARBOR} servers list", check=False)
+        try:
+            known = json.loads(listed.stdout or "{}") if listed.ok else None
+        except ValueError:
+            known = None
+        if not isinstance(known, dict):
+            said.append(f"{member}: its Servers could not be read")
+            continue
+        for name in sorted(windows):
+            share, user, password, domain = windows_login(system, name)
+            if name in known or any(isinstance(item, dict) and item.get("kind") == "windows"
+                                    and (same_share(item.get("share"), share) or same_share(share, item.get("share"))) for item in known.values()):
+                continue
+            if not password:
+                said.append(f"{name} has no password kept here: it was not made known to {member}")
+                continue
+            # The password read from stdin there, never in a command line
+            add = (f"export VNS_SMB_PASSWORD=\"$(cat)\"; exec {REMOTE_HARBOR} servers add-windows {shlex.quote(name)} {shlex.quote(share)} "
+                   f"--user {shlex.quote(user)}" + (f" --domain {shlex.quote(domain)}" if domain else ""))
+            added = remote(system, entry, f"sh -c {shlex.quote(add)}", input=password, check=False)
+            if not added.ok:
+                said.append(f"{name} could not be added on {member}: {((added.stderr or added.stdout).strip().splitlines() or ['no answer'])[-1]}")
+            else:
+                system.say(f"{name} is known to {member} now.")
+    for line in said:
+        system.warn(line)
     return said
 
 

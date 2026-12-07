@@ -2,6 +2,33 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.206] - Unreleased
+
+### Added
+
+- Web Server, sites grouped by server: each server (also a Windows server's list) folds away under its name with the
+  chevron before it, or a click on its head; the head and its count stay, and the choice is kept in the browser. A
+  search shows what it finds on a folded server too
+
+- Health, Sites: what each site uses, from its service (sampled with the server every 5 minutes, kept 7 days): its own
+  memory now, apart from the files it read in the page cache (Linux gives that back whenever a program needs the room),
+  its CPU over the last 5 minutes (as top tells it: 100 % is one CPU in full), the most of each in 24 hours, and its CPU hour by hour; the
+  most memory or the most CPU first. On Harbor Master, the chosen server's
+- Each environment that runs here says what it uses on its card (Uses: its memory and CPU), the cache on hover
+
+### Fixed
+
+- Harbor Master: its Windows servers are made known to its members, as the other members are (share, login and
+  password, in each member's Servers), so Add environment on a member's site offers them and Copy from Windows reaches
+  them there. Done when one is added on the master, when a server joins, and at the master's update for one added
+  before; a member that knows one already (by name or share) keeps its own. Before, a Windows server added on the
+  master was its own only, and the member's Add environment said "Add one in Servers first"
+- Mail, a domain's mailboxes and aliases: Setup… and Edit… stand at the right of each row again, in a column of their
+  own; the rule for the mail server's messages had made every mail row a row of its parts one after another
+- Mail, a mailbox's last login counts webmail (SOGo) too: one used only there said Never logged in
+- Mail, the mail server's Queue and Quarantine: on a phone the sender stands on its own line and the recipients under
+  it, each whole, in place of one line cut short; on a wider screen each is shortened on its own, the whole on hover
+
 ## [1.0.205] - 2026-12-06
 
 ### Changed
