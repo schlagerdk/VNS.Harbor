@@ -7512,15 +7512,38 @@ def api_sites():
 def site_usage(sites):
     """Each environment running here, what it uses: its memory and cache now, and its CPU over the last 5 minutes
     (lib/server_health.py samples it); none where it is not read"""
+    # The limit its folder is held to, beside its disk: the one given to the environment, else, where the site is that
+    # folder alone, the site's own (the server's, else its user's), as Usage has them
+    try:
+        limits = _usage.load_limits(DATA)
+        owners = _usage.site_owners(_usage.plain_users(DATA))
+    except (OSError, ValueError):
+        limits, owners = {}, {}
+    for site in sites:
+        envs = site.get("environments") or []
+        name = site.get("name")
+        for env in envs:
+            # Which it is, for an administrator to change it there: the environment's, the site's, or its user's
+            limit = {"mb": limits.get(f"environment|{name}|{env.get('key')}"), "kind": "environment"}
+            if limit["mb"] is None and len(envs) == 1:
+                limit = {"mb": limits.get(f"site|{name}"), "kind": "site"}
+                if limit["mb"] is None and name in owners:
+                    limit = {"mb": _usage.site_limit(owners[name], name), "kind": "user"}
+            env["disk_limit"] = {**limit, "kind": limit["kind"] if limit["mb"] else ("site" if len(envs) == 1 else "environment"), "mb": limit["mb"] or None}
     try:
         found = {unit.lower(): usage for unit, usage in _health.sites_latest().items()}
+        folders = _health.sites_disk()
     except (OSError, ValueError):
         return
     for site in sites:
-        for env in site.get("environments") or []:
+        # One on another server says what it uses there itself (remote_status): not this server's of the same name
+        for env in [env for env in site.get("environments") or [] if env.get("mode") not in ("remote", "windows")]:
             usage = found.get(str(env.get("unit") or "").lower())
             if usage:
                 env["usage"] = usage
+            # A static one (no service: Apache serves it) has its folder on disk alone
+            elif not env.get("unit") and folders.get(str(env.get("path") or site.get("name") or "").lower()):
+                env["usage"] = folders[str(env.get("path") or site.get("name")).lower()]
 
 
 def write_lock(site, file, record):

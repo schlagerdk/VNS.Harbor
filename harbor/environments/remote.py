@@ -76,7 +76,22 @@ try:
         note.write_text(managed)
 except OSError as exc:
     print("Could not write the management note: %s" % exc, file=__import__("sys").stderr)
+# What it uses there, where Harbor runs there too and samples its sites (Server health): its memory, CPU and folder
+usage = None
+try:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("server_health", "/opt/harbor/current/lib/server_health.py")
+    if spec and Path(spec.origin).is_file():
+        health = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(health)
+        usage = {unit.lower(): value for unit, value in health.sites_latest().items()}.get(site.lower())
+        # A static one (no service of its own): its folder on disk alone
+        if usage is None and hasattr(health, "sites_disk"):
+            usage = health.sites_disk().get(site.lower())
+except Exception as exc:
+    print("Could not read what it uses: %s" % exc, file=__import__("sys").stderr)
 print(json.dumps({
+    "usage": usage,
     "unit": site if service.is_file() else "",
     "state": state.stdout.strip() if service.is_file() else "",
     "exists": Path("/var/www", site).is_dir(),

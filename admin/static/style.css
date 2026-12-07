@@ -314,11 +314,18 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .badge.env-blocking { display: inline-flex; align-items: center; gap: 4px; background: rgba(248, 81, 73, .12); color: var(--red); }
 .badge.env-blocking .ico { width: 12px; height: 12px; margin: 0; }
 .badge.publish-pending { background: rgba(210, 153, 34, .2); color: #d29922; }
+.badge.publish-unknown { display: inline-flex; align-items: center; gap: 2px; padding-inline: 6px; background: rgba(139, 148, 158, .14); color: var(--muted); }
+.badge.publish-unknown .ico { width: 12px; height: 12px; margin: 0; }
+.publish-unknown-mark { font-weight: 700; line-height: 1; }
+.publish-unknown-words { display: none; }
+.env-targets.list .badge.publish-unknown { gap: 6px; padding-inline: 8px; }
+.env-targets.list .publish-unknown-words { display: inline; }
+.env-targets.list .publish-unknown-mark { display: none; }
 .badge.updates-available { background: rgba(210, 153, 34, .2); color: #d29922; }
 .badge.updates-error { background: rgba(248, 81, 73, .2); color: var(--red); }
 .publish-status { flex-basis: 100%; display: flex; }
 .badge.state-failed, .badge.state-inactive { background: rgba(248, 81, 73, .2); color: var(--red); }
-.meta { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+.meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; font-size: 13px; }
 .meta dt { color: var(--muted); }
 .meta .database-name { overflow-wrap: anywhere; min-width: 0; }
 .meta .aliases a { font-style: italic; }
@@ -3781,6 +3788,38 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.health-site-columns { display: none; }
 }
 /* An environment's memory and CPU on its card */
+.meta .meta-apart { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .06); }
+/* As much room under it to what follows (its actions' line) as above it, however the card is stretched */
+.env > .meta:has(> .meta-apart) { margin-bottom: 12px; }
+/* (Actions held to the card's foot keep it: they line up with their neighbours') */
+.env > .meta:has(> .meta-apart) + .actions:where(.quick, :not(:last-child)) { margin-top: 0; }
+/* The line under the rest runs on across the gap between the columns */
+.meta dt.meta-apart { margin-right: -12px; padding-right: 12px; }
+/* An environment's Uses: a meter each for memory, CPU and disk, its colour how it is; compact, each at most 240px wide
+   while its row (and the line above it) runs the card's whole width */
+/* Its width from the card, never from the meters: auto-fill would otherwise ask for the room of as many as fit in its
+   max-width, and push the card's actions out past its edge on a narrow card */
+.meta dd.usage-gauges { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; contain: inline-size; }
+.meta dd.usage-gauges > .usage-gauge { flex: 1 1 165px; max-width: 240px; }
+@media (max-width: 600px) { .meta dd.usage-gauges > .usage-gauge { max-width: none; } }
+.usage-gauge { --gauge: var(--green); display: grid; gap: 6px; min-width: 0; padding: 7px 10px 7px; border: 1px solid color-mix(in srgb, var(--gauge) 26%, var(--line));
+	border-radius: 9px; background: linear-gradient(160deg, color-mix(in srgb, var(--gauge) 10%, transparent), color-mix(in srgb, var(--gauge) 2%, transparent)); }
+.usage-gauge.near { --gauge: #d29922; }
+.usage-gauge.high { --gauge: #f0883e; }
+.usage-gauge.over { --gauge: var(--red); }
+.usage-gauge.none { --gauge: var(--muted); }
+.usage-gauge-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.usage-gauge-head .ico { flex: none; width: 13px; height: 13px; margin: 0; color: var(--gauge); }
+.usage-gauge-name { flex: 1; min-width: 0; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.usage-gauge-value { flex: none; color: var(--text); font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-gauge.near .usage-gauge-value, .usage-gauge.high .usage-gauge-value, .usage-gauge.over .usage-gauge-value { color: color-mix(in srgb, var(--gauge) 80%, #fff); }
+.usage-gauge .usage-bar { height: 4px; }
+.usage-gauge .usage-bar span { background: linear-gradient(90deg, color-mix(in srgb, var(--gauge) 70%, transparent), var(--gauge)); }
+.usage-gauge-foot { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 1.2; }
+.usage-gauge-foot small { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+/* Set limit… or Change…: a small gray link at its right, as a setting is changed */
+.usage-gauge-action { flex: none; padding: 0; border: 0; background: none; color: #c9d1d9; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.usage-gauge-action:hover:not(:where(:disabled, .disabled, .off)) { color: var(--blue); text-decoration: underline; }
 .meta dd.usage-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-variant-numeric: tabular-nums; }
 .usage-line > span { display: inline-flex; align-items: center; gap: 6px; }
 .usage-line .ico { width: 13px; height: 13px; margin: 0; color: var(--muted); }
@@ -3861,7 +3900,7 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .site-attention-env { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 .site-attention-row .badge { font-size: 10px; }
 .site-attention-row small { color: var(--muted); white-space: nowrap; }
-.site-attention-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.site-attention-actions { display: flex; grid-column: -2 / -1; justify-content: flex-end; gap: 6px; }
 .site-attention-row button { padding: 4px 11px; font-size: 12.5px; }
 /* Clear all at the end of the head; a part's own list (Settings): dot, whose, what, Clear */
 .attention-clear-all { margin-left: auto; }

@@ -206,9 +206,12 @@ class PublishStatusTests(unittest.TestCase):
         harness = """
 const assert = require("node:assert/strict");
 const el = (tag, properties) => properties;
+const svgIcon = (name) => name;
 assert.equal(publishBadge({publish_status: "pending"}).textContent, "Publish pending");
 assert.equal(publishBadge({publish_status: "pending"}).className, "badge publish-pending");
-assert.equal(publishBadge({publish_status: "unknown"}).textContent, "Publish status unknown");
+// Not published from here yet: a small mark, said on hover, not a line of words in the card's head
+assert.match(publishBadge({publish_status: "unknown"}).title, /^Publish status unknown/);
+assert.equal(publishBadge({publish_status: "unknown"}).className, "badge publish-unknown");
 assert.equal(publishBadge({publish_status: "current"}), null);
 assert.equal(publishBadge({}), null);
 """

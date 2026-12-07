@@ -2,6 +2,36 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.218] - Unreleased
+
+### Changed
+
+- Web Server: an environment's Uses is under the rest of its details, set apart by a line with as much room under it
+  as above; an environment on another server shows its Service, and what it uses there (asked with its status, where
+  Harbor runs there too)
+- Web Server: Uses is a meter each for memory (of the server's), CPU (of one CPU) and disk, coloured green, amber or red
+  by how it is, with a bar as in Usage. The disk is the environment's folder, measured once an hour by Server health
+  (du at the lowest priority), of the limit Usage sets on it where there is one
+- Web Server: an administrator sets, changes or removes an environment's limit from its Disk meter, in Usage's dialog
+  (the site's limit where the site is that folder alone, else the environment's share of it); a meter turns orange in the
+  last third before too much (from 95 % of a limit)
+- Web Server: Needs attention says an environment whose folder is near its limit (from 90 %), with Change limit… for an
+  administrator, before the hourly check finds it past it
+- Web Server: a static site (Apache serves it, no service of its own) shows its Uses too: its Disk meter alone
+- Web Server: an environment's Server is said alike here and on another server (an administrator's): by its name, the
+  login and address on hover (alone where Servers has no name for it), so the two read alike side by side
+- Web Server: Publish status unknown is a small mark beside an environment's other badges, said on hover: in words it
+  took a line of its own in the card's head, so the cards in the grid did not line up
+
+### Fixed
+
+- Web Server: Needs attention's buttons line up at the right with Clear all also on a row without a since; Publish
+  status unknown is said in words in the list of environments, where there is room
+- Usage: a limit's Save sometimes had to be pressed twice: Save's words were made anew as the size field lost the
+  focus to it, and the press was lost
+- Health and Web Server: an environment in its site's folder (test-shop.dk, run from /var/www/shop.dk/_test) is read
+  too, told by its service's WorkingDirectory; its folder on disk is its own, taken out of its site's
+
 ## [1.0.217] - 2026-12-07
 
 ### Added

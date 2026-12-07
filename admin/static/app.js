@@ -1620,6 +1620,15 @@ async function loadSites() {
 		// By its server and name: the environment may have the name of its main site
 		managedElsewhere = new Set(managed.map((site) => `${site.harbor_server}|${site.name}`));
 		loaded = loaded.filter((site) => !managedElsewhere.has(`${site.harbor_server || ""}|${site.name}`));
+		// What such an environment uses, measured on its own server: put on it where its main site lists it (by the
+		// server its address is, and its folder there, which is its service)
+		const usage = new Map(managed.flatMap((site) => site.environments.filter((env) => env.usage && env.unit)
+			.map((env) => [`${site.harbor_server}|${env.unit.toLowerCase()}`, env.usage])));
+		for (const env of usage.size ? loaded.flatMap((site) => site.environments) : []) {
+			if (env.mode !== "remote" || env.usage || !env.folder) continue;
+			const found = usage.get(`${serverNameOf(env.host) || ""}|${env.folder.toLowerCase()}`);
+			if (found) env.usage = found;
+		}
 	}
 	allSites = loaded;
 	if (userMembers.length) userContext();
@@ -1870,6 +1879,9 @@ function matches(site) {
 // ------------------------------------------------------------------ button icons
 // Inline SVG (Lucide-style, 24x24 stroke icons); the CSP does not allow external images
 const iconPaths = {
+	cpu: "M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
+	memory: "M3 7h18a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM6 17v3M10 17v3M14 17v3M18 17v3M6 10v4M10 10v4M14 10v4M18 10v4",
+	"hard-drive": "M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
 	bell: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0",
 	plus: "M12 5v14M5 12h14",
 	fingerprint: "M12 11v3a8 8 0 0 1-1.2 4.2M8 10.5a4 4 0 0 1 8 0V13a12 12 0 0 1-.6 3.8M5.2 15.5A11 11 0 0 1 5 13v-2.5a7 7 0 0 1 12.6-4.2M19 10.5V13a15 15 0 0 1-.5 3.9M8 13a14 14 0 0 1-.6 4.7",
@@ -2529,10 +2541,17 @@ function envFolderLabel(site, env) {
 }
 
 function publishBadge(env) {
-	const labels = { pending: "Publish pending", unknown: "Publish status unknown" };
-	const label = labels[env.publish_status];
-	return label ? el("span", { className: "badge publish-" + env.publish_status, textContent: label,
-		title: env.publish_status === "pending" ? "Project or package configuration has changed since this environment's last successful publish." : "Publish this environment to establish its package baseline." }) : null;
+	if (env.publish_status === "pending") return el("span", { className: "badge publish-pending", textContent: "Publish pending",
+		title: "Project or package configuration has changed since this environment's last successful publish." });
+	// Not published from here yet: nothing wrong, so a small mark beside the others, said on hover (in words it took a
+	// line of its own on a card in the grid)
+	if (env.publish_status === "unknown") {
+		const said = "Publish status unknown: publish this environment to establish its package baseline.";
+		// In words where there is room (the list of environments), else the mark alone
+		return el("span", { className: "badge publish-unknown", title: said, ariaLabel: said, role: "img" }, svgIcon("upload"), el("span", { className: "publish-unknown-mark", textContent: "?" }),
+			el("span", { className: "publish-unknown-words", textContent: "Publish status unknown" }));
+	}
+	return null;
 }
 
 const maxCardEnvironments = 2;
@@ -2679,6 +2698,15 @@ function siteProblems(site) {
 		if (env) found.push({ env, tone: "warn", check: "usage", usage: item, why: `Uses ${usageSize(item.size_mb)} of the ${usageSize(item.limit_mb)} it may` + (item.user_id ? ` (${item.user}'s limit)` : ""),
 			key: `site-usage:${item.server || ""}|${item.kind}|${item.site || item.name}|${item.target || ""}`, seen: String(item.limit_mb) });
 	}
+	// Near its limit (from 90 %), as its Disk meter reads it: said before it is past it, which the hourly check tells.
+	// Cleared, it comes again with another limit
+	for (const env of site.environments) {
+		const limit = env.disk_limit?.mb, used = env.usage?.disk_mb;
+		if (!limit || used == null || used / limit < USAGE_NEAR || found.some((item) => item.env === env && item.check === "usage")) continue;
+		found.push({ env, tone: "warn", check: "usage", why: `Uses ${usageSize(used)} of the ${usageSize(limit)} it may (${Math.round(used / limit * 100)} %)`
+			+ (env.disk_limit.kind === "user" ? ": its user's limit" : ""),
+			key: `site-usage-near:${site.harbor_server || ""}|${site.name}|${envKeyOf(env)}`, seen: String(limit), nearLimit: env.disk_limit.kind !== "user" });
+	}
 	// As the list reads it now, said once more when keep-alive finds it again later (its since)
 	const state = (env, kind) => ({ key: `site-state:${site.harbor_server || ""}|${site.name}|${envKeyOf(env)}|${kind}`,
 		seen: String(keepAliveProblems.find((problem) => here(problem) && problemEnvironment(site, problem.name) === env && problem.check === kind)?.since || kind) });
@@ -2719,7 +2747,9 @@ function renderSiteAttention(sites) {
 				el("span", { className: "site-attention-why", textContent: row.why, title: row.why }),
 				...(row.since ? [el("small", { textContent: "since " + formatDate(row.since * 1000) })] : []),
 				el("span", { className: "site-attention-actions" },
-					...(row.usage ? [tonedButton("Change limit…", "sliders", "amber", () => changeUsageLimit(row.usage))] : []),
+					...(row.usage ? [tonedButton("Change limit…", "sliders", "amber", () => changeUsageLimit(row.usage))]
+						// Near its limit: changed as from its Disk meter (an administrator's; a user's limit is changed on the user)
+						: row.nearLimit && currentUser.admin && !row.site.managed_by ? [tonedButton("Change limit…", "sliders", "amber", () => run(() => askEnvironmentLimit(row.site, row.env)))] : []),
 					tonedButton("Open", "chevron", "blue", open),
 					// Taken off the list and its badges while it says the same: back when something new happens
 					...(row.key ? [tonedButton("Clear", "x", "red", () => run(() => clear([row])))] : [])));
@@ -3568,12 +3598,55 @@ function actionRow(group) {
 const memoryText = (mb) => mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 // CPU as top tells it: 100 % is one CPU in full; none yet until the next sample
 const cpuText = (cpu) => cpu === null || cpu === undefined ? "–" : `${cpu < 10 ? Number(cpu.toFixed(1)) : Math.round(cpu)} %`;
-// An environment's memory and CPU on its card, its cache said on hover
-function usageLine(usage) {
-	return el("dd", { className: "usage-line", title: `${memoryText(usage.ram_mb)} its own memory${usage.cache_mb ? `, and ${memoryText(usage.cache_mb)} of files it read in the page cache (given back whenever a program needs the room)` : ""}. `
-		+ (usage.cpu === null ? "Its CPU is told from the next sample, within 5 minutes." : "CPU over the last 5 minutes: 100 % is one CPU in full.") },
-		el("span", {}, svgIcon("activity"), `${memoryText(usage.ram_mb)} memory`), el("span", { className: "usage-sep", ariaHidden: "true", textContent: "·" }),
-		el("span", { textContent: `${cpuText(usage.cpu)} CPU` }));
+// An environment's memory, CPU and disk on its card: a meter each, its colour how it is (green fine, amber a lot, red
+// too much) and a bar of where it is, as Usage has them. Memory of the server's, CPU of one CPU in full, its folder of
+// its limit (else of the disk). An administrator sets, changes or removes the limit from the disk's meter
+function usageMeters(site, env) {
+	const usage = env.usage;
+	const limit = env.disk_limit || {};
+	// Compact: its name and value on one line, the bar, then a short note (and the limit's action at its right)
+	const meter = (icon, name, value, note, share, tone, title, action = null) => el("div", { className: `usage-gauge ${tone}`, title },
+		el("div", { className: "usage-gauge-head" }, svgIcon(icon), el("span", { className: "usage-gauge-name", textContent: name }),
+			el("strong", { className: "usage-gauge-value", textContent: value })),
+		el("div", { className: "usage-bar", role: "meter", ariaLabel: name, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(Math.round(Math.min(1, share ?? 0) * 100)) },
+			el("span", { style: `width: ${share == null ? 0 : Math.max(share > 0 ? 2 : 0, Math.min(1, share) * 100)}%` })),
+		el("div", { className: "usage-gauge-foot" }, el("small", { textContent: note }), ...(action ? [action] : [])));
+	// Green, amber from near, orange in the last third before too much, red at it
+	const toneOf = (share, near, over) => share == null ? "none" : share >= over ? "over" : share >= near + (over - near) * 2 / 3 ? "high" : share >= near ? "near" : "ok";
+	// A static site has no service of its own (Apache serves it): its disk alone
+	const served = usage.ram_mb != null;
+	// Memory: of the server's; a quarter of it for one site is a lot, half too much
+	const ram = usage.total_mb ? usage.ram_mb / usage.total_mb : null;
+	const parts = !served ? [] : [meter("memory", "Memory", memoryText(usage.ram_mb), ram == null ? "its own" : `${percentText(ram)} of ${memoryText(usage.total_mb)}`,
+		ram, toneOf(ram, 0.25, 0.5), `${memoryText(usage.ram_mb)} its own memory${usage.cache_mb ? `, and ${memoryText(usage.cache_mb)} of files it read in the page cache (given back whenever a program needs the room, so not counted)` : ""}`)];
+	// CPU: of one CPU in full, as top tells it, over the last 5 minutes
+	const cpu = usage.cpu == null ? null : usage.cpu / 100;
+	if (served) parts.push(meter("cpu", "CPU", cpuText(usage.cpu), usage.cpu == null ? "within 5 min" : `of 1 CPU${usage.cpus ? ` of ${usage.cpus}` : ""} · 5 min`,
+		cpu, toneOf(cpu, 0.5, 0.9), usage.cpu == null ? "Its CPU is told from the next sample, within 5 minutes." : "CPU over the last 5 minutes: 100 % is one CPU in full."));
+	// Disk: its folder, of its limit where there is one (amber from 85 %, red at it, as Usage), else of the disk
+	if (usage.disk_mb != null || (currentUser.admin && limit.kind !== "user")) {
+		const of = limit.mb ? usage.disk_mb / limit.mb : usage.disk_total_mb ? usage.disk_mb / usage.disk_total_mb : null;
+		const action = currentUser.admin && limit.kind !== "user" && !site.managed_by ? el("button", { type: "button", className: "usage-gauge-action",
+			textContent: limit.mb ? "Change…" : "Set limit…", title: (limit.mb ? "" : "No limit yet. ") + (limit.kind === "site" ? "The site's limit in Usage: its folder alone" : "This environment's limit in Usage: a share of the site's"),
+			onclick: () => run(() => askEnvironmentLimit(site, env)) }) : null;
+		parts.push(meter("hard-drive", "Disk", usage.disk_mb == null ? "–" : limit.mb ? `${memoryText(usage.disk_mb)} of ${memoryText(limit.mb)}` : memoryText(usage.disk_mb),
+			usage.disk_mb == null ? "within the hour" : limit.mb ? `${percentText(of)} of its limit${limit.kind === "user" ? " (its user's)" : ""}` : of == null ? "no limit" : `${percentText(of)} of disk`,
+			usage.disk_mb == null ? null : of, usage.disk_mb == null ? "none" : limit.mb ? toneOf(of, 0.85, 1) : "ok",
+			"Its folder on disk, measured once an hour: its database is kept by its SQL server, and not counted", action));
+	}
+	return el("dd", { className: "usage-gauges meta-apart" }, ...parts);
+}
+// From here an environment's folder is near its limit: Needs attention says so
+const USAGE_NEAR = 0.9;
+const percentText = (share) => `${share < 0.1 ? Number((share * 100).toFixed(1)) : Math.round(share * 100)} %`;
+// Its limit from its card, in Usage's dialog: the site's where the site is this folder alone, else the environment's
+// share of the site's (with the room there is for it)
+async function askEnvironmentLimit(site, env) {
+	const limit = env.disk_limit || {};
+	const label = bindingLabel(env) || site.name;
+	if (limit.kind === "site") return askUsageLimit("site", site.name, "", limit.mb ?? null, site.name);
+	const room = await api(`/api/usage/room/${encodeURIComponent(site.name)}?target=${encodeURIComponent(envKeyOf(env))}`).catch(() => null);
+	return askUsageLimit("environment", site.name, envKeyOf(env), limit.mb ?? null, label, "", room && !room.error ? roomBounds(room, true) : null);
 }
 
 function envPanel(site, env) {
@@ -3627,8 +3700,6 @@ function envPanel(site, env) {
 			onclick: () => run(() => changeBinding(site, isTarget(env) ? "prod" : "test", env)) }));
 	}
 	const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), bindingRow);
-	// What it uses, where it runs here: its memory now and its CPU over the last 5 minutes (Health has each site's day)
-	if (env.usage) meta.append(el("dt", { textContent: "Uses" }), usageLine(env.usage));
 	if (env.aliases && env.aliases.length) {
 		meta.append(el("dt", { textContent: "Aliases" }), el("dd", { className: "database-name aliases" },
 			...env.aliases.flatMap((alias, index) => [
@@ -3673,7 +3744,12 @@ function envPanel(site, env) {
 	if (env.port && currentUser.admin) meta.append(el("dt", { textContent: "Port" }), el("dd", { textContent: env.port }));
 	const showFolder = can(site.name, envKeyOf(env), "files");
 	if (env.mode === "remote") {
-		if (currentUser.admin) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: `${env.user || "?"}@${env.host || "?"}:${env.ssh_port || 22}` }));
+		// By its name, as one here says its own; its login and address on hover (they stand alone where it has no name)
+		if (currentUser.admin) {
+			const login = `${env.user || "?"}@${env.host || "?"}:${env.ssh_port || 22}`;
+			const name = serverNameOf(env.host);
+			meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: name || login, title: name ? `${name}: ${login}` : login }));
+		}
 		// Rename… at the right of its folder, which is named after it there (an administrator's)
 		const folder = el("dd", { className: "meta-with-action" }, el("span", { textContent: env.folder ? "/var/www/" + env.folder : "—" }));
 		if (currentUser.admin && env.folder && !site.admin && !site.managed_by) {
@@ -3681,10 +3757,17 @@ function envPanel(site, env) {
 				onclick: () => run(() => renameSite(site, env)) }));
 		}
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), folder);
+		// Its service there is named as its folder (Harbor made it so; Rename… renames both)
+		if (env.folder && currentUser.admin) meta.append(el("dt", { textContent: "Service" }), el("dd", { textContent: env.folder, title: `${env.folder}.service on ${serverNameOf(env.host) || env.host}` }));
 	} else if (env.mode === "windows") {
 		if (currentUser.admin) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: `${env.user || "?"}@${env.host || "?"} (Windows)` }));
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), el("dd", { textContent: env.folder || "—" }));
 	} else {
+		// The server it runs on, where a remote one says its own: so the two read alike, side by side (an administrator's)
+		if (currentUser.admin) {
+			const server = site.harbor_server || $("meta[name=server-hostname]")?.content || "";
+			if (server) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: server, title: site.harbor_server ? `${server}: a member of this Harbor` : `${server}: this server` }));
+		}
 		const folder = el("dd", { className: "meta-with-action" }, el("span", { textContent: "/var/www/" + env.path }));
 		// A name that was a mistake: Rename… at the right of its folder, as Backoffice login… beside the backoffice (an
 		// administrator's; its environments are taken along)
@@ -3703,6 +3786,9 @@ function envPanel(site, env) {
 		}
 		if (env.unit) meta.append(el("dt", { textContent: "Service" }), service);
 	}
+	// What it uses, where it runs: its memory now and its CPU over the last 5 minutes (Health has each site's day), set
+	// apart under the rest, as it is no setting of it
+	if (env.usage) meta.append(el("dt", { className: "meta-apart", textContent: "Uses" }), usageMeters(site, env));
 
 	const actions = el("div", { className: "actions" });
 	actions.dataset.group = "Site";
@@ -13090,7 +13176,9 @@ function askUsageLimit(kind, name, connection, current, shown = name, from = "",
 			// A part's limit set (its site's raised with it, maybe): the site's own warning waits for the check behind it,
 			// which shows it again if the site is still past its limit, rather than showing it with the limit before
 			.filter((item) => !(kind === "environment" && item.key === `limit|site|${name}`));
-		if (sitesLoaded) renderSites();
+		// On a site's page: read again, so its card shows the new limit
+		if (currentView === "site") await loadSites();
+		else if (sitesLoaded) renderSites();
 		showUsageBanner();
 		if (serverTabOpen("usage")) await openUsageSettings();
 		// The check behind it: what it finds shown as soon as it is done
@@ -13175,7 +13263,10 @@ function askUsageLimit(kind, name, connection, current, shown = name, from = "",
 			const nearest = !wrong ? recommend : bounds.max != null && typed > bounds.max ? ["down", bounds.max] : ["up", bounds.min];
 			suggest.hidden = !nearest || (nearest[0] === "down" && bounds.min != null && bounds.max < bounds.min);
 			bound.classList.toggle("raises", raises && !wrong);
-			$("#form-dialog-ok").replaceChildren(svgIcon("check"), raises && !wrong ? "Save and raise" : "Save");
+			// Its words changed only when they change: made anew while Save is pressed (the field's change, as it loses the
+			// focus to Save), the press began on what is gone, and the browser counted no click: Save had to be pressed twice
+			const saveText = raises && !wrong ? "Save and raise" : "Save";
+			if ($("#form-dialog-ok").textContent !== saveText) $("#form-dialog-ok").replaceChildren(svgIcon("check"), saveText);
 			if (nearest) {
 				suggest.lastChild.textContent = nearest[2] ? `Use recommended: ${usageSize(nearest[1])}` : `Use ${(nearest[0] === "down" ? sizeDown : sizeUp)(nearest[1])}`;
 				suggest.title = !nearest[2] ? "" : bounds.recommendWhy || `What it uses now (${usageSize(bounds.uses)}) and ${Math.round(RECOMMEND_GROWTH * 100)} % more to grow in, rounded up`;

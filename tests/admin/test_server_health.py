@@ -168,6 +168,46 @@ class SiteUsageTests(unittest.TestCase):
 		self.assertEqual([item["at"] for item in kept], [1000, 1300])
 		self.assertEqual(json.loads((state / "sites-latest.json").read_text())["sites"]["shop.dk"], [520, 10, 40.0, 10.0])
 
+	def test_each_sites_folder_is_measured_once_an_hour(self):
+		state = self.root / "state"
+		measured = []
+		def read_disk():
+			measured.append(1)
+			return {"Shop.dk": 2048}
+		for at in (1000, 1300, 1000 + health.DISK_EVERY):
+			health.run(state, now=at, settings=health.DEFAULTS, current=sample(at), read_updates=lambda now: {**UPDATES, "checked": now},
+					   read_sites=lambda: {}, read_disk=read_disk)
+		self.assertEqual(len(measured), 2, "du reads every file: not every 5 minutes")
+		self.service("shop.dk", anon=500, file=0, shmem=0, usec=1)
+		latest = health.sites_latest(state, self.root / "www", self.root / "cgroup")
+		self.assertEqual(latest["shop.dk"]["disk_mb"], 2048)
+
+	def test_an_environment_in_its_sites_folder_is_read_by_its_unit(self):
+		"""test-mhs.linux-01.vns.dk runs from /var/www/mhs.linux-01.vns.dk/_test: no folder of its own name, but a site's"""
+		(self.root / "www/shop.dk/_test").mkdir()
+		units = self.root / "units"
+		units.mkdir()
+		(units / "test-shop.dk.service").write_text("[Service]\nWorkingDirectory=" + str(self.root / "www/shop.dk/_test") + "\n")
+		(units / "cron-job.service").write_text("[Service]\nWorkingDirectory=/opt/job\n")
+		self.service("shop.dk", anon=500, file=0, shmem=0, usec=1)
+		self.service("test-shop.dk", anon=200, file=0, shmem=0, usec=1)
+		self.service("cron-job", anon=5, file=0, shmem=0, usec=1)
+		self.assertEqual(health.environment_folders(self.root / "www", self.root / "cgroup", units), {"test-shop.dk": self.root / "www/shop.dk/_test"})
+		self.assertEqual(sorted(health.site_cgroups(self.root / "www", self.root / "cgroup", units)), ["shop.dk", "test-shop.dk"])
+		# Its folder measured by its unit, and taken out of its site's
+		sizes = {"shop.dk": "900", "blog.dk": "10", "_test": "300"}
+		run = lambda command, **kwargs: type("Done", (), {"stdout": sizes[Path(command[-1]).name] + "\t" + command[-1] + "\n"})()
+		found = health.site_disk(self.root / "www", run, {"test-shop.dk": self.root / "www/shop.dk/_test"})
+		self.assertEqual(found, {"shop.dk": 600, "blog.dk": 10, "test-shop.dk": 300})
+
+	def test_du_tells_each_folder(self):
+		calls = []
+		def run(command, **kwargs):
+			calls.append(command)
+			return type("Done", (), {"stdout": "123\t" + command[-1] + "\n" if "shop.dk" in command[-1] else ""})()
+		self.assertEqual(health.site_disk(self.root / "www", run, {}), {"shop.dk": 123}, "one du gives nothing for is left out")
+		self.assertEqual(calls[0][:6], ["nice", "-n", "19", "ionice", "-c", "3"])
+
 
 if __name__ == "__main__":
 	unittest.main()

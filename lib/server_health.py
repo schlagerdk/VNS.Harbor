@@ -47,9 +47,12 @@ FILESYSTEMS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "re
 # Each site's service is a cgroup of systemd's: what it uses is read there (a site a folder in /var/www, its service of
 # its name)
 CGROUP = Path("/sys/fs/cgroup/system.slice")
+UNITS = Path("/etc/systemd/system")
 WEB_ROOT = Path("/var/www")
 # A site's CPU between two samples further apart than this is not told (the job did not run in between)
 SITE_GAP = 15 * 60
+# The sites' folders on disk are measured once an hour: du reads every file, too much for every 5 minutes
+DISK_EVERY = 3600
 DEFAULTS = {"enabled": False, "emails": [], "disk": 85, "memory": 90, "swap": 50, "updates": "security", "reboot": True}
 CHECKS = {
 	"disk": "Disk almost full",
@@ -160,14 +163,42 @@ def sample(now=None):
 
 
 # ---- each site's memory and CPU
-def site_cgroups(web_root=WEB_ROOT, cgroup=CGROUP):
-	"""{unit: its cgroup folder}: each running service here that is a site's (named as its folder in /var/www)"""
+def environment_folders(web_root=WEB_ROOT, cgroup=CGROUP, units=UNITS):
+	"""{unit: its folder}: each running service that is an environment in a site's folder (test-shop.dk, run from
+	/var/www/shop.dk/_test), not named as a folder of its own in the web root: told by its unit file's WorkingDirectory"""
+	root = Path(web_root)
+	try:
+		folders = {path.name.lower() for path in root.iterdir() if path.is_dir()}
+		found = list(Path(cgroup).glob("*.service"))
+	except OSError:
+		return {}
+	environments = {}
+	for path in found:
+		unit = path.name.removesuffix(".service")
+		if unit.lower() in folders:
+			continue
+		try:
+			text = (Path(units) / path.name).read_text(encoding="utf-8")
+		except OSError:
+			continue
+		match = re.search(r"^WorkingDirectory=-?(\S+)\s*$", text, re.M)
+		folder = Path(match.group(1)) if match else None
+		if folder and folder != root and root in folder.parents and folder.is_dir():
+			environments[unit] = folder
+	return environments
+
+
+def site_cgroups(web_root=WEB_ROOT, cgroup=CGROUP, units=UNITS):
+	"""{unit: its cgroup folder}: each running service here that is a site's (named as its folder in /var/www), or an
+	environment's in a site's folder (environment_folders)"""
 	try:
 		folders = {path.name.lower() for path in Path(web_root).iterdir() if path.is_dir()}
 		found = list(Path(cgroup).glob("*.service"))
 	except OSError:
 		return {}
-	return {path.name.removesuffix(".service"): path for path in found if path.name.removesuffix(".service").lower() in folders}
+	environments = environment_folders(web_root, cgroup, units)
+	return {path.name.removesuffix(".service"): path for path in found
+			if path.name.removesuffix(".service").lower() in folders or path.name.removesuffix(".service") in environments}
 
 
 def site_reading(path):
@@ -196,6 +227,29 @@ def sites_now(web_root=WEB_ROOT, cgroup=CGROUP):
 			found[unit] = site_reading(path)
 		except (OSError, ValueError, IndexError):
 			continue
+	return found
+
+
+def site_disk(web_root=WEB_ROOT, run=subprocess.run, environments=None):
+	"""{folder or unit: MB} of each site's folder in the web root, and of each environment in a site's folder (by its
+	unit), as du counts it (on its own file system, at the lowest CPU and disk priority, so the sites do not feel it): an
+	environment's taken out of its site's, so neither is counted twice. One du cannot read is left out"""
+	try:
+		folders = {path.name: path for path in Path(web_root).iterdir() if path.is_dir() and not path.is_symlink()}
+	except OSError:
+		return {}
+	environments = environment_folders(web_root) if environments is None else environments
+	found = {}
+	for name, folder in sorted({**folders, **environments}.items()):
+		try:
+			result = run(["nice", "-n", "19", "ionice", "-c", "3", "du", "-smx", str(folder)], capture_output=True, text=True, timeout=600)
+			found[name] = int(result.stdout.split()[0])
+		except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+			continue
+	for unit, folder in environments.items():
+		site = next((name for name, path in folders.items() if path in Path(folder).parents), None)
+		if unit in found and site in found:
+			found[site] = max(0, found[site] - found[unit])
 	return found
 
 
@@ -245,13 +299,39 @@ def site_overview(samples, readings, now):
 	return sorted(found, key=lambda item: (-item["ram_mb"], item["unit"]))
 
 
+def sites_disk(state=STATE, web_root=WEB_ROOT):
+	"""{folder or unit: {disk_mb, disk_total_mb}}: each folder's size as last measured (within the hour), for a site
+	that runs no service of its own (a static one, Apache serves it) and so has no memory or CPU of its own"""
+	disk = read_json(Path(state) / "sites-disk.json", {})
+	try:
+		found = os.statvfs(web_root)
+		total = round(found.f_blocks * found.f_frsize / 1024 / 1024)
+	except OSError:
+		total = None
+	return {name.lower(): {"disk_mb": size, "disk_total_mb": total} for name, size in ((disk.get("sites") or {}).items() if isinstance(disk, dict) else [])}
+
+
 def sites_latest(state=STATE, web_root=WEB_ROOT, cgroup=CGROUP):
 	"""{unit: {ram_mb, cache_mb, cpu}}: each site's memory now and its CPU over the last 5 minutes, for its card (light:
 	the last sample's CPU alone, not the 7 days)"""
 	latest = read_json(Path(state) / "sites-latest.json", {})
 	fresh = isinstance(latest, dict) and time.time() - latest.get("at", 0) <= SITE_GAP
+	# Its folder on disk, as last measured (within the hour)
+	disk = read_json(Path(state) / "sites-disk.json", {})
+	disk = {name.lower(): size for name, size in (disk.get("sites") or {}).items()} if isinstance(disk, dict) else {}
+	# What each is measured against on its card: the server's memory and CPUs, and the disk its folder is on
+	try:
+		total_mb = memory()["memory_mb"]
+	except (OSError, ValueError, KeyError):
+		total_mb = None
+	try:
+		found = os.statvfs(web_root)
+		disk_total_mb = round(found.f_blocks * found.f_frsize / 1024 / 1024)
+	except OSError:
+		disk_total_mb = None
 	return {unit: {"ram_mb": ram, "cache_mb": cache,
-				   "cpu": latest["sites"].get(unit, [None] * 4)[3] if fresh and isinstance(latest.get("sites"), dict) else None}
+				   "cpu": latest["sites"].get(unit, [None] * 4)[3] if fresh and isinstance(latest.get("sites"), dict) else None,
+				   "disk_mb": disk.get(unit.lower()), "total_mb": total_mb, "disk_total_mb": disk_total_mb, "cpus": os.cpu_count()}
 			for unit, (ram, cache, _) in sites_now(web_root, cgroup).items()}
 
 
@@ -317,8 +397,8 @@ def check_of(key):
 	return key.split(":", 1)[0]
 
 
-def run(state=STATE, now=None, settings=None, sender=None, current=None, read_updates=None, read_sites=None):
-	"""A sample (kept 7 days), the sites' memory and CPU, the updates once an hour, and a mail of what crossed its limit
+def run(state=STATE, now=None, settings=None, sender=None, current=None, read_updates=None, read_sites=None, read_disk=None):
+	"""A sample (kept 7 days), the sites' memory and CPU (and their folders on disk once an hour), the updates once an hour, and a mail of what crossed its limit
 	or is fine again"""
 	now = int(now or time.time())
 	Path(state).mkdir(parents=True, exist_ok=True)
@@ -337,6 +417,13 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 			write_json(Path(state) / "sites-latest.json", taken)
 		except OSError as exc:
 			print(f"The sites' memory and CPU could not be read: {exc}", file=sys.stderr)
+		# Their folders on disk, once an hour
+		measured = read_json(Path(state) / "sites-disk.json", {})
+		if not isinstance(measured, dict) or "at" not in measured or now - measured["at"] >= DISK_EVERY:
+			try:
+				write_json(Path(state) / "sites-disk.json", {"at": now, "sites": (read_disk or site_disk)()})
+			except OSError as exc:
+				print(f"The sites' folders could not be measured: {exc}", file=sys.stderr)
 		found = read_json(Path(state) / "updates.json", None)
 		if not isinstance(found, dict) or now - found.get("checked", 0) >= UPDATES_EVERY:
 			try:
