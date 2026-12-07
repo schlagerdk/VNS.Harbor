@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.220] - Unreleased
+
+### Changed
+
+- Web Server: an administrator always has an environment's Disk chip, with its limit set from it, also where its folder
+  is not measured yet (within the first hour, or on a member with an older Harbor)
+
 ## [1.0.219] - 2026-12-07
 
 ### Changed

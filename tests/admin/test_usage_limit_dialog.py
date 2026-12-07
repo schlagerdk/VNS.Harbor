@@ -31,6 +31,15 @@ class UsageLimitDialogTests(unittest.TestCase):
 		style = (APP.parent / "style.css").read_text(encoding="utf-8")
 		self.assertNotIn("site-limit-meter)", style.split(".detail-title.is-locked")[1].split("{")[0], "dimmed as the rest")
 
+	def test_an_administrator_always_has_the_disk(self):
+		"""Not measured (a member on an older Harbor, or within the first hour): an administrator still sees the Disk chip
+		and sets the limit from it"""
+		source = APP.read_text(encoding="utf-8")
+		self.assertIn('const uses = env.usage || (currentUser.admin && env.disk_limit && env.mode !== "windows") ? usageMeters(site, env) : null;', source)
+		meters = source.split("function usageMeters")[1].split("\nfunction ")[0]
+		self.assertIn("} else if (currentUser.admin || limit.mb) {", meters)
+		self.assertEqual(meters.count("onclick: () => run(() => askEnvironmentLimit(site, env))"), 2)
+
 
 if __name__ == "__main__":
 	unittest.main()

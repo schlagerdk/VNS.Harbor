@@ -3627,7 +3627,7 @@ const usageTone = (share, near, over) => share == null ? "none" : share >= over 
 // server's, CPU of one CPU in full, its folder of its limit (else of the disk). An administrator sets, changes or
 // removes the limit from the disk's chip
 function usageMeters(site, env) {
-	const usage = env.usage;
+	const usage = env.usage || {};
 	const limit = env.disk_limit || {};
 	// A static site has no service of its own (Apache serves it): its disk alone. A user is sent its disk alone, and only
 	// against a limit (the server's memory and CPU are the administrators')
@@ -3655,6 +3655,14 @@ function usageMeters(site, env) {
 			note: limit.shared ? `site ${percentText(of)}` : limit.mb ? percentText(of) : "disk", share: of, tone: limit.mb ? usageTone(of, 0.85, 1) : "ok",
 			title: "Its folder on disk, measured once an hour (its database is kept by its SQL server, and not counted)"
 				+ (limit.shared ? `. The site's limit${whose} is for all its environments together: they use ${memoryText(siteTotal)} of its ${memoryText(limit.mb)}` : limit.mb ? `: ${percentText(of)} of its limit${whose}` : `: ${of == null ? "" : percentText(of) + " of the disk, "}no limit`)
+				+ (editable ? `. Click to ${limit.shared ? "give it its own share of the site's limit" : limit.mb ? "change its limit" : "set a limit"}` : ""),
+			...(editable ? { onclick: () => run(() => askEnvironmentLimit(site, env)) } : {}) }));
+	} else if (currentUser.admin || limit.mb) {
+		// Not measured (yet): its server measures its folders once an hour, one on an older Harbor not at all. Still there,
+		// with its limit, and an administrator sets it from here
+		const editable = currentUser.admin && limit.kind !== "user" && !site.managed_by;
+		parts.push(usageChip({ icon: "hard-drive", value: limit.mb ? `– / ${memoryText(limit.mb)}` : "–", note: limit.shared ? "site" : "disk", share: null, tone: "none",
+			title: "Its folder on disk: not measured yet (its server measures the folders once an hour)" + (limit.mb ? `. Its limit${limit.shared ? ", the site's for all its environments together" : ""}: ${memoryText(limit.mb)}` : ", no limit")
 				+ (editable ? `. Click to ${limit.shared ? "give it its own share of the site's limit" : limit.mb ? "change its limit" : "set a limit"}` : ""),
 			...(editable ? { onclick: () => run(() => askEnvironmentLimit(site, env)) } : {}) }));
 	}
@@ -3829,7 +3837,8 @@ function envPanel(site, env) {
 	}
 	// What it uses, where it runs: its memory now and its CPU over the last 5 minutes (Health has each site's day), set
 	// apart under the rest, as it is no setting of it
-	const uses = env.usage ? usageMeters(site, env) : null;
+	// What it uses, always to an administrator (its disk's limit set from there, measured or not); a Windows server's not
+	const uses = env.usage || (currentUser.admin && env.disk_limit && env.mode !== "windows") ? usageMeters(site, env) : null;
 	if (uses) meta.append(el("dt", { className: "meta-apart", textContent: "Uses" }), uses);
 
 	const actions = el("div", { className: "actions" });
