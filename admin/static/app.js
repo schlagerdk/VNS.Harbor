@@ -15138,12 +15138,15 @@ async function drawMailDns(box, after = null, quiet = false) {
 				await fixMailDns(box, { kinds: [item.kind], replace: true });
 			})] : []), ...(found.convert && item.kind === "dkim" ? [Object.assign(busyButton("Use vns", "key", "teal", () => convertMailDkim(box, short)),
 				{ title: `Switch to a new DKIM key as vns._domainkey, and take ${short} out of ${found.zone.name}` })] : []),
-				// Right by the server's address (ip4:…): put by its name, so a new address of it needs no change here
-				...(found.spf_name && item.kind === "spf" && item.by_address?.length ? [Object.assign(busyButton("Use name…", "globe", "blue", async () => {
-					if (!await ask({ title: "Name the server in its SPF?", input: false, ok: "Use the name",
-						message: `${item.by_address.join(", ")} is taken out of the SPF, and ${item.allow} put in its place: the server by its name, so a new address of it needs no change here. Every other sender and its all stay as they are.` })) return;
+				// Right by the server's address (ip4:…), or by its name where there is the shared SPF record: put by the
+				// shared record (or its name), so a new address of the server needs no change here
+				...(found.spf_name && item.kind === "spf" && item.by_address?.length ? [((shared) => Object.assign(busyButton(shared ? "Use shared SPF…" : "Use name…", "globe", "blue", async () => {
+					if (!await ask({ title: shared ? "Use the shared SPF record?" : "Name the server in its SPF?", input: false, ok: shared ? "Use shared SPF" : "Use the name",
+						message: `${item.by_address.join(", ")} is taken out of the SPF, and ${item.allow} put in its place: ` + (shared
+							? "the shared SPF record that lets the mail server send, so a new address of it is changed there alone."
+							: "the server by its name, so a new address of it needs no change here.") + " Every other sender and its all stay as they are." })) return;
 					await fixMailDns(box, { spf_name: true });
-				}), { title: `Put ${item.allow} in place of ${item.by_address.join(", ")}` })] : []),
+				}), { title: `Put ${item.allow} in place of ${item.by_address.join(", ")}` }))(item.allow.startsWith("include:"))] : []),
 				...(found.prepare && item.kind === "dkim" ? [Object.assign(busyButton("Make vns", "key", "pink", () => mailDkimStep(box, "prepare")),
 				{ title: "Make a new key ready as vns._domainkey, to send on: mailcow signs with this one until it is switched to" })] : []),
 				...(found.switch && item.kind === "dkim_new" ? [Object.assign(busyButton("Switch to vns", "sync", "green", () => mailDkimStep(box, "switch")),

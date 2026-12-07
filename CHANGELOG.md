@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.212] - Unreleased
+
+### Changed
+
+- Mail DNS: an SPF record that lets the mail server send by its name (a:mailserver.example.com) or its address is put
+  by the shared SPF record instead (include:_spf.example.com) with Use shared SPF, every other sender kept
+
 ## [1.0.211] - 2026-12-07
 
 ### Changed

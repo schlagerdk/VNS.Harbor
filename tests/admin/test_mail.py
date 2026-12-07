@@ -366,6 +366,21 @@ class SpfByNameTests(unittest.TestCase):
 		checked = mailcow.check_records([item], [{"id": "r1", "type": "TXT", "name": "shop.dk", "content": record}], self.resolver())[0]
 		self.assertEqual((checked["state"], checked["by_address"], checked["by_address_id"]), ("ok", ["ip4:185.150.199.46"], "r1"))
 
+	def test_the_server_by_name_or_address_is_put_by_the_shared_record(self):
+		# Where there is the shared SPF record, the server by its own name or address is put by it, the rest kept
+		item = mailcow.wanted_records("mail.example.com", "shop.dk", relay="all", include="_spf.example.com")[0]
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 a:mail.example.com ~all"', item, self.resolver()), ["a:mail.example.com"])
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 ip4:185.150.199.46 a:Mail.Example.com. -all"', item, self.resolver()),
+		                 ["ip4:185.150.199.46", "a:Mail.Example.com."])
+		self.assertEqual(mailcow.spf_named("v=spf1 a:mail.example.com include:_spf.google.com ~all", ["a:mail.example.com"], item["allow"]),
+		                 "v=spf1 include:_spf.example.com include:_spf.google.com ~all")
+		# Already through the shared record, or another server by name: nothing to change
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 include:_spf.example.com -all"', item, self.resolver()), [])
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 a:other.example.net ~all"', item, self.resolver()), [])
+		# Without the shared record, a:mail.example.com is what Harbor writes itself
+		plain = mailcow.wanted_records("mail.example.com", "shop.dk", relay="all")[0]
+		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 a:mail.example.com ~all"', plain, self.resolver()), [])
+
 
 class UnicodeNameTests(unittest.TestCase):
 	def test_cloudflare_names_with_letters_are_mailcows_punycode(self):

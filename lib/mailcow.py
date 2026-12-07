@@ -669,17 +669,21 @@ def spf_allows(text, item, resolver, seen=None):
 
 def spf_addresses_named(text, item, resolver):
 	"""The server's own addresses an SPF record names itself (ip4:185.150.199.46), not by a range or through an include:
-	those Harbor can say by the server's name (item["allow"]), so a new address of the server needs no change in it"""
+	those Harbor can say by the server's name (item["allow"]), so a new address of the server needs no change in it.
+	Where Harbor writes the shared SPF record (include:_spf.example.com), the server by its own name (a:mail.example.com)
+	too: the include is then the one place its senders are kept"""
 	import ipaddress
-	if not resolver:
-		return []
-	addresses = getattr(resolver, "_found", None)
+	addresses = getattr(resolver, "_found", None) if resolver else set()
 	if addresses is None:
 		addresses = resolver._found = {ipaddress.ip_address(address) for address in resolver.addresses(item["host"])}
+	shared = item.get("allow", "").lower().startswith("include:")
 	found = []
 	for word in flat_text(text).split()[1:]:
 		qualifier, bare = (word[0], word[1:]) if word[:1] in "+-~?" else ("+", word)
 		mechanism, _, value = bare.partition(":")
+		if qualifier == "+" and shared and mechanism.lower() == "a" and value.rstrip(".").lower() == item["host"].lower():
+			found.append(word)
+			continue
 		if qualifier != "+" or mechanism.lower() not in ("ip4", "ip6") or not value:
 			continue
 		try:
