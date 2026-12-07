@@ -1989,7 +1989,9 @@ const buttonStyles = {
 // A server's own colour, the same wherever it is named (its sites, Health, Usage, Servers, a user's access, Convert,
 // Rspamd): its place in the list of every server's name the admin sends (this one first, then Servers' by name). A name
 // not in it (one only Cloudflare knows) comes after them, in the order first seen. "" is this server
-const SERVER_TONES = ["#58a6ff", "#a371f7", "#39c5cf", "#3fb950", "#f0883e", "#db61a2", "#d29922", "#79c0ff"];
+// Eight hues spread round the wheel, so no two servers look alike: blue, purple, teal, green, orange, pink, yellow and
+// lime (amber beside orange, and a second light blue, were too close to tell apart)
+const SERVER_TONES = ["#58a6ff", "#a371f7", "#39c5cf", "#3fb950", "#f0883e", "#db61a2", "#e3d04b", "#9bd14a"];
 const otherServers = [];
 function serverTone(name) {
 	const known = currentUser?.server_tones || [];
@@ -11975,12 +11977,15 @@ function healthSites(sources, every = false) {
 			el("small", { textContent: `Its own memory now, and its CPU: 100 % is one CPU in full${cpus ? ` (the server has ${cpus})` : ""}` })));
 	if (single && older.length) return card.append(head, el("p", { className: "hint", textContent: "Update Harbor here to see what each site uses." })), card;
 	const sampled = list.some((item) => item.cpu != null || item.cpu_peak_day != null);
+	// Its CPU over the last 24 hours, an hour a slot (the most of that hour), the tallest its own most: a slot not
+	// sampled yet stays an empty slot, so the day reads as a day from the first sample on
 	const spark = (hours) => {
-		if (!hours.some((hour) => hour?.[1] != null)) return el("div", { className: "health-site-spark unsampled", title: "Its CPU is told from the next sample" });
-		const most = Math.max(5, ...hours.map((hour) => hour?.[1] ?? 0));
+		const most = Math.max(0.1, ...hours.map((hour) => hour?.[1] ?? 0));
+		const slots = Array.from({ length: 24 }, (_, index) => hours[index] ?? null);
 		return el("div", { className: "health-site-spark", role: "img", ariaLabel: "CPU hour by hour, the last 24 hours" },
-			...hours.map((hour, index) => el("span", { title: hour?.[1] == null ? "Not sampled" : `${24 - index} hour${24 - index === 1 ? "" : "s"} ago: up to ${cpuText(hour[1])}`,
-				style: `height:${hour?.[1] == null ? 0 : Math.max(8, hour[1] / most * 100)}%` })));
+			...slots.map((hour, index) => el("span", { className: "slot" + (hour?.[1] == null ? " unsampled" : ""),
+				title: hour?.[1] == null ? `${24 - index} hour${24 - index === 1 ? "" : "s"} ago: not sampled` : `${24 - index} hour${24 - index === 1 ? "" : "s"} ago: up to ${cpuText(hour[1])}` },
+				...(hour?.[1] == null ? [] : [el("i", { style: `height:${Math.max(10, hour[1] / most * 100)}%` })]))));
 	};
 	// A number in its column, what it means under it
 	const cell = (key, value, note, title = "") => el("div", { className: "health-site-cell" + (key === healthSitesSort ? " sorted" : ""), title },
@@ -11994,7 +11999,8 @@ function healthSites(sources, every = false) {
 		cell("ram-peak", memoryText(item.ram_peak_day), "most in 24 hours"),
 		cell("cpu", cpuText(item.cpu), item.cpu == null ? "next sample" : "last 5 minutes", "100 % is one CPU in full"),
 		cell("cpu-peak", cpuText(item.cpu_peak_day), item.cpu_avg_day == null ? "most in 24 hours" : `most · avg ${cpuText(item.cpu_avg_day)}`),
-		el("div", { className: "health-site-hours" }, spark(item.hours || [])));
+		el("div", { className: "health-site-hours" }, spark(item.hours || []),
+			el("small", {}, el("span", { textContent: "24 hours ago" }), el("span", { textContent: "now" }))));
 	const columns = el("div", { className: "health-site health-site-columns", ariaHidden: "true" },
 		...["Site", "Memory", "Most", "CPU", "Most", "CPU by the hour"].map((text, index) => el("span", {
 			className: (index === 1 && healthSitesSort === "ram") || (index === 3 && healthSitesSort === "cpu") ? "sorted" : "", textContent: text })));
@@ -12017,11 +12023,13 @@ function healthSites(sources, every = false) {
 		none.textContent = `No site matches “${filter.value.trim()}”.`;
 	};
 	filter.addEventListener("input", narrow);
-	if (list.length > 1) head.append(el("div", { className: "tool-actions" }, el("div", { className: "health-site-filter targets-search-box sql-filter-box" }, searchIcon(), filter),
+	// The search and the order at the right of the title, on its line
+	const toolbar = list.length > 1 ? el("div", { className: "health-site-toolbar" }, el("div", { className: "health-site-filter targets-search-box sql-filter-box" }, searchIcon(), filter),
 		el("div", { className: "crontab-output health-range", role: "group", ariaLabel: "Most first" },
 			...[["ram", "Most memory"], ["cpu", "Most CPU"]].map(([key, label]) => el("button", { type: "button", className: "crontab-seg", textContent: label,
-				ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(sources, every)); } })))));
+				ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(sources, every)); } })))) : null;
 	narrow();
+	if (toolbar) head.append(toolbar);
 	card.append(head,
 		...(byCpu && !sampled ? [el("p", { className: "hint", textContent: "No CPU yet: it is told from the second sample, within 10 minutes. Until then by memory." })] : []),
 		list.length ? el("div", { className: "health-site-rows" }, columns, ...rows, none) : el("p", { className: "hint", textContent: "No site runs here." }),
@@ -12743,7 +12751,9 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 			const unmeasured = mine.filter((env) => env.size_mb == null);
 			const total = limit ? Math.max(limit, item.size_mb) : sectionSum;
 			const envName = (env) => env.environment || env.target;
-			const where = (env) => env.in_site ? "" : env.local ? " (own folder)" : env.windows ? " (Windows)" : ` (${siteOf(env.site)?.environments.find((other) => envKeyOf(other) === env.target)?.host || "another server"})`;
+			// Another server by its name in Servers, not its address
+			const host = (env) => siteOf(env.site)?.environments.find((other) => envKeyOf(other) === env.target)?.host;
+			const where = (env) => env.in_site ? "" : env.local ? " (own folder)" : env.windows ? " (Windows)" : ` (${host(env) ? serverName(host(env)) : "another server"})`;
 			// Named by its address where its kind is not enough (several Production)
 			const same = (env) => measured.filter((other) => envName(other) === envName(env)).length > 1;
 			const parts = [{ label: "The site itself", short: "Site", mb: item.main_mb ?? item.size_mb, className: "part-site" },
@@ -12863,9 +12873,11 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 			// a limit on the site, said by it: in the limit, or not
 			const place = item.windows ? "Windows" : item.local ? "Own folder" : env?.host || "another server";
 			// Where it runs, short: Local (this server) or Remote, with its server's OS; its address and folder on hover. Every
-			// part is in the site's limit, wherever it runs: the legend above says so
+			// part is in the site's limit, wherever it runs: the legend above says so. On the master's own Usage a member's
+			// site is that member's: one there is named by it, as one on another server is, not Local (which is the master)
 			const local = item.local && !item.windows;
-			const where = local ? "Local" : env?.host ? serverName(env.host) : item.windows ? "Windows" : "Remote";
+			const named = local && server;
+			const where = named ? server : local ? "Local" : env?.host ? serverName(env.host) : item.windows ? "Windows" : "Remote";
 			const inLimit = siteLimit && !item.windows ? `, in the site's ${usageSize(siteLimit)} limit` : "";
 			const whereTitle = item.windows ? `On Windows (${place === "Windows" ? env?.host || "IIS" : place}): IIS cannot be measured`
 				: item.target === "main" ? `This server: the site itself, its folder without the environments in it${inLimit}`
@@ -12888,8 +12900,8 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 			name?.prepend(el("span", { className: "usage-env-bend", ariaHidden: "true" }, svgIcon("corner")));
 			name?.append(el("span", { className: "badge usage-kind env-" + String(item.environment || "").toLowerCase(), textContent: item.environment || item.target }),
 				// Local plain; remote in its own colour, with its server's OS and name
-			el("small", { className: "usage-owner none usage-where" + (local ? "" : " remote"), title: whereTitle },
-				...(local ? [] : [el("span", { className: "os-logo", innerHTML: osLogos[item.windows ? "windows" : "linux"] })]), where),
+			el("small", { className: "usage-owner none usage-where" + (local && !named ? "" : " remote"), title: named ? whereTitle.replace(/^This server/, server) : whereTitle },
+				...(local && !named ? [] : [el("span", { className: "os-logo", innerHTML: osLogos[item.windows ? "windows" : "linux"] })]), where),
 				// Locked alone: said after where it runs (the whole site's is said on the site's line)
 				...(env && !siteOf(item.site)?.locked ? [envLockedMark(siteOf(item.site), env)].filter(Boolean) : []));
 			// One set above the site's before that was held to: it can never be reached, and says so

@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.210] - Unreleased
+
+### Changed
+
+- Health, Sites: the search and the order stand at the right of the title, on its line (they took two rows under it,
+  with much room around them); its CPU by the hour is 24 slots from 24 hours ago to now, each the most of its hour (an
+  hour not sampled an empty slot), in place of a few bars at the right
+- Each server's colour: amber beside orange (test-01 and prod-01) and two light blues were too close to tell apart;
+  the eight colours are spread round the wheel (yellow and lime in their place)
+- Usage on Harbor Master: an environment on the member its site is on is named by that member (test-01), not Local,
+  which is the master; another server in a site's parts is named by its name in Servers (prod-01), not its address
+- Usage: a locked site's Locked badge is in full amber, as everywhere else; its text took the head's muted grey
+
 ## [1.0.209] - 2026-12-07
 
 ### Added

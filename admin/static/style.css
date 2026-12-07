@@ -1945,6 +1945,8 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-meter-head strong { display: inline-flex; align-items: center; min-width: 0; }
 .usage-meter-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .usage-meter-head span { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Locked keeps its full amber among the muted parts of the head (its own rule is weaker than the one above) */
+.usage-meter-head .lock-info { color: #e3b341; }
 /* A line's name and its chips wrap where the room ends (a phone, a long name), never past the card's edge */
 .usage-overview .usage-meter-head strong { flex: 1 1 auto; flex-wrap: wrap; gap: 6px 8px; overflow: visible; white-space: normal; }
 .usage-overview .usage-meter-head strong > .badge, .usage-overview .usage-meter-head strong > .usage-owner,
@@ -3742,22 +3744,26 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-site-cell strong { font-size: 14px; font-variant-numeric: tabular-nums; }
 .health-site-cell strong.none { color: var(--muted); font-weight: 600; }
 .health-site-cell.sorted strong { color: #39c5bb; }
-/* Its search beside the order, the whole row on a narrow screen */
-.health-sites .tool-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.health-site-filter { position: relative; display: flex; align-items: center; flex: 0 1 280px; min-width: 0; }
+/* The search and the order at the right of its title, on its line; under it, the whole width, on a narrow screen */
+.health-sites > .tool-head { flex-wrap: wrap; row-gap: 10px; }
+.health-site-toolbar { display: flex; align-items: center; gap: 10px; margin-left: auto; min-width: 0; }
+.health-site-toolbar .health-site-filter { flex: 0 1 260px; min-width: 160px; margin-left: 0; }
+.health-site-toolbar .sql-filter { height: 36px; }
+.health-site-toolbar .health-range { flex: none; }
 .health-site-none { margin: 0; padding: 14px 4px; }
-@media (max-width: 800px) { .health-sites .tool-actions { width: 100%; } .health-site-filter { flex: 1 1 100%; } }
+@media (max-width: 1000px) { .health-site-toolbar { flex: 1 1 100%; } .health-site-toolbar .health-site-filter { flex: 1 1 auto; } }
 /* On the master's own Health, the server each site runs on, before its page cache */
 .health-site-name small { display: flex; align-items: center; gap: 8px; }
 .health-site-server { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 999px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 11.5px; font-weight: 600; }
 .health-site-server .ico { width: 11px; height: 11px; margin: 0; }
-/* Its CPU hour by hour: the most of each of the last 24 hours */
-.health-site-hours { min-width: 0; }
-.health-site-spark { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
-.health-site-spark > span { flex: 1; min-width: 0; border-radius: 2px 2px 0 0; background: #8b93f8; opacity: .8; }
-.health-site-spark > span:hover:not(:where(:disabled, .disabled, .off)) { opacity: 1; }
-/* Nothing sampled yet: a dashed line where its hours will be */
-.health-site-spark.unsampled { height: 4px; border-radius: 999px; background: repeating-linear-gradient(90deg, var(--hover) 0 6px, transparent 6px 10px); }
+/* Its CPU hour by hour: 24 slots, each the most of its hour, the tallest its own most; under it, from when to now */
+.health-site-hours { display: grid; gap: 5px; min-width: 0; }
+.health-site-spark { display: flex; align-items: stretch; gap: 2px; height: 22px; }
+.health-site-spark > .slot { display: flex; flex: 1; align-items: flex-end; min-width: 0; border-radius: 2px; background: rgba(255, 255, 255, .05); }
+.health-site-spark > .slot.unsampled { background: rgba(255, 255, 255, .025); }
+.health-site-spark > .slot > i { width: 100%; border-radius: 2px; background: #8b93f8; opacity: .85; }
+.health-site-spark > .slot:hover:not(:where(:disabled, .disabled, .off)) > i { opacity: 1; }
+.health-site-hours small { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
 @media (max-width: 900px) {
 	.health-site { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
 	.health-site-name, .health-site-hours { grid-column: 1 / -1; }
