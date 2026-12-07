@@ -4763,6 +4763,8 @@ dialog.newsite .email-chips input:not([type=radio]):not([type=checkbox]) { flex:
 	color: #cfe3ff; font-size: 13px; line-height: 20px; }
 .email-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .email-chip.bad { border-color: rgba(248, 81, 73, .5); background: rgba(248, 81, 73, .12); color: #ffa198; }
+.email-chip.shown { padding: 2px 10px; cursor: default; }
+.mail-alias-goto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0; background: none; font-family: inherit; white-space: normal; }
 .email-chip-remove { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; opacity: .75; }
 .email-chip-remove:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .14); border: 0; opacity: 1; }
 .email-chip-remove .ico { width: 12px; height: 12px; margin: 0; }

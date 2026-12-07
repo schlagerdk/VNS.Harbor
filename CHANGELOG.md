@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.225] - Unreleased
+
+### Changed
+- Every field of an email address is in lower case as it is typed or pasted (recipients, senders, logins, the chips of
+  an alias's Goes to), as mailcow keeps them
+- Mail: an alias's addresses are shown as the chips it was made with, not as a line of text
+
 ## [1.0.224] - 2026-12-07
 
 ### Added

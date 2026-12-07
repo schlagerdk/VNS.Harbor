@@ -835,6 +835,17 @@ document.addEventListener("submit", (event) => {
 	if (dialog) setTimeout(() => { if (!dialog.open) forgetPasswords(dialog); });
 });
 document.addEventListener("close", (event) => { if (event.target.matches?.("dialog")) forgetPasswords(event.target); }, true);
+// Every field of an email address is in lower case, as it is typed or pasted: one marked as email (type or inputMode)
+const EMAIL_FIELD = 'input[type="email"], input[inputmode="email"]';
+const lowerCaseValue = (input) => {
+	const lower = input.value.toLowerCase();
+	if (lower === input.value) return;
+	const { selectionStart: start, selectionEnd: end } = input;
+	input.value = lower;
+	// An input of type email has no selection to put back
+	try { input.setSelectionRange(start, end); } catch { /* type email */ }
+};
+document.addEventListener("input", (event) => { if (event.target.matches?.(EMAIL_FIELD)) lowerCaseValue(event.target); }, true);
 document.addEventListener("focusin", (event) => {
 	const input = event.target;
 	if (!input.matches?.("dialog input[type=password], dialog input.masked-password")) return;
@@ -13400,7 +13411,7 @@ let mailDefaultTo = [];
 const toWhom = (emails) => emails?.length ? emails.join(", ") : mailDefaultTo.length ? `${mailDefaultTo.join(", ")} (the default)` : "no one yet";
 // A notification's To: empty, the mail server's default recipients are mailed
 function toField(emails, required = true) {
-	return el("label", {}, "To", el("input", { name: "emails", value: (emails || []).join(", "), autocomplete: "off", spellcheck: false,
+	return el("label", {}, "To", el("input", { name: "emails", inputMode: "email", autocapitalize: "off", value: (emails || []).join(", ").toLowerCase(), autocomplete: "off", spellcheck: false,
 		placeholder: mailDefaultTo.length ? `The default: ${mailDefaultTo.join(", ")}` : "ops@example.com, another@example.com", required: required && !mailDefaultTo.length }));
 }
 const toHint = (rest = "") => el("p", { className: "hint", textContent: "One address or more, with commas between them" + (mailDefaultTo.length ? "; empty, the mail server's default recipients." : ".") + (rest ? " " + rest : "") });
@@ -13452,7 +13463,7 @@ function askMail(mail) {
 	const typed = (form) => ({ host: form.elements.host.value.trim(), port: Number(form.elements.port.value), security: security.dataset.value,
 		user: form.elements.user.value.trim(), password: form.elements.password.value, sender: form.elements.sender.value.trim(),
 		to: form.elements.default_to.value.split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean) });
-	const testTo = el("input", { type: "email", placeholder: "Send a test to ops@example.com", autocomplete: "off", ariaLabel: "Send a test to" });
+	const testTo = el("input", { type: "email", autocapitalize: "off", placeholder: "Send a test to ops@example.com", autocomplete: "off", ariaLabel: "Send a test to" });
 	const testSaid = el("p", { className: "hint mail-test-said" });
 	const testButton = tonedButton("Send test", "send", "blue", async () => {
 		testSaid.className = "hint mail-test-said";
@@ -13475,8 +13486,8 @@ function askMail(mail) {
 			el("div", { className: "ns-grid" }, el("label", {}, "User", el("input", { name: "user", value: mail.user || "", autocomplete: "off", spellcheck: false })),
 				el("label", {}, "Password", el("input", { name: "password", type: "password", autocomplete: "new-password", placeholder: mail.password_set ? "Kept: type to change it" : "" }))),
 			el("div", { className: "ns-grid" },
-				el("label", {}, "From", el("input", { name: "sender", type: "email", value: mail.sender || "", placeholder: "harbor@example.com", required: true })),
-				el("label", {}, "Default recipients", el("input", { name: "default_to", value: (mail.to || []).join(", "), placeholder: "ops@example.com", autocomplete: "off", spellcheck: false }))),
+				el("label", {}, "From", el("input", { name: "sender", type: "email", autocapitalize: "off", value: (mail.sender || "").toLowerCase(), placeholder: "harbor@example.com", required: true })),
+				el("label", {}, "Default recipients", el("input", { name: "default_to", inputMode: "email", autocapitalize: "off", value: (mail.to || []).join(", ").toLowerCase(), placeholder: "ops@example.com", autocomplete: "off", spellcheck: false }))),
 			el("p", { className: "hint", textContent: "Mailed by every notification that names no one of its own: Site problems, Usage, Job and Server health alerts. Commas between more." }),
 			// A test with what is typed, before it is saved
 			el("div", { className: "ns-section", textContent: "Try it" }),
@@ -15251,7 +15262,9 @@ function drawMailDomain() {
 	const aliasRows = aliases.length ? aliases.map((alias) => el("div", { className: "mail-row alias" + (alias.active ? "" : " off") },
 		el("div", { className: "dns-record-name" }, el("strong", { textContent: alias.address.startsWith("@") ? `Everything to ${alias.address}` : alias.address, title: alias.address })),
 		el("span", { className: "dns-record-arrow", ariaHidden: "true", textContent: "→" }),
-		el("code", { className: "dns-record-content", textContent: alias.goto.join(", "), title: alias.goto.join("\n") }),
+		// Where it goes, as the chips it was made with: only shown, nothing to click
+		el("div", { className: "dns-record-content mail-alias-goto" }, ...alias.goto.map((address) => el("span", { className: "email-chip shown", title: address },
+			el("span", { textContent: address })))),
 		el("div", { className: "dns-record-actions" }, tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAlias(alias))))))
 		: [el("p", { className: "muted mail-none", textContent: "No aliases: mail to another address of the domain is not delivered." })];
 	const dns = el("div", { className: "mail-dns" });
@@ -15635,7 +15648,7 @@ function newMailSync(sources, after) {
 		el("div", { className: "ns-grid mail-sync-server" }, el("label", {}, "Name", sourceName), el("label", {}, "IMAP server", host), el("label", {}, "Port", port)),
 		el("div", { className: "crontab-output mail-sync-enc", role: "group", ariaLabel: "Encryption" }, ...encSegments));
 	const encChoice = other.lastChild;
-	const user = el("input", { name: "sync_user", placeholder: "name@example.com", maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
+	const user = el("input", { name: "sync_user", inputMode: "email", placeholder: "name@example.com", maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
 	const secret = el("input", { name: "sync_secret", type: "password", maxLength: 256, required: true, ...ignore, autocomplete: "new-password" });
 	const hint = el("small", { className: "hint" });
 	// The folders left out, its own to change: spam and junk, and Gmail's labels that hold every message again
@@ -15713,7 +15726,7 @@ function mailSyncProgress(progress) {
 // how often it runs
 function editMailSync(job, after) {
 	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
-	const user = el("input", { name: "sync_user", value: job.user1, maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
+	const user = el("input", { name: "sync_user", inputMode: "email", value: job.user1.toLowerCase(), maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
 	const secret = el("input", { name: "sync_secret", type: "password", maxLength: 256, placeholder: "Leave empty to keep it", ...ignore, autocomplete: "new-password" });
 	const exclude = el("input", { name: "sync_exclude", value: job.exclude.replaceAll("\\/", "/"), maxLength: 500, spellcheck: false, ...ignore, autocapitalize: "off" });
 	const interval = el("input", { name: "sync_interval", type: "number", min: 1, max: 43800, value: job.mins_interval || 60, required: true });
@@ -16206,7 +16219,7 @@ async function showMailSpam(domain = "") {
 			className: "mail-domain-select" + (domain ? "" : " unchosen") });
 		pick.addEventListener("change", () => pick.value && run(() => showMailSpam(pick.value)));
 		const list = (kind, title, note, icon, tone) => {
-			const sender = el("input", { placeholder: kind === "allow" ? "*@partner.example.com" : "*@spammer.example", maxLength: 254, spellcheck: false, "aria-label": `${title}: a sender` });
+			const sender = el("input", { inputMode: "email", autocapitalize: "off", placeholder: kind === "allow" ? "*@partner.example.com" : "*@spammer.example", maxLength: 254, spellcheck: false, "aria-label": `${title}: a sender` });
 			const add = tonedButton("Add", "plus", tone, async () => {
 				found = await api("/api/mail/spam", { json: { action: "add", domain, kind, sender: sender.value.trim() } });
 				toast(`${sender.value.trim()} added`, "ok");
@@ -16308,7 +16321,7 @@ async function showMailRateLimits() {
 			el("span", { className: "relay-label-text", textContent: `${limit.value} a ${MAIL_FRAMES.find(([key]) => key === limit.frame)?.[1] || limit.frame}` }),
 			tonedButton("Remove", "trash", "red", save(kind, name, 0, limit.frame, `${name} has no limit now`))));
 		let kind = "domain", frame = "h";
-		const name = el("input", { placeholder: "example.com", maxLength: 254, spellcheck: false, "aria-label": "Domain or mailbox" });
+		const name = el("input", { inputMode: "email", autocapitalize: "off", placeholder: "example.com", maxLength: 254, spellcheck: false, "aria-label": "Domain or mailbox" });
 		// Its suggestions (the domains) as an attribute: an input's list is read only as a property
 		name.setAttribute("list", "mail-limit-domains");
 		const value = el("input", { type: "number", min: 1, value: 100, "aria-label": "Mails" });
@@ -16672,13 +16685,7 @@ async function deleteMailDomain(domain) {
 // A mailbox, new or changed: its name, quota and password; on or off; Delete from the same dialog
 // An address's name before the @ in lower case as it is typed (mailcow keeps it so), the caret where it was
 function lowerCaseField(input) {
-	input.addEventListener("input", () => {
-		const lower = input.value.toLowerCase();
-		if (lower === input.value) return;
-		const { selectionStart: start, selectionEnd: end } = input;
-		input.value = lower;
-		input.setSelectionRange(start, end);
-	});
+	input.addEventListener("input", () => lowerCaseValue(input));
 	return input;
 }
 function editMailbox(box) {
@@ -16863,9 +16870,10 @@ function emailChips({ placeholder = "name@example.com", suggestions = [], label 
 	};
 	const add = (text) => {
 		for (const address of String(text).split(/[\s,;]+/).map((part) => part.trim()).filter(Boolean)) {
-			if (addresses.some((other) => other.toLowerCase() === address.toLowerCase())) continue;
-			addresses.push(address);
-			chip(address);
+			const lower = address.toLowerCase();
+			if (addresses.includes(lower)) continue;
+			addresses.push(lower);
+			chip(lower);
 		}
 		input.value = "";
 	};
