@@ -15620,6 +15620,8 @@ function newMailSync(sources, after) {
 	const servers = [...sources.map((item) => ({ value: String(item.id), label: item.name, sub: `${item.host}:${item.port} · ${item.enc}`, group: sources.length ? "In mailcow" : undefined })),
 		{ value: "other", label: sources.length ? "Another IMAP server…" : "An IMAP server…", sub: "Its name, port and encryption, added to mailcow as it starts", group: sources.length ? "New" : undefined }];
 	const server = premiumSelect({ label: "From", value: servers[0].value, options: servers });
+	// Its name in mailcow's sync sources, its own: the server's name where none is given
+	const sourceName = el("input", { name: "sync_source_name", placeholder: "Such as Gmail", maxLength: 100, ...ignore });
 	const host = el("input", { name: "sync_host", placeholder: "imap.example.com", maxLength: 253, ...ignore, autocapitalize: "off" });
 	const port = el("input", { name: "sync_port", type: "number", min: 1, max: 65535, value: 993 });
 	let enc = "SSL";
@@ -15630,37 +15632,70 @@ function newMailSync(sources, after) {
 			port.value = value === "SSL" ? 993 : 143;
 		} }));
 	const other = el("div", { className: "mail-sync-other", hidden: true },
-		el("div", { className: "ns-grid mail-sync-server" }, el("label", {}, "IMAP server", host), el("label", {}, "Port", port)),
+		el("div", { className: "ns-grid mail-sync-server" }, el("label", {}, "Name", sourceName), el("label", {}, "IMAP server", host), el("label", {}, "Port", port)),
 		el("div", { className: "crontab-output mail-sync-enc", role: "group", ariaLabel: "Encryption" }, ...encSegments));
+	const encChoice = other.lastChild;
 	const user = el("input", { name: "sync_user", placeholder: "name@example.com", maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
 	const secret = el("input", { name: "sync_secret", type: "password", maxLength: 256, required: true, ...ignore, autocomplete: "new-password" });
 	const hint = el("small", { className: "hint" });
 	// The folders left out, its own to change: spam and junk, and Gmail's labels that hold every message again
 	const exclude = el("input", { name: "sync_exclude", value: MAIL_SYNC_EXCLUDE, maxLength: 500, spellcheck: false, ...ignore, autocapitalize: "off" });
-	const chosenHost = () => server.value === "other" ? host.value.trim().toLowerCase() : sources.find((item) => String(item.id) === server.value)?.host || "";
+	const chosenSource = () => sources.find((item) => String(item.id) === server.value);
+	const chosenHost = () => server.value === "other" ? host.value.trim().toLowerCase() : chosenSource()?.host || "";
+	// Microsoft 365 typed in: it takes no password for IMAP, only OAuth, which Harbor cannot set up. The job is not made
+	// here at all then: mailcow's own page, where its sync source is made with OAuth, then chosen here
+	const oauthOnly = el("section", { className: "mail-sync-oauth", hidden: true },
+		el("div", { className: "mail-sync-oauth-text" }, svgIcon("alert"),
+			el("span", {}, el("strong", { textContent: "Microsoft 365 takes OAuth only" }),
+				el("small", { textContent: "It takes no password for IMAP. Make it a sync source in mailcow with OAuth (an app in Entra ID), then choose it here under From." }))),
+		tonedButton("Open mailcow", "external", "blue", () => window.open(`https://${mailData.host}/`, "_blank", "noopener")));
+	// The login there and what it leaves out: not asked where the job cannot be made here
+	const login = el("div", { className: "mail-sync-login" },
+		el("div", { className: "ns-grid" }, el("label", {}, "Login there", user), el("label", {}, "Password there", secret, hint)),
+		el("label", {}, "Folders left out", exclude, el("small", { className: "hint", textContent: "A regular expression, as imapsync's --exclude: | between folders, (?i) for any case." })),
+		el("p", { className: "hint", textContent: "It starts as a dry run: it logs in and counts what it would copy, and copies nothing. See its log, then Start sync." }));
 	const showServer = () => {
 		other.hidden = server.value !== "other";
 		host.required = !other.hidden;
-		hint.textContent = chosenHost() === MAIL_SYNC_GMAIL_HOST ? "Gmail takes an app password (Google account › Security › App passwords), not the account's own." : "";
+		const chosen = chosenHost();
+		const microsoft = server.value === "other" && /(^|\.)(office365|outlook)\.com$/.test(chosen);
+		// A source in mailcow that logs in by OAuth needs no password here
+		const oauth = chosenSource()?.auth_type === "XOAUTH2";
+		oauthOnly.hidden = !microsoft;
+		login.hidden = microsoft;
+		// Microsoft 365: its port and encryption are of no use, as nothing is made here
+		port.disabled = microsoft;
+		encChoice.hidden = microsoft;
+		for (const input of login.querySelectorAll("input")) input.disabled = microsoft;
+		user.required = !microsoft;
+		secret.required = !microsoft && !oauth;
+		secret.closest("label").hidden = oauth;
+		const ok = $("#form-dialog-ok");
+		if (formDialog.open) ok.hidden = microsoft;
+		hint.textContent = chosen === MAIL_SYNC_GMAIL_HOST ? "Gmail takes an app password (Google account › Security › App passwords), not the account's own." : "";
 	};
-	server.addEventListener("change", showServer);
+	// A server chosen: the first field it asks for next, its name where it is typed in, else the login there
+	server.addEventListener("change", () => {
+		showServer();
+		(server.value === "other" ? sourceName : user).focus();
+	});
 	host.addEventListener("input", showServer);
-	showServer();
 	// Always a dry run first: it tries both logins, and its log says how much there is to copy, which the real run's
 	// progress is told by
 	openFormDialog({ icon: "download", title: "Import mail", ok: "Start dry run", okIcon: "play",
 		text: "Fetched into a mailbox here, every hour after. Its password goes to mailcow only.",
-		fields: [el("div", { className: "ns-grid mail-sync-ends" }, el("label", {}, "Into", mailbox), el("label", {}, "From", server)), other,
-			el("div", { className: "ns-grid" }, el("label", {}, "Login there", user), el("label", {}, "Password there", secret, hint)),
-			el("label", {}, "Folders left out", exclude, el("small", { className: "hint", textContent: "A regular expression, as imapsync's --exclude: | between folders, (?i) for any case." })),
-			el("p", { className: "hint", textContent: "It starts as a dry run: it logs in and counts what it would copy, and copies nothing. See its log, then Start sync." })],
+		fields: [el("div", { className: "ns-grid mail-sync-ends" }, el("label", {}, "Into", mailbox), el("label", {}, "From", server)), other, oauthOnly, login],
 		submit: async () => {
-			const pick = server.value === "other" ? { name: host.value.trim(), host: host.value.trim(), port: Number(port.value), enc, auth_type: "LOGIN" } : null;
+			// Enter in a field while it is Microsoft 365's: nothing made here, its source is made in mailcow
+			if (!oauthOnly.hidden) return false;
+			const pick = server.value === "other" ? { name: sourceName.value.trim() || host.value.trim(), host: host.value.trim(), port: Number(port.value), enc, auth_type: "LOGIN" } : null;
 			await api(`/api/mail/mailboxes/${mailPath(mailbox.value)}/sync`, { method: "POST",
-				json: { ...(pick ? { source: pick } : { source_id: Number(server.value) }), user1: user.value.trim(), password1: secret.value, exclude: exclude.value.trim() } });
+				json: { ...(pick ? { source: pick } : { source_id: Number(server.value) }), user1: user.value.trim(), ...(secret.value ? { password1: secret.value } : {}), exclude: exclude.value.trim() } });
 			toast(`A dry run for ${mailbox.value} starts within a minute: its log says what it would copy.`, "ok");
 			after();
 		} });
+	// Its server as it starts, with the dialog's own button shown or not
+	showServer();
 }
 // How far a running job is, about: a bar with what is copied of what there is to copy, or what the mailbox has so far
 // where no log says how much there is

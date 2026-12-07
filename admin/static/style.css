@@ -5068,12 +5068,21 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .mail-sync-row.off .dns-record-name strong { color: var(--muted); }
 .mail-sync-exclude { display: block; overflow: hidden; margin-top: 3px; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 .mail-sync-interval { max-width: 220px; }
+.mail-sync-oauth { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-bottom: 12px; padding: 12px 14px;
+	border: 1px solid rgba(210, 153, 34, .4); border-radius: 10px; background: rgba(210, 153, 34, .07); }
+.mail-sync-oauth[hidden] { display: none; }
+.mail-sync-oauth-text { display: flex; flex: 1 1 260px; gap: 10px; align-items: flex-start; }
+.mail-sync-oauth-text > .ico { flex: none; width: 18px; height: 18px; margin-top: 1px; color: #d29922; }
+.mail-sync-oauth-text span { display: grid; gap: 3px; }
+.mail-sync-oauth-text small { color: var(--muted); font-size: 12.5px; }
 .mail-sync-progress { display: grid; gap: 4px; max-width: 420px; margin-top: 5px; color: var(--muted); font-size: 11.5px; }
 .mail-sync-progress small { color: var(--muted); font-size: 11.5px; }
 .mail-sync-dry { border-color: rgba(210, 153, 34, .35); color: #d29922; }
 .mail-sync-ends .pselect, .mail-sync-ends .pselect-trigger { width: 100%; }
-.mail-sync-server { grid-template-columns: minmax(0, 1fr) 110px; }
+.mail-sync-server { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 110px; }
+@media (max-width: 560px) { .mail-sync-server { grid-template-columns: minmax(0, 1fr) 110px; } .mail-sync-server > :first-child { grid-column: 1 / -1; } }
 .mail-sync-enc { display: flex; margin-bottom: 12px; }
+.mail-sync-enc[hidden] { display: none; }
 .mail-sync-enc .crontab-seg { flex: 1; justify-content: center; }
 .mail-sync-log { max-height: min(420px, 55vh); overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(1, 4, 9, .35); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {

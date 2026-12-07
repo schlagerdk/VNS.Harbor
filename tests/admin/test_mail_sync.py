@@ -102,6 +102,11 @@ class SyncTests(unittest.TestCase):
 		self.assertEqual(mailcow.add_sync_source(SETTINGS, {"host": "IMAP.Example.com", "port": 143, "enc": "TLS"}, opener=self.fake), 2)
 		body = next(body for _, endpoint, body in self.fake.asked if endpoint == "add/syncjob_source")
 		self.assertEqual((body["host"], body["port"], body["enc"], body["scope"]), ("imap.example.com", 143, "TLS", "all"))
+		self.assertEqual(body["name"], "imap.example.com", "the server's name where none is given")
+		mailcow.add_sync_source(SETTINGS, {"name": "Old office", "host": "mail.example.org", "port": 993, "enc": "SSL"}, opener=self.fake)
+		self.assertEqual([body["name"] for _, endpoint, body in self.fake.asked if endpoint == "add/syncjob_source"][-1], "Old office")
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		self.assertIn('el("label", {}, "Name", sourceName)', source)
 		for bad in ({"host": "not a host"}, {"host": "imap.example.com", "enc": "SSH"}, {"host": "imap.example.com", "port": 70000}):
 			with self.assertRaises(ValueError):
 				mailcow.add_sync_source(SETTINGS, bad, opener=self.fake)
@@ -179,6 +184,29 @@ class PageTests(unittest.TestCase):
 		"""Waiting (1.0.223): it runs within a minute already, so no Run now; read again by itself until it has run"""
 		self.assertIn("const runNow = job.active && !job.running && job.success !== null ?", self.source)
 		self.assertIn("if (found.jobs.some((job) => job.active && (job.running || job.success === null))) {", self.source)
+
+	def test_microsoft_365_typed_in_stops_at_mailcow(self):
+		"""Microsoft 365 typed in (1.0.224): it takes no password for IMAP, only OAuth, so no job is made here: its login
+		and Start dry run hidden, and mailcow opened to make its source with OAuth"""
+		new = self.source[self.source.index("function newMailSync("):]
+		new = new[:new.index("\n}\n")]
+		self.assertIn("const microsoft = server.value === \"other\" && /(^|\\.)(office365|outlook)\\.com$/.test(chosen);", new)
+		# The dialog itself (#dlg-form), not its form (#form-dialog), which has no open: the button was left shown
+		self.assertIn("if (formDialog.open) ok.hidden = microsoft;", new)
+		self.assertIn("login.hidden = microsoft;", new)
+		self.assertIn("port.disabled = microsoft;", new)
+		self.assertIn("encChoice.hidden = microsoft;", new)
+		# A server chosen: its name next where it is typed in, else the login there
+		self.assertIn('(server.value === "other" ? sourceName : user).focus();', new)
+		self.assertIn('tonedButton("Open mailcow", "external", "blue"', new)
+		self.assertTrue(new.rstrip().endswith("showServer();"), "shown as the dialog opens, its button with it")
+
+	def test_an_oauth_source_takes_no_password(self):
+		fake = FakeMailcow()
+		fake.sources.append({"id": 3, "name": "MS 365", "host": "outlook.office365.com", "port": 993, "enc": "SSL", "auth_type": "XOAUTH2", "active": 1})
+		mailcow.add_sync_job(SETTINGS, "anna@shop.dk", {"source_id": 3, "user1": "anna@shop.onmicrosoft.com"}, opener=fake)
+		body = next(body for _, endpoint, body in fake.asked if endpoint == "add/syncjob")
+		self.assertNotIn("password1", body)
 
 	def test_only_where_mail_is_kept_here(self):
 		self.assertIn('const sync = ["", "nonlocal"].includes(domain.relay) && mailboxes.length ?', self.source)

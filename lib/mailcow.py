@@ -700,8 +700,10 @@ def add_sync_job(settings, mailbox, data, opener=None):
 	chosen = next((item for item in sync_sources(settings, opener) if item["id"] == source), None)
 	if not chosen:
 		raise ValueError("Choose the server the mail is fetched from.")
+	# A source that logs in by OAuth (Microsoft 365, made in mailcow) takes no password
+	oauth = chosen["auth_type"].upper() == "XOAUTH2"
 	call(settings, "POST", "add/syncjob", {
-		"username": mailbox, "source_id": source, "user1": sync_login(data), "password1": sync_password(data),
+		"username": mailbox, "source_id": source, "user1": sync_login(data), **({} if oauth else {"password1": sync_password(data)}),
 		"mins_interval": whole(data.get("mins_interval") or SYNC_INTERVAL, 1, 43800, "interval"), "subfolder2": "",
 		"exclude": sync_exclude(data), "maxage": 0, "maxbytespersecond": 0, "timeout1": 600, "timeout2": 600,
 		"automap": 1, "delete2duplicates": 1, "skipcrossduplicates": 0, "subscribeall": 1, "delete1": 0, "delete2": 0,

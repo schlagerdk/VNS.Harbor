@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.224] - Unreleased
+
+### Added
+- Mail: Import mail…'s IMAP server typed in gets a name of its own in mailcow's sync sources (its server's name where
+  none is given). Microsoft 365 typed in takes no password for IMAP, only OAuth: no job is made then, and Open
+  mailcow makes its source there; a source in mailcow that logs in by OAuth is chosen without a password
+
 ## [1.0.223] - 2026-12-07
 
 ### Added
