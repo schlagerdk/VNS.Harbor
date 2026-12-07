@@ -137,6 +137,7 @@ const svgIcon = () => el("svg");
 const unfoldedPackages = new Set();
 const pruneButtons = () => {};
 const siteLockControl = () => null;
+const siteLimitMeter = () => null;
 const lockedButtons = () => {};
 const showFixPermissions = () => {};
 const canAnywhere = () => true;
