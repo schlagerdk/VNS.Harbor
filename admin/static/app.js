@@ -11993,13 +11993,18 @@ function healthSites(sources, every = false) {
 	const cell = (key, value, note, title = "") => el("div", { className: "health-site-cell" + (key === healthSitesSort ? " sorted" : ""), title },
 		el("strong", { className: value === "–" ? "none" : "", textContent: value }), el("small", { textContent: note }));
 	// Its site on Web Server, opened at the environment the service is (on its own server): a link where it is known
+	// One managed from another server (prod-01's, from test-01) is an environment of that server's site, as on Web
+	// Server: found by its folder there, on the server its address is
 	const siteOf = (item) => {
 		const server = item.server === "This server" ? "" : item.server || "";
+		const unit = String(item.unit).toLowerCase();
 		for (const site of allSites.filter((site) => (site.harbor_server || "") === server)) {
-			const env = site.environments.find((env) => String(env.unit || "").toLowerCase() === String(item.unit).toLowerCase());
+			const env = site.environments.find((env) => String(env.unit || "").toLowerCase() === unit);
 			if (env) return { site, env };
 		}
-		return null;
+		const remote = allSites.flatMap((site) => site.environments.filter((env) => env.mode === "remote" && String(env.folder || "").toLowerCase() === unit)
+			.map((env) => ({ site, env })));
+		return remote.find((found) => server && serverNameOf(found.env.host) === server) || (remote.length === 1 ? remote[0] : null);
 	};
 	const nameOf = (item) => {
 		const found = siteOf(item);

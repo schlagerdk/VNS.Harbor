@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.216] - Unreleased
+
+### Fixed
+
+- Health: a site managed from another server (on production, managed from a test server) opens too, at its
+  environment of that server's site as Web Server lists it; only the sites of their own could be clicked
+
 ## [1.0.215] - 2026-12-07
 
 ### Added
