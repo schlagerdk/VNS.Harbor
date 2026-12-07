@@ -12009,12 +12009,15 @@ function healthSites(sources, every = false) {
 	const nameOf = (item) => {
 		const found = siteOf(item);
 		if (!found) return el("strong", { textContent: item.unit, title: item.unit });
-		return el("a", { className: "health-site-link", href: siteLink(found.site.name), title: `Open ${siteLabel(found.site)}${every && item.server !== "This server" ? ` on ${item.server}` : ""}`,
+		// Locked (the site, or this environment alone): the same mark as on Web Server, beside its name
+		const locked = listedLockMarks(found.site, found.env);
+		const link = el("a", { className: "health-site-link", href: siteLink(found.site.name), title: `Open ${siteLabel(found.site)}${every && item.server !== "This server" ? ` on ${item.server}` : ""}`,
 			onclick: (event) => {
 				event.preventDefault();
 				siteEnvFocus = { site: found.site.name, env: envKeyOf(found.env) };
 				go(siteLink(found.site.name));
 			} }, el("strong", { textContent: item.unit }), svgIcon("arrow-right"));
+		return locked.length ? el("span", { className: "health-site-title" }, link, ...locked) : link;
 	};
 	const row = (item) => el("div", { className: "health-site", "data-search": [item.unit, every ? item.server : ""].join(" ").toLowerCase() },
 		el("div", { className: "health-site-name" }, nameOf(item),

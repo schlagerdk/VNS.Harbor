@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.217] - Unreleased
+
+### Added
+
+- Health: a locked site in Sites says Locked beside its name, as on Web Server (the site, or the environment alone)
+
 ## [1.0.216] - 2026-12-07
 
 ### Fixed

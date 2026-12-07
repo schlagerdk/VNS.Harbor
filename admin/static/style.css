@@ -3757,6 +3757,8 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 @media (max-width: 1000px) { .health-site-toolbar { flex: 1 1 100%; } .health-site-toolbar .health-site-filter { flex: 1 1 auto; } }
 /* On the master's own Health, the server each site runs on, before its page cache */
 .health-site-name small { display: flex; align-items: center; gap: 8px; }
+.health-site-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.health-site-title .health-site-link { min-width: 0; }
 .health-site-link { display: inline-flex; align-items: center; gap: 6px; justify-self: start; max-width: 100%; min-width: 0; color: var(--text); text-decoration: none; }
 .health-site-link .ico { flex: none; width: 13px; height: 13px; margin: 0; color: var(--blue); opacity: 0; transform: translateX(-3px); transition: opacity .15s, transform .15s; }
 .health-site-link:hover:not(:where(:disabled, .disabled, .off)) strong { color: var(--blue); }
