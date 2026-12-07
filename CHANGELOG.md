@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.224] - Unreleased
+## [1.0.224] - 2026-12-07
 
 ### Added
 - Mail: Import mail…'s IMAP server typed in gets a name of its own in mailcow's sync sources (its server's name where
