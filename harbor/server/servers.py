@@ -582,11 +582,12 @@ def forget_mail_server(name, everything=False):
         mailcow.save({key: value for key, value in settings.items() if key != "server"})
 
 
-def remove(system, name, uninstall=False, forget_mail=False):
+def remove(system, name, uninstall=False, forget_mail=False, keep_key=False):
     """A server forgotten here. Harbor's key goes from it too (authorized_keys there), so this server cannot log in
     there any more unseen: always, unless an environment of a site here runs there (it publishes and syncs with the
     key), or the server does not answer. With uninstall Harbor goes from it too (only /opt/harbor and its command),
-    unless it is used there (uninstall_blockers). With forget_mail, Mail forgets the mailcow that ran on it too."""
+    unless it is used there (uninstall_blockers). With forget_mail, Mail forgets the mailcow that ran on it too. With
+    keep_key Harbor's key stays there, so it is added again without a password (a server that takes keys only)."""
     found = servers(system)
     entry = found.get(name)
     if entry is None:
@@ -625,7 +626,13 @@ def remove(system, name, uninstall=False, forget_mail=False):
     answers = remote(system, entry, "true", check=False).ok
     if uninstall and not answers:
         raise Stop(f"{name} does not answer, so Harbor cannot be uninstalled there. Remove it without that.")
-    revoke_key = answers
+    # A server that takes keys only (password logins off, as a cloud image leaves it): its key stays, else it could
+    # never be added again here without someone putting the key back by hand
+    keys_only = False
+    if answers and not keep_key:
+        methods = login_methods(system, entry)
+        keys_only = methods is not None and not methods & {"password", "keyboard-interactive"}
+    revoke_key = answers and not keep_key and not keys_only
     if uninstall:
         result = remote(system, entry, "python3 -", input=STATUS, check=False)
         try:
@@ -652,7 +659,8 @@ def remove(system, name, uninstall=False, forget_mail=False):
     # Its host key goes too, unless another server here is at the same address
     if not any(other.get("host") == entry["host"] and int(other.get("port", 0)) == int(entry["port"]) for other in found.values()):
         forget_host_key(system, entry["host"], entry["port"])
-    left = [] if revoke_key else [f"Harbor's key stays on {entry['host']}, as it does not answer"]
+    left = [] if revoke_key else [f"Harbor's key stays on {entry['host']}" + ("" if keep_key
+                                   else ", as it takes SSH keys only: it is added again by the key alone" if keys_only else ", as it does not answer")]
     if not uninstall:
         left.append("Harbor stays installed there")
     system.say(f"{name} is removed here." + (" " + "; ".join(left) + "." if left else ""))

@@ -305,6 +305,31 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(main(["servers", "remove", "two", "--uninstall"], system), 1)
         self.assertIn("two", json.loads((self.root / "var/lib/harbor/servers.json").read_text()))
 
+    def test_remove_may_keep_the_key(self):
+        """Keep Harbor's key there (1.0.223): a server that takes keys only (a mailcow VM) removed and added again was
+        refused, as its key had been taken off; kept, it is forgotten here alone and added again by the key"""
+        self.add(self.system(ssh=lambda argv: ""))
+        system = self.system(ssh=lambda argv: "")
+        self.assertEqual(main(["servers", "remove", "two", "--keep-key"], system), 0, system.said)
+        self.assertFalse(any("grep -vxF" in command for command in system.commands), "the key is left there")
+        self.assertEqual(system.said[-1], "two is removed here. Harbor's key stays on 10.0.0.2; Harbor stays installed there.")
+        self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text()), {})
+
+    def test_a_server_that_takes_keys_only_keeps_the_key(self):
+        """Removed and added again (1.0.223): a server with password logins off (a cloud image's sshd_config.d) keeps
+        Harbor's key, as nothing but the key lets it be added again"""
+        self.add(self.system(ssh=lambda argv: ""))
+
+        def answer(argv):
+            if "PreferredAuthentications=none" in argv:
+                return Result(255, "", "root@10.0.0.2: Permission denied (publickey).")
+            return ""
+        system = self.system(ssh=answer)
+        self.assertEqual(main(["servers", "remove", "two"], system), 0, system.said)
+        self.assertFalse(any("grep -vxF" in command for command in system.commands), "the key is left there")
+        self.assertIn("as it takes SSH keys only", system.said[-1])
+        self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text()), {})
+
     def test_the_key_stays_while_an_environment_here_runs_there(self):
         self.add(self.system(ssh=lambda argv: ""))
         host = json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["host"]

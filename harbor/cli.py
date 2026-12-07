@@ -535,7 +535,7 @@ def _servers(args, system):
             if using:
                 raise Stop(f"Environments here run on {args.name}: {', '.join(using)}. It stays in Servers while they are there.")
             master.leave(system, args.name)
-        servers.remove(system, args.name, uninstall=args.uninstall, forget_mail=args.forget_mail)
+        servers.remove(system, args.name, uninstall=args.uninstall, forget_mail=args.forget_mail, keep_key=args.keep_key)
     elif args.command == "adopt":
         servers.adopt_environment_servers(system)
     elif args.command == "list":
@@ -1437,6 +1437,7 @@ def parser():
     command.add_argument("name")
     command.add_argument("--uninstall", action="store_true", help="also uninstall Harbor there (/opt/harbor and its command only)")
     command.add_argument("--forget-mail", action="store_true", help="the mail server Mail uses: Mail forgets its mailcow too (its address and API key)")
+    command.add_argument("--keep-key", action="store_true", help="leave Harbor's key there, so the server is added again without its password (one that takes keys only)")
     command.set_defaults(handler=_servers)
     command = other.add_parser("install", help="install this server's Harbor release there and use it (an agent); again updates it")
     command.add_argument("name", nargs="+", help="one server or more, one after another")

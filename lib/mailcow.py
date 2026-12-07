@@ -558,6 +558,191 @@ def delete_alias(settings, alias_id, opener=None):
 	call(settings, "POST", "delete/alias", [str(int(alias_id))], opener=opener)
 
 
+
+# ---- sync jobs: a mailbox's mail fetched from another IMAP server (imapsync, as mailcow runs it). A job names a sync
+# source (the server: host, port, encryption, how it logs in) and the login there; a dry run (imapsync --dry) logs in
+# and says what it would copy, and copies nothing
+SYNC_ENCRYPTIONS = ("SSL", "TLS", "PLAIN")
+SYNC_AUTHS = ("LOGIN", "PLAIN")
+# The folders not fetched, to start with: spam and junk, and Gmail's labels that hold every message again (All Mail,
+# Important, Starred), which a server of another kind seldom has
+SYNC_EXCLUDE = "(?i)spam|(?i)junk|(?i)All.Mail|(?i)Important|(?i)Starred"
+SYNC_INTERVAL = 60
+
+
+def _flag(value):
+	return 1 if str(value).strip().lower() in ("1", "true", "yes", "on") else 0
+
+
+def sync_source_item(item):
+	return {"id": int(item.get("id") or 0), "name": str(item.get("name") or ""), "description": str(item.get("description") or ""),
+	        "host": str(item.get("host") or item.get("host1") or ""), "port": int(item.get("port") or item.get("port1") or 0),
+	        "enc": str(item.get("enc") or item.get("enc1") or ""), "auth_type": str(item.get("auth_type") or ""),
+	        "scope": str(item.get("scope") or ""), "active": _flag(item.get("active", 1))}
+
+
+def sync_sources(settings, opener=None):
+	found = listed(call(settings, "GET", "get/syncjob_source/all", opener=opener))
+	return sorted((sync_source_item(item) for item in found if isinstance(item, dict)), key=lambda item: item["name"].lower())
+
+
+def add_sync_source(settings, data, opener=None):
+	"""A sync source for every mailbox (scope all): its id, the one there already where the same server is one"""
+	host = str(data.get("host") or "").strip().lower().rstrip(".")
+	if not HOST.fullmatch(host) or len(host) > 253:
+		raise ValueError("Give the IMAP server's name, such as imap.example.com.")
+	port = whole(data.get("port") or 993, 1, 65535, "port")
+	enc = str(data.get("enc") or "SSL").upper()
+	if enc not in SYNC_ENCRYPTIONS:
+		raise ValueError("Choose SSL, STARTTLS or none.")
+	auth = str(data.get("auth_type") or "LOGIN").upper()
+	if auth not in SYNC_AUTHS:
+		raise ValueError("Choose how it logs in: LOGIN or PLAIN.")
+	same = next((item for item in sync_sources(settings, opener) if (item["host"], item["port"], item["enc"]) == (host, port, enc)), None)
+	if same:
+		return same["id"]
+	name = str(data.get("name") or host).strip()[:100] or host
+	call(settings, "POST", "add/syncjob_source", {"name": name, "description": "Made by Harbor", "host": host, "port": port, "enc": enc,
+	                                              "auth_type": auth, "verify_cert": 1, "scope": "all", "active": 1}, opener=opener)
+	made = next((item for item in sync_sources(settings, opener) if (item["host"], item["port"], item["enc"]) == (host, port, enc)), None)
+	if not made:
+		raise MailcowError("mailcow took the sync source, but it is not in its list.")
+	return made["id"]
+
+
+def sync_job_item(item, log=False):
+	found = {"id": int(item.get("id") or 0), "mailbox": str(item.get("user2") or ""), "user1": str(item.get("user1") or ""),
+	         "source_id": int(item.get("source_id") or 0), "source_name": str(item.get("source_name") or ""),
+	         "source_host": str(item.get("source_host") or item.get("host1") or ""), "dry": _flag(item.get("dry")),
+	         "active": _flag(item.get("active")), "running": _flag(item.get("is_running")), "last_run": str(item.get("last_run") or ""),
+	         # Not run yet: None; then whether imapsync ended well, and its exit code
+	         "success": None if item.get("success") in (None, "") else _flag(item.get("success")),
+	         "exit_status": str(item.get("exit_status") or ""), "mins_interval": int(item.get("mins_interval") or 0),
+	         "exclude": str(item.get("exclude") or "")}
+	if log:
+		found["log"] = str(item.get("log") or item.get("returned_text") or "")
+	return found
+
+
+def sync_jobs(settings, name, opener=None):
+	"""A domain's sync jobs, without their logs"""
+	domain = domain_name(name)
+	found = listed(call(settings, "GET", "get/syncjobs/all/no_log", opener=opener))
+	jobs = [sync_job_item(item) for item in found if isinstance(item, dict)]
+	return sorted((job for job in jobs if job["mailbox"].rpartition("@")[2] == domain), key=lambda job: (job["mailbox"], job["id"]))
+
+
+def sync_job(settings, mailbox, job_id, opener=None):
+	"""One of a mailbox's jobs, with the log of its last run"""
+	found = listed(call(settings, "GET", f"get/syncjobs/{urllib.parse.quote(mailbox)}", opener=opener))
+	job = next((sync_job_item(item, log=True) for item in found if isinstance(item, dict) and int(item.get("id") or 0) == int(job_id)), None)
+	if not job or job["mailbox"] != mailbox:
+		raise ValueError("No such sync job.")
+	return job
+
+
+def sync_totals(log):
+	"""What a run is to copy, by its last log (the dry run's, kept while the next one runs: mailcow writes a run's log
+	when it ends): {total, before} or None. total: what the dry run would have copied (its Messages transferred, "could
+	be N without --dry mode"), else the messages on the other server not here; before: the messages here as it began,
+	each folder's once"""
+	log = log or ""
+	could = re.search(r"Messages transferred\s*:\s*\d+\s*\(could be (\d+) without --dry mode\)", log)
+	missing = re.search(r"Messages found in host1 not in host2\s*:\s*(\d+)", log)
+	if not could and not missing:
+		return None
+	here = {}
+	for folder, count in re.findall(r"Host2: folder \[(.*?)\] has (\d+) messages in total", log):
+		here.setdefault(folder, int(count))
+	return {"total": int((could or missing)[1]), "before": sum(here.values())}
+
+
+def sync_progress(totals, mailbox):
+	"""A running job's progress, about: the messages the mailbox has gained since its last run began against what that
+	run found to copy. Without a log to go by, only what the mailbox has now"""
+	now = {"messages_now": int(mailbox.get("messages") or 0), "mb_now": int(mailbox.get("used_mb") or 0)}
+	if not totals:
+		return now
+	total = totals["total"]
+	done = min(total, max(0, now["messages_now"] - totals["before"]))
+	return {**now, "done": done, "total": total, "percent": round(done * 100 / total) if total else 100}
+
+
+def sync_login(data):
+	user = str(data.get("user1") or "").strip()
+	if not user or len(user) > 255 or any(char in user for char in "\0\r\n"):
+		raise ValueError("Give the login on the other server, mostly the address there.")
+	return user
+
+
+def sync_exclude(data):
+	"""The folders left out, as a regular expression (imapsync --exclude): the one to start with where none is given. A
+	/ escaped, as mailcow checks the pattern between two of them"""
+	value = str(data.get("exclude") if data.get("exclude") is not None else SYNC_EXCLUDE).strip()
+	if len(value) > 500 or any(char in value for char in "\0\r\n"):
+		raise ValueError("The folders left out: one line, at most 500 characters.")
+	return re.sub(r"(?<!\\)/", r"\/", value)
+
+
+def sync_password(data, required=True):
+	value = str(data.get("password1") or "")
+	if not value and not required:
+		return ""
+	if not value or len(value) > 256 or any(char in value for char in "\0\r\n"):
+		raise ValueError("Give the password on the other server.")
+	return value
+
+
+def add_sync_job(settings, mailbox, data, opener=None):
+	"""A job that fetches the mailbox's mail from the source: a dry run to start with (dry), on (active), every hour
+	after its first run; its id"""
+	source = int(data.get("source_id") or 0)
+	chosen = next((item for item in sync_sources(settings, opener) if item["id"] == source), None)
+	if not chosen:
+		raise ValueError("Choose the server the mail is fetched from.")
+	call(settings, "POST", "add/syncjob", {
+		"username": mailbox, "source_id": source, "user1": sync_login(data), "password1": sync_password(data),
+		"mins_interval": whole(data.get("mins_interval") or SYNC_INTERVAL, 1, 43800, "interval"), "subfolder2": "",
+		"exclude": sync_exclude(data), "maxage": 0, "maxbytespersecond": 0, "timeout1": 600, "timeout2": 600,
+		"automap": 1, "delete2duplicates": 1, "skipcrossduplicates": 0, "subscribeall": 1, "delete1": 0, "delete2": 0,
+		# Always a dry run first: its log tells how much there is, which the real run's progress is told by
+		"custom_params": [], "dry": 1, "active": 1}, opener=opener)
+	jobs = [job for job in sync_jobs(settings, mailbox.rpartition("@")[2], opener) if job["mailbox"] == mailbox and job["source_id"] == source]
+	return max((job["id"] for job in jobs), default=0)
+
+
+def edit_sync_job(settings, job_id, data, opener=None):
+	"""A job changed: on or off, a dry run or the real one, its login; run (now: its last run forgotten, so the runner
+	takes it at once, and put first in its queue)"""
+	attr = {}
+	for key in ("active", "dry"):
+		if key in data:
+			attr[key] = _flag(1 if data[key] is True else 0 if data[key] is False else data[key])
+	if data.get("user1"):
+		attr["user1"] = sync_login(data)
+	if "exclude" in data:
+		attr["exclude"] = sync_exclude(data)
+	if data.get("mins_interval"):
+		attr["mins_interval"] = whole(data.get("mins_interval"), 1, 43800, "interval")
+	secret = sync_password(data, required=False)
+	if secret:
+		attr["password1"] = secret
+	if data.get("run"):
+		attr["last_run"] = "now"
+		attr["success"] = "none"
+	if not attr:
+		raise ValueError("Nothing to change.")
+	call(settings, "POST", "edit/syncjob", {"items": [str(int(job_id))], "attr": attr}, opener=opener)
+	if data.get("run"):
+		try:
+			call(settings, "POST", "edit/syncjob/run_next", {"items": [str(int(job_id))]}, opener=opener)
+		except MailcowError:
+			pass
+
+
+def delete_sync_job(settings, job_id, opener=None):
+	call(settings, "POST", "delete/syncjob", [str(int(job_id))], opener=opener)
+
 # ---- the DNS a domain needs, as mailcow's own DNS check asks for it (data/web/inc/ajax/dns_diagnostics.php): with its
 # standard ports only MX, autodiscover and autoconfig, the autodiscover SRV record, SPF, DMARC and DKIM
 def wanted_records(host, name, key=None, relay="", pending=None, include=""):

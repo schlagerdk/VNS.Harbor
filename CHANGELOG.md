@@ -2,6 +2,22 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.223] - Unreleased
+
+### Added
+- Mail: Sync jobs under a domain whose mail is kept here: Import mail… fetches a mailbox's mail from another IMAP
+  server (one of mailcow's sync sources, or one typed in) by mailcow's imapsync, always a dry run first that logs in
+  and counts what it would copy, and copies nothing; its log, then Start sync, Run now, Edit (its login, password, the
+  folders it leaves out and how often it runs), Turn off and Delete. The folders left out are shown on it, and a
+  running one shows about how far it is (the mailbox's messages gained against what the dry run found to copy). The
+  password goes to mailcow only
+- Servers: Remove keeps Harbor's key on a server that takes SSH keys only (password logins off, as a cloud image
+  leaves it), so it is added again by the key alone; on any other it may be kept too (`harbor servers remove --keep-key`)
+
+### Fixed
+- Mail: Split delivery is read on the mail server (a mark in extra.cf, or extra.cf naming the loop rules), so a Harbor
+  that added the server again, or one beside the Harbor that turned it on, shows it On as it is there
+
 ## [1.0.222] - 2026-12-07
 
 ### Added

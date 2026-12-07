@@ -141,7 +141,8 @@ def relay(system, name):
     base = base_networks(conf)
     postfix, rspamd = networks_in_extra(extra), networks_in_options(options)
     others = [item for item in postfix if item not in base]
-    return {"base": base, "networks": others, "differ": sorted(set(postfix) ^ set(rspamd)), "extra": extra, "options": options}
+    return {"base": base, "networks": others, "differ": sorted(set(postfix) ^ set(rspamd)), "extra": extra, "options": options,
+            "split": split_marked(extra)}
 
 
 def set_relay(system, name, networks=None, extra=None, options=None, planned=True):
@@ -304,6 +305,28 @@ def header_checks(extra):
     if value is None:
         return {"state": "missing", "value": ""}
     return {"state": "on" if LOOP_TABLE in _tables(value) else "other", "value": value}
+
+
+# Split delivery's setting kept on the mail server itself, in extra.cf, so every Harbor that uses the server reads
+# the same (a member that adds the server again, the master): a comment line, nothing Postfix reads
+SPLIT_MARK = "# Harbor: split delivery on (loop protection for relay domains)"
+
+
+def split_marked(extra):
+    """Whether split delivery is on, as the server says: its mark, or extra.cf naming the loop rules"""
+    return any(line.strip() == SPLIT_MARK for line in (extra or "").splitlines()) or header_checks(extra)["state"] == "on"
+
+
+def with_split_mark(extra):
+    if any(line.strip() == SPLIT_MARK for line in (extra or "").splitlines()):
+        return extra
+    lines = (extra or "").rstrip("\n")
+    return (lines + "\n" if lines else "") + SPLIT_MARK + "\n"
+
+
+def without_split_mark(extra):
+    kept = [line for line in (extra or "").splitlines() if line.strip() != SPLIT_MARK]
+    return "\n".join(kept) + ("\n" if kept else "")
 
 
 def with_header_checks(extra):
@@ -507,13 +530,16 @@ def set_split(system, name, on):
             raise Stop(f"header_checks in extra.cf names other tables ({now['header_checks']['value']}): Harbor leaves it as it is. "
                        f"Add {LOOP_TABLE} there by hand, or take the line out, and turn it on again.")
         rules = [item for item in now["rules"] if item["domain"]]
-        new_extra = with_header_checks(extra) if rules and now["header_checks"]["state"] == "missing" else extra
+        new_extra = with_split_mark(extra)
+        new_extra = with_header_checks(new_extra) if rules and now["header_checks"]["state"] == "missing" else new_extra
     else:
-        new_extra = without_header_checks(extra)
+        new_extra = without_split_mark(without_header_checks(extra))
     if new_extra != extra:
         what, done = (("Turn on loop protection", "Loop protection is on: postfix restarted and reads custom_loop.pcre") if on
                       else ("Turn off loop protection", "Loop protection is off: postfix restarted without custom_loop.pcre, its rules kept in it"))
-        _change_loop_files(system, entry, name, None, extra, new_extra, what, done, uses=on, note=("", "on" if on else "off"))
+        # On without rules yet: only the mark, so Postfix need not read a table that is not named
+        uses = (True if header_checks(new_extra)["state"] == "on" else None) if on else False
+        _change_loop_files(system, entry, name, None, extra, new_extra, what, done, uses=uses, note=("", "on" if on else "off"))
     else:
         system.say(f"Loop protection is {'on' if on else 'off'}: nothing to change on {name}.")
     # The setting, with Mail's: the loop protection shown (on) or not under each relay domain

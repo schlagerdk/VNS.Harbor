@@ -15260,6 +15260,8 @@ function drawMailDomain() {
 	// goes round. Relay All keeps no addresses here to tell from Google's
 	// Only where the mail server is set to share domains with Google (split delivery, on its Relay page)
 	const loop = mailAdmin && mailData.split && MAIL_LOOP_RELAYS.includes(domain.relay) ? el("div", { className: "mail-loop-box" }) : null;
+	// Mail fetched from another server into its mailboxes: where mail is kept here (not Relay, not Relay All)
+	const sync = ["", "nonlocal"].includes(domain.relay) && mailboxes.length ? el("div", { className: "mail-sync-box" }) : null;
 	// Its other names (alias domains): mail to any address of one comes to the same address here. mailcow has them for a
 	// domain with mailboxes here only (never a relay domain). Each with its own DNS under it, as the domain's
 	const aliasDomains = mailData.alias_domains || [];
@@ -15295,9 +15297,10 @@ function drawMailDomain() {
 	$("#mail-panel").replaceChildren(head,
 		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", domain.relay === "relay" ? "The addresses passed on to its own mail server: any other is refused" : "Each its own login and mail", mailboxes.length, newMailbox, boxRows, "mail-boxes"),
 			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", newMailAlias), aliasRows),
-			...(aliasDomainGroup ? [aliasDomainGroup] : [])]),
+			...(sync ? [sync] : []), ...(aliasDomainGroup ? [aliasDomainGroup] : [])]),
 		...(mailData.dns ? [dns] : []), ...(loop ? [loop] : []));
 	if (loop) drawMailLoop(loop);
+	if (sync) drawMailSync(sync);
 	for (const box of aliasDomainDns) drawMailDns(box);
 	// Its DNS for an administrator, and for a user who keeps its zone in Cloudflare: to put right what is missing
 	if (mailData.dns) drawMailDns(dns);
@@ -15536,6 +15539,181 @@ async function changeMailLoop(box, found, mode, rule = null) {
 		submit: async () => {
 			afterServers(await runServers({ action: "mail_loop", name: found.server, domain: found.domain, mode: "add", by: by.value, code: code.value, text: text.value }), after);
 		} });
+}
+// ---- Sync jobs: a mailbox's mail fetched from another IMAP server (imapsync, as mailcow runs it). A new one is a dry
+// run to start with: it logs in on both and says what it would copy, and copies nothing; Start sync then copies, again
+// every hour so what still comes in there comes along
+// Gmail's IMAP server: only to tell that it takes an app password, never offered as a server of its own
+const MAIL_SYNC_GMAIL_HOST = "imap.gmail.com";
+// The folders left out to start with (lib/mailcow.py SYNC_EXCLUDE)
+const MAIL_SYNC_EXCLUDE = "(?i)spam|(?i)junk|(?i)All.Mail|(?i)Important|(?i)Starred";
+// mailcow's time of the last run, to the minute (the server's own time zone)
+const mailSyncWhen = (value) => value ? value.replace("T", " ").slice(0, 16) : "";
+function mailSyncState(job) {
+	if (job.running) return ["sync", job.dry ? "Dry run running" : "Running", "ok"];
+	if (!job.active) return ["stop", "Off", ""];
+	if (job.success === null) return ["clock", job.dry ? "Dry run waiting" : "Waiting", ""];
+	if (!job.success) return ["alert", `Failed${job.exit_status ? ` (${job.exit_status})` : ""}`, "bad"];
+	return ["check", job.dry ? "Dry run went well" : "Synced", "ok"];
+}
+async function drawMailSync(box, quiet = false) {
+	const head = (...actions) => el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("download")),
+		el("strong", { textContent: "Sync jobs" }), el("small", { textContent: "Mail fetched from another IMAP server into a mailbox here" }), ...actions);
+	if (!quiet) box.replaceChildren(el("section", { className: "dns-group mail-group mail-sync" },
+		head(Object.assign(loadingState("Reading the sync jobs…", "span"), { className: "loading-state mail-loop-loading" }),
+			el("span", { className: "mail-group-actions" }, el("button", { type: "button", className: "mail-loop-room", tabIndex: -1, ariaHidden: "true" }, svgIcon("plus"), "Add")))));
+	let found;
+	try {
+		found = await api(`/api/mail/domains/${mailPath(mailDomain)}/sync`);
+	} catch (failure) {
+		return box.replaceChildren(el("section", { className: "dns-group mail-group mail-sync" }, head(), el("p", { className: "error mail-none", textContent: failure.message })));
+	}
+	const again = () => run(() => drawMailSync(box, true));
+	const rows = found.jobs.map((job) => {
+		const [icon, label, tone] = mailSyncState(job);
+		const source = found.sources.find((item) => item.id === job.source_id);
+		const from = job.source_host || source?.host || job.source_name;
+		// Log, Edit and the next step (Start sync once the dry run went well, else run it) as buttons; the rest in More
+		const keep = (button) => { button.dataset.keep = ""; return button; };
+		const ready = job.dry && job.success && !job.running;
+		// Waiting (not run since it was made or run) runs within a minute already: no Run now then
+		const runNow = job.active && !job.running && job.success !== null ? tonedButton(job.dry ? "Dry run again" : "Run now", "sync", "teal", () => changeMailSync(job, { run: true }, again)) : null;
+		const actions = [keep(tonedButton("Log…", "file", "blue", () => mailSyncLog(job))),
+			keep(tonedButton("Edit…", "pencil", "gray", () => editMailSync(job, again))),
+			// The dry run went well: the real one, at once
+			...(ready ? [keep(tonedButton("Start sync…", "play", "green", () => changeMailSync(job, { dry: false, active: true, run: true }, again)))] : []),
+			...(runNow ? [ready ? runNow : keep(runNow)] : []),
+			tonedButton(job.active ? "Turn off" : "Turn on", job.active ? "stop" : "play", job.active ? "red" : "green", () => changeMailSync(job, { active: !job.active }, again)),
+			Object.assign(tonedButton("Delete…", "trash", "red", () => changeMailSync(job, null, again)), { className: "tool-danger" })];
+		return el("div", { className: "mail-sync-row" + (job.active ? "" : " off") },
+			el("div", { className: "dns-record-name" }, el("strong", { textContent: job.mailbox, title: job.mailbox }),
+				el("small", { textContent: `From ${job.user1} on ${from}`, title: `From ${job.user1} on ${from}` }),
+				// Running: how far, about (its mailbox now against what the dry run found to copy)
+				...(job.running && job.progress ? [mailSyncProgress(job.progress)] : []),
+				// The folders it leaves out, as mailcow has them
+				...(job.exclude ? [el("code", { className: "mail-sync-exclude", textContent: `Leaves out ${job.exclude}`, title: job.exclude })] : [])),
+			el("div", { className: "dns-record-chips" }, ...(job.dry ? [el("span", { className: "dns-chip mail-sync-dry", title: "Logs in and says what it would copy: copies nothing" }, svgIcon("eye"), "Dry run")] : []),
+				el("span", { className: "dns-chip mail-state " + (tone === "ok" ? "ok" : tone === "bad" ? "missing" : "unknown") }, svgIcon(icon), label),
+				...(job.last_run ? [el("span", { className: "dns-chip", title: "Last run, the mail server's time" }, svgIcon("clock"), mailSyncWhen(job.last_run))] : [])),
+			el("div", { className: "dns-record-actions" }, ...compactActions(actions, 3)));
+	});
+	// One that waits or runs: read again in a while, so its outcome shows without Read again (while the box is shown)
+	clearTimeout(box.syncTimer);
+	if (found.jobs.some((job) => job.active && (job.running || job.success === null))) {
+		box.syncTimer = setTimeout(() => { if (box.isConnected) drawMailSync(box, true).catch(() => {}); }, 20000);
+	}
+	box.replaceChildren(el("section", { className: "dns-group mail-group mail-sync" },
+		// Its count beside its buttons at the right, as Mailboxes and Aliases have theirs
+		head(el("span", { className: "dns-group-count", textContent: String(found.jobs.length) }),
+			busyButton("Read again", "sync", "teal", () => drawMailSync(box, true)),
+			tonedButton("Import mail…", "download", "purple", () => newMailSync(found.sources, again))),
+		el("div", { className: "dns-group-rows" }, ...(rows.length ? rows
+			: [el("p", { className: "muted mail-none", textContent: "None: Import mail… fetches a mailbox's mail from another server, with a dry run first." })]))));
+}
+// A new sync job: the mailbox here, the server and login it is fetched from, and a dry run first (or the real one)
+function newMailSync(sources, after) {
+	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
+	const boxes = mailData.mailboxes.map((item) => item.address);
+	const mailbox = premiumSelect({ label: "Into", value: boxes[0], options: boxes, search: boxes.length > 8 });
+	// The servers mailcow has (its sync sources), and one typed here, added to mailcow as it starts: no service of
+	// Harbor's own offered, so a mailcow set up from the bottom shows only what it has
+	const servers = [...sources.map((item) => ({ value: String(item.id), label: item.name, sub: `${item.host}:${item.port} · ${item.enc}`, group: sources.length ? "In mailcow" : undefined })),
+		{ value: "other", label: sources.length ? "Another IMAP server…" : "An IMAP server…", sub: "Its name, port and encryption, added to mailcow as it starts", group: sources.length ? "New" : undefined }];
+	const server = premiumSelect({ label: "From", value: servers[0].value, options: servers });
+	const host = el("input", { name: "sync_host", placeholder: "imap.example.com", maxLength: 253, ...ignore, autocapitalize: "off" });
+	const port = el("input", { name: "sync_port", type: "number", min: 1, max: 65535, value: 993 });
+	let enc = "SSL";
+	const encSegments = [["SSL", "SSL/TLS"], ["TLS", "STARTTLS"], ["PLAIN", "None"]].map(([value, label]) =>
+		Object.assign(el("button", { type: "button", className: "crontab-seg", ariaPressed: String(value === enc) }, label), { onclick: () => {
+			enc = value;
+			encSegments.forEach((segment, at) => segment.setAttribute("aria-pressed", String(["SSL", "TLS", "PLAIN"][at] === value)));
+			port.value = value === "SSL" ? 993 : 143;
+		} }));
+	const other = el("div", { className: "mail-sync-other", hidden: true },
+		el("div", { className: "ns-grid mail-sync-server" }, el("label", {}, "IMAP server", host), el("label", {}, "Port", port)),
+		el("div", { className: "crontab-output mail-sync-enc", role: "group", ariaLabel: "Encryption" }, ...encSegments));
+	const user = el("input", { name: "sync_user", placeholder: "name@example.com", maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
+	const secret = el("input", { name: "sync_secret", type: "password", maxLength: 256, required: true, ...ignore, autocomplete: "new-password" });
+	const hint = el("small", { className: "hint" });
+	// The folders left out, its own to change: spam and junk, and Gmail's labels that hold every message again
+	const exclude = el("input", { name: "sync_exclude", value: MAIL_SYNC_EXCLUDE, maxLength: 500, spellcheck: false, ...ignore, autocapitalize: "off" });
+	const chosenHost = () => server.value === "other" ? host.value.trim().toLowerCase() : sources.find((item) => String(item.id) === server.value)?.host || "";
+	const showServer = () => {
+		other.hidden = server.value !== "other";
+		host.required = !other.hidden;
+		hint.textContent = chosenHost() === MAIL_SYNC_GMAIL_HOST ? "Gmail takes an app password (Google account › Security › App passwords), not the account's own." : "";
+	};
+	server.addEventListener("change", showServer);
+	host.addEventListener("input", showServer);
+	showServer();
+	// Always a dry run first: it tries both logins, and its log says how much there is to copy, which the real run's
+	// progress is told by
+	openFormDialog({ icon: "download", title: "Import mail", ok: "Start dry run", okIcon: "play",
+		text: "Fetched into a mailbox here, every hour after. Its password goes to mailcow only.",
+		fields: [el("div", { className: "ns-grid mail-sync-ends" }, el("label", {}, "Into", mailbox), el("label", {}, "From", server)), other,
+			el("div", { className: "ns-grid" }, el("label", {}, "Login there", user), el("label", {}, "Password there", secret, hint)),
+			el("label", {}, "Folders left out", exclude, el("small", { className: "hint", textContent: "A regular expression, as imapsync's --exclude: | between folders, (?i) for any case." })),
+			el("p", { className: "hint", textContent: "It starts as a dry run: it logs in and counts what it would copy, and copies nothing. See its log, then Start sync." })],
+		submit: async () => {
+			const pick = server.value === "other" ? { name: host.value.trim(), host: host.value.trim(), port: Number(port.value), enc, auth_type: "LOGIN" } : null;
+			await api(`/api/mail/mailboxes/${mailPath(mailbox.value)}/sync`, { method: "POST",
+				json: { ...(pick ? { source: pick } : { source_id: Number(server.value) }), user1: user.value.trim(), password1: secret.value, exclude: exclude.value.trim() } });
+			toast(`A dry run for ${mailbox.value} starts within a minute: its log says what it would copy.`, "ok");
+			after();
+		} });
+}
+// How far a running job is, about: a bar with what is copied of what there is to copy, or what the mailbox has so far
+// where no log says how much there is
+function mailSyncProgress(progress) {
+	const count = (value) => Number(value).toLocaleString("en-US");
+	if (progress.total === undefined) {
+		return el("small", { className: "mail-sync-progress", textContent: `${count(progress.messages_now)} messages in the mailbox so far` });
+	}
+	const size = ` · ${mailSize(progress.mb_now)} in the mailbox`;
+	return el("div", { className: "mail-sync-progress", title: "About: the messages the mailbox has gained against what the dry run found to copy" },
+		el("span", { className: "mail-bar" }, el("span", { style: `width: ${Math.min(100, progress.percent)}%` })),
+		el("small", { textContent: `About ${count(progress.done)} of ${count(progress.total)} messages (${progress.percent}%)${size}` }));
+}
+// A job's own settings changed: its login there (its password kept where none is typed), the folders it leaves out and
+// how often it runs
+function editMailSync(job, after) {
+	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
+	const user = el("input", { name: "sync_user", value: job.user1, maxLength: 255, required: true, ...ignore, autocapitalize: "off" });
+	const secret = el("input", { name: "sync_secret", type: "password", maxLength: 256, placeholder: "Leave empty to keep it", ...ignore, autocomplete: "new-password" });
+	const exclude = el("input", { name: "sync_exclude", value: job.exclude.replaceAll("\\/", "/"), maxLength: 500, spellcheck: false, ...ignore, autocapitalize: "off" });
+	const interval = el("input", { name: "sync_interval", type: "number", min: 1, max: 43800, value: job.mins_interval || 60, required: true });
+	openFormDialog({ icon: "pencil", title: `Edit the sync job of ${job.mailbox}`, ok: "Save", okIcon: "check",
+		text: `From ${job.user1}${job.source_host ? ` on ${job.source_host}` : ""}.`,
+		fields: [el("div", { className: "ns-grid" }, el("label", {}, "Login there", user), el("label", {}, "Password there", secret)),
+			el("label", {}, "Folders left out", exclude, el("small", { className: "hint", textContent: "A regular expression, as imapsync's --exclude: | between folders, (?i) for any case." })),
+			el("label", { className: "mail-sync-interval" }, "Runs every (minutes)", interval)],
+		submit: async () => {
+			await api(`/api/mail/mailboxes/${mailPath(job.mailbox)}/sync/${job.id}`, { method: "PUT",
+				json: { user1: user.value.trim(), ...(secret.value ? { password1: secret.value } : {}), exclude: exclude.value.trim(), mins_interval: Number(interval.value) } });
+			after();
+		} });
+}
+// A job changed (on or off, the real run, run now), or deleted (data null) after asking
+async function changeMailSync(job, data, after) {
+	const path = `/api/mail/mailboxes/${mailPath(job.mailbox)}/sync/${job.id}`;
+	if (!data) {
+		if (!await ask({ title: `Delete the sync job of ${job.mailbox}?`, input: false, danger: true, ok: "Delete",
+			message: `It no longer fetches from ${job.user1}. The mail it fetched stays in ${job.mailbox}.` })) return;
+		await api(path, { method: "DELETE" });
+		return after();
+	}
+	if (data.dry === false && !await ask({ title: `Start the sync into ${job.mailbox}?`, input: false, ok: "Start sync",
+		message: `It copies what the dry run listed from ${job.user1} into ${job.mailbox}, and every hour after. Nothing is deleted on either side.` })) return;
+	await api(path, { method: "PUT", json: data });
+	if (data.run) toast("It runs within a minute.", "ok");
+	after();
+}
+// The log of a job's last run, as imapsync wrote it
+async function mailSyncLog(job) {
+	const found = await api(`/api/mail/mailboxes/${mailPath(job.mailbox)}/sync/${job.id}`);
+	openFormDialog({ icon: "file", title: `Sync log of ${job.mailbox}`, closeOnly: true,
+		text: found.last_run ? `Last run ${mailSyncWhen(found.last_run)}${found.dry ? ", a dry run" : ""}.` : "Not run yet: it starts within a minute of being made or run.",
+		fields: [el("pre", { className: "mail-sync-log", textContent: found.log || "Nothing yet." })] });
 }
 // Split delivery's guide, one button: one window, Google Workspace or Microsoft 365 chosen at its top
 function splitGuideButton(host, domain = "") {
@@ -23030,8 +23208,9 @@ function askRemoveServer(item) {
 		fields.push(checkOption("uninstall", "Uninstall Harbor there", !item.harbor ? "Harbor is not installed there"
 				: (item.own_sites || []).length ? "Not while it has sites of its own"
 					: sql ? `Not while ${sql.replace(/^SQL connections here use it/, "SQL connections here use it")}` : `Harbor ${item.harbor.name} goes: /opt/harbor and the harbor command`, false, "trash", "red"),
-			// Harbor's key goes with it: said, not asked
-			el("p", { className: "hint", textContent: reachable ? `Harbor's key is taken off ${item.name}, so this server cannot log in there any more. Adding it again needs its password once.` : `${item.name} does not answer now, so it is only forgotten here, and Harbor's key stays there.` }));
+			// Harbor's key goes with it, unless kept: a server that takes keys only (a mailcow VM) is added again by it alone
+			...(reachable ? [checkOption("keep_key", "Keep Harbor's key there", `Adding ${item.name} again then needs no password. Off, the key is taken off and adding it again needs its password once; on a server that takes SSH keys only it stays all the same.`, false, "lock", "amber")]
+				: [el("p", { className: "hint", textContent: `${item.name} does not answer now, so it is only forgotten here, and Harbor's key stays there.` })]));
 		// The mail server Mail uses: one option, as Uninstall's, whether Mail forgets its mailcow too; off, Mail keeps it
 		// (by its API, without the server). Both ways say what is lost
 		if (item.mail) {
@@ -23047,8 +23226,9 @@ function askRemoveServer(item) {
 		if (envs.length) return;
 		const uninstall = Boolean(form.elements.uninstall?.checked);
 		const forgetMail = Boolean(form.elements.forget_mail?.checked);
+		const keepKey = Boolean(form.elements.keep_key?.checked);
 		serverActionDialog.close();
-		run(() => runServers({ action: "remove", name: item.name, uninstall, ...(forgetMail ? { forget_mail: true } : {}) }));
+		run(() => runServers({ action: "remove", name: item.name, uninstall, ...(forgetMail ? { forget_mail: true } : {}), ...(keepKey ? { keep_key: true } : {}) }));
 	};
 	serverActionDialog.showModal();
 	$("#server-action-cancel").focus();

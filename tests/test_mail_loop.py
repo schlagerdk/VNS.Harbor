@@ -135,6 +135,25 @@ class LoopRuleTests(unittest.TestCase):
 			# On again with nothing to change: postfix left alone
 			mail_server.set_split(self.system, "mail-01", True)
 			self.assertEqual(self.server.restarts, restarts + 2)
+			# On is kept on the server too, so another Harbor reads it there (1.0.223: a member that added the server
+			# again showed Off where the master had it on)
+			self.assertTrue(mail_server.split_marked(self.server.files[mail_server.EXTRA]))
+			self.assertIn(mail_server.SPLIT_MARK, self.server.files[mail_server.EXTRA])
+			mail_server.set_split(self.system, "mail-01", False)
+			self.assertNotIn(mail_server.SPLIT_MARK, self.server.files[mail_server.EXTRA])
+			self.assertFalse(mail_server.split_marked(self.server.files[mail_server.EXTRA]))
+
+	def test_on_without_rules_only_marks_it(self):
+		"""On before any rule (1.0.223): the mark alone in extra.cf, Postfix not held to read a table it is not given"""
+		saved = {}
+		fake = type("Mailcow", (), {"load": staticmethod(lambda: {"host": "mail.example.com", **saved}), "save": staticmethod(lambda settings: (saved.clear(), saved.update(settings)))})
+		with patch.object(mail_server, "_mailcow_settings", lambda: fake):
+			mail_server.set_split(self.system, "mail-01", True)
+		extra = self.server.files[mail_server.EXTRA]
+		self.assertIn(mail_server.SPLIT_MARK, extra)
+		self.assertNotIn("header_checks", extra)
+		self.assertTrue(mail_server.split_marked(extra))
+		self.assertTrue(saved["split_delivery"])
 
 	def test_off_keeps_the_other_tables(self):
 		extra = EXTRA + f"header_checks = pcre:/x.pcre, {mail_server.LOOP_TABLE}\nnested_header_checks =\n"

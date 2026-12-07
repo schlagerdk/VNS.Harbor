@@ -971,7 +971,16 @@ def api_mail_relay():
         lines = [line for line in said.splitlines() if line.strip()]
         return error(lines[-1] if lines else f"{settings['server']} could not be read.", 502)
     labels = settings.get("labels") or {}
-    return jsonify(server=settings["server"], host=settings["host"], split=bool(settings.get("split_delivery")), base=found["base"], differ=found["differ"], extra=found["extra"],
+    # Split delivery as the server says it (its mark in extra.cf), kept here too: a Harbor that added the server again,
+    # or that is not the one that turned it on, has it as it is there
+    split = bool(found.get("split", settings.get("split_delivery")))
+    if split != bool(settings.get("split_delivery")):
+        if split:
+            settings["split_delivery"] = True
+        else:
+            settings.pop("split_delivery", None)
+        _mailcow.save(settings)
+    return jsonify(server=settings["server"], host=settings["host"], split=split, base=found["base"], differ=found["differ"], extra=found["extra"],
                    options=found["options"], networks=[{"network": item, "label": labels.get(item, "")} for item in found["networks"]])
 
 
@@ -1862,6 +1871,61 @@ def api_mail_mailbox_setup(address):
         return error(f"It was not sent: {exc}", 502)
     audit(f"Mail: sent the setup of {address} to {to}" + (" with its password" if secret else ""))
     return jsonify(sent=to)
+
+
+@app.route("/api/mail/domains/<name>/sync")
+def api_mail_sync(name):
+    """A domain's sync jobs (mail fetched from another IMAP server into a mailbox), and the servers they may fetch from"""
+    mailcow = mail_server()
+    name = mail_domain_of(name)
+    def read():
+        jobs = _mailcow.sync_jobs(mailcow, name)
+        # A running one's progress, about: its mailbox now against what its last log (the dry run's) found to copy
+        running = [job for job in jobs if job["running"]]
+        if running:
+            boxes = {item["address"]: item for item in _mailcow.mailboxes(mailcow, name)}
+            for job in running:
+                try:
+                    log = _mailcow.sync_job(mailcow, job["mailbox"], job["id"]).get("log", "")
+                except (ValueError, _mailcow.MailcowError):
+                    log = ""
+                job["progress"] = _mailcow.sync_progress(_mailcow.sync_totals(log), boxes.get(job["mailbox"], {}))
+        return jsonify(jobs=jobs, sources=_mailcow.sync_sources(mailcow))
+    return mail_errors(read)
+
+
+@app.route("/api/mail/mailboxes/<address>/sync", methods=["POST"])
+@app.route("/api/mail/mailboxes/<address>/sync/<int:job>", methods=["GET", "PUT", "DELETE"])
+def api_mail_sync_job(address, job=None):
+    """A sync job of a mailbox: made (a dry run to start with), read with its last run's log, changed (on or off, the
+    dry run or the real one, run now, its login) or deleted. Its password is sent on to mailcow, never kept here"""
+    mailcow = mail_server()
+    address = mail_mailbox_of(address)
+
+    def work():
+        if job is None:
+            data = request.get_json(silent=True) or {}
+            if _mailcow.domain(mailcow, address.rpartition("@")[2])["relay"] == "all":
+                return error("A Relay All domain keeps no mail here to fetch into.", 400)
+            # A server not in mailcow's list yet: made as a source for every mailbox, or the one there for it taken
+            source = data.get("source") if isinstance(data.get("source"), dict) else None
+            source_id = _mailcow.add_sync_source(mailcow, source) if source else int(data.get("source_id") or 0)
+            made = _mailcow.add_sync_job(mailcow, address, {**data, "source_id": source_id})
+            audit(f"Mail: made a dry run sync job for {address}")
+            return jsonify(id=made)
+        found = _mailcow.sync_job(mailcow, address, job)
+        if request.method == "GET":
+            return jsonify(found)
+        if request.method == "DELETE":
+            _mailcow.delete_sync_job(mailcow, job)
+            audit(f"Mail: deleted the sync job of {address} from {found['user1']}")
+            return jsonify(ok=True)
+        data = request.get_json(silent=True) or {}
+        _mailcow.edit_sync_job(mailcow, job, data)
+        what = "started the sync" if data.get("dry") is False else "ran" if data.get("run") else "changed"
+        audit(f"Mail: {what} the sync job of {address} from {found['user1']}")
+        return jsonify(ok=True)
+    return mail_errors(work)
 
 
 @app.route("/api/mail/domains/<name>/aliases", methods=["POST"])
@@ -8350,7 +8414,8 @@ def servers_command(data):
             abort(400, "Nothing to change")
         return f"Edit server {name}", harbor + ["edit", name, *(["--name", new_name] if new_name else []), *(["--host", host] if host else [])], {}
     if action == "remove":
-        options = (["--uninstall"] if data.get("uninstall") is True else []) + (["--forget-mail"] if data.get("forget_mail") is True else [])
+        options = ((["--uninstall"] if data.get("uninstall") is True else []) + (["--forget-mail"] if data.get("forget_mail") is True else [])
+                   + (["--keep-key"] if data.get("keep_key") is True else []))
         return f"Remove server {name}", harbor + ["remove", name, *options], {}
     abort(400, "Unknown action")
 

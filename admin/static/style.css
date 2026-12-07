@@ -5061,6 +5061,25 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .mail-loop-said { grid-template-columns: 120px minmax(0, 1fr); }
 /* Split guide: the service chosen at the window's top, each as chosen as the other */
 .mail-guide-choice { display: flex; margin-bottom: 12px; }
+/* Sync jobs: a row a job, as the mailboxes' are; More's menu out of the group's corners while open */
+.dns-group:has(.script-menu-panel:not([hidden])) { overflow: visible; }
+.mail-sync-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 10px 16px; }
+.mail-sync-row + .mail-sync-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.mail-sync-row.off .dns-record-name strong { color: var(--muted); }
+.mail-sync-exclude { display: block; overflow: hidden; margin-top: 3px; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.mail-sync-interval { max-width: 220px; }
+.mail-sync-progress { display: grid; gap: 4px; max-width: 420px; margin-top: 5px; color: var(--muted); font-size: 11.5px; }
+.mail-sync-progress small { color: var(--muted); font-size: 11.5px; }
+.mail-sync-dry { border-color: rgba(210, 153, 34, .35); color: #d29922; }
+.mail-sync-ends .pselect, .mail-sync-ends .pselect-trigger { width: 100%; }
+.mail-sync-server { grid-template-columns: minmax(0, 1fr) 110px; }
+.mail-sync-enc { display: flex; margin-bottom: 12px; }
+.mail-sync-enc .crontab-seg { flex: 1; justify-content: center; }
+.mail-sync-log { max-height: min(420px, 55vh); overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(1, 4, 9, .35); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+	.mail-sync-row { grid-template-columns: minmax(0, 1fr) auto; }
+	.mail-sync-row .dns-record-chips { grid-column: 1 / -1; grid-row: 2; }
+}
 .mail-loop-loading { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
 .mail-loop-room { width: 0; padding-inline: 0; border-inline-width: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .mail-loop-loading .loading-ring { width: 14px; height: 14px; filter: none; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); }
