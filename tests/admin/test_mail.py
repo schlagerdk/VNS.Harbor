@@ -93,6 +93,25 @@ class MailboxTests(unittest.TestCase):
 		self.assertEqual(item["last_login"], 1796638000)
 
 
+class PublicAddressTests(unittest.TestCase):
+	"""The mail server's addresses as public DNS has them, which SPF is checked against: /etc/hosts may give it its
+	inside address (10.10.10.100), where a domain's SPF names the outside one only through an include"""
+
+	def test_the_outside_address_is_found_and_allowed(self):
+		from unittest import mock
+
+		answers = {("A", "mail.example.com"): "mail.example.com.\n203.0.113.46\n", ("AAAA", "mail.example.com"): "",
+		           ("TXT", "_spf.vendor.example"): '"v=spf1 ip4:198.51.100.0/24 ip4:203.0.113.46 ~all"\n'}
+		run = lambda command, **kwargs: type("Done", (), {"stdout": answers.get((command[-2], command[-1]), "")})()
+		with mock.patch("socket.getaddrinfo", return_value=[(None, None, None, None, ("10.10.10.100", 0))]):
+			resolver = mailcow.Resolver(run)
+			self.assertEqual(resolver.addresses("mail.example.com"), {"203.0.113.46"})
+			item = mailcow.wanted_records("mail.example.com", "shop.dk", relay="all", include="_spf.example.com")[0]
+			self.assertTrue(mailcow.spf_allows('"v=spf1 include:_spf.vendor.example ~all"', item, resolver))
+			# Nothing from dig: the system's own lookup
+			self.assertEqual(mailcow.Resolver(lambda command, **kwargs: type("Done", (), {"stdout": ""})()).addresses("mail.example.com"), {"10.10.10.100"})
+
+
 class SharedSpfTests(unittest.TestCase):
 	"""A shared SPF record beside the mail server (_spf.example.com) is what each domain includes, as the user's own
 	domains do: v=spf1 include:_spf.example.com -all (1.0.207)"""

@@ -617,19 +617,35 @@ class Resolver:
 		self.run = run
 
 	def addresses(self, host):
+		"""The server's addresses as the world sees them (dig, as SPF is checked): not /etc/hosts, which may give the
+		mail server its inside address (10.10.10.100) where its SPF names the outside one. The system's own lookup
+		only where dig answers nothing"""
+		import ipaddress
 		import socket
+		found = set()
+		for kind in ("A", "AAAA"):
+			for line in self.lookup(kind, host):
+				try:
+					found.add(str(ipaddress.ip_address(line)))
+				except ValueError:
+					continue
+		if found:
+			return found
 		try:
 			return {info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
 		except (OSError, UnicodeError):
 			return set()
 
-	def txt(self, name):
+	def lookup(self, kind, name):
 		import subprocess
 		try:
-			result = (self.run or subprocess.run)(["dig", "+short", "+time=3", "+tries=1", "TXT", name], capture_output=True, text=True, timeout=10)
+			result = (self.run or subprocess.run)(["dig", "+short", "+time=3", "+tries=1", kind, name], capture_output=True, text=True, timeout=10)
 		except (OSError, subprocess.SubprocessError):
 			return []
 		return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+	def txt(self, name):
+		return self.lookup("TXT", name)
 
 
 def spf_allows(text, item, resolver, seen=None):

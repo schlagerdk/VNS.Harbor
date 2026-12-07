@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.213] - Unreleased
+
+### Fixed
+
+- Mail DNS: an SPF that lets the mail server send through another's include (by its outside address) is Right on a
+  server whose /etc/hosts gives the mail server its inside address; it said Differs
+
 ## [1.0.212] - 2026-12-07
 
 ### Changed
