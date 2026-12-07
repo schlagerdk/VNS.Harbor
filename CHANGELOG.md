@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.215] - Unreleased
+
+### Added
+
+- Health: a site in Sites opens it on Web Server with a click, at the environment it is, on whichever server it runs
+
 ## [1.0.214] - 2026-12-07
 
 ### Added

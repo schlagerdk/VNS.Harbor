@@ -11992,8 +11992,27 @@ function healthSites(sources, every = false) {
 	// A number in its column, what it means under it
 	const cell = (key, value, note, title = "") => el("div", { className: "health-site-cell" + (key === healthSitesSort ? " sorted" : ""), title },
 		el("strong", { className: value === "–" ? "none" : "", textContent: value }), el("small", { textContent: note }));
+	// Its site on Web Server, opened at the environment the service is (on its own server): a link where it is known
+	const siteOf = (item) => {
+		const server = item.server === "This server" ? "" : item.server || "";
+		for (const site of allSites.filter((site) => (site.harbor_server || "") === server)) {
+			const env = site.environments.find((env) => String(env.unit || "").toLowerCase() === String(item.unit).toLowerCase());
+			if (env) return { site, env };
+		}
+		return null;
+	};
+	const nameOf = (item) => {
+		const found = siteOf(item);
+		if (!found) return el("strong", { textContent: item.unit, title: item.unit });
+		return el("a", { className: "health-site-link", href: siteLink(found.site.name), title: `Open ${siteLabel(found.site)}${every && item.server !== "This server" ? ` on ${item.server}` : ""}`,
+			onclick: (event) => {
+				event.preventDefault();
+				siteEnvFocus = { site: found.site.name, env: envKeyOf(found.env) };
+				go(siteLink(found.site.name));
+			} }, el("strong", { textContent: item.unit }), svgIcon("arrow-right"));
+	};
 	const row = (item) => el("div", { className: "health-site", "data-search": [item.unit, every ? item.server : ""].join(" ").toLowerCase() },
-		el("div", { className: "health-site-name" }, el("strong", { textContent: item.unit, title: item.unit }),
+		el("div", { className: "health-site-name" }, nameOf(item),
 			el("small", { title: "Files it read, kept in memory: given back whenever a program needs the room, so not counted as its memory" },
 				...(every ? [toneServer(el("span", { className: "health-site-server" }, svgIcon("server"), item.server), item.server === "This server" ? "" : item.server)] : []),
 				item.cache_mb ? `+ ${memoryText(item.cache_mb)} page cache` : "No page cache")),
