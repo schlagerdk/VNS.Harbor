@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.225] - Unreleased
+## [1.0.225] - 2026-12-07
 
 ### Added
 - Mail: Edit… on an alias changes its address and the addresses it goes to, in the dialog it was made in
