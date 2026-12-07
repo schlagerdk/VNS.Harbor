@@ -7,7 +7,8 @@ All notable changes to VNS Harbor are listed here, newest first.
 ### Changed
 
 - Web Server: an administrator always has a site's disk in its head, its environments' folders together, and sets a
-  limit on the whole site from there where there is none
+  limit on the whole site from there where there is none; a site of one environment (a static one) has it on its card
+  alone
 
 ## [1.0.220] - 2026-12-07
 

@@ -3670,8 +3670,10 @@ function usageMeters(site, env) {
 }
 // The limit on a site's whole solution, in its head: what its environments take together, a chip as the environments'
 // own. An administrator changes it from there (a user's own limit is changed on the user), and always sees what the
-// site takes, with a limit to set where there is none
+// site takes, with a limit to set where there is none. Of several environments: one alone has it on its card
 function siteLimitMeter(site) {
+	// One environment alone (a static site, or none added yet): its card's Disk is the site's, limit and all
+	if ((site.environments || []).length < 2) return null;
 	const limit = site.disk_limit;
 	const total = siteDiskTotal(site);
 	if (!limit?.mb) {

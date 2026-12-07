@@ -45,6 +45,7 @@ class UsageLimitDialogTests(unittest.TestCase):
 		meter = APP.read_text(encoding="utf-8").split("function siteLimitMeter")[1].split("\nfunction ")[0]
 		self.assertIn("if (!currentUser.admin || site.managed_by) return null;", meter)
 		self.assertIn('askUsageLimit("site", site.name, "", null, site.name)', meter)
+		self.assertIn("if ((site.environments || []).length < 2) return null;", meter, "one alone: its card's Disk says the same")
 
 
 if __name__ == "__main__":
