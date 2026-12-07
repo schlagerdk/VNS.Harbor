@@ -40,6 +40,12 @@ class UsageLimitDialogTests(unittest.TestCase):
 		self.assertIn("} else if (currentUser.admin || limit.mb) {", meters)
 		self.assertEqual(meters.count("onclick: () => run(() => askEnvironmentLimit(site, env))"), 2)
 
+	def test_an_administrator_always_has_the_sites_disk_in_its_head(self):
+		"""No limit on the whole solution: an administrator still sees what the site takes, and sets one from there"""
+		meter = APP.read_text(encoding="utf-8").split("function siteLimitMeter")[1].split("\nfunction ")[0]
+		self.assertIn("if (!currentUser.admin || site.managed_by) return null;", meter)
+		self.assertIn('askUsageLimit("site", site.name, "", null, site.name)', meter)
+
 
 if __name__ == "__main__":
 	unittest.main()

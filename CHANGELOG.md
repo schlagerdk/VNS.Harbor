@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.221] - Unreleased
+
+### Changed
+
+- Web Server: an administrator always has a site's disk in its head, its environments' folders together, and sets a
+  limit on the whole site from there where there is none
+
 ## [1.0.220] - 2026-12-07
 
 ### Changed

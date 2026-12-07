@@ -3669,11 +3669,18 @@ function usageMeters(site, env) {
 	return parts.length ? el("dd", { className: "usage-gauges meta-apart" }, ...parts) : null;
 }
 // The limit on a site's whole solution, in its head: what its environments take together, a chip as the environments'
-// own. An administrator changes it from there (a user's own limit is changed on the user)
+// own. An administrator changes it from there (a user's own limit is changed on the user), and always sees what the
+// site takes, with a limit to set where there is none
 function siteLimitMeter(site) {
 	const limit = site.disk_limit;
-	if (!limit?.mb) return null;
 	const total = siteDiskTotal(site);
+	if (!limit?.mb) {
+		if (!currentUser.admin || site.managed_by) return null;
+		const measured = site.environments.some((env) => env.usage?.disk_mb != null);
+		return usageChip({ icon: "hard-drive", value: measured ? memoryText(total) : "–", note: "no limit", share: null, tone: measured ? "ok" : "none",
+			title: `${measured ? `Its environments use ${memoryText(total)} on disk together, measured once an hour` : "Its environments' folders are not measured yet (once an hour)"}: no limit. Click to set one for the whole site`,
+			className: "site-limit-meter detail-title-action", onclick: () => run(() => askUsageLimit("site", site.name, "", null, site.name)) });
+	}
 	const share = total / limit.mb;
 	const text = `Its environments use ${memoryText(total)} of the ${memoryText(limit.mb)} ${limit.kind === "user" ? "its user's limit gives" : "the site may"}, measured once an hour`;
 	const editable = currentUser.admin && limit.kind !== "user" && !site.managed_by;
