@@ -2,6 +2,25 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.219] - Unreleased
+
+### Changed
+
+- Web Server: a user is shown Uses only where a limit is set, and then its disk against it alone; the server's memory and
+  CPU are the administrators'
+- Web Server: an environment with no limit of its own, of a site with several, shows the site's limit on its Disk meter:
+  the bar is all of the site's environments together, with Set its own… for its own share (Needs attention says the
+  site once from 90 %)
+- Web Server: a site's head shows the limit on its whole solution at the right: its environments' folders together
+  against it, coloured as the meters (an administrator changes it from there)
+- Web Server: an environment on another server shows its Service to whoever sees it, as one here does
+- Web Server: an environment's Uses are small chips, as the site's limit in its head (its value, a share and a short
+  bar), so they take a line
+- Web Server: a locked site keeps its Disk chip and the limit in its head, dimmed and not to be clicked (the lock took them
+  away with the other buttons)
+- Web Server: an environment's facts, its Uses and its buttons begin on the same line, and Uses stands beside its chips'
+  middle
+
 ## [1.0.218] - 2026-12-07
 
 ### Changed

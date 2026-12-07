@@ -7506,7 +7506,20 @@ def api_sites():
             if maker:
                 site["made_by"] = maker
     site_usage(sites)
+    if not access.is_admin(user):
+        sites = [{**site, "environments": [user_usage_of(env) for env in site.get("environments") or []]} for site in sites]
     return jsonify(sites=sites, defaults={"umbraco_version": default_umbraco_version()}, update_check=update_check)
+
+
+def user_usage_of(env):
+    """An environment as a user is shown it: what it uses is the administrators' (the server's memory and CPU), but its
+    folder on disk against a limit set on it, so they know they have one and how near they are to it"""
+    shown = {key: value for key, value in env.items() if key not in ("usage", "disk_limit")}
+    limit = (env.get("disk_limit") or {}).get("mb")
+    used = (env.get("usage") or {}).get("disk_mb")
+    if limit and used is not None:
+        shown.update(usage={"disk_mb": used}, disk_limit={key: value for key, value in env["disk_limit"].items() if key in ("mb", "kind", "shared")})
+    return shown
 
 
 def site_usage(sites):
@@ -7522,14 +7535,22 @@ def site_usage(sites):
     for site in sites:
         envs = site.get("environments") or []
         name = site.get("name")
+        # The site's own limit (the server's, else its user's): for all its environments together
+        site_limit = {"mb": limits.get(f"site|{name}"), "kind": "site"}
+        if site_limit["mb"] is None and name in owners:
+            site_limit = {"mb": _usage.site_limit(owners[name], name), "kind": "user"}
+        # The whole solution's, for the site's head (its environments' folders together, as their cards read them)
+        if site_limit["mb"]:
+            site["disk_limit"] = site_limit
         for env in envs:
-            # Which it is, for an administrator to change it there: the environment's, the site's, or its user's
+            # Which it is, for an administrator to change it there: the environment's, the site's, or its user's. One of
+            # several with none of its own is held to the site's with the others (shared: its card shows all of them)
             limit = {"mb": limits.get(f"environment|{name}|{env.get('key')}"), "kind": "environment"}
-            if limit["mb"] is None and len(envs) == 1:
-                limit = {"mb": limits.get(f"site|{name}"), "kind": "site"}
-                if limit["mb"] is None and name in owners:
-                    limit = {"mb": _usage.site_limit(owners[name], name), "kind": "user"}
-            env["disk_limit"] = {**limit, "kind": limit["kind"] if limit["mb"] else ("site" if len(envs) == 1 else "environment"), "mb": limit["mb"] or None}
+            if limit["mb"] is None and site_limit["mb"]:
+                limit = {**site_limit, **({} if len(envs) == 1 else {"shared": True})}
+            if not limit["mb"]:
+                limit = {"mb": None, "kind": "site" if len(envs) == 1 else "environment"}
+            env["disk_limit"] = limit
     try:
         found = {unit.lower(): usage for unit, usage in _health.sites_latest().items()}
         folders = _health.sites_disk()

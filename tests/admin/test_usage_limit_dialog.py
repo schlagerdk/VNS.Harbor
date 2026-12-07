@@ -19,7 +19,17 @@ class UsageLimitDialogTests(unittest.TestCase):
 	def test_a_meter_is_orange_in_the_last_third_before_too_much(self):
 		source = APP.read_text(encoding="utf-8")
 		self.assertTrue(re.search(r'share >= near \+ \(over - near\) \* 2 / 3 \? "high"', source))
-		self.assertIn(".usage-gauge.high { --gauge: #f0883e; }", (APP.parent / "style.css").read_text(encoding="utf-8"))
+		self.assertIn(".usage-chip.high { --gauge: #f0883e; }", (APP.parent / "style.css").read_text(encoding="utf-8"))
+
+	def test_a_locked_site_keeps_its_usage(self):
+		"""A locked site's buttons are taken away: its Disk chip and its limit in its head (an administrator's buttons)
+		went with them; they stay, as chips that do nothing, dimmed as the rest"""
+		source = APP.read_text(encoding="utf-8")
+		keeps = re.search(r'const LOCKED_KEEPS = "([^"]+)"', source).group(1)
+		self.assertNotIn(".usage-chip", keeps, "not a button there: its limit is not changed while it is locked")
+		self.assertIn('if (button.matches(".usage-chip")) button.replaceWith(el("div"', source, "shown as a chip alone")
+		style = (APP.parent / "style.css").read_text(encoding="utf-8")
+		self.assertNotIn("site-limit-meter)", style.split(".detail-title.is-locked")[1].split("{")[0], "dimmed as the rest")
 
 
 if __name__ == "__main__":

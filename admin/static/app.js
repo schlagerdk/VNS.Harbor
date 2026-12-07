@@ -85,7 +85,9 @@ function lockedButtons(root, keep = "") {
 	root.querySelectorAll(".script-menu").forEach((menu) => menu.remove());
 	for (const button of root.querySelectorAll("button")) {
 		if (button.matches(keep ? `${LOCKED_KEEPS}, ${keep}` : LOCKED_KEEPS) || LOCKED_LABELS.has(button.textContent.trim())) continue;
-		button.remove();
+		// What it uses, and its limit, still shown: a chip only, its limit not changed from there while it is locked
+		if (button.matches(".usage-chip")) button.replaceWith(el("div", { className: button.className, title: button.title, innerHTML: button.innerHTML }));
+		else button.remove();
 	}
 	for (const row of root.querySelectorAll(".actions")) if (!row.querySelector("button, a")) row.remove();
 }
@@ -2701,9 +2703,11 @@ function siteProblems(site) {
 	// Near its limit (from 90 %), as its Disk meter reads it: said before it is past it, which the hourly check tells.
 	// Cleared, it comes again with another limit
 	for (const env of site.environments) {
-		const limit = env.disk_limit?.mb, used = env.usage?.disk_mb;
+		const limit = env.disk_limit?.mb, shared = env.disk_limit?.shared, used = shared ? siteDiskTotal(site) : env.usage?.disk_mb;
+		// The site's limit shared by its environments: said once, by the first of them
+		if (shared && found.some((item) => item.check === "usage" && item.env.disk_limit?.shared)) continue;
 		if (!limit || used == null || used / limit < USAGE_NEAR || found.some((item) => item.env === env && item.check === "usage")) continue;
-		found.push({ env, tone: "warn", check: "usage", why: `Uses ${usageSize(used)} of the ${usageSize(limit)} it may (${Math.round(used / limit * 100)} %)`
+		found.push({ env, tone: "warn", check: "usage", why: `${shared ? "Its environments use" : "Uses"} ${usageSize(used)} of the ${usageSize(limit)} ${shared ? "the site" : "it"} may (${Math.round(used / limit * 100)} %)`
 			+ (env.disk_limit.kind === "user" ? ": its user's limit" : ""),
 			key: `site-usage-near:${site.harbor_server || ""}|${site.name}|${envKeyOf(env)}`, seen: String(limit), nearLimit: env.disk_limit.kind !== "user" });
 	}
@@ -3185,6 +3189,9 @@ function renderSite(name) {
 	// Not given to anyone: whose its domain is, as Cloudflare and Mail say it
 	const domainOwner = currentUser.admin && !site.given_to?.length ? siteOwnerChip(site) : null;
 	if (domainOwner) title.append(domainOwner);
+	// The limit on the whole solution, at the right: its environments' folders together against it
+	const limitMeter = siteLimitMeter(site);
+	if (limitMeter) title.append(limitMeter);
 	// The padlock at the right: open until the site is locked, and Harbor then changes nothing of it
 	const lock = siteLockControl(site);
 	if (lock) title.append(lock);
@@ -3601,41 +3608,73 @@ const cpuText = (cpu) => cpu === null || cpu === undefined ? "–" : `${cpu < 10
 // An environment's memory, CPU and disk on its card: a meter each, its colour how it is (green fine, amber a lot, red
 // too much) and a bar of where it is, as Usage has them. Memory of the server's, CPU of one CPU in full, its folder of
 // its limit (else of the disk). An administrator sets, changes or removes the limit from the disk's meter
+// A measure as a small chip: its icon, value and a word or share, and a short bar coloured by how it is (green fine,
+// amber a lot, orange near too much, red too much). A button where it is changed from (its limit)
+function usageChip({ icon, value, note, share, tone, title, onclick = null, className = "" }) {
+	return el(onclick ? "button" : "div", { className: `usage-chip ${tone} ${className}`.trim(), title, ...(onclick ? { type: "button", onclick } : {}) },
+		svgIcon(icon), el("span", { className: "usage-chip-text" }, el("strong", { textContent: value }), ...(note ? [el("small", { textContent: note })] : [])),
+		el("span", { className: "usage-bar", role: "meter", ariaLabel: title, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(Math.round(Math.min(1, share ?? 0) * 100)) },
+			el("span", { style: `width: ${share == null ? 0 : Math.max(share > 0 ? 3 : 0, Math.min(1, share) * 100)}%` })));
+}
+// A size of another, short: 268 / 458 MB where both are in the same unit, else each with its own (900 MB / 1.2 GB)
+const sizeOfText = (mb, of) => {
+	const [a, b] = [memoryText(mb), memoryText(of)];
+	return a.split(" ")[1] === b.split(" ")[1] ? `${a.split(" ")[0]} / ${b}` : `${a} / ${b}`;
+};
+// Green, amber from near, orange in the last third before too much, red at it
+const usageTone = (share, near, over) => share == null ? "none" : share >= over ? "over" : share >= near + (over - near) * 2 / 3 ? "high" : share >= near ? "near" : "ok";
+// An environment's memory, CPU and disk on its card: a chip each, as the site's limit in its head. Memory of the
+// server's, CPU of one CPU in full, its folder of its limit (else of the disk). An administrator sets, changes or
+// removes the limit from the disk's chip
 function usageMeters(site, env) {
 	const usage = env.usage;
 	const limit = env.disk_limit || {};
-	// Compact: its name and value on one line, the bar, then a short note (and the limit's action at its right)
-	const meter = (icon, name, value, note, share, tone, title, action = null) => el("div", { className: `usage-gauge ${tone}`, title },
-		el("div", { className: "usage-gauge-head" }, svgIcon(icon), el("span", { className: "usage-gauge-name", textContent: name }),
-			el("strong", { className: "usage-gauge-value", textContent: value })),
-		el("div", { className: "usage-bar", role: "meter", ariaLabel: name, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(Math.round(Math.min(1, share ?? 0) * 100)) },
-			el("span", { style: `width: ${share == null ? 0 : Math.max(share > 0 ? 2 : 0, Math.min(1, share) * 100)}%` })),
-		el("div", { className: "usage-gauge-foot" }, el("small", { textContent: note }), ...(action ? [action] : [])));
-	// Green, amber from near, orange in the last third before too much, red at it
-	const toneOf = (share, near, over) => share == null ? "none" : share >= over ? "over" : share >= near + (over - near) * 2 / 3 ? "high" : share >= near ? "near" : "ok";
-	// A static site has no service of its own (Apache serves it): its disk alone
+	// A static site has no service of its own (Apache serves it): its disk alone. A user is sent its disk alone, and only
+	// against a limit (the server's memory and CPU are the administrators')
 	const served = usage.ram_mb != null;
-	// Memory: of the server's; a quarter of it for one site is a lot, half too much
-	const ram = usage.total_mb ? usage.ram_mb / usage.total_mb : null;
-	const parts = !served ? [] : [meter("memory", "Memory", memoryText(usage.ram_mb), ram == null ? "its own" : `${percentText(ram)} of ${memoryText(usage.total_mb)}`,
-		ram, toneOf(ram, 0.25, 0.5), `${memoryText(usage.ram_mb)} its own memory${usage.cache_mb ? `, and ${memoryText(usage.cache_mb)} of files it read in the page cache (given back whenever a program needs the room, so not counted)` : ""}`)];
-	// CPU: of one CPU in full, as top tells it, over the last 5 minutes
-	const cpu = usage.cpu == null ? null : usage.cpu / 100;
-	if (served) parts.push(meter("cpu", "CPU", cpuText(usage.cpu), usage.cpu == null ? "within 5 min" : `of 1 CPU${usage.cpus ? ` of ${usage.cpus}` : ""} · 5 min`,
-		cpu, toneOf(cpu, 0.5, 0.9), usage.cpu == null ? "Its CPU is told from the next sample, within 5 minutes." : "CPU over the last 5 minutes: 100 % is one CPU in full."));
-	// Disk: its folder, of its limit where there is one (amber from 85 %, red at it, as Usage), else of the disk
-	if (usage.disk_mb != null || (currentUser.admin && limit.kind !== "user")) {
-		const of = limit.mb ? usage.disk_mb / limit.mb : usage.disk_total_mb ? usage.disk_mb / usage.disk_total_mb : null;
-		const action = currentUser.admin && limit.kind !== "user" && !site.managed_by ? el("button", { type: "button", className: "usage-gauge-action",
-			textContent: limit.mb ? "Change…" : "Set limit…", title: (limit.mb ? "" : "No limit yet. ") + (limit.kind === "site" ? "The site's limit in Usage: its folder alone" : "This environment's limit in Usage: a share of the site's"),
-			onclick: () => run(() => askEnvironmentLimit(site, env)) }) : null;
-		parts.push(meter("hard-drive", "Disk", usage.disk_mb == null ? "–" : limit.mb ? `${memoryText(usage.disk_mb)} of ${memoryText(limit.mb)}` : memoryText(usage.disk_mb),
-			usage.disk_mb == null ? "within the hour" : limit.mb ? `${percentText(of)} of its limit${limit.kind === "user" ? " (its user's)" : ""}` : of == null ? "no limit" : `${percentText(of)} of disk`,
-			usage.disk_mb == null ? null : of, usage.disk_mb == null ? "none" : limit.mb ? toneOf(of, 0.85, 1) : "ok",
-			"Its folder on disk, measured once an hour: its database is kept by its SQL server, and not counted", action));
+	const parts = [];
+	if (served) {
+		// Memory: of the server's; a quarter of it for one site is a lot, half too much
+		const ram = usage.total_mb ? usage.ram_mb / usage.total_mb : null;
+		parts.push(usageChip({ icon: "memory", value: memoryText(usage.ram_mb), note: ram == null ? "" : percentText(ram), share: ram, tone: usageTone(ram, 0.25, 0.5),
+			title: `Memory: ${memoryText(usage.ram_mb)} its own${ram == null ? "" : `, ${percentText(ram)} of the server's ${memoryText(usage.total_mb)}`}`
+				+ (usage.cache_mb ? `, and ${memoryText(usage.cache_mb)} of files it read in the page cache (given back whenever a program needs the room, so not counted)` : "") }));
+		// CPU: of one CPU in full, as top tells it, over the last 5 minutes
+		const cpu = usage.cpu == null ? null : usage.cpu / 100;
+		parts.push(usageChip({ icon: "cpu", value: cpuText(usage.cpu), note: "CPU", share: cpu, tone: usageTone(cpu, 0.5, 0.9),
+			title: usage.cpu == null ? "CPU: told from the next sample, within 5 minutes" : `CPU over the last 5 minutes: 100 % is one CPU in full${usage.cpus ? ` (the server has ${usage.cpus})` : ""}` }));
 	}
-	return el("dd", { className: "usage-gauges meta-apart" }, ...parts);
+	// Disk: its folder, of its limit where there is one (amber from 85 %, red at it, as Usage), else of the disk. Held to
+	// the site's limit with its other environments (shared): the bar is all of them, its own folder the value
+	const siteTotal = limit.shared ? siteDiskTotal(site) : null;
+	if (usage.disk_mb != null) {
+		const of = limit.shared ? siteTotal / limit.mb : limit.mb ? usage.disk_mb / limit.mb : usage.disk_total_mb ? usage.disk_mb / usage.disk_total_mb : null;
+		const editable = currentUser.admin && limit.kind !== "user" && !site.managed_by;
+		const whose = limit.kind === "user" ? " (its user's)" : "";
+		parts.push(usageChip({ icon: "hard-drive", value: limit.mb && !limit.shared ? sizeOfText(usage.disk_mb, limit.mb) : memoryText(usage.disk_mb),
+			note: limit.shared ? `site ${percentText(of)}` : limit.mb ? percentText(of) : "disk", share: of, tone: limit.mb ? usageTone(of, 0.85, 1) : "ok",
+			title: "Its folder on disk, measured once an hour (its database is kept by its SQL server, and not counted)"
+				+ (limit.shared ? `. The site's limit${whose} is for all its environments together: they use ${memoryText(siteTotal)} of its ${memoryText(limit.mb)}` : limit.mb ? `: ${percentText(of)} of its limit${whose}` : `: ${of == null ? "" : percentText(of) + " of the disk, "}no limit`)
+				+ (editable ? `. Click to ${limit.shared ? "give it its own share of the site's limit" : limit.mb ? "change its limit" : "set a limit"}` : ""),
+			...(editable ? { onclick: () => run(() => askEnvironmentLimit(site, env)) } : {}) }));
+	}
+	return parts.length ? el("dd", { className: "usage-gauges meta-apart" }, ...parts) : null;
 }
+// The limit on a site's whole solution, in its head: what its environments take together, a chip as the environments'
+// own. An administrator changes it from there (a user's own limit is changed on the user)
+function siteLimitMeter(site) {
+	const limit = site.disk_limit;
+	if (!limit?.mb) return null;
+	const total = siteDiskTotal(site);
+	const share = total / limit.mb;
+	const text = `Its environments use ${memoryText(total)} of the ${memoryText(limit.mb)} ${limit.kind === "user" ? "its user's limit gives" : "the site may"}, measured once an hour`;
+	const editable = currentUser.admin && limit.kind !== "user" && !site.managed_by;
+	return usageChip({ icon: "hard-drive", value: sizeOfText(total, limit.mb), note: percentText(share), share, tone: usageTone(share, 0.85, 1),
+		title: editable ? `${text}. Click to change the limit` : text, className: "site-limit-meter detail-title-action",
+		...(editable ? { onclick: () => run(() => askUsageLimit("site", site.name, "", limit.mb, site.name)) } : {}) });
+}
+// What a site's environments take on disk together, as their cards read it (each folder measured where it runs)
+const siteDiskTotal = (site) => site.environments.reduce((sum, env) => sum + (env.usage?.disk_mb || 0), 0);
 // From here an environment's folder is near its limit: Needs attention says so
 const USAGE_NEAR = 0.9;
 const percentText = (share) => `${share < 0.1 ? Number((share * 100).toFixed(1)) : Math.round(share * 100)} %`;
@@ -3644,9 +3683,10 @@ const percentText = (share) => `${share < 0.1 ? Number((share * 100).toFixed(1))
 async function askEnvironmentLimit(site, env) {
 	const limit = env.disk_limit || {};
 	const label = bindingLabel(env) || site.name;
-	if (limit.kind === "site") return askUsageLimit("site", site.name, "", limit.mb ?? null, site.name);
+	if (limit.kind === "site" && !limit.shared) return askUsageLimit("site", site.name, "", limit.mb ?? null, site.name);
+	// Its own share (none yet where it shares the site's with the others)
 	const room = await api(`/api/usage/room/${encodeURIComponent(site.name)}?target=${encodeURIComponent(envKeyOf(env))}`).catch(() => null);
-	return askUsageLimit("environment", site.name, envKeyOf(env), limit.mb ?? null, label, "", room && !room.error ? roomBounds(room, true) : null);
+	return askUsageLimit("environment", site.name, envKeyOf(env), limit.shared ? null : limit.mb ?? null, label, "", room && !room.error ? roomBounds(room, true) : null);
 }
 
 function envPanel(site, env) {
@@ -3758,7 +3798,8 @@ function envPanel(site, env) {
 		}
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), folder);
 		// Its service there is named as its folder (Harbor made it so; Rename… renames both)
-		if (env.folder && currentUser.admin) meta.append(el("dt", { textContent: "Service" }), el("dd", { textContent: env.folder, title: `${env.folder}.service on ${serverNameOf(env.host) || env.host}` }));
+		// Shown to whoever sees the environment, as one here shows its service (its server's address an administrator's)
+		if (env.folder) meta.append(el("dt", { textContent: "Service" }), el("dd", { textContent: env.folder, title: currentUser.admin ? `${env.folder}.service on ${serverNameOf(env.host) || env.host}` : `${env.folder}.service` }));
 	} else if (env.mode === "windows") {
 		if (currentUser.admin) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: `${env.user || "?"}@${env.host || "?"} (Windows)` }));
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), el("dd", { textContent: env.folder || "—" }));
@@ -3788,7 +3829,8 @@ function envPanel(site, env) {
 	}
 	// What it uses, where it runs: its memory now and its CPU over the last 5 minutes (Health has each site's day), set
 	// apart under the rest, as it is no setting of it
-	if (env.usage) meta.append(el("dt", { className: "meta-apart", textContent: "Uses" }), usageMeters(site, env));
+	const uses = env.usage ? usageMeters(site, env) : null;
+	if (uses) meta.append(el("dt", { className: "meta-apart", textContent: "Uses" }), uses);
 
 	const actions = el("div", { className: "actions" });
 	actions.dataset.group = "Site";
