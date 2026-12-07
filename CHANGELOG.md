@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.223] - Unreleased
+## [1.0.223] - 2026-12-07
 
 ### Added
 - Mail: Sync jobs under a domain whose mail is kept here: Import mail… fetches a mailbox's mail from another IMAP
