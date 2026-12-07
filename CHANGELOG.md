@@ -4,10 +4,16 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ## [1.0.225] - Unreleased
 
+### Added
+- Mail: Edit… on an alias changes its address and the addresses it goes to, in the dialog it was made in
+
 ### Changed
 - Every field of an email address is in lower case as it is typed or pasted (recipients, senders, logins, the chips of
   an alias's Goes to), as mailcow keeps them
 - Mail: an alias's addresses are shown as the chips it was made with, not as a line of text
+- Mail: Rspamd's latest messages name where each came from by what Harbor knows of it: one of its servers in its
+  colour, mailcow itself (SOGo's notices) as mailcow, a server elsewhere by its domain (google.com) and never in a
+  server's colour, else its address. A subject is shown as sent, not with its quotes escaped
 
 ## [1.0.224] - 2026-12-07
 

@@ -15265,7 +15265,8 @@ function drawMailDomain() {
 		// Where it goes, as the chips it was made with: only shown, nothing to click
 		el("div", { className: "dns-record-content mail-alias-goto" }, ...alias.goto.map((address) => el("span", { className: "email-chip shown", title: address },
 			el("span", { textContent: address })))),
-		el("div", { className: "dns-record-actions" }, tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAlias(alias))))))
+		el("div", { className: "dns-record-actions" }, tonedButton("Edit…", "pencil", "amber", () => newMailAlias(alias)),
+			tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAlias(alias))))))
 		: [el("p", { className: "muted mail-none", textContent: "No aliases: mail to another address of the domain is not delivered." })];
 	const dns = el("div", { className: "mail-dns" });
 	// Loop protection, an administrator's, for a domain this server sends back to Google part of: Relay Non-Local (what
@@ -15309,7 +15310,7 @@ function drawMailDomain() {
 			step("globe", "Its own mail server", "Where its MX points: the mail ends up there")));
 	$("#mail-panel").replaceChildren(head,
 		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", domain.relay === "relay" ? "The addresses passed on to its own mail server: any other is refused" : "Each its own login and mail", mailboxes.length, newMailbox, boxRows, "mail-boxes"),
-			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", newMailAlias), aliasRows),
+			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", () => newMailAlias()), aliasRows),
 			...(sync ? [sync] : []), ...(aliasDomainGroup ? [aliasDomainGroup] : [])]),
 		...(mailData.dns ? [dns] : []), ...(loop ? [loop] : []));
 	if (loop) drawMailLoop(loop);
@@ -16141,6 +16142,26 @@ async function showMailQueue(found = null) {
 
 // From whom to whom a mail goes: on one line, each part shortened, where there is room; on a phone the sender on a line
 // of its own and the recipients under it, each whole
+// The server a message came from, by what Harbor knows of it: one of its servers (in its colour, with its system's
+// logo), mailcow itself (SOGo's notices, from its own containers), a server elsewhere by its reverse DNS name (shown by
+// its domain, google.com, never in a server's colour), else its address
+function rspamdSender(item) {
+	if (item.sender === "mailcow") return el("span", { className: "rspamd-sender other", title: `mailcow itself (SOGo and its other containers), ${item.ip}` },
+		svgIcon("mail"), el("span", { textContent: "mailcow" }));
+	if (item.server && item.sender !== "dns") {
+		const system = osLogos[item.os] ? el("span", { className: "os-logo os-" + item.os, innerHTML: osLogos[item.os] }) : svgIcon("server");
+		return toneServer(el("span", { className: "rspamd-sender", title: `${item.server}${item.os ? ` (${item.os === "windows" ? "Windows" : "Linux"})` : ""}, ${item.ip}` },
+			system, el("span", { textContent: item.server })), item.server);
+	}
+	if (item.server) return el("span", { className: "rspamd-sender other", title: `${item.server}, ${item.ip}` }, svgIcon("globe"), el("span", { textContent: hostDomain(item.server) }));
+	return el("span", { className: "rspamd-sender unknown", title: item.ip }, svgIcon("server"), el("span", { textContent: item.ip }));
+}
+// A host's domain: its last two names (google.com), three under a country's own second level (example.co.uk)
+function hostDomain(host) {
+	const parts = String(host).split(".");
+	const take = parts.length > 2 && parts.at(-1).length === 2 && /^(co|com|net|org|ac|gov)$/.test(parts.at(-2)) ? 3 : 2;
+	return parts.slice(-take).join(".");
+}
 function mailRoute(from, to) {
 	return el("span", { className: "mail-route", title: `${from} → ${to}` }, el("span", { className: "mail-route-from", textContent: from }),
 		el("span", { className: "mail-route-arrow", ariaHidden: "true", textContent: "→" }), el("span", { className: "mail-route-to", textContent: to }));
@@ -16479,14 +16500,7 @@ async function showRspamd(action = "") {
 					el("small", { className: "rspamd-meta", title: `${item.from} → ${item.to.join(", ")}${item.ip ? `, sent from ${item.server || item.ip}` : ""}` },
 						// The server it came from: Harbor's name for it, else its address
 						// In columns, the same down the list: the server, its size, then the addresses (and who logged in to send it)
-						el("span", { className: "rspamd-from" }, ...(item.ip ? [(() => {
-							// Its system's logo where Harbor knows it (Windows or Linux), else a server
-							const system = osLogos[item.os] ? el("span", { className: "os-logo os-" + item.os, innerHTML: osLogos[item.os] }) : svgIcon("server");
-							const chip = el("span", { className: "rspamd-sender" + (item.server ? "" : " unknown"),
-								title: item.server ? `${item.server}${item.os ? ` (${item.os === "windows" ? "Windows" : "Linux"})` : ""}, ${item.ip}` : item.ip },
-								system, el("span", { textContent: item.server || item.ip }));
-							return item.server ? toneServer(chip, item.server) : chip;
-						})()] : [])),
+						el("span", { className: "rspamd-from" }, ...(item.ip ? [rspamdSender(item)] : [])),
 						el("span", { className: "rspamd-fact", textContent: item.size ? bytesText(item.size) : "" }),
 						el("span", { className: "rspamd-addresses", textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}` + (item.user && item.user !== "unknown" ? ` · by ${item.user}` : "") }))),
 				worth ? svgIcon("chevron") : el("span")), ...(worth ? [symbols] : []));
@@ -16895,16 +16909,22 @@ function emailChips({ placeholder = "name@example.com", suggestions = [], label 
 	});
 	input.addEventListener("blur", () => { if (input.value.trim()) add(input.value); });
 	box.read = () => { if (input.value.trim()) add(input.value); return [...addresses]; };
+	// Addresses it has already (an alias being changed)
+	box.fill = (list) => add(list.join(","));
 	box.input = input;
 	return box;
 }
-function newMailAlias() {
+// An alias, new or changed (alias given): its address, and the addresses it goes to as chips
+function newMailAlias(alias = null) {
 	const domain = mailData.domain;
-	const local = lowerCaseField(el("input", { name: "local_part", placeholder: "info (empty: everything else)", autocomplete: "off", spellcheck: false, autocapitalize: "off" }));
+	const local = lowerCaseField(el("input", { name: "local_part", placeholder: "info (empty: everything else)", autocomplete: "off", spellcheck: false, autocapitalize: "off",
+		value: alias ? alias.address.split("@")[0] : "" }));
 	// Its addresses as chips; the domain's mailboxes offered as it is typed
 	const goto = emailChips({ placeholder: "name@example.com", label: "Goes to", suggestions: (mailData.mailboxes || []).map((box) => box.address) });
+	if (alias) goto.fill(alias.goto);
 	const error = el("p", { className: "error", role: "alert" });
-	openFormDialog({ icon: "link", title: `New alias in ${domain.name}`, ok: "Make alias", text: "Mail to it is delivered to the addresses given, here or elsewhere.",
+	openFormDialog({ icon: alias ? "pencil" : "link", title: alias ? `Edit ${alias.address.startsWith("@") ? `everything to ${alias.address}` : alias.address}` : `New alias in ${domain.name}`,
+		ok: alias ? "Save" : "Make alias", text: "Mail to it is delivered to the addresses given, here or elsewhere.",
 		fields: [el("label", {}, "Email", el("span", { className: "mail-address-field" }, local, el("span", { className: "mail-at", textContent: "@" + domain.domain }))),
 			el("div", { className: "email-chips-field" }, el("span", { className: "email-chips-label", textContent: "Goes to" }), goto,
 				el("p", { className: "hint", textContent: "One or more: press Enter or a comma after each address." })), error],
@@ -16913,8 +16933,10 @@ function newMailAlias() {
 			const wrong = targets.filter((address) => !EMAIL.test(address));
 			if (!targets.length) { error.textContent = "Add the address it goes to."; goto.input.focus(); return false; }
 			if (wrong.length) { error.textContent = `Not an email address: ${wrong.join(", ")}. Remove it, or type it again.`; return false; }
-			const made = await api(`/api/mail/domains/${mailPath(domain.domain)}/aliases`, { method: "POST", json: { local_part: local.value.trim(), goto: targets.join(", ") } });
-			toast(`${made.address} is made.`, "ok");
+			const json = { local_part: local.value.trim(), goto: targets.join(", ") };
+			const made = alias ? await api(`/api/mail/domains/${mailPath(domain.domain)}/aliases/${alias.id}`, { method: "PUT", json })
+				: await api(`/api/mail/domains/${mailPath(domain.domain)}/aliases`, { method: "POST", json });
+			toast(`${made.address} is ${alias ? "changed" : "made"}.`, "ok");
 			await showMailDomain(mailDomain);
 		} });
 }

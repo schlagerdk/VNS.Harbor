@@ -543,14 +543,27 @@ def aliases(settings, name, opener=None):
 	              key=lambda item: item["address"])
 
 
-def add_alias(settings, domain, data, opener=None):
+def alias_fields(domain, data):
+	"""An alias's address (its name before the @, empty for everything else) and where it goes, as mailcow keeps them"""
 	name = domain_name(domain)
 	local = str(data.get("local_part") or "").strip().lower()
 	alias = f"@{name}" if local in ("", "*") else address(f"{local}@{name}")
-	goto = [address(part) for part in re.split(r"[\s,;]+", str(data.get("goto") or "")) if part]
+	goto = list(dict.fromkeys(address(part).lower() for part in re.split(r"[\s,;]+", str(data.get("goto") or "")) if part))
 	if not goto:
 		raise ValueError("Give the address mail to it goes to.")
-	call(settings, "POST", "add/alias", {"address": alias, "goto": ",".join(goto), "active": 1, "sogo_visible": 1, "sender_allowed": 1}, opener=opener)
+	return alias, ",".join(goto)
+
+
+def add_alias(settings, domain, data, opener=None):
+	alias, goto = alias_fields(domain, data)
+	call(settings, "POST", "add/alias", {"address": alias, "goto": goto, "active": 1, "sogo_visible": 1, "sender_allowed": 1}, opener=opener)
+	return alias
+
+
+def edit_alias(settings, domain, alias_id, data, opener=None):
+	"""An alias changed: its address and where it goes"""
+	alias, goto = alias_fields(domain, data)
+	call(settings, "POST", "edit/alias", {"items": [str(int(alias_id))], "attr": {"address": alias, "goto": goto}}, opener=opener)
 	return alias
 
 
@@ -1006,6 +1019,11 @@ RSPAMD_ACTIONS = ("no action", "greylist", "add header", "rewrite subject", "sof
 RSPAMD_KEPT = 1000
 
 
+def rspamd_subject(subject):
+	"""A subject as it was sent: Rspamd keeps a quote in it escaped (\\"Personlig kalender\\" from SOGo)"""
+	return str(subject or "").replace('\\"', '"')
+
+
 def rspamd(settings, count=100, opener=None, action=None):
 	"""{version, uptime, scanned, spam, ham, learned, actions: {action: n}, kept: {action: n}, history: [message],
 	searched}, newest first. All Rspamd keeps is read, so kept says how many of each there are to show; history is the
@@ -1027,7 +1045,7 @@ def rspamd(settings, count=100, opener=None, action=None):
 		history.append({"time": int(item.get("unix_time") or 0), "action": str(item.get("action") or ""),
 		                "score": round(float(item.get("score") or 0), 2), "required": round(float(item.get("required_score") or 0), 2),
 		                "from": str(item.get("sender_mime") or item.get("sender_smtp") or ""), "to": rcpt if isinstance(rcpt, list) else [str(rcpt)],
-		                "subject": str(item.get("subject") or ""), "ip": str(item.get("ip") or ""), "user": str(item.get("user") or ""),
+		                "subject": rspamd_subject(item.get("subject")), "ip": str(item.get("ip") or ""), "user": str(item.get("user") or ""),
 		                "size": int(item.get("size") or 0), "symbols": [symbol for symbol in weighed if symbol["score"]][:8]})
 	searched = len(history)
 	kept = {name: sum(1 for item in history if item["action"] == name) for name in RSPAMD_ACTIONS}

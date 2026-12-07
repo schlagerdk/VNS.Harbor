@@ -45,6 +45,8 @@ assert.equal(input.selectionStart, 3, "the caret where it was");
 		source = APP.read_text()
 		self.assertIn('className: "dns-record-content mail-alias-goto" }, ...alias.goto.map(', source)
 		self.assertNotIn('textContent: alias.goto.join(", ")', source)
+		self.assertIn('tonedButton("Edit…", "pencil", "amber", () => newMailAlias(alias))', source)
+		self.assertIn("if (alias) goto.fill(alias.goto);", source)
 
 
 if __name__ == "__main__":

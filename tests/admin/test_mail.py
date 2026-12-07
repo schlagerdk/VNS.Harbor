@@ -460,6 +460,18 @@ class AliasDomainTests(unittest.TestCase):
 			mailcow.add_alias_domain(SETTINGS, "example.net", "relay.dk", opener=opener([{"type": "danger", "msg": ["targetd_relay_domain", "relay.dk"]}]))
 		self.assertIn("relay domain", str(refused.exception))
 
+	def test_an_alias_is_changed(self):
+		"""Edit… on an alias (1.0.225): its address and where it goes, in lower case and each once"""
+		asked = []
+		changed = mailcow.edit_alias(SETTINGS, "shop.dk", 7, {"local_part": "Home", "goto": "Anna@shop.dk, bo@example.net,anna@shop.dk"},
+		                             opener=opener([{"type": "success", "msg": ["alias_modified", "home@shop.dk"]}], asked))
+		self.assertEqual(changed, "home@shop.dk")
+		self.assertEqual(asked[0][1], "https://mail.example.com/api/v1/edit/alias")
+		self.assertEqual(asked[0][3], {"items": ["7"], "attr": {"address": "home@shop.dk", "goto": "anna@shop.dk,bo@example.net"}})
+		with self.assertRaises(ValueError):
+			mailcow.edit_alias(SETTINGS, "shop.dk", 7, {"local_part": "home", "goto": ""}, opener=opener([]))
+		self.assertEqual(mailcow.alias_fields("shop.dk", {"local_part": "", "goto": "anna@shop.dk"})[0], "@shop.dk")
+
 
 class RspamdTests(unittest.TestCase):
 	def test_its_counts_and_latest_messages(self):
@@ -512,6 +524,29 @@ class RspamdTests(unittest.TestCase):
 		self.assertEqual(asked, [("POST", "https://mail.example.com/rspamd/historyreset", "right"), ("POST", "https://mail.example.com/rspamd/statreset", "right")])
 		with self.assertRaises(mailcow.RspamdPasswordError):
 			mailcow.rspamd_clear(SETTINGS, "wrong", opener=call)
+
+	def test_a_subject_is_shown_as_sent(self):
+		"""SOGo's notices came as \\"Personlig kalender\\" has been created: Rspamd keeps a quote escaped (1.0.225)"""
+		self.assertEqual(mailcow.rspamd_subject('\\"Personlig kalender\\" has been created'), '"Personlig kalender" has been created')
+		self.assertEqual(mailcow.rspamd_subject(None), "")
+
+	def test_a_sender_is_told_by_what_harbor_knows_of_it(self):
+		"""Google's mail-ed1-f69.google.com stood in a Harbor server's colour, and mailcow's own SOGo as a bare address
+		(1.0.225): mailcow inside is named, a reverse DNS name is not one of Harbor's servers"""
+		import ast
+		import ipaddress
+		source = (ROOT_DIR / "admin/app.py").read_text()
+		tree = ast.parse(source)
+		body = [node for node in tree.body if (isinstance(node, ast.FunctionDef) and node.name == "mailcow_inside")
+		        or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "MAILCOW_NETWORK")]
+		scope = {"ipaddress": ipaddress}
+		exec(compile(ast.Module(body=body, type_ignores=[]), "app.py", "exec"), scope)
+		self.assertTrue(scope["mailcow_inside"]("172.22.1.248"))
+		self.assertFalse(scope["mailcow_inside"]("209.85.208.69"))
+		self.assertFalse(scope["mailcow_inside"](""))
+		self.assertIn('item["sender"] = "harbor" if item["server"] else "mailcow" if mailcow_inside(ip) else "dns" if others.get(ip) else ""', source)
+		script = (ROOT_DIR / "admin/static/app.js").read_text()
+		self.assertIn('if (item.server && item.sender !== "dns") {', script, "only Harbor's own in a server's colour")
 
 	def test_rspamds_password_is_kept_with_the_server(self):
 		"""Saving the mailcow server again keeps Rspamd's password, unless it is another server"""

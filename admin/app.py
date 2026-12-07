@@ -596,8 +596,12 @@ def api_mail_rspamd():
         systems = server_systems()
         known = harbor_senders(me)
         for item in found["history"]:
-            item["server"] = (sender_by_subject(item, known) or names.get(item.get("ip") or "", "")
-                              or others.get(item.get("ip") or "", ""))
+            ip = item.get("ip") or ""
+            item["server"] = sender_by_subject(item, known) or names.get(ip, "")
+            # One of Harbor's servers; else mailcow itself (SOGo's notices, from its own Docker network), or a server
+            # elsewhere by its reverse DNS name (Google's mail-ed1-f69.google.com), shown as not Harbor's
+            item["sender"] = "harbor" if item["server"] else "mailcow" if mailcow_inside(ip) else "dns" if others.get(ip) else ""
+            item["server"] = item["server"] or others.get(ip, "")
             # Windows or Linux: a server in Servers by its kind, this one, else as its web server says
             item["os"] = systems.get(item["server"], "")
         told = systems_by_answer({item["ip"] for item in found["history"] if item.get("server") and not item["os"] and item.get("ip")})
@@ -622,6 +626,18 @@ def harbor_senders(me):
     names[me.casefold()] = me
     sender = str(_keep_alive_module.report.load_mail().get("sender") or "").casefold()
     return {"names": names, "sender": sender}
+
+
+# mailcow's own Docker network (IPV4_NETWORK in mailcow.conf, 172.22.1 unless changed): SOGo, the watchdog
+MAILCOW_NETWORK = ipaddress.ip_network("172.22.1.0/24")
+
+
+def mailcow_inside(address):
+    """Whether a message came from inside mailcow itself, its own containers"""
+    try:
+        return ipaddress.ip_address(address) in MAILCOW_NETWORK
+    except ValueError:
+        return False
 
 
 def sender_by_subject(item, known):
@@ -1929,20 +1945,25 @@ def api_mail_sync_job(address, job=None):
 
 
 @app.route("/api/mail/domains/<name>/aliases", methods=["POST"])
-@app.route("/api/mail/domains/<name>/aliases/<int:alias>", methods=["DELETE"])
+@app.route("/api/mail/domains/<name>/aliases/<int:alias>", methods=["PUT", "DELETE"])
 def api_mail_aliases(name, alias=None):
-    """A new alias (or forward) in the domain, or one deleted"""
+    """A new alias (or forward) in the domain, one changed (its address, where it goes), or one deleted"""
     mailcow = mail_server()
     name = mail_domain_of(name)
-    if request.method == "DELETE":
-        def remove():
+    if request.method in ("PUT", "DELETE"):
+        def change():
+            # Only an alias of this domain
             found = next((item for item in _mailcow.aliases(mailcow, name) if str(item["id"]) == str(alias)), None)
             if not found:
                 return error("No such alias.", 404)
+            if request.method == "PUT":
+                changed = _mailcow.edit_alias(mailcow, name, alias, request.get_json(silent=True) or {})
+                audit(f"Mail: changed the alias {found['address']}" + (f" to {changed}" if changed != found["address"] else ""))
+                return jsonify(address=changed)
             _mailcow.delete_alias(mailcow, alias)
             audit(f"Mail: deleted the alias {found['address']}")
             return jsonify(ok=True)
-        return mail_errors(remove)
+        return mail_errors(change)
 
     def make():
         made = _mailcow.add_alias(mailcow, name, request.get_json(silent=True) or {})
