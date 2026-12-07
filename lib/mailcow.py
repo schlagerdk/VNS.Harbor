@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -551,7 +552,7 @@ def delete_alias(settings, alias_id, opener=None):
 
 # ---- the DNS a domain needs, as mailcow's own DNS check asks for it (data/web/inc/ajax/dns_diagnostics.php): with its
 # standard ports only MX, autodiscover and autoconfig, the autodiscover SRV record, SPF, DMARC and DKIM
-def wanted_records(host, name, key=None, relay="", pending=None):
+def wanted_records(host, name, key=None, relay="", pending=None, include=""):
 	"""[{kind, type, name, content | data, priority, what}], what the domain needs on the mailcow server host. A relay
 	domain's mail is delivered to its own mail server: its MX and autodiscover stay there, and it needs only what lets
 	the mailcow server send its mail (SPF, DKIM and DMARC)"""
@@ -561,10 +562,12 @@ def wanted_records(host, name, key=None, relay="", pending=None):
 		{"kind": "autoconfig", "type": "CNAME", "name": f"autoconfig.{name}", "content": host, "what": "Thunderbird finds the server"},
 		{"kind": "srv", "type": "SRV", "name": f"_autodiscover._tcp.{name}", "data": {"priority": 0, "weight": 1, "port": 443, "target": host},
 		 "content": f"0 1 443 {host}", "what": "Autodiscover's service record"},
-		# SPF lets the mailcow server send: by mx where the domain's mail comes here, by its name for a relay domain (whose
-		# MX is its own mail server)
-		{"kind": "spf", "type": "TXT", "name": name, "content": SPF if not relay else f"v=spf1 a:{host} ~all", "allow": "mx" if not relay else f"a:{host}",
-		 "host": host, "what": "SPF: which servers send the domain's mail"},
+		# SPF lets the mailcow server send: through the shared SPF record beside it where there is one (include, see
+		# spf_include: the server's address then changed in one place), else by mx where the domain's mail comes here, by
+		# its name for a relay domain (whose MX is its own mail server)
+		{"kind": "spf", "type": "TXT", "name": name, "host": host, "what": "SPF: which servers send the domain's mail",
+		 **({"content": f"v=spf1 include:{include} -all", "allow": f"include:{include}"} if include
+		    else {"content": SPF, "allow": "mx"} if not relay else {"content": f"v=spf1 a:{host} ~all", "allow": f"a:{host}"})},
 		{"kind": "dmarc", "type": "TXT", "name": f"_dmarc.{name}", "content": DMARC, "what": "DMARC: what a receiver does with mail that fails SPF and DKIM"},
 	]
 	if relay:
@@ -575,6 +578,29 @@ def wanted_records(host, name, key=None, relay="", pending=None):
 	if pending and (not key or key["selector"] != pending["selector"]):
 		found.append({"kind": "dkim_new", "type": "TXT", "name": f"{pending['selector']}._domainkey.{name}", "content": pending["txt"],
 		              "what": "DKIM: the new key, signed with once it is switched to"})
+	return found
+
+
+# The shared SPF record beside the mail server, found once an hour
+SPF_INCLUDE = {"host": "", "until": 0, "found": ""}
+
+
+def spf_include(host, resolver=None, now=None):
+	"""The shared SPF record beside the mailcow server (_spf.example.com for mail.example.com, or under a domain above
+	it), where there is one that lets the server send: each domain's SPF includes it then, so a new address of the
+	server is changed there alone. "" where there is none"""
+	now = now or time.time()
+	if SPF_INCLUDE["host"] == host and SPF_INCLUDE["until"] > now:
+		return SPF_INCLUDE["found"]
+	resolver = resolver or Resolver()
+	labels = host.split(".")
+	found = ""
+	for index in range(1, len(labels) - 1):
+		name = "_spf." + ".".join(labels[index:])
+		if any(flat(record).startswith("v=spf1") and spf_allows(record, {"host": host, "allow": ""}, resolver) for record in resolver.txt(name)):
+			found = name
+			break
+	SPF_INCLUDE.update(host=host, until=now + 3600, found=found)
 	return found
 
 

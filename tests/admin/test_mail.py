@@ -93,6 +93,40 @@ class MailboxTests(unittest.TestCase):
 		self.assertEqual(item["last_login"], 1796638000)
 
 
+class SharedSpfTests(unittest.TestCase):
+	"""A shared SPF record beside the mail server (_spf.example.com) is what each domain includes, as the user's own
+	domains do: v=spf1 include:_spf.example.com -all (1.0.207)"""
+	class Fake:
+		def __init__(self, records):
+			self.records = records
+
+		def addresses(self, host):
+			return {"192.0.2.46"}
+
+		def txt(self, name):
+			return self.records.get(name, [])
+
+	def test_the_shared_record_is_found_where_it_lets_the_server_send(self):
+		mailcow.SPF_INCLUDE.update(host="", until=0, found="")
+		fake = self.Fake({"_spf.example.com": ['"v=spf1 a:mail.example.com -all"']})
+		self.assertEqual(mailcow.spf_include("mail.example.com", fake, now=1000), "_spf.example.com")
+		mailcow.SPF_INCLUDE.update(host="", until=0, found="")
+		other = self.Fake({"_spf.example.com": ['"v=spf1 ip4:198.51.100.0/24 -all"']})
+		self.assertEqual(mailcow.spf_include("mail.example.com", other, now=1000), "", "one that does not let the server send is not offered")
+		mailcow.SPF_INCLUDE.update(host="", until=0, found="")
+		self.assertEqual(mailcow.spf_include("mail.example.com", self.Fake({}), now=1000), "")
+
+	def test_each_domain_includes_it_mailboxes_or_relay(self):
+		for relay in ("", "all"):
+			item = next(entry for entry in mailcow.wanted_records("mail.example.com", "shop.dk", relay=relay, include="_spf.example.com") if entry["kind"] == "spf")
+			self.assertEqual(item["content"], "v=spf1 include:_spf.example.com -all")
+			fake = self.Fake({"_spf.example.com": ['"v=spf1 a:mail.example.com -all"']})
+			states = mailcow.check_records([item], [{"id": "1", "type": "TXT", "name": "shop.dk", "content": '"v=spf1 +a +mx -all"'}], fake)
+			self.assertEqual(states[0]["state"], "differs")
+			# Fixed, its other senders stay
+			self.assertEqual(mailcow.record_body(item, {"content": '"v=spf1 +a +mx -all"'})["content"], '"v=spf1 include:_spf.example.com +a +mx -all"')
+
+
 class DnsTests(unittest.TestCase):
 	def wanted(self):
 		return mailcow.wanted_records("mail.example.com", "shop.dk", {"selector": "dkim", "txt": "v=DKIM1;k=rsa;t=s;s=email;p=ABC"})
@@ -186,7 +220,7 @@ class MailFixTests(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as folder:
 			ns = {"json": json, "os": os, "MAIL_LOCK": threading.Lock(), "MAIL_DNS": os.path.join(folder, "mail-dns.json"), "audit": lambda message: None,
 			      "_mailcow": mock.Mock(dkim=lambda settings, name: None, domain=lambda settings, name: {"relay": ""}, pending_dkim=lambda name: None,
-			                            wanted_records=mailcow.wanted_records, check_records=mailcow.check_records,
+			                            wanted_records=mailcow.wanted_records, check_records=mailcow.check_records, spf_include=lambda host: "",
 			                            record_body=mailcow.record_body),
 			      "_cloudflare": cloudflare, "mail_zone": lambda name: ({"token": "t"}, {"id": "z1", "name": "shop.dk"}),
 			      "is_admin": lambda: True, "CLOUDFLARE_LOCKS": os.path.join(folder, "locks.json")}

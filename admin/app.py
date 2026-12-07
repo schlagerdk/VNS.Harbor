@@ -1105,7 +1105,7 @@ def mail_dns(mailcow, name, relay=None):
     key = _mailcow.dkim(mailcow, name)
     relay = _mailcow.domain(mailcow, name)["relay"] if relay is None else relay
     pending = _mailcow.pending_dkim(name)
-    wanted = _mailcow.wanted_records(mailcow["host"], name, key, relay, pending)
+    wanted = _mailcow.wanted_records(mailcow["host"], name, key, relay, pending, _mailcow.spf_include(mailcow["host"]))
     selector = key["selector"] if key else None
     cloudflare, zone = mail_zone(name)
     if not zone:
