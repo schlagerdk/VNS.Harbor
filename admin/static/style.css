@@ -3742,6 +3742,10 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-site-cell strong { font-size: 14px; font-variant-numeric: tabular-nums; }
 .health-site-cell strong.none { color: var(--muted); font-weight: 600; }
 .health-site-cell.sorted strong { color: #39c5bb; }
+/* On the master's own Health, the server each site runs on, before its page cache */
+.health-site-name small { display: flex; align-items: center; gap: 8px; }
+.health-site-server { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 999px; background: rgba(255, 255, 255, .06); color: var(--text); font-size: 11.5px; font-weight: 600; }
+.health-site-server .ico { width: 11px; height: 11px; margin: 0; }
 /* Its CPU hour by hour: the most of each of the last 24 hours */
 .health-site-hours { min-width: 0; }
 .health-site-spark { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
@@ -5135,6 +5139,7 @@ dialog.newsite .locked-field > input.locked-field-input:focus { outline: none; }
 .convert-where.server-toned { border-color: color-mix(in srgb, var(--server-tone) 40%, var(--line)); background: color-mix(in srgb, var(--server-tone) 8%, transparent); color: color-mix(in srgb, var(--server-tone) 75%, #fff); }
 .convert-where.server-toned .ico { color: var(--server-tone); }
 .user-chip.server-toned { color: color-mix(in srgb, var(--server-tone) 75%, #fff); background: color-mix(in srgb, var(--server-tone) 14%, transparent); }
+.health-site-server.server-toned { color: color-mix(in srgb, var(--server-tone) 75%, #fff); background: color-mix(in srgb, var(--server-tone) 14%, transparent); }
 /* Mail, Relay: each network a row (the network, its name, Remove), one more added below; mailcow's own as chips; the two
    files under Advanced */
 .relay-list { display: grid; }

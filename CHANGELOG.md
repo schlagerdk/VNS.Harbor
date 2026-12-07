@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.207] - Unreleased
+
+### Changed
+
+- Health on Harbor Master: Sites lists the sites of every server in one list, each with its server's name, the most
+  memory or the most CPU first across them all; it followed the server chosen for the charts, one at a time. A server
+  on an older Harbor is named under it, to be updated
+
 ## [1.0.206] - 2026-12-07
 
 ### Added

@@ -11882,7 +11882,9 @@ function drawHealth() {
 			el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server), el("strong", { textContent: label(server) })), body);
 	});
 	const chosen = healthOf[healthServer];
-	const [, charts, sitesCard] = chosen && !chosen.error ? healthCards(chosen, healthServer) : [];
+	const [, charts] = chosen && !chosen.error ? healthCards(chosen, healthServer) : [];
+	// Every server's sites in one list, whichever server's charts are shown
+	const sitesCard = healthSites(names.filter((server) => !healthOf[server].error).map((server) => ({ data: healthOf[server], server: label(server) })), true);
 	// Which server's charts: chosen beside the time shown
 	const pick = el("div", { className: "crontab-output health-range health-server", role: "group", ariaLabel: "Server shown" },
 		...names.filter((server) => !healthOf[server].error).map((server) => el("button", { type: "button", className: "crontab-seg", textContent: label(server),
@@ -11891,7 +11893,7 @@ function drawHealth() {
 	// The servers two by two, each its tiles two by two; with an odd number, this server the whole row above them, its
 	// tiles four in a row; the charts the whole row under them
 	$("#server-health-list").replaceChildren(el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows),
-		...(charts ? [el("section", { className: "member-pane" }, charts, sitesCard)] : []));
+		...(charts ? [el("section", { className: "member-pane" }, charts)] : []), el("section", { className: "member-pane" }, sitesCard));
 }
 
 // What each measure is now, a tile each (the disks one each), the bar filled as far as it is used and the limit marked;
@@ -11951,20 +11953,25 @@ function healthCards(data, server = "") {
 				...(now.swap === null ? [] : [healthChart("Swap", samples, (item) => item.swap, { max: 100, unit: " %", limit: limits.swap, tone: HEALTH_TONES.swap })]),
 				healthChart(`Load (${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.load, { max: Math.max(1, ...samples.map((item) => item.load)) * 1.25, unit: "", digits: 2, tone: HEALTH_TONES.load }),
 				...disks.map(([mount]) => healthChart(`Disk ${mount}`, samples, (item) => item.disks?.[mount]?.used, { max: 100, unit: " %", limit: limits.disk, tone: HEALTH_TONES.disk }))));
-	return [overview, charts, healthSites(data, server)];
+	return [overview, charts, healthSites([{ data, server }])];
 }
 
 // Each site's memory and CPU (its service, sampled with the server), as a table: its memory and CPU now, the most of each
-// in 24 hours, and its CPU hour by hour; the most memory or the most CPU first, that column marked
+// in 24 hours, and its CPU hour by hour; the most memory or the most CPU first, that column marked. sources: [{data,
+// server}], one server's Health, or every server's on the master's own (each site with its server's name)
 let healthSitesSort = "ram";
-function healthSites(data, server = "") {
-	const list = data.sites;
+function healthSites(sources, every = false) {
 	const card = el("section", { className: "tool-card tool-card-wide tone-teal health-sites" });
-	const head = (text) => el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("globe")),
-		el("div", { className: "tool-title" }, el("strong", { textContent: server ? `Sites on ${server}` : "Sites" }), el("small", { textContent: text })));
-	// An older Harbor there does not sample its sites
-	if (!Array.isArray(list)) return card.append(head("Update Harbor there to see what each site uses")), card;
-	const total = data.now?.memory_mb || 0;
+	// An older Harbor does not sample its sites: said by its name
+	const older = sources.filter((source) => !Array.isArray(source.data.sites)).map((source) => source.server);
+	const list = sources.flatMap((source) => (Array.isArray(source.data.sites) ? source.data.sites : [])
+		.map((item) => ({ ...item, server: source.server, total: source.data.now?.memory_mb || 0 })));
+	const single = sources.length === 1 ? sources[0] : null;
+	const cpus = single?.data.now?.cpus;
+	const head = el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("globe")),
+		el("div", { className: "tool-title" }, el("strong", { textContent: every ? "Sites on every server" : "Sites" }),
+			el("small", { textContent: `Its own memory now, and its CPU: 100 % is one CPU in full${cpus ? ` (the server has ${cpus})` : ""}` })));
+	if (single && older.length) return card.append(head, el("p", { className: "hint", textContent: "Update Harbor here to see what each site uses." })), card;
 	const sampled = list.some((item) => item.cpu != null || item.cpu_peak_day != null);
 	const spark = (hours) => {
 		if (!hours.some((hour) => hour?.[1] != null)) return el("div", { className: "health-site-spark unsampled", title: "Its CPU is told from the next sample" });
@@ -11978,9 +11985,10 @@ function healthSites(data, server = "") {
 		el("strong", { className: value === "–" ? "none" : "", textContent: value }), el("small", { textContent: note }));
 	const row = (item) => el("div", { className: "health-site" },
 		el("div", { className: "health-site-name" }, el("strong", { textContent: item.unit, title: item.unit }),
-			el("small", { textContent: item.cache_mb ? `+ ${memoryText(item.cache_mb)} page cache` : "No page cache",
-				title: "Files it read, kept in memory: given back whenever a program needs the room, so not counted as its memory" })),
-		cell("ram", memoryText(item.ram_mb), total ? `${Math.max(item.ram_mb / total * 100, 0).toFixed(item.ram_mb / total < 0.1 ? 1 : 0)} % of the server` : "now", "Its own memory now"),
+			el("small", { title: "Files it read, kept in memory: given back whenever a program needs the room, so not counted as its memory" },
+				...(every ? [toneServer(el("span", { className: "health-site-server" }, svgIcon("server"), item.server), item.server === "This server" ? "" : item.server)] : []),
+				item.cache_mb ? `+ ${memoryText(item.cache_mb)} page cache` : "No page cache")),
+		cell("ram", memoryText(item.ram_mb), item.total ? `${(item.ram_mb / item.total * 100).toFixed(item.ram_mb / item.total < 0.1 ? 1 : 0)} % of ${every ? "its server" : "the server"}` : "now", "Its own memory now"),
 		cell("ram-peak", memoryText(item.ram_peak_day), "most in 24 hours"),
 		cell("cpu", cpuText(item.cpu), item.cpu == null ? "next sample" : "last 5 minutes", "100 % is one CPU in full"),
 		cell("cpu-peak", cpuText(item.cpu_peak_day), item.cpu_avg_day == null ? "most in 24 hours" : `most · avg ${cpuText(item.cpu_avg_day)}`),
@@ -11988,19 +11996,15 @@ function healthSites(data, server = "") {
 	const columns = el("div", { className: "health-site health-site-columns", ariaHidden: "true" },
 		...["Site", "Memory", "Most", "CPU", "Most", "CPU by the hour"].map((text, index) => el("span", {
 			className: (index === 1 && healthSitesSort === "ram") || (index === 3 && healthSitesSort === "cpu") ? "sorted" : "", textContent: text })));
-	const draw = () => {
-		const byCpu = healthSitesSort === "cpu";
-		const sorted = [...list].sort(byCpu ? (a, b) => (b.cpu ?? -1) - (a.cpu ?? -1) || b.ram_mb - a.ram_mb : (a, b) => b.ram_mb - a.ram_mb);
-		const sort = el("div", { className: "crontab-output health-range", role: "group", ariaLabel: "Most first" },
-			...[["ram", "Most memory"], ["cpu", "Most CPU"]].map(([key, label]) => el("button", { type: "button", className: "crontab-seg", textContent: label,
-				ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(data, server)); } })));
-		const top = head(`Its own memory now, and its CPU: 100 % is one CPU in full${data.now?.cpus ? ` (the server has ${data.now.cpus})` : ""}`);
-		if (list.length > 1) top.append(el("div", { className: "tool-actions" }, sort));
-		card.replaceChildren(top,
-			...(byCpu && !sampled ? [el("p", { className: "hint", textContent: "No CPU yet: it is told from the second sample, within 10 minutes. Until then by memory." })] : []),
-			list.length ? el("div", { className: "health-site-rows" }, columns, ...sorted.map(row)) : el("p", { className: "hint", textContent: "No site runs here." }));
-	};
-	draw();
+	const byCpu = healthSitesSort === "cpu";
+	const sorted = [...list].sort(byCpu ? (a, b) => (b.cpu ?? -1) - (a.cpu ?? -1) || b.ram_mb - a.ram_mb : (a, b) => b.ram_mb - a.ram_mb);
+	if (list.length > 1) head.append(el("div", { className: "tool-actions" }, el("div", { className: "crontab-output health-range", role: "group", ariaLabel: "Most first" },
+		...[["ram", "Most memory"], ["cpu", "Most CPU"]].map(([key, label]) => el("button", { type: "button", className: "crontab-seg", textContent: label,
+			ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(sources, every)); } })))));
+	card.append(head,
+		...(byCpu && !sampled ? [el("p", { className: "hint", textContent: "No CPU yet: it is told from the second sample, within 10 minutes. Until then by memory." })] : []),
+		list.length ? el("div", { className: "health-site-rows" }, columns, ...sorted.map(row)) : el("p", { className: "hint", textContent: "No site runs here." }),
+		...(older.length ? [el("p", { className: "hint", textContent: `${older.join(", ")} ${older.length === 1 ? "runs" : "run"} an older Harbor: update ${older.length === 1 ? "it" : "them"} (Servers, Update all) to see ${older.length === 1 ? "its" : "their"} sites here.` })] : []));
 	return card;
 }
 
