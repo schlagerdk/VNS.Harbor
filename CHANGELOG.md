@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.208] - 2026-12-07
+
+### Features
+
+- Health on Harbor Master lists every server's sites, and mail domains include the shared SPF record (1.0.207)
+
 ## [1.0.207] - 2026-12-07
 
 ### Changed
