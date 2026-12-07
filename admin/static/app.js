@@ -11960,6 +11960,8 @@ function healthCards(data, server = "") {
 // in 24 hours, and its CPU hour by hour; the most memory or the most CPU first, that column marked. sources: [{data,
 // server}], one server's Health, or every server's on the master's own (each site with its server's name)
 let healthSitesSort = "ram";
+// The words a site is found by, kept when the list is sorted or drawn again
+let healthSitesWords = "";
 function healthSites(sources, every = false) {
 	const card = el("section", { className: "tool-card tool-card-wide tone-teal health-sites" });
 	// An older Harbor does not sample its sites: said by its name
@@ -11983,7 +11985,7 @@ function healthSites(sources, every = false) {
 	// A number in its column, what it means under it
 	const cell = (key, value, note, title = "") => el("div", { className: "health-site-cell" + (key === healthSitesSort ? " sorted" : ""), title },
 		el("strong", { className: value === "–" ? "none" : "", textContent: value }), el("small", { textContent: note }));
-	const row = (item) => el("div", { className: "health-site" },
+	const row = (item) => el("div", { className: "health-site", "data-search": [item.unit, every ? item.server : ""].join(" ").toLowerCase() },
 		el("div", { className: "health-site-name" }, el("strong", { textContent: item.unit, title: item.unit }),
 			el("small", { title: "Files it read, kept in memory: given back whenever a program needs the room, so not counted as its memory" },
 				...(every ? [toneServer(el("span", { className: "health-site-server" }, svgIcon("server"), item.server), item.server === "This server" ? "" : item.server)] : []),
@@ -11998,12 +12000,31 @@ function healthSites(sources, every = false) {
 			className: (index === 1 && healthSitesSort === "ram") || (index === 3 && healthSitesSort === "cpu") ? "sorted" : "", textContent: text })));
 	const byCpu = healthSitesSort === "cpu";
 	const sorted = [...list].sort(byCpu ? (a, b) => (b.cpu ?? -1) - (a.cpu ?? -1) || b.ram_mb - a.ram_mb : (a, b) => b.ram_mb - a.ram_mb);
-	if (list.length > 1) head.append(el("div", { className: "tool-actions" }, el("div", { className: "crontab-output health-range", role: "group", ariaLabel: "Most first" },
-		...[["ram", "Most memory"], ["cpu", "Most CPU"]].map(([key, label]) => el("button", { type: "button", className: "crontab-seg", textContent: label,
-			ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(sources, every)); } })))));
+	const rows = sorted.map(row);
+	const none = el("p", { className: "hint health-site-none", hidden: true });
+	// Found by its name, and on the master's own by its server's too
+	const filter = el("input", { type: "search", className: "sql-filter", placeholder: every ? "Find a site or a server…" : "Find a site…", autocomplete: "off", spellcheck: false,
+		"aria-label": "Find a site", value: healthSitesWords });
+	const narrow = () => {
+		healthSitesWords = filter.value;
+		const words = searchWords(filter.value);
+		let shown = 0;
+		for (const item of rows) {
+			item.hidden = !matchesWords(words, (word) => item.dataset.search.includes(word));
+			if (!item.hidden) shown += 1;
+		}
+		none.hidden = shown > 0;
+		none.textContent = `No site matches “${filter.value.trim()}”.`;
+	};
+	filter.addEventListener("input", narrow);
+	if (list.length > 1) head.append(el("div", { className: "tool-actions" }, el("div", { className: "health-site-filter targets-search-box sql-filter-box" }, searchIcon(), filter),
+		el("div", { className: "crontab-output health-range", role: "group", ariaLabel: "Most first" },
+			...[["ram", "Most memory"], ["cpu", "Most CPU"]].map(([key, label]) => el("button", { type: "button", className: "crontab-seg", textContent: label,
+				ariaPressed: String(key === healthSitesSort), onclick: () => { healthSitesSort = key; card.replaceWith(healthSites(sources, every)); } })))));
+	narrow();
 	card.append(head,
 		...(byCpu && !sampled ? [el("p", { className: "hint", textContent: "No CPU yet: it is told from the second sample, within 10 minutes. Until then by memory." })] : []),
-		list.length ? el("div", { className: "health-site-rows" }, columns, ...sorted.map(row)) : el("p", { className: "hint", textContent: "No site runs here." }),
+		list.length ? el("div", { className: "health-site-rows" }, columns, ...rows, none) : el("p", { className: "hint", textContent: "No site runs here." }),
 		...(older.length ? [el("p", { className: "hint", textContent: `${older.join(", ")} ${older.length === 1 ? "runs" : "run"} an older Harbor: update ${older.length === 1 ? "it" : "them"} (Servers, Update all) to see ${older.length === 1 ? "its" : "their"} sites here.` })] : []));
 	return card;
 }

@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.209] - Unreleased
+
+### Added
+
+- Health, Sites: a search beside the order finds a site by its name (and on Harbor Master by its server's too); the
+  words stay when it is sorted again
+
 ## [1.0.208] - 2026-12-07
 
 ### Features
