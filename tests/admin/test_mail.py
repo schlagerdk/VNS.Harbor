@@ -520,6 +520,12 @@ class RspamdTests(unittest.TestCase):
 		self.assertNotIn("rspamd_password", mailcow.validate({"host": "other.example.com", "key": SETTINGS["key"]}, current))
 		self.assertNotIn("rspamd_password", mailcow.shown(current))
 
+	def test_split_delivery_is_kept_with_the_server(self):
+		"""Split delivery with Google, turned on for the mail server (1.0.222), stays when its settings are saved again"""
+		current = {**SETTINGS, "split_delivery": True}
+		self.assertTrue(mailcow.validate({"host": "mail.example.com", "key": ""}, current)["split_delivery"])
+		self.assertNotIn("split_delivery", mailcow.validate({"host": "other.example.com", "key": SETTINGS["key"]}, current))
+
 
 class MailServerTests(unittest.TestCase):
 	"""The mail server's day to day from Harbor (1.0.149): its queue, quarantine, logs, bans, rate limits and spam filter"""

@@ -83,11 +83,27 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["two"]["host"], "10.0.0.2")
 
     def test_a_server_that_takes_keys_only_is_said_so_with_harbors_key(self):
-        """Password logins off there (cloud-init's default) and Harbor's key not there: said so, with the key to put there"""
-        system = self.system(ssh=self.keyless()["ssh"], sshpass=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."))
+        """Password logins off there (cloud-init's default) and Harbor's key not there: the password typed is not tried
+        (it failed as Put Harbor's key, asking to add it again without one), and the key to put there is said"""
+        system = self.system(ssh=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."), sshpass=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."))
         self.assertEqual(self.add(system), 1)
-        self.assertIn("takes SSH keys only", system.said[-1])
+        self.assertFalse(any(command.startswith("sshpass") for command in system.commands), "the password is not tried")
+        self.assertNotIn("Put Harbor's key on 10.0.0.2", [step for kind, steps in system.events if kind == "plan" for step in steps])
+        self.assertIn("takes SSH keys only, so the password is not needed", system.said[-1])
+        self.assertIn("add the server again", system.said[-1])
+        self.assertNotIn("without a password", system.said[-1])
+        self.assertIn("/root/.ssh/authorized_keys", system.said[-1], "added as root: root's own file")
+        self.assertIn("not on root", system.said[-1], "Cloud-Init puts it on the VM's user, not root")
         self.assertIn("ssh-ed25519 AAAAharbor harbor@one", system.said[-1])
+
+    def test_a_server_that_does_not_say_how_it_takes_logins(self):
+        """Not told (an old server, or one that answers otherwise): the password tried as before"""
+        def ssh(argv):
+            return Result(255, "", "Connection closed by 10.0.0.2") if argv[-1] == "true" else ""
+        system = self.system(ssh=ssh, sshpass=Result(255, "", "root@10.0.0.2: Permission denied (publickey)."))
+        self.assertEqual(self.add(system), 1)
+        self.assertTrue(any(command.startswith("sshpass") for command in system.commands))
+        self.assertIn("add the server again", system.said[-1])
 
     def test_a_vm_that_takes_keys_only_gets_harbors_key_through_proxmox(self):
         """Password logins off there (a VM from a cloud-init template), Harbor's key not there: put there through the

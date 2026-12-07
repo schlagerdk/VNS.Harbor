@@ -145,6 +145,35 @@ class ServerToolCommandTests(unittest.TestCase):
         with self.assertRaises(BadRequest):
             self.ns["servers_command"]({"action": "mail_os_update", "name": "mail-01", "scope": "everything"})
 
+    def test_the_loop_rule_of_a_relay_domain(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mailcow_for_loop", ROOT_DIR / "lib/mailcow.py")
+        mailcow = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mailcow)
+        mailcow.load = lambda: {"server": "mail-01", "host": "mail.example.com"}
+        self.ns["_mailcow"] = mailcow
+        command = self.ns["servers_command"]
+        # Split delivery off: no rule added, one there may still be removed
+        with self.assertRaises(BadRequest):
+            command({"action": "mail_loop", "name": "mail-01", "domain": "shop.dk", "mode": "add"})
+        self.assertEqual(command({"action": "mail_loop", "name": "mail-01", "domain": "shop.dk", "mode": "remove"})[1][-2:], ["--remove", "shop.dk"])
+        mailcow.load = lambda: {"server": "mail-01", "host": "mail.example.com", "split_delivery": True}
+        self.assertEqual(command({"action": "mail_loop", "name": "mail-01", "domain": "Shop.dk", "mode": "add"})[1][2:], ["servers", "mail-loop", "mail-01", "--add", "shop.dk", "--by", "mx.google.com", "--code", "5.1.1", "--text", "Recipient address does not exist"])
+        # The domain's own: its other mail server, code and words
+        self.assertEqual(command({"action": "mail_loop", "name": "mail-01", "domain": "shop.dk", "mode": "add", "by": "*.MX.Example.net", "code": "5.7.1",
+                                  "text": " No  such user "})[1][-6:], ["--by", "*.mx.example.net", "--code", "5.7.1", "--text", "No such user"])
+        self.assertEqual(command({"action": "mail_loop", "name": "mail-01", "domain": "shop.dk", "mode": "remove"})[1][2:], ["servers", "mail-loop", "mail-01", "--remove", "shop.dk"])
+        # Split delivery's loop protection on or off on the mail server itself
+        self.assertEqual(command({"action": "mail_split", "name": "mail-01", "on": False})[1][2:], ["servers", "mail-loop", "mail-01", "--split", "off"])
+        self.assertEqual(command({"action": "mail_split", "name": "mail-01", "on": True})[1][-2:], ["--split", "on"])
+        with self.assertRaises(BadRequest):
+            command({"action": "mail_split", "name": "web-01", "on": True})
+        for wrong in ({"name": "mail-01", "domain": "shop.dk/ REJECT", "mode": "add"}, {"name": "mail-01", "domain": "shop.dk", "mode": "all"},
+                      {"name": "web-01", "domain": "shop.dk", "mode": "add"}, {"name": "mail-01", "domain": "shop.dk", "mode": "add", "by": "x/ REJECT"},
+                      {"name": "mail-01", "domain": "shop.dk", "mode": "add", "code": "4.1.1"}, {"name": "mail-01", "domain": "shop.dk", "mode": "add", "text": "a/b"}):
+            with self.assertRaises(BadRequest, msg=wrong):
+                command({"action": "mail_loop", **wrong})
+
     def test_only_administrators_start_them(self):
         source = (APP / "app.py").read_text()
         self.assertRegex(source, r'ADMIN_TASKS = \{"servers", "server_tool"')

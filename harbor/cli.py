@@ -459,6 +459,15 @@ def _servers(args, system):
                 raise Stop(str(error)) from None
         else:
             print(json.dumps(mail_server.relay(system, args.name)))
+    elif args.command == "mail-loop":
+        from harbor.server import mail_server
+        import json
+        if args.split:
+            mail_server.set_split(system, args.name, args.split == "on")
+        elif args.add or args.remove:
+            mail_server.set_loop(system, args.name, args.add or args.remove, add=bool(args.add), by=args.by, code=args.code, text=args.text)
+        else:
+            print(json.dumps(mail_server.loop(system, args.name)))
     elif args.command == "mail-health":
         from harbor.server import mail_server
         import json
@@ -1484,6 +1493,16 @@ def parser():
     command = other.add_parser("mail-relay", help="who may send through the server's mailcow without a login (JSON), or new networks or files from stdin with --set")
     command.add_argument("name")
     command.add_argument("--set", action="store_true")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-loop", help="the loop rule of relay domains on the server's mailcow (JSON), or a domain's rule added or removed; postfix restarted")
+    command.add_argument("name")
+    group = command.add_mutually_exclusive_group()
+    group.add_argument("--add", metavar="DOMAIN")
+    group.add_argument("--remove", metavar="DOMAIN")
+    group.add_argument("--split", choices=("on", "off"), help="loop protection on or off on the mail server (extra.cf names custom_loop.pcre or not; its rules kept)")
+    command.add_argument("--by", default="mx.google.com", help="with --add: the other mail server's name in its Received header (*.name for every name under it)")
+    command.add_argument("--code", default="5.1.1", help="with --add: the enhanced status code the sender is told")
+    command.add_argument("--text", default="Recipient address does not exist", help="with --add: the words the sender is told")
     command.set_defaults(handler=_servers)
     command = other.add_parser("mail-health", help="how the server is now (memory, swap, load, disks, OS updates, uptime), as JSON")
     command.add_argument("name")

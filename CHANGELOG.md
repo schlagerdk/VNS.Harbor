@@ -2,6 +2,44 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.222] - Unreleased
+
+### Added
+
+- Mail: Split delivery, a setting of the mail server on its Relay page (off by default): on and off on the server itself
+  (`harbor servers mail-loop --split`), extra.cf naming custom_loop.pcre or not, its rules kept. On, a Relay Non-Local
+  or Relay domain shows its loop protection for an administrator, read on the mail server: the way its mail goes,
+  whether extra.cf and Postfix use custom_loop.pcre, and the domain's own rule. Add loop rule asks for the domain's
+  other mail server (mx.google.com for Google Workspace), the code (a choice of the usual ones, each with its text)
+  and what the sender is told, and shows the line it makes; Edit… on the rule writes it again with other ones. A
+  domain without a rule shows only Add loop rule. Every change keeps both files first, restarts postfix and puts the
+  files back when it does not run with them
+- Mail: Split guide… in the head of the Relay page's Split delivery section, loop protection on or not: one window
+  with Google Workspace (the route to the mail server and its routing rule) or Microsoft 365 (the domain made Internal
+  relay, a connector to the mail server as its smart host) chosen at its top, the mail server filled in, to copy and
+  send on
+
+### Fixed
+- Mail: Relay shows mailcow's own networks (Always) first, over the list that may send without a login
+- Mail: a domain's mailboxes share their columns, so each one's bar, chips and buttons stand under the one above's
+- Mail: a mailbox's Setup… on a Relay Non-Local or Relay domain says it is set up by hand, as its automatic setup is
+  the other mail server's, not Not automatic yet
+- Mail: the loop card names a Microsoft 365 server (outlook.com) as Microsoft 365, and says the rule's own code and
+  message where the loop is stopped, not always 5.1.1
+- Mail: the name of a new mailbox or alias is lower case as it is typed
+- Mail: the list of domains is found by what a domain's badge says too (relay all, non-local)
+- Copy buttons are purple, as moving or copying data is; Copy link stays gray
+- The steps window breaks a long word (an SSH key) in a step's text, which ran past its edge
+- A task that stops shows the step it stopped on as failed, with why under it in red: it was ticked, and why was a
+  warning step of its own after it (Add server, with Harbor's key refused)
+- Servers: Add server asks a server how it takes logins first, and does not try the password typed where it takes SSH
+  keys only: it said to add it again without one
+- Servers: Add server says where Harbor's key goes for the login it is added with: root's own authorized_keys, since
+  Proxmox's Cloud-Init puts it on the VM's own user, not on root
+
+- DNS: each type's records are in order, the domain itself (@) first, then its names A to Z and a wildcard last; mail
+  servers by priority
+
 ## [1.0.221] - 2026-12-07
 
 ### Changed

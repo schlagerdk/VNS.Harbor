@@ -2642,8 +2642,11 @@ dialog.task-dialog { width: min(560px, calc(100vw - 32px)); }
 .task-step.warning .task-step-mark { border-color: #d29922; background: #d29922 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d1117' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M12 6v7M12 18v.5'/%3E%3C/svg%3E") center / 11px no-repeat; }
 /* Still running after a warning: the warning mark spins no more, the step stays bold */
 .task-step.active.warning .task-step-mark { animation: none; }
-.task-step-text { display: grid; gap: 3px; min-width: 0; }
+/* A long word (an SSH key, a path) broken where it must, never pushed past the window's edge */
+.task-step-text { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .task-step-problem { color: #d29922; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 400; overflow-wrap: anywhere; }
+/* Why a failed step stopped: in the failed step's red, not a warning's amber */
+.task-step.failed .task-step-problem { color: #ffa198; }
 .task-current { margin: 2px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); color: var(--muted); font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-current[hidden] { display: none; }
 .task-details { height: min(46vh, 420px); margin: 0 0 12px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #000; overflow: hidden; }
@@ -4716,6 +4719,12 @@ body.not-admin .admin-only-field { display: none !important; }
 .mail-group-actions:empty { display: none; }
 .mail-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(140px, 1fr) minmax(0, auto) auto; align-items: center; gap: 14px; padding: 10px 16px; }
 .mail-row.alias { grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1.4fr) auto; }
+/* The mailboxes' columns shared (subgrid): each one's bar, chips and buttons under the one above, however long its own */
+@media (min-width: 721px) {
+	.mail-boxes { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(140px, 1fr) auto auto; }
+	.mail-boxes > .mail-row { grid-column: 1 / -1; grid-template-columns: subgrid; }
+	.mail-boxes > :not(.mail-row) { grid-column: 1 / -1; }
+}
 .mail-row + .mail-row { border-top: 1px solid rgba(255, 255, 255, .05); }
 .mail-row.off .dns-record-name strong { color: var(--muted); }
 .mail-usage { display: grid; gap: 5px; min-width: 0; }
@@ -5037,6 +5046,59 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 @media (max-width: 900px) {
 	.mail-relay-flow { grid-template-columns: minmax(0, 1fr); }
 	.mail-relay-arrow .ico { transform: rotate(90deg); }
+}
+/* A relay domain's loop protection: the way its mail goes (Google, this server, the rule), what the rule needs a row
+   each with its state, and the lines of custom_loop.pcre; green at its edge while the loop is stopped */
+.mail-loop.active { border-color: rgba(63, 185, 80, .32); }
+/* A setting inside a group of Mail (Split delivery): the group's frame alone, not one of its own within it */
+/* Set up Google Workspace: each step numbered, the boxes to tick as ticks, the setting's own buttons beside its segments */
+.mail-guide-number { font-size: 13.5px; font-weight: 700; }
+.mail-guide-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 5px 14px; margin: 2px 0; padding: 0; list-style: none; font-size: 13px; }
+.mail-guide .mail-setup-row { grid-template-columns: 100px minmax(0, 1fr); }
+.mail-guide-checks li { display: flex; align-items: center; gap: 8px; }
+.mail-guide-checks .ico { flex: none; width: 14px; height: 14px; margin: 0; padding: 2px; border-radius: 4px; color: #0d1117; background: #7ee787; }
+/* Add loop rule: the code narrow beside what the sender is told, and the line it makes */
+.mail-loop-said { grid-template-columns: 120px minmax(0, 1fr); }
+/* Split guide: the service chosen at the window's top, each as chosen as the other */
+.mail-guide-choice { display: flex; margin-bottom: 12px; }
+.mail-loop-loading { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+.mail-loop-room { width: 0; padding-inline: 0; border-inline-width: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.mail-loop-loading .loading-ring { width: 14px; height: 14px; filter: none; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); }
+.mail-guide-choice .crontab-seg { flex: 1; justify-content: center; }
+.crontab-output.mail-guide-choice .crontab-seg:last-child[aria-pressed="true"] { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); background: color-mix(in srgb, var(--green) 14%, var(--panel2)); }
+.crontab-output.mail-guide-choice .crontab-seg:last-child[aria-pressed="true"] .ico { color: var(--green); }
+.mail-loop-preview { display: block; margin: 6px 0 4px; }
+@media (max-width: 560px) { .mail-loop-said { grid-template-columns: minmax(0, 1fr); } }
+.mail-group > .cf-setting { border: 0; border-radius: 0; background: none; }
+.mail-loop-body { display: grid; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.mail-loop-flow .mail-relay-step.tone-ok { border-color: rgba(63, 185, 80, .38); background: rgba(63, 185, 80, .07); }
+.mail-loop-flow .mail-relay-step.tone-bad { border-color: rgba(248, 81, 73, .38); background: rgba(248, 81, 73, .07); }
+.mail-loop-flow .mail-relay-step.tone-ok .mail-relay-step-icon { color: #7ee787; background: rgba(63, 185, 80, .16); }
+.mail-loop-flow .mail-relay-step.tone-bad .mail-relay-step-icon { color: #ffa198; background: rgba(248, 81, 73, .15); }
+.mail-loop-flow .mail-relay-step:nth-child(3) .mail-relay-step-icon { color: #9ecbff; background: rgba(88, 166, 255, .13); }
+.mail-loop-change { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; }
+.mail-loop-change .ico { flex: none; width: 15px; height: 15px; margin: 1px 0 0; }
+.mail-loop-change.ok { border: 1px solid rgba(63, 185, 80, .3); background: rgba(63, 185, 80, .07); color: #c9e8cf; }
+.mail-loop-change.ok .ico { color: #7ee787; }
+.mail-loop-change.bad { border: 1px solid rgba(248, 81, 73, .35); background: rgba(248, 81, 73, .07); color: #f2c4c0; }
+.mail-loop-change.bad .ico { color: #ffa198; }
+.mail-loop-check { grid-template-columns: 26px minmax(0, 1fr) 110px; }
+.mail-loop-check > .mail-state { justify-self: end; }
+.mail-loop-file { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 12px 16px 8px; border-top: 1px solid var(--line); border-bottom: 1px solid rgba(255, 255, 255, .05);
+	background: rgba(255, 255, 255, .02); }
+.mail-loop-file strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.mail-loop-file small { color: var(--muted); font-size: 11.5px; }
+.mail-loop-rule { grid-template-columns: 24px minmax(0, 1fr) max-content; }
+.mail-loop-others { margin: 0; padding: 8px 16px 12px; font-size: 12px; }
+.mail-loop-rule.this { background: rgba(63, 185, 80, .04); }
+.mail-loop-number { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; text-align: right; }
+.mail-loop-rule .dns-record-actions { justify-content: flex-end; }
+@media (max-width: 900px) {
+	.mail-loop-check { grid-template-columns: 26px minmax(0, 1fr) auto; }
+	.mail-loop-rule { grid-template-columns: 24px minmax(0, 1fr) auto; }
+	.mail-loop-rule > .mail-loop-number { grid-row: 1; grid-column: 1; }
+	.mail-loop-rule > .dns-record-actions { grid-row: 1; grid-column: 3; }
+	.mail-loop-rule > .dns-record-content { grid-row: 2; grid-column: 1 / -1; }
 }
 /* A user's chips: the part they are of first, set off, then how much of it */
 .user-chip.tone-blue { color: #79c0ff; background: rgba(88, 166, 255, .13); }

@@ -24,7 +24,7 @@ class ActionToneTests(unittest.TestCase):
 			"amber": ["Lock", "Lock site"],
 			"teal": ["Check", "Check for updates", "Test run", "Send a test", "Measure now"],
 			# Moves or copies data: purple (pink before)
-			"purple": ["Sync", "Sync settings…", "Copy site", "Import…", "Export…", "Migrate…", "Convert…", "Upload", "Restore…", "Roll back…", "Backup"],
+			"purple": ["Sync", "Sync settings…", "Copy", "Copy all 3", "Copy site", "Import…", "Export…", "Migrate…", "Convert…", "Upload", "Restore…", "Roll back…", "Backup"],
 			"green": ["Publish", "Publish all", "Add", "New file", "Install SQL tools", "Start", "Save", "Set up", "Unlock", "Issue certificate", "Turn on"],
 			"blue": ["Shell", "Files", "Logs", "Error logs", "Open", "Manage", "Download", "See usage", "SQL Server…", "Refresh domains", "Tools…", "Server tools…"],
 		}
@@ -36,10 +36,10 @@ class ActionToneTests(unittest.TestCase):
 			with self.subTest(tone):
 				self.assertEqual(found[tone], [tone] * len(list_), list_)
 		# A label the map does not know keeps the tone it was given
-		result = subprocess.run(["node", "-e", table + '\nconsole.log(toneFor("Copy", "blue"), toneFor("", "gray"))'], capture_output=True, text=True)
+		result = subprocess.run(["node", "-e", table + '\nconsole.log(toneFor("Whatever", "blue"), toneFor("", "gray"))'], capture_output=True, text=True)
 		self.assertEqual(result.stdout.split(), ["blue", "gray"])
 		# Asked for by the code: purple (settings) is gray, pink (data) purple
-		result = subprocess.run(["node", "-e", table + '\nconsole.log(toneFor("Copy", "purple"), toneFor("Copy", "pink"))'], capture_output=True, text=True)
+		result = subprocess.run(["node", "-e", table + '\nconsole.log(toneFor("Whatever", "purple"), toneFor("Whatever", "pink"))'], capture_output=True, text=True)
 		self.assertEqual(result.stdout.split(), ["gray", "purple"])
 
 	def test_every_way_a_button_gets_a_tone_asks_the_map(self):

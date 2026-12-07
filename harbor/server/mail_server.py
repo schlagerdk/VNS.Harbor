@@ -5,6 +5,8 @@ own SSH key: from inside to a mail server in a DMZ, never the other way.
   harbor servers mail-setup NAME --hostname mail.example.com [--tz Europe/Copenhagen] [--network CIDR[=label] ...]
   harbor servers mail-relay NAME                      what the files say, as JSON
   harbor servers mail-relay NAME --set                new networks or files as JSON on stdin; postfix and rspamd restarted
+  harbor servers mail-loop NAME                       the loop rule's files and Postfix as they are, as JSON
+  harbor servers mail-loop NAME --add|--remove DOMAIN a relay domain's loop rule written or taken out; postfix restarted
 
 The relay networks are in both files, the same: Postfix's mynetworks (extra.cf) lets them send without a login, and
 Rspamd's local_addrs (options.inc) does not score them as strangers. mailcow's own networks (loopback, link-local and
@@ -181,6 +183,348 @@ def set_relay(system, name, networks=None, extra=None, options=None, planned=Tru
         _run(system, entry, f"cd {MAILCOW} && docker compose restart postfix-mailcow rspamd-mailcow >/dev/null", check=False)
         raise Stop(f"Postfix did not take the new files, so the old ones are back: {fatal.splitlines()[-1]}")
     system.say(f"The relay of {name} is saved: postfix and rspamd run with it.")
+
+
+# ---- the loop rule: a relay domain's mail that Google sends back for an address that exists nowhere refused
+#
+# Split delivery: a domain's MX is Google, which sends the addresses it does not know here; mailcow (Relay Non-Local)
+# delivers its own mailboxes and sends the rest back to Google by MX. An address that exists nowhere goes round until
+# a hop limit. A Postfix header check (custom_loop.pcre, named by header_checks in extra.cf) refuses mail that comes
+# back from Google after this server sent it there. Harbor writes the rules from one template, a line per domain, and
+# leaves every other line in the file as it is.
+
+LOOP_FILE = f"{MAILCOW}/data/conf/postfix/custom_loop.pcre"
+# The same file as Postfix in its container sees it (mailcow mounts data/conf/postfix at /opt/postfix/conf)
+LOOP_TABLE = "pcre:/opt/postfix/conf/custom_loop.pcre"
+# The other mail server's name as it writes it in its Received header (by …): Google Workspace's by default. One that
+# starts with *. stands for every name under it (Microsoft 365: *.mail.protection.outlook.com)
+LOOP_BY = "mx.google.com"
+# What the sender is told, by default: the enhanced status code (5.x.x) and its words
+LOOP_CODE = "5.1.1"
+LOOP_TEXT = "Recipient address does not exist"
+LOOP_CODE_FORM = re.compile(r"5\.\d{1,3}\.\d{1,3}")
+LOOP_TEXT_FORM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,:;'()!?-]{0,199}")
+LOOP_STATE = "/var/lib/harbor/mail-loop.json"
+# The relays that send part of a domain's mail back to Google
+LOOP_RELAYS = ("nonlocal", "relay")
+LOOP_DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+# A rule in the template's form, its server's, the other server's and its domain's names as escaped in it
+LOOP_RULE = re.compile(r"/\^Received: from (?P<host>[a-z0-9\\.-]+) \.\*by (?P<by>(?:\[\^ \]\*\\\.)?[a-z0-9\\.-]+) \.\*for <\[\^>\]\+@(?P<domain>[a-z0-9\\.-]+)>/"
+                       r"\s+REJECT\s+(?P<code>5\.\d{1,3}\.\d{1,3})\s+(?P<text>.+)")
+# The backups kept of each file, the newest
+LOOP_BACKUPS = 10
+
+
+def _escaped(name):
+    return name.replace(".", r"\.")
+
+
+def loop_by(value):
+    """The other mail server's name, checked: a name, or *. and a name for every name under it"""
+    value = str(value or "").strip().lower().rstrip(".")
+    if not LOOP_DOMAIN.fullmatch(value[2:] if value.startswith("*.") else value):
+        raise Stop(f"{value or 'An empty name'} is not a mail server's name, such as mx.google.com or *.mail.protection.outlook.com.")
+    return value
+
+
+def loop_said(code, text):
+    """What the sender is told, checked: an enhanced status code of a refusal (5.x.x) and plain words"""
+    code, text = str(code or "").strip(), " ".join(str(text or "").split())
+    if not LOOP_CODE_FORM.fullmatch(code):
+        raise Stop(f"{code or 'An empty code'} is not a code of a refusal, such as 5.1.1.")
+    if not LOOP_TEXT_FORM.fullmatch(text):
+        raise Stop("Give what the sender is told in plain words, up to 200 characters.")
+    return code, text
+
+
+def loop_rule(domain, host, by=LOOP_BY, code=LOOP_CODE, text=LOOP_TEXT):
+    """The template's rule for a domain: mail from the other mail server (by) to one of its addresses, after this server
+    (host, the name it says hello with) sent it there, refused with the code and words given"""
+    for value in (domain, host):
+        if not LOOP_DOMAIN.fullmatch(value or ""):
+            raise Stop(f"{value or 'An empty name'} is not a name Harbor writes a rule for.")
+    by = loop_by(by)
+    code, text = loop_said(code, text)
+    pattern = "[^ ]*\\." + _escaped(by[2:]) if by.startswith("*.") else _escaped(by)
+    return f"/^Received: from {_escaped(host)} .*by {pattern} .*for <[^>]+@{_escaped(domain)}>/  REJECT {code} {text}"
+
+
+def _same(a, b):
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def loop_rules(text):
+    """The file's lines that say something, each with its number, and for one written from the template its domain and
+    server (else its domain empty: a rule of someone's own, or a comment)"""
+    rules = []
+    for number, line in enumerate((text or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        item = {"number": number, "line": line, "domain": "", "host": "", "by": "", "code": "", "text": "", "comment": line.lstrip().startswith("#")}
+        found = LOOP_RULE.fullmatch(line.strip())
+        if found:
+            domain, host = found["domain"].replace("\\", ""), found["host"].replace("\\", "")
+            by = found["by"]
+            by = "*." + by[len("[^ ]*\\."):].replace("\\", "") if by.startswith("[^ ]*\\.") else by.replace("\\", "")
+            try:
+                same = LOOP_DOMAIN.fullmatch(domain) and LOOP_DOMAIN.fullmatch(host) and _same(line, loop_rule(domain, host, by, found["code"], found["text"]))
+            except Stop:
+                same = False
+            if same:
+                item.update(domain=domain, host=host, by=by, code=found["code"], text=" ".join(found["text"].split()))
+        rules.append(item)
+    return rules
+
+
+def _setting(text, key):
+    """A setting's value in a Postfix file as Postfix reads it: the last line that sets it, with the lines that go on
+    from it (they start with a space); None when no line sets it"""
+    value = None
+    lines = (text or "").splitlines()
+    for index, line in enumerate(lines):
+        found = re.match(rf"\s*{re.escape(key)}\s*=(.*)$", line) if not line[:1].isspace() else None
+        if found:
+            parts = [found[1]]
+            for more in lines[index + 1:]:
+                if not more[:1].isspace() or not more.strip() or more.lstrip().startswith("#"):
+                    break
+                parts.append(more)
+            value = " ".join(part.strip() for part in parts).strip()
+    return value
+
+
+def _tables(value):
+    return [part for part in re.split(r"[\s,]+", value or "") if part]
+
+
+def header_checks(extra):
+    """Whether extra.cf has Postfix read the loop rules: on (header_checks names the file), missing (it sets no
+    header_checks) or other (it names other tables only)"""
+    value = _setting(extra, "header_checks")
+    if value is None:
+        return {"state": "missing", "value": ""}
+    return {"state": "on" if LOOP_TABLE in _tables(value) else "other", "value": value}
+
+
+def with_header_checks(extra):
+    """extra.cf with header_checks naming the loop rules (and nested_header_checks empty, so a message attached to
+    another is not held to them), the rest as it was"""
+    lines = (extra or "").rstrip("\n")
+    lines = (lines + "\n" if lines else "") + "# Harbor: mail Google sends back for an address that exists nowhere is refused\n"
+    lines += f"header_checks = {LOOP_TABLE}\n"
+    if _setting(extra, "nested_header_checks") is None:
+        lines += "nested_header_checks =\n"
+    return lines
+
+
+def _postfix(system, entry):
+    """Postfix as it runs now: its container's state, the header_checks it uses and the name it says hello with"""
+    marker = "@@harbor@@"
+    command = (f"cd {MAILCOW} && docker compose ps --format '{{{{.State}}}}|{{{{.Status}}}}' postfix-mailcow 2>/dev/null; echo {marker}; "
+               f"docker compose exec -T postfix-mailcow postconf -h header_checks 2>/dev/null; echo {marker}; "
+               f"docker compose exec -T postfix-mailcow postconf -xh smtp_helo_name 2>/dev/null")
+    parts = (_run(system, entry, command, check=False).stdout or "").split(marker)
+    parts += [""] * (3 - len(parts))
+    state, _, status = parts[0].strip().partition("|")
+    uses = parts[1].strip()
+    return {"state": state or "unknown", "status": status.strip(), "header_checks": uses, "uses": LOOP_TABLE in _tables(uses), "helo": parts[2].strip()}
+
+
+def _loop_state(system):
+    try:
+        found = json.loads(system.path(LOOP_STATE).read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _note_change(system, domain, change):
+    state = _loop_state(system)
+    state[domain] = change
+    path = system.path(LOOP_STATE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=1) + "\n")
+
+
+def loop(system, name):
+    """What the loop rule is on the mail server, read back: whether extra.cf and Postfix use the file, its lines, the
+    name the server says hello with (the rules' server), and Harbor's last change per domain. What a domain's rule
+    names (the other mail server, the code and words) is its own: given when it is added"""
+    entry = _entry(system, name)
+    if not _read(system, entry, f"{MAILCOW}/mailcow.conf"):
+        raise Stop(f"{name} has no mailcow ({MAILCOW}/mailcow.conf).")
+    extra, rules = _read(system, entry, EXTRA), _read(system, entry, LOOP_FILE)
+    exists = _run(system, entry, f"test -f {LOOP_FILE} && echo yes", check=False).stdout.strip() == "yes"
+    postfix = _postfix(system, entry)
+    helo = postfix.pop("helo") or _setting(extra, "myhostname") or ""
+    return {"server": name, "helo": helo, "defaults": {"by": LOOP_BY, "code": LOOP_CODE, "text": LOOP_TEXT}, "header_checks": header_checks(extra), "postfix": postfix,
+            "file": {"exists": exists, "path": "data/conf/postfix/custom_loop.pcre"}, "rules": loop_rules(rules), "changes": _loop_state(system)}
+
+
+def _relay_of(domain):
+    """How mailcow takes a domain's mail ("" mailboxes here, else a relay), from its API"""
+    mailcow = _mailcow_settings()
+    settings = mailcow.load()
+    if not settings:
+        raise Stop("Mail has no mailcow set up.")
+    return mailcow.domain(settings, domain)["relay"]
+
+
+def set_loop(system, name, domain, add=True, by=LOOP_BY, code=LOOP_CODE, text=LOOP_TEXT):
+    """A domain's loop rule added (from the template) or taken out: both files kept first, Postfix restarted and seen to
+    run with them, the old put back when it does not. Every step read back, and the outcome kept for the admin"""
+    domain = str(domain or "").strip().lower().rstrip(".")
+    if not LOOP_DOMAIN.fullmatch(domain):
+        raise Stop("Give the domain the rule is for.")
+    entry = _entry(system, name)
+    by = loop_by(by)
+    code, text = loop_said(code, text)
+    now = loop(system, name)
+    mine = [item for item in now["rules"] if item["domain"] == domain]
+    if add:
+        # The other mail server sends what it does not know here, and this server sends part of it back: what has no
+        # mailbox here (Relay Non-Local) or what has (Relay). Relay All keeps no addresses here to tell from the other's
+        if _relay_of(domain) not in LOOP_RELAYS:
+            raise Stop(f"{domain} is neither Relay Non-Local nor Relay in mailcow: only a domain whose mail this server sends back in part can loop, so it needs no loop rule.")
+        if not now["helo"]:
+            raise Stop(f"The name {name} says hello with could not be read, so the rule cannot be written.")
+        if now["header_checks"]["state"] == "other":
+            raise Stop(f"header_checks in extra.cf names other tables ({now['header_checks']['value']}): Harbor leaves it as it is. "
+                       f"Add {LOOP_TABLE} there by hand, or take the line out, and add the rule again.")
+        if any((item["host"], item["by"], item["code"], item["text"]) == (now["helo"], by, code, text) for item in mine):
+            system.say(f"{domain} has its loop rule already: nothing to change.")
+            return
+    elif not mine:
+        system.say(f"{domain} has no loop rule Harbor wrote: nothing to change.")
+        return
+    current = _read(system, entry, LOOP_FILE)
+    kept = [line for line in current.splitlines() if not any(item["line"] == line for item in mine)]
+    if add:
+        kept.append(loop_rule(domain, now["helo"], by, code, text))
+    rules = "\n".join(kept) + ("\n" if kept else "")
+    extra = _read(system, entry, EXTRA)
+    new_extra = with_header_checks(extra) if add and now["header_checks"]["state"] == "missing" else extra
+    # A rule there already is changed: its lines replaced by the one written now
+    verb = ("Change", "Changed") if add and mine else ("Add", "Added") if add else ("Remove", "Removed")
+    what = f"{verb[0]} the loop rule of {domain}"
+    done = f"{verb[1]} the loop rule of {domain}: postfix restarted and runs with it"
+    _change_loop_files(system, entry, name, rules, extra, new_extra, what, done, uses=True if add else None, note=(domain, "add" if add else "remove"))
+
+
+def _change_loop_files(system, entry, name, rules, extra, new_extra, what, done, uses, note):
+    """The loop rules (custom_loop.pcre: rules, None to leave it) and extra.cf (new_extra) written: both files kept
+    first, the rules checked as Postfix reads them, postfix restarted and seen to run, and to read the rules (uses True)
+    or no longer (uses False; None: either), the old put back when it does not. The outcome kept for the admin under note's key (a domain, or the setting)"""
+    key, action = note
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    system.plan([f"Keep the files as they are on {name}", f"Write the new files on {name}", "Check the rules", "Restart postfix", "Check that postfix runs with them"])
+    system.step(f"Keep the files as they are on {name}")
+    backups = []
+    for path in (LOOP_FILE, EXTRA):
+        copy = f"{path}.harbor-bak.{stamp}"
+        _run(system, entry, f"test -f {path} && cp -p {path} {copy} && echo {copy} || true")
+        # The newest kept, the older ones of Harbor's own taken away
+        _run(system, entry, f"ls -1t {path}.harbor-bak.* 2>/dev/null | tail -n +{LOOP_BACKUPS + 1} | xargs -r rm -f --", check=False)
+        backups.append(f"{path.rsplit('/', 1)[1]}.harbor-bak.{stamp}")
+    had = _run(system, entry, f"test -f {LOOP_FILE} && echo yes", check=False).stdout.strip() == "yes"
+
+    def put_back(why):
+        system.say(f"Putting the files back as they were: {why}")
+        _run(system, entry, f"test -f {LOOP_FILE}.harbor-bak.{stamp} && cp -p {LOOP_FILE}.harbor-bak.{stamp} {LOOP_FILE} || true", check=False)
+        if not had:
+            _run(system, entry, f"rm -f {LOOP_FILE}", check=False)
+        _run(system, entry, f"test -f {EXTRA}.harbor-bak.{stamp} && cp -p {EXTRA}.harbor-bak.{stamp} {EXTRA} || true", check=False)
+        _run(system, entry, f"cd {MAILCOW} && docker compose restart postfix-mailcow >/dev/null", check=False)
+        _note_change(system, key, {"action": action, "when": int(time.time()), "ok": False, "said": why, "backup": stamp})
+        raise Stop(f"{what} did not go through, so the files are back as they were: {why}")
+
+    system.step(f"Write the new files on {name}")
+    if rules is not None:
+        _write(system, entry, LOOP_FILE, rules)
+    if new_extra != extra:
+        _write(system, entry, EXTRA, new_extra)
+    system.step("Check the rules")
+    # Read back as written, and every rule one Postfix can read (postmap says a line it cannot as a warning)
+    if (rules is not None and _read(system, entry, LOOP_FILE) != rules) or _read(system, entry, EXTRA) != new_extra:
+        put_back("the files did not read back as written")
+    if rules is not None or uses:
+        said = _run(system, entry, f"cd {MAILCOW} && docker compose exec -T postfix-mailcow postmap -q 'Received: harbor' {LOOP_TABLE} 2>&1", check=False).stdout
+        problem = next((line.strip() for line in said.splitlines() if re.search(r"warning|fatal|error", line, re.I)), "")
+        if problem:
+            put_back(problem)
+    system.step("Restart postfix")
+    _run(system, entry, f"cd {MAILCOW} && docker compose restart postfix-mailcow >/dev/null")
+    system.step("Check that postfix runs with them")
+    system.sleep(5)
+    fatal = _run(system, entry, f"cd {MAILCOW} && docker compose logs --since 1m postfix-mailcow 2>&1 | grep -i fatal | tail -3", check=False).stdout.strip()
+    if fatal:
+        put_back(fatal.splitlines()[-1])
+    postfix = _postfix(system, entry)
+    if postfix["state"] != "running":
+        put_back(f"postfix is {postfix['state']} after the restart")
+    if uses and not postfix["uses"]:
+        put_back(f"Postfix does not read {LOOP_TABLE} (header_checks is {postfix['header_checks'] or 'empty'})")
+    if uses is False and postfix["uses"]:
+        put_back(f"Postfix still reads {LOOP_TABLE} (header_checks is {postfix['header_checks']})")
+    _note_change(system, key, {"action": action, "when": int(time.time()), "ok": True, "said": done, "backup": stamp})
+    system.say(f"{done}. The old files are kept as {' and '.join(backups)}.")
+
+
+def without_header_checks(extra):
+    """extra.cf with the loop rules no longer read: the loop table taken out of header_checks (its line, Harbor's comment
+    and an empty nested_header_checks with it, where it named that table alone), the rest as it was"""
+    lines = (extra or "").splitlines()
+    value = _setting(extra, "header_checks")
+    if value is None or LOOP_TABLE not in _tables(value):
+        return extra
+    others = [item for item in _tables(value) if item != LOOP_TABLE]
+    kept = []
+    skip = False
+    for line in lines:
+        if skip and line[:1].isspace() and line.strip():
+            continue
+        skip = False
+        if re.match(r"\s*header_checks\s*=", line):
+            skip = True
+            if others:
+                kept.append(f"header_checks = {', '.join(others)}")
+            continue
+        if not others and (re.fullmatch(r"\s*nested_header_checks\s*=\s*", line) or line.startswith("# Harbor: mail ") and "exists nowhere" in line):
+            continue
+        kept.append(line)
+    return "\n".join(kept) + ("\n" if kept else "")
+
+
+def set_split(system, name, on):
+    """Split delivery's loop protection turned on or off on the mail server, and the setting kept with Mail's. Off:
+    extra.cf no longer names custom_loop.pcre (its rules stay in it, for On). On: it names it again where the file has
+    rules (without, the first rule added names it). Postfix restarted with the change, the old put back when it fails"""
+    entry = _entry(system, name)
+    now = loop(system, name)
+    extra = _read(system, entry, EXTRA)
+    if on:
+        if now["header_checks"]["state"] == "other":
+            raise Stop(f"header_checks in extra.cf names other tables ({now['header_checks']['value']}): Harbor leaves it as it is. "
+                       f"Add {LOOP_TABLE} there by hand, or take the line out, and turn it on again.")
+        rules = [item for item in now["rules"] if item["domain"]]
+        new_extra = with_header_checks(extra) if rules and now["header_checks"]["state"] == "missing" else extra
+    else:
+        new_extra = without_header_checks(extra)
+    if new_extra != extra:
+        what, done = (("Turn on loop protection", "Loop protection is on: postfix restarted and reads custom_loop.pcre") if on
+                      else ("Turn off loop protection", "Loop protection is off: postfix restarted without custom_loop.pcre, its rules kept in it"))
+        _change_loop_files(system, entry, name, None, extra, new_extra, what, done, uses=on, note=("", "on" if on else "off"))
+    else:
+        system.say(f"Loop protection is {'on' if on else 'off'}: nothing to change on {name}.")
+    # The setting, with Mail's: the loop protection shown (on) or not under each relay domain
+    mailcow = _mailcow_settings()
+    settings = mailcow.load()
+    if settings:
+        if on:
+            settings["split_delivery"] = True
+        else:
+            settings.pop("split_delivery", None)
+        mailcow.save(settings)
 
 
 # ---- set up on an empty server

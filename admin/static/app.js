@@ -1959,7 +1959,8 @@ const ACTION_TONES = [
 	// Settings changed: gray for now, not purple (1.0.194, tried as fewer colours on a page)
 	["gray", /^(Change|Edit|Rename|Sync setup|Backoffice login|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
 	// Moves or copies data: purple (1.0.194; pink before)
-	["purple", /^(Sync|Copy site|Copy sites|Copy from Windows|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup)/],
+	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
+	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup)/],
 	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Turn on|Release|Send|Create|Update)(?!\w)/],
 	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed)(?!\w)/],
 ];
@@ -8804,6 +8805,16 @@ function taskStateIcon(state) {
 // A command can plan its steps (harbor/core/system.py plan): those not reached yet are shown as still to come, and each
 // step it reports is the next of them. A step that is not in the plan comes before those still to come.
 function reachedStep(step) { return !step.pending && !step.skipped; }
+// A task that failed: why it stopped (its last word, said as a warning after the step it was on) belongs to that step,
+// which failed; it is told under it in place of a step of its own, and the step is not ticked. { at, why, said: the
+// warning's own index }, or null when it did not stop so (a site's steps of Multi action, a script without steps)
+function stoppedStep(steps, state) {
+	if (state !== "failed") return null;
+	const said = steps.findLastIndex((step) => !step.site && reachedStep(step));
+	if (said < 1 || steps[said].type !== "warning") return null;
+	const at = steps.slice(0, said).findLastIndex((step) => !step.site && reachedStep(step) && step.type !== "warning");
+	return at < 0 ? null : { at, why: steps[said].text, said };
+}
 function lastReachedStep(t) { return t.steps.filter(reachedStep).pop(); }
 // Multi action: a warning or error in a site's output (lib/bulk_tasks.py) marks the step of that site it came in, and is
 // told under it, so the sites with warnings are seen without the output. One the step already tells (a warning step) is not
@@ -8875,8 +8886,10 @@ function renderTask(t) {
 		if (step.site) lastOfSite[step.site] = index;
 		else lastIndex = index;
 	});
+	const stopped = stoppedStep(t.steps, state);
 	$("#task-steps").replaceChildren(...t.steps.map((step, index) => {
-		const last = index === lastIndex;
+		if (stopped?.said === index) return null;
+		const last = stopped ? index === stopped.at : index === lastIndex;
 		const siteState = step.site && t.siteStates ? t.siteStates[step.site] : "";
 		// Still to come while it runs; not taken when it has ended
 		const running = state === "running" && (!step.site || !siteState || siteState === "running");
@@ -8887,7 +8900,7 @@ function renderTask(t) {
 		// The site in front, unless the step names it already
 		const text = step.site && !step.text.includes(step.site) ? `${step.site}: ${step.text}` : step.text;
 		// A step that went on with a warning: a warning mark, not the tick, and what it said under it
-		const problems = step.problems || [];
+		const problems = [...(step.problems || []), ...(stopped?.at === index ? [stopped.why] : [])];
 		const shown = problems.length && (kind === "done" || kind === "active") ? `${kind} warning` : kind;
 		return el("li", { className: `task-step ${shown}` }, el("span", { className: "task-step-mark", "aria-hidden": "true" }),
 			el("span", { className: "task-step-text" }, el("span", { textContent: text }),
@@ -8896,7 +8909,7 @@ function renderTask(t) {
 				...(step.percent != null && kind === "active" ? [el("span", { className: "task-step-bar", role: "progressbar", ariaValueNow: String(step.percent),
 					ariaValueMin: "0", ariaValueMax: "100" }, el("span", { style: `width: ${Math.max(0, Math.min(100, step.percent))}%` }))] : []),
 				...problems.map((problem) => el("span", { className: "task-step-problem", textContent: problem }))));
-	}));
+	}).filter(Boolean));
 	$("#task-steps").hidden = !t.steps.length;
 	if (follow) followTaskStep();
 	// A script without steps shows what it is doing now
@@ -15099,11 +15112,15 @@ async function openMail(domain = "") {
 	if (part && mailAdmin) return part[3]();
 	drawMailWelcome();
 }
+// A domain of Mail's list found by its name as it reads too (tømrer finds xn--tmrerentreprisen-lxb.dk), by whose it is,
+// or by what its badge says (relay all, non-local; !relay leaves the relay domains out)
+function mailDomainMatches(item, words) {
+	return matchesWords(words, (word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word) || dnsOwnerWords(item).includes(word)
+		|| (item.relay ? mailRelayName(item.relay).toLowerCase().includes(word) : false));
+}
 function drawMailDomains() {
 	const words = searchWords($("#mbox-domain-find").value);
-	// Found by its name as it reads too (tømrer finds xn--tmrerentreprisen-lxb.dk), or by whose it is
-	const shown = mailDomains.filter((item) => matchesWords(words, (word) => item.domain.includes(word) || unicodeNames(item.domain).includes(word)
-		|| dnsOwnerWords(item).includes(word)));
+	const shown = mailDomains.filter((item) => mailDomainMatches(item, words));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
 		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name),
 		...(item.relay ? [el("span", { className: "mail-relay-badge", textContent: mailRelayName(item.relay), title: MAIL_RELAYS.find(([value]) => value === item.relay)[2] })] : []),
@@ -15207,12 +15224,13 @@ function drawMailDomain() {
 					...(domain.relay === "relay" ? [] : [chip("archive", `${mailSize(domain.used_mb)} used of ${mailSize(domain.quota_mb)}`, `Each mailbox up to ${mailSize(domain.mailbox_quota_mb)}`)]),
 					chip("link", `${aliases.length} of ${domain.max_aliases} alias${domain.max_aliases === 1 ? "" : "es"}`)]))),
 		// Settings… for an administrator and a user given them; Delete… an administrator's alone
-		...(mailAdmin || mailData.settings ? [el("div", { className: "mail-head-actions" }, tonedButton("Settings…", "sliders", "teal", () => editMailDomain(domain)),
+		...(mailAdmin || mailData.settings ? [el("div", { className: "mail-head-actions" },
+			tonedButton("Settings…", "sliders", "teal", () => editMailDomain(domain)),
 			...(mailAdmin ? [tonedButton("Delete…", "trash", "red", () => run(() => deleteMailDomain(domain)))] : []))] : []));
-	const group = (icon, title, text, count, action, rows) => el("section", { className: "dns-group mail-group" },
+	const group = (icon, title, text, count, action, rows, rowsClass = "") => el("section", { className: "dns-group mail-group" },
 		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon(icon)), el("strong", { textContent: title }), el("small", { textContent: text }),
 			el("span", { className: "dns-group-count", textContent: String(count) }), ...(action ? [action] : [])),
-		el("div", { className: "dns-group-rows" }, ...rows));
+		el("div", { className: "dns-group-rows" + (rowsClass ? " " + rowsClass : "") }, ...rows));
 	const newMailbox = full ? null : tonedButton("New mailbox…", "plus", "green", () => editMailbox(null));
 	const boxRows = mailboxes.length ? mailboxes.map((box) => el("div", { className: "mail-row" + (box.active === 0 ? " off" : box.active === 2 ? " nologin" : " on") },
 		el("div", { className: "dns-record-name" }, el("strong", {}, el("span", { textContent: box.address, title: box.address }),
@@ -15237,6 +15255,11 @@ function drawMailDomain() {
 		el("div", { className: "dns-record-actions" }, tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAlias(alias))))))
 		: [el("p", { className: "muted mail-none", textContent: "No aliases: mail to another address of the domain is not delivered." })];
 	const dns = el("div", { className: "mail-dns" });
+	// Loop protection, an administrator's, for a domain this server sends back to Google part of: Relay Non-Local (what
+	// has no mailbox here) and Relay (what has). Google sends on what it does not know, so an address it does not know
+	// goes round. Relay All keeps no addresses here to tell from Google's
+	// Only where the mail server is set to share domains with Google (split delivery, on its Relay page)
+	const loop = mailAdmin && mailData.split && MAIL_LOOP_RELAYS.includes(domain.relay) ? el("div", { className: "mail-loop-box" }) : null;
 	// Its other names (alias domains): mail to any address of one comes to the same address here. mailcow has them for a
 	// domain with mailboxes here only (never a relay domain). Each with its own DNS under it, as the domain's
 	const aliasDomains = mailData.alias_domains || [];
@@ -15270,10 +15293,11 @@ function drawMailDomain() {
 			step("shield", mailData.host || "This server", "Takes it in, and signs what it sends with its DKIM key"), arrow(),
 			step("globe", "Its own mail server", "Where its MX points: the mail ends up there")));
 	$("#mail-panel").replaceChildren(head,
-		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", domain.relay === "relay" ? "The addresses passed on to its own mail server: any other is refused" : "Each its own login and mail", mailboxes.length, newMailbox, boxRows),
+		...(relayAll ? [relayNote] : [group("mail", "Mailboxes", domain.relay === "relay" ? "The addresses passed on to its own mail server: any other is refused" : "Each its own login and mail", mailboxes.length, newMailbox, boxRows, "mail-boxes"),
 			group("link", "Aliases", "Addresses that forward to others", aliases.length, tonedButton("New alias…", "plus", "green", newMailAlias), aliasRows),
 			...(aliasDomainGroup ? [aliasDomainGroup] : [])]),
-		...(mailData.dns ? [dns] : []));
+		...(mailData.dns ? [dns] : []), ...(loop ? [loop] : []));
+	if (loop) drawMailLoop(loop);
 	for (const box of aliasDomainDns) drawMailDns(box);
 	// Its DNS for an administrator, and for a user who keeps its zone in Cloudflare: to put right what is missing
 	if (mailData.dns) drawMailDns(dns);
@@ -15363,6 +15387,227 @@ async function drawMailDns(box, after = null, quiet = false) {
 	// Every record right and nothing to do on any row: no empty column of buttons, its room the values'. One not right
 	// (or not checked) keeps the columns as they are
 	box.querySelector(".dns-group").classList.toggle("no-actions", found.records.every((item) => item.state === "ok") && actionCounts.every((count) => count === 0));
+}
+// Loop protection of a relay domain (an administrator's): its MX is another mail server (Google), which sends the
+// addresses it does not know here, and this server sends back part of them. A Postfix rule (custom_loop.pcre, named by
+// header_checks in extra.cf) refuses what the other server then sends back again, so an address that exists nowhere
+// does not go round. Read on the server mailcow runs on: the way the mail goes, each part of the rule checked, and the file's lines
+// The relays that send part of a domain's mail back to the other mail server: those that may loop
+const MAIL_LOOP_RELAYS = ["nonlocal", "relay"];
+// The codes a loop rule may refuse with, and what each tells the sender to start with
+const MAIL_LOOP_CODES = [["5.1.1", "Recipient address does not exist"], ["5.2.1", "Mailbox is disabled"],
+	["5.4.6", "Routing loop detected"], ["5.7.1", "Delivery not authorized, message refused"]];
+async function drawMailLoop(box, quiet = false) {
+	// While it is read: the card's head alone, with a small ring in it, not a big empty box
+	if (!quiet) box.replaceChildren(el("section", { className: "dns-group mail-group mail-loop" },
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("shield")), el("strong", { textContent: "Loop protection" }),
+			// A button's height kept by one not seen, so the head does not move when the buttons come
+			Object.assign(loadingState("Reading the loop rule on the mail server…", "span"), { className: "loading-state mail-loop-loading" }),
+			el("span", { className: "mail-group-actions" }, el("button", { type: "button", className: "mail-loop-room", tabIndex: -1, ariaHidden: "true" }, svgIcon("plus"), "Add")))));
+	let found;
+	try {
+		found = await api(`/api/mail/domains/${mailPath(mailDomain)}/loop`);
+	} catch (failure) {
+		return box.replaceChildren(mailGroup("shield", "Loop protection", "", el("p", { className: "error mail-none", textContent: failure.message })));
+	}
+	if (found.domain !== mailDomain) return;
+	if (!found.server) {
+		return box.replaceChildren(mailGroup("shield", "Loop protection", "Set on the server mailcow runs on",
+			el("p", { className: "muted mail-none", textContent: `Add the server ${found.host || "mailcow"} runs on under Servers, as any other, and choose Use for Mail on its card: the rule is read and written there.` })));
+	}
+	const domain = found.domain;
+	const mine = found.rules.filter((item) => item.domain === domain);
+	const right = mine.filter((item) => item.host === found.helo);
+	// The other mail server, the domain's own (its rule's), by its name where it is Google
+	const by = mine[0]?.by || found.defaults.by;
+	const [other, otherShort] = mailSplitNames(by);
+	const checks = found.header_checks;
+	const running = found.postfix.state === "running";
+	const active = Boolean(found.relay) && checks.state === "on" && found.postfix.uses && right.length > 0 && running;
+	// The way the mail goes, and where the rule stops it: as the Relay All note shows a relay's way
+	const step = (icon, title, text, tone = "") => el("div", { className: "mail-relay-step" + (tone ? " tone-" + tone : "") },
+		el("span", { className: "mail-relay-step-icon", ariaHidden: "true" }, svgIcon(icon)),
+		el("span", { className: "mail-relay-step-text" }, el("strong", { textContent: title, title }), el("small", { textContent: text })));
+	const arrow = () => el("span", { className: "mail-relay-arrow", ariaHidden: "true" }, svgIcon("chevron"));
+	const flow = el("div", { className: "mail-relay-flow mail-loop-flow" },
+		step("globe", other, `Its MX: what it has no user for is sent on to ${found.helo || found.host}`), arrow(),
+		step("mail", found.helo || found.host, found.relay === "relay" ? `Relay: the addresses with a mailbox here go back to ${otherShort}, any other is refused`
+			: `${mailRelayName(found.relay)}: its mailboxes here keep their mail, the rest goes back to ${otherShort}`), arrow(),
+		active ? step("shield", "The loop is stopped", `Mail ${otherShort} sends back here again is refused: ${right[0]?.code} ${right[0]?.text}`, "ok")
+			: step("alert", "The loop is not stopped", "An address that exists nowhere goes back and forth until a hop limit", "bad"));
+	// Each part the rule needs, with its state: as the DNS rows say theirs
+	const states = { ok: "ok", missing: "missing", differs: "differs", unknown: "unknown" };
+	const check = (icon, title, text, label, state, tip = "") => el("div", { className: "dns-record mail-loop-check", title: tip },
+		el("span", { className: "mail-group-icon", ariaHidden: "true" }, svgIcon(icon)),
+		el("div", { className: "dns-record-name" }, el("strong", { textContent: title }), el("small", { textContent: text, title: text })),
+		el("span", { className: "dns-chip mail-state " + states[state], textContent: label }));
+	const checkRows = [
+		check("send", "Relay in mailcow", found.relay ? MAIL_RELAYS.find(([value]) => value === found.relay)[2] : "Its mail is kept here: nothing goes back to Google",
+			mailRelayName(found.relay), found.relay ? "ok" : "unknown"),
+		check("file", "extra.cf names the rules", checks.state === "missing" ? "No header_checks line: Add puts it in" : `header_checks = ${checks.value}`,
+			checks.state === "on" ? "On" : checks.state === "missing" ? "Missing" : "Other tables", checks.state === "on" ? "ok" : checks.state === "missing" ? "missing" : "differs",
+			checks.state === "other" ? "header_checks names other tables: Harbor leaves it as it is, so add the rule there by hand" : ""),
+		check("server", "Postfix reads them", `As Postfix runs now: header_checks = ${found.postfix.header_checks || "(empty)"}`,
+			found.postfix.uses ? "Yes" : "No", found.postfix.uses ? "ok" : "missing"),
+		check("shield", `A rule for ${domain}`, right.length ? `Line ${right.map((item) => item.number).join(", ")} of custom_loop.pcre`
+			: mine.length ? `For another server name (${mine[0].host}), not ${found.helo}` : "Add writes it from the template",
+			right.length ? "There" : mine.length ? "Other name" : "Missing", right.length ? "ok" : mine.length ? "differs" : "missing"),
+		check("activity", "Postfix", found.postfix.status || found.postfix.state, running ? "Runs" : "Not running", running ? "ok" : "missing")];
+	// Harbor's last change of the rule, and whether postfix ran with it
+	const change = found.change;
+	const changed = change ? el("p", { className: "mail-loop-change " + (change.ok ? "ok" : "bad") }, svgIcon(change.ok ? "check" : "alert"),
+		el("span", { textContent: `${change.ok ? "" : "Failed, put back: "}${change.said} · ${syncAgo(change.when * 1000)}` })) : null;
+	// The file's lines, one a row: a rule from the template says its domain, one of someone's own says so
+	// The domain's own lines of the file, one a row; the file's other lines (other domains', of someone's own) only counted
+	const others = found.rules.length - mine.length;
+	const ruleRows = [...(mine.length ? mine.map((item) => el("div", { className: "dns-record mail-loop-rule this" },
+		el("span", { className: "mail-loop-number", textContent: String(item.number) }),
+		el("code", { className: "dns-record-content wraps", title: item.line }, el("span", { textContent: item.line })),
+		el("div", { className: "dns-record-actions" }, tonedButton("Edit…", "pencil", "gray", () => changeMailLoop(box, found, "edit", item)),
+			tonedButton("Remove…", "trash", "red", () => changeMailLoop(box, found, "remove")))))
+		: [el("p", { className: "muted mail-none", textContent: found.file.exists ? `custom_loop.pcre has no rule for ${domain} yet: Add writes it.` : "There is no custom_loop.pcre yet: Add makes it." })]),
+		...(others ? [el("p", { className: "muted mail-loop-others", textContent: `${others} other line${others === 1 ? "" : "s"} in the file, for other domains or not from the template: left as ${others === 1 ? "it is" : "they are"}.` })] : [])];
+	const canAdd = MAIL_LOOP_RELAYS.includes(found.relay) && !right.length && checks.state !== "other" && Boolean(found.helo);
+	// Not set up for the domain: its head and Add alone, or why it cannot be added
+	if (!mine.length) {
+		const why = canAdd ? "" : checks.state === "other" ? "header_checks in extra.cf names other tables: add the rule there by hand."
+			: !found.helo ? "The mail server's own name could not be read." : "";
+		return box.replaceChildren(el("section", { className: "dns-group mail-group mail-loop" },
+			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("shield")), el("strong", { textContent: "Loop protection" }),
+				el("small", { textContent: `Not set up: an address of ${domain} that exists nowhere goes back and forth` }),
+				el("span", { className: "mail-group-actions" }, ...(canAdd ? [tonedButton("Add loop rule…", "plus", "green", () => changeMailLoop(box, found, "add"))] : []))),
+			...(why ? [el("p", { className: "muted mail-none", textContent: why })] : [])));
+	}
+	box.replaceChildren(el("section", { className: "dns-group mail-group mail-loop" + (active ? " active" : "") },
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("shield")), el("strong", { textContent: "Loop protection" }),
+			el("small", { textContent: `Postfix on ${found.server} refuses mail ${otherShort} sends back for an address that exists nowhere` }),
+			el("span", { className: "mail-group-actions" }, busyButton("Read again", "sync", "teal", () => drawMailLoop(box, true)),
+				...(canAdd ? [tonedButton("Add loop rule…", "plus", "green", () => changeMailLoop(box, found, "add"))] : []))),
+		el("div", { className: "mail-loop-body" }, flow, ...(changed ? [changed] : [])),
+		el("div", { className: "dns-group-rows" }, ...checkRows),
+		el("div", { className: "mail-loop-file" }, el("strong", { textContent: found.file.path }), el("small", { textContent: `On ${found.server}: ${domain}'s rule, the file kept before every change` })),
+		el("div", { className: "dns-group-rows" }, ...ruleRows)));
+}
+// A domain's loop rule added or taken out on the mail server, in the steps window: its files kept, postfix restarted
+// and seen to run, the old put back when it does not
+async function changeMailLoop(box, found, mode, rule = null) {
+	const after = () => run(() => drawMailLoop(box, true));
+	if (mode === "remove") {
+		if (!await ask({ title: `Remove the loop rule of ${found.domain}?`, input: false, danger: true, ok: "Remove",
+			message: `Its line is taken out of custom_loop.pcre on ${found.server}: an address of ${found.domain} that exists nowhere goes back and forth again.\n\n`
+				+ "Both files are kept first, and postfix restarts (mail waits a few seconds). If postfix does not run with the change, the files are put back." })) return;
+		return afterServers(await runServers({ action: "mail_loop", name: found.server, domain: found.domain, mode }), after);
+	}
+	// What the domain's rule names, its own: where its mail comes from (the mail server its MX is), and what the sender
+	// is told; the line it makes shown as it is typed
+	// Edit: the rule's own, its line written again from them (with the server's name as it is now)
+	const defaults = found.defaults;
+	const start = rule ? { by: rule.by, code: rule.code, text: rule.text } : defaults;
+	const by = el("input", { name: "by", value: start.by, placeholder: defaults.by, required: true, maxLength: 253, spellcheck: false, autocapitalize: "off" });
+	// The code a choice of the usual ones, each with its own text put in the field (which may still be changed)
+	const said = MAIL_LOOP_CODES.some(([value]) => value === start.code) ? MAIL_LOOP_CODES : [[start.code, start.text], ...MAIL_LOOP_CODES];
+	const code = premiumSelect({ label: "Code", value: start.code, className: "mail-loop-code",
+		options: said.map(([value, told]) => ({ value, label: value, sub: told })) });
+	const text = el("input", { name: "text", value: start.text, placeholder: defaults.text, required: true, maxLength: 200 });
+	const line = el("span");
+	const preview = () => { line.textContent = mailLoopRule(found.domain, found.helo, by.value.trim().toLowerCase() || defaults.by, code.value || defaults.code, text.value.trim() || defaults.text); };
+	// The text the code chosen gives: one typed in its place stays when the code changes
+	let told = said.find(([value]) => value === start.code)[1];
+	code.addEventListener("change", () => {
+		// The text follows the code, unless it was changed by hand
+		const next = said.find(([value]) => value === code.value)[1];
+		if (!text.value.trim() || text.value.trim() === told) text.value = next;
+		told = next;
+		preview();
+	});
+	for (const field of [by, text]) field.addEventListener("input", preview);
+	preview();
+	const extra = found.header_checks.state === "missing";
+	openFormDialog({ icon: "shield", title: `${rule ? "Edit" : "Add"} the loop rule of ${found.domain}`, ok: rule ? "Save" : "Add loop rule", okIcon: rule ? "check" : "plus",
+		text: rule ? "Its line is written again from these." : "What its MX sends back here is refused.",
+		// Its hint in its label, under it, as the fields of Advanced have theirs: what its Received headers name, Google's
+		// one name, Microsoft's many under outlook.com
+		fields: [el("label", {}, "The other mail server", by,
+			el("small", { className: "hint", textContent: "Google Workspace: mx.google.com · Microsoft 365: *.outlook.com. *. in front matches every server under that name." })),
+			el("div", { className: "ns-grid mail-loop-said" }, el("label", {}, "Code", code), el("label", {}, "What the sender is told", text)),
+			el("div", { className: "ns-section", textContent: "The line in custom_loop.pcre" }),
+			el("code", { className: "dns-record-content wraps mail-loop-preview" }, line),
+			el("p", { className: "hint", textContent: (extra ? "extra.cf gets header_checks too. " : "") + "Kept first; postfix restarts, and is put back if it fails." })],
+		submit: async () => {
+			afterServers(await runServers({ action: "mail_loop", name: found.server, domain: found.domain, mode: "add", by: by.value, code: code.value, text: text.value }), after);
+		} });
+}
+// Split delivery's guide, one button: one window, Google Workspace or Microsoft 365 chosen at its top
+function splitGuideButton(host, domain = "") {
+	return tonedButton("Split guide…", "info", "blue", () => splitGuide(host, domain));
+}
+// Split delivery set up where the domain's MX is, step by step as it reads there, the mail server Harbor uses filled
+// in. Copy: the guide shown as text, to send to whoever keeps that service; Open: its admin page
+function splitGuide(host, domain = "") {
+	const row = (label, value) => el("div", { className: "mail-setup-row" }, el("span", { textContent: label }), el("code", { textContent: value, title: value }));
+	const checks = (items) => el("ul", { className: "mail-guide-checks" }, ...items.map((item) => el("li", {}, svgIcon("check"), el("span", { textContent: item }))));
+	const step = (number, title, path, ...content) => el("section", { className: "mail-setup-section mail-guide-step" },
+		el("div", { className: "mail-setup-head" }, el("span", { className: "mail-setup-icon mail-guide-number", ariaHidden: "true", textContent: String(number) }),
+			el("span", { className: "mail-setup-title" }, el("strong", { textContent: title }), el("small", { textContent: path }))), ...content);
+	const guides = [googleSplitSteps(host, domain, row, checks, step), microsoftSplitSteps(host, domain, row, step)];
+	let shown = guides[0];
+	const body = el("div", { className: "mail-setup mail-guide" });
+	const open = tonedButton("Open", "external", "blue", () => window.open(shown.url, "_blank", "noopener"));
+	const segments = guides.map((guide) => Object.assign(el("button", { type: "button", className: "crontab-seg", ariaPressed: "false" }, svgIcon(guide.icon), guide.name),
+		{ onclick: () => show(guide) }));
+	function show(guide) {
+		shown = guide;
+		segments.forEach((segment, at) => segment.setAttribute("aria-pressed", String(guides[at] === guide)));
+		body.replaceChildren(...guide.steps);
+		open.lastChild.textContent = guide.open;
+	}
+	show(shown);
+	openFormDialog({ icon: "info", title: "Set up split delivery", closeOnly: true,
+		text: `Where the domain's MX is, so what it has no user for goes on to ${host}.`,
+		extra: [Object.assign(tonedButton("Copy", "copy", "purple", async () => {
+			await copyText(shown.text + "\n", $("#form-dialog"));
+			toast(`The guide is copied: send it to whoever keeps the domain's ${shown.name}.`, "ok");
+		}), { title: "The guide shown, as text to send on" }), open],
+		fields: [el("div", { className: "crontab-output mail-guide-choice", role: "group", ariaLabel: "Where the domain's MX is" }, ...segments), body] });
+}
+// Google Workspace's Admin console: the mail server Harbor uses as a route (its name and port), then the rule that
+// sends on what Google has no user for. A change there can take up to an hour
+function googleSplitSteps(host, domain, row, checks, step) {
+	const routeChecks = ["Require secure transport (TLS)"];
+	const ruleChecks = ["Inbound messages", "Internal inbound messages", "All inactive and unrecognised accounts", "Add X-Gm-Original-To header",
+		"Add X-Gm-Spam and X-Gm-Phishy headers", "Change the route", "Also reroute spam"];
+	const text = [`Split delivery between Google Workspace and ${host}${domain ? ` for ${domain}` : ""}`, "",
+		"1. Apps > Google Workspace > Gmail > Hosts: Add route", "   Name: mailcow", `   Mail server: Single host, ${host}, port 25`, ...routeChecks.map((item) => `   [x] ${item}`), "   Save", "",
+		"2. Apps > Google Workspace > Gmail > Routing: Add rule", "   Description: Split delivery -> mailcow", ...ruleChecks.map((item) => `   [x] ${item}`),
+		"   Route: mailcow", "   [x] Require secure transport (TLS)", "   Save"].join("\n");
+	return { name: "Google Workspace", icon: "globe", url: "https://admin.google.com/", open: "Open Admin console", text, steps: [
+		step(1, "Add the mail server as a route", "Gmail › Hosts › Add route, then Save",
+			row("Name", "mailcow"), row("Single host", `${host} : 25`), checks(routeChecks)),
+		step(2, "Send on what Google has no user for", "Gmail › Routing › Add rule, then Save",
+			row("Description", "Split delivery → mailcow"), checks(ruleChecks), row("Route", "mailcow"), checks(["Require secure transport (TLS)"])),
+		el("p", { className: "hint", textContent: "A change there can take up to an hour." })] };
+}
+// Microsoft 365's Exchange admin center, as Microsoft Learn names it: the domain made Internal relay, then a connector
+// that sends what Microsoft 365 has no user for on to the mail server Harbor uses
+function microsoftSplitSteps(host, domain, row, step) {
+	const name = domain || "the domain";
+	const text = [`Split delivery between Microsoft 365 and ${host}${domain ? ` for ${domain}` : ""}`, "",
+		`1. Exchange admin center > Mail flow > Accepted domains: open ${name}`, "   This accepted domain is: Internal relay", "   Save", "",
+		"2. Mail flow > Connectors: Add a connector", "   Connection from: Office 365", "   Connection to: Your organization's email server",
+		"   Name: mailcow", `   Use of connector: Only when email messages are sent to these domains: ${name}`, `   Routing: ${host} (+)`,
+		"   [x] Always use Transport Layer Security (TLS) to secure the connection", `   Validation email: an address on ${host}, then Validate`, "   Create connector"].join("\n");
+	return { name: "Microsoft 365", icon: "mail", url: "https://admin.exchange.microsoft.com/", open: "Open admin center", text, steps: [
+		step(1, "Make the domain Internal relay", "Mail flow › Accepted domains, then Save", row("Domain", name), row("Type", "Internal relay")),
+		step(2, "Add a connector to the mail server", "Mail flow › Connectors › Add a connector",
+			row("From", "Office 365"), row("To", "Your organization's email server"), row("Name", "mailcow"),
+			row("Used for", domain ? `Mail sent to ${domain}` : "Mail sent to these domains"), row("Smart host", host), row("Security", "Always use TLS")),
+		el("p", { className: "hint", textContent: "Validate with an address that has a mailbox on mailcow. The loop rule is written for Google's headers." })] };
+}
+// A domain's loop rule as the mail server writes it (harbor/server/mail_server.py loop_rule), to be seen before it is
+const mailLoopEscaped = (name) => name.replaceAll(".", "\\.");
+function mailLoopRule(domain, host, by, code, text) {
+	const other = by.startsWith("*.") ? "[^ ]*\\." + mailLoopEscaped(by.slice(2)) : mailLoopEscaped(by);
+	return `/^Received: from ${mailLoopEscaped(host)} .*by ${other} .*for <[^>]+@${mailLoopEscaped(domain)}>/  REJECT ${code} ${text.split(/\s+/).join(" ")}`;
 }
 // A record as it is sent to whoever keeps the domain's DNS: what to make (or change), its name, type and value. An SPF
 // record there keeps its other senders: what lets this server send is put in after v=spf1
@@ -15527,14 +15772,16 @@ async function showMailRelay() {
 	$("#mail-panel").replaceChildren(mailServerBar("relay"), head,
 		...(found.differ.length ? [el("p", { className: "relay-warning" }, svgIcon("alert"),
 			el("span", { textContent: `The two files do not say the same: ${found.differ.join(", ")}. Save writes the list below in both.` }))] : []),
-		el("section", { className: "dns-group mail-group" },
-			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("send")), el("strong", { textContent: "May send without a login" }),
-				el("small", { textContent: "Postfix lets them relay, and Rspamd does not score them as strangers" })),
-			list, el("div", { className: "relay-row relay-add" }, network, label, add)), yours,
+		// mailcow's own first, as what is always there; then the list that may be changed, and your address under it
 		el("section", { className: "dns-group mail-group" },
 			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("lock")), el("strong", { textContent: "Always" }),
 				el("small", { textContent: "mailcow's own: the server itself and its containers" })),
 			el("div", { className: "relay-base" }, ...found.base.map((item) => el("code", { className: "dns-chip", textContent: item })))),
+		el("section", { className: "dns-group mail-group" },
+			el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("send")), el("strong", { textContent: "May send without a login" }),
+				el("small", { textContent: "Postfix lets them relay, and Rspamd does not score them as strangers" })),
+			list, el("div", { className: "relay-row relay-add" }, network, label, add)), yours,
+		splitDeliverySetting(found),
 		el("details", { className: "dns-group mail-group relay-advanced" },
 			el("summary", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("sliders")), el("strong", { textContent: "Advanced: the files" }),
 				el("small", { textContent: "As they are on the server; saved as typed" })),
@@ -15542,6 +15789,41 @@ async function showMailRelay() {
 				el("label", {}, "Postfix: data/conf/postfix/extra.cf", extra),
 				el("label", {}, "Rspamd: data/conf/rspamd/override.d/options.inc", options),
 				el("div", { className: "relay-files-actions" }, saveFiles))));
+}
+// Split delivery: a domain's MX is another mail server (Google Workspace, say), which sends on what it has no user for,
+// and this server sends back what it does not keep. Off by default; on, a Relay Non-Local or Relay domain shows its loop
+// protection, its rule naming its own other mail server, code and message. Turning it off touches nothing on the
+// server: the rules there stay, and are seen again when it is turned on
+const MAIL_SPLIT_GOOGLE = "mx.google.com";
+// The other mail server by the service it is, where it is one of the two the guide has: its name, and a short one
+function mailSplitNames(by) {
+	const name = String(by || "").replace(/^\*\./, "");
+	if (name === MAIL_SPLIT_GOOGLE || name === "google.com" || name.endsWith(".google.com")) return ["Google Workspace", "Google"];
+	if (name === "outlook.com" || name.endsWith(".outlook.com")) return ["Microsoft 365", "Microsoft 365"];
+	return [by, by];
+}
+function splitDeliverySetting(found) {
+	const on = Boolean(found.split);
+	const segments = el("div", { className: "cf-segments", role: "radiogroup", ariaLabel: "Loop protection for relay domains" },
+		...[["Off", false], ["On", true]].map(([label, value]) => el("button", { type: "button", role: "radio", ariaChecked: String(on === value),
+			className: "cf-segment" + (on === value ? " active" : ""), textContent: label, onclick: () => on !== value && run(async () => {
+				// On the mail server itself, in the steps window: extra.cf names the rules or not, and postfix restarts
+				if (!await ask({ title: value ? "Turn on loop protection?" : "Turn off loop protection?", input: false, danger: !value, ok: value ? "Turn on" : "Turn off",
+					message: (value ? `extra.cf on ${found.server} names custom_loop.pcre again where it has rules, and relay domains show their loop protection.`
+						: `extra.cf on ${found.server} no longer names custom_loop.pcre: an address of a split domain that exists nowhere goes back and forth again. Its rules stay in the file, for On.`)
+						+ "\n\nBoth files are kept first, and postfix restarts (mail waits a few seconds). If postfix does not run with the change, the files are put back." })) return;
+				afterServers(await runServers({ action: "mail_split", name: found.server, on: value }), () => run(showMailRelay));
+			}) })));
+	return el("section", { className: "dns-group mail-group" },
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("shield")), el("strong", { textContent: "Split delivery" }),
+			el("small", { textContent: "Domains whose MX is another mail server, which sends on what it has no user for" }),
+			// Split delivery's own, loop protection on or not: at the right of its head
+			el("span", { className: "mail-group-actions" }, splitGuideButton(found.host))),
+		el("div", { className: "cf-setting" }, el("div", { className: "cf-setting-text" },
+			el("strong", { textContent: "Loop protection for relay domains" }),
+			el("small", { textContent: on ? "A Relay Non-Local or Relay domain shows its loop protection under Mail: a Postfix rule that refuses what its other mail server sends back for an address that exists nowhere. Each domain's rule names its own mail server, code and message."
+				: "Turn it on where a domain's MX is another mail server that sends unknown addresses here. Off, Postfix does not read custom_loop.pcre; its rules stay in it, for On." })),
+			segments));
 }
 // ---- The mail server's tabs: what mailcow's own UI is logged in for, here. Each part's page: the tabs, its head (what
 // it is, its counts, its buttons), and its list; an empty one says so as Mail's welcome does
@@ -16175,10 +16457,21 @@ async function deleteMailDomain(domain) {
 	await openMail();
 }
 // A mailbox, new or changed: its name, quota and password; on or off; Delete from the same dialog
+// An address's name before the @ in lower case as it is typed (mailcow keeps it so), the caret where it was
+function lowerCaseField(input) {
+	input.addEventListener("input", () => {
+		const lower = input.value.toLowerCase();
+		if (lower === input.value) return;
+		const { selectionStart: start, selectionEnd: end } = input;
+		input.value = lower;
+		input.setSelectionRange(start, end);
+	});
+	return input;
+}
 function editMailbox(box) {
 	const domain = mailData.domain;
 	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
-	const local = el("input", { name: "local_part", required: true, placeholder: "name", ...ignore, autocapitalize: "off" });
+	const local = lowerCaseField(el("input", { name: "local_part", required: true, placeholder: "name", ...ignore, autocapitalize: "off" }));
 	const name = el("input", { name: "full_name", value: box?.name || "", placeholder: "Full name", ...ignore });
 	// Its quota as a size, as the domain's (3 GB, 500 MB): at most a mailbox's quota there
 	const quota = sizeField("Quota", box?.quota_mb || domain.default_quota_mb || domain.mailbox_quota_mb, "Required", "GB");
@@ -16284,8 +16577,13 @@ function mailboxSetup(box) {
 			"If it asks for the servers:"] : ["In Outlook, Apple Mail, Thunderbird or on a phone, set it up by hand (IMAP) with these:"]),
 		`Username: ${box.address}`, `Incoming (IMAP): ${host}, port 993, SSL/TLS`, `Outgoing (SMTP): ${host}, port 465, SSL/TLS (or 587, STARTTLS)`,
 		"The outgoing server needs the same username and password."].join("\n");
-	const automaticBox = el("div", { className: "mail-setup-automatic" }, loadingState("Checking its DNS…"));
-	api(`/api/mail/domains/${mailPath(box.address.split("@")[1])}/automatic`).then((found) => {
+	// Split delivery (Relay Non-Local or Relay): the domain's MX, and so its autodiscover and autoconfig, are the other
+	// mail server's, as they should be. Its records not here is right, not something to make: by hand, said as such
+	const split = mailData?.domain?.domain === box.address.split("@")[1] && MAIL_LOOP_RELAYS.includes(mailData.domain.relay);
+	const automaticBox = el("div", { className: "mail-setup-automatic" }, split
+		? section("send", "Split delivery", "The domain's automatic setup finds its other mail server, so a mailbox here is set up by hand below")
+		: loadingState("Checking its DNS…"));
+	if (!split) api(`/api/mail/domains/${mailPath(box.address.split("@")[1])}/automatic`).then((found) => {
 		automatic = found.ready;
 		automaticBox.replaceChildren(found.ready
 			? section("sync", "Automatic", "Outlook, Apple Mail, Thunderbird and phones find the server by the address alone",
@@ -16381,7 +16679,7 @@ function emailChips({ placeholder = "name@example.com", suggestions = [], label 
 }
 function newMailAlias() {
 	const domain = mailData.domain;
-	const local = el("input", { name: "local_part", placeholder: "info (empty: everything else)", autocomplete: "off", spellcheck: false, autocapitalize: "off" });
+	const local = lowerCaseField(el("input", { name: "local_part", placeholder: "info (empty: everything else)", autocomplete: "off", spellcheck: false, autocapitalize: "off" }));
 	// Its addresses as chips; the domain's mailboxes offered as it is typed
 	const goto = emailChips({ placeholder: "name@example.com", label: "Goes to", suggestions: (mailData.mailboxes || []).map((box) => box.address) });
 	const error = el("p", { className: "error", role: "alert" });
@@ -17286,7 +17584,7 @@ function drawDnsRecords() {
 	const types = [...new Set(dnsRecords.map((record) => record.type))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
 	$("#dns-records").replaceChildren(...types.map((type) => {
 		const [, title, text] = DNS_TYPES.find(([value]) => value === type) || [type, type, ""];
-		const records = dnsRecords.filter((record) => record.type === type);
+		const records = dnsRecords.filter((record) => record.type === type).sort(dnsRecordOrder(dnsOpenName()));
 		return el("section", { className: "dns-group dns-group-" + type.toLowerCase(), "data-type": type },
 			el("div", { className: "dns-group-head" }, el("span", { className: "badge dns-type dns-type-" + type.toLowerCase(), textContent: type }),
 				el("strong", { textContent: title }), el("small", { textContent: text }), el("span", { className: "dns-group-count", textContent: String(records.length) })),
@@ -17301,6 +17599,15 @@ function drawDnsRecords() {
 			$("#dns-filter").dispatchEvent(new Event("input"));
 		}
 	}
+}
+// The order of a type's records: the domain itself (@) first, then its names A to Z and a wildcard last; under one name
+// an MX or SRV by priority (lower first), then by what it points to
+function dnsRecordOrder(zone) {
+	const rank = (name) => name === zone ? 0 : name.startsWith("*") ? 2 : 1;
+	const short = (name) => name.endsWith("." + zone) ? name.slice(0, -zone.length - 1) : name;
+	const priority = (record) => Number(record.priority ?? record.data?.priority ?? 0);
+	return (a, b) => rank(a.name) - rank(b.name) || short(a.name).localeCompare(short(b.name), "en", { numeric: true })
+		|| priority(a) - priority(b) || String(a.content ?? "").localeCompare(String(b.content ?? ""), "en", { numeric: true });
 }
 // The domain the filter was typed for
 let dnsFilterZone = null;

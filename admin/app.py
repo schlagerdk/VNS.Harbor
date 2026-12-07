@@ -971,8 +971,35 @@ def api_mail_relay():
         lines = [line for line in said.splitlines() if line.strip()]
         return error(lines[-1] if lines else f"{settings['server']} could not be read.", 502)
     labels = settings.get("labels") or {}
-    return jsonify(server=settings["server"], host=settings["host"], base=found["base"], differ=found["differ"], extra=found["extra"],
+    return jsonify(server=settings["server"], host=settings["host"], split=bool(settings.get("split_delivery")), base=found["base"], differ=found["differ"], extra=found["extra"],
                    options=found["options"], networks=[{"network": item, "label": labels.get(item, "")} for item in found["networks"]])
+
+
+@app.route("/api/mail/domains/<name>/loop")
+def api_mail_loop(name):
+    """A relay domain's loop rule as it is on Mail's mailcow server (harbor servers mail-loop), read back: the domain's
+    relay from mailcow's API, whether extra.cf and Postfix use custom_loop.pcre, its lines, and Harbor's last change"""
+    require_admin()
+    mailcow = mail_server()
+    name = mail_domain_of(name)
+    settings = _mailcow.load()
+    try:
+        relay = _mailcow.domain(mailcow, name)["relay"]
+    except (_mailcow.MailcowError, ValueError) as exc:
+        return error(str(exc), 502)
+    if not settings.get("split_delivery"):
+        return error("Split delivery is off: turn it on under Mail server, Relay.", 409)
+    if not mail_server_name(settings):
+        return jsonify(server="", host=mailcow["host"], domain=name, relay=relay)
+    said = ""
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "mail-loop", settings["server"]], capture_output=True, text=True, timeout=90)
+        said = result.stdout + result.stderr
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        lines = [line for line in said.splitlines() if line.strip()]
+        return error(lines[-1] if lines else f"{settings['server']} could not be read.", 502)
+    return jsonify(**found, host=mailcow["host"], domain=name, relay=relay, change=found["changes"].get(name))
 
 
 @app.route("/api/mail/rspamd/clear", methods=["POST"])
@@ -1505,6 +1532,7 @@ def api_mail_domain(name):
             found = {"domain": _mailcow.domain(mailcow, name), "mailboxes": _mailcow.mailboxes(mailcow, name), "aliases": _mailcow.aliases(mailcow, name),
                      "alias_domains": [{**item, "dns": mail_dns_access(item["domain"])} for item in _mailcow.alias_domains(mailcow, name)],
                      "limit": access.mail_limit(me(), name), "admin": is_admin(), "host": mailcow["host"], "dns": mail_dns_access(name),
+                     "split": bool(mailcow.get("split_delivery")) and is_admin(),
                      "settings": access.mail_settings(me(), name)}
             return jsonify(found)
         return mail_errors(read)
@@ -8184,6 +8212,43 @@ def servers_command(data):
         if not given:
             abort(400, "Nothing to save")
         return f"Save the relay of {name}", harbor + ["mail-relay", name, "--set"], {"HARBOR_MAIL_RELAY": json.dumps(given)}
+    if action == "mail_split":
+        # Split delivery's loop protection on or off on the server Mail's mailcow runs on: extra.cf names
+        # custom_loop.pcre or not (its rules kept), postfix restarted; the setting kept with Mail's once it has worked
+        settings = _mailcow.load()
+        if not settings or settings.get("server") != name:
+            abort(400, "Mail does not use this server")
+        on = bool(data.get("on"))
+        return f"Turn {'on' if on else 'off'} loop protection on {name}", harbor + ["mail-loop", name, "--split", "on" if on else "off"], {}
+    if action == "mail_loop":
+        # A relay domain's loop rule added or taken out on the server Mail's mailcow runs on
+        settings = _mailcow.load()
+        if not settings or settings.get("server") != name:
+            abort(400, "Mail does not use this server")
+        try:
+            domain = _mailcow.domain_name(data.get("domain"))
+        except ValueError:
+            abort(400, "Give the domain the rule is for")
+        if data.get("mode") not in ("add", "remove"):
+            abort(400, "Add or remove the rule")
+        add = data["mode"] == "add"
+        # A rule is added only where split delivery is on; one already there may always be removed
+        if add and not settings.get("split_delivery"):
+            abort(400, "Turn on split delivery under Mail server, Relay, first")
+        if not add:
+            return f"Remove the loop rule of {domain}", harbor + ["mail-loop", name, "--remove", domain], {}
+        # What the rule names, the domain's own: the mail server it shares the domain with (as its Received headers
+        # name it), and the code and words the sender is told
+        by = str(data.get("by") or "mx.google.com").strip().lower().rstrip(".")
+        code = str(data.get("code") or "5.1.1").strip()
+        text = " ".join(str(data.get("text") or "Recipient address does not exist").split())
+        if not re.fullmatch(r"(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}", by):
+            abort(400, "Give the other mail server's name, such as mx.google.com, or *. and a name for every name under it")
+        if not re.fullmatch(r"5\.\d{1,3}\.\d{1,3}", code):
+            abort(400, "Give the code of a refusal, such as 5.1.1")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .,:;'()!?-]{0,199}", text):
+            abort(400, "Give what the sender is told in plain words, up to 200 characters")
+        return f"Add the loop rule of {domain}", harbor + ["mail-loop", name, "--add", domain, "--by", by, "--code", code, "--text", text], {}
     if action == "trust_key":
         # Its SSH host key changed: the one it shows now trusted
         return f"Trust {name}'s new key", harbor + ["trust-key", name], {}

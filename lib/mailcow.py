@@ -87,10 +87,10 @@ def validate(data, current=None):
 		if not SPF_NAME.fullmatch(spf):
 			raise ValueError("Enter the shared SPF record's name, such as _spf.example.com, or leave it empty.")
 		settings["spf"] = spf
-	# Rspamd's own password (for Clear), and the server in Servers it runs on with the names of its relay networks: they
-	# stay with the same server
+	# Rspamd's own password (for Clear), the server in Servers it runs on with the names of its relay networks, and
+	# whether it shares domains with Google (split delivery, its loop protection): they stay with the same server
 	if current.get("host") == host:
-		settings.update({name: current[name] for name in ("rspamd_password", "server", "labels", "address", "pins") if current.get(name)})
+		settings.update({name: current[name] for name in ("rspamd_password", "server", "labels", "address", "pins", "split_delivery") if current.get(name)})
 	return settings
 
 

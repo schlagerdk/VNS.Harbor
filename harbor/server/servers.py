@@ -217,6 +217,16 @@ def ssh(entry, *, password=False):
     return [*argv, "-i", KEY, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"]
 
 
+def login_methods(system, entry):
+    """How the server lets one log in, as it says when nothing is offered (publickey, password, keyboard-interactive):
+    a set, or None when it did not say (not reached)"""
+    argv = [item for item in ssh(entry) if item not in ("-i", KEY)]
+    result = system.run(*argv, "-o", "PreferredAuthentications=none", "-o", "PubkeyAuthentication=no", f"{entry['user']}@{entry['host']}", "true",
+                        check=False, capture=True)
+    found = re.search(r"Permission denied \(([^)]*)\)", (result.stderr or "") + (result.stdout or ""))
+    return {item.strip() for item in found[1].split(",") if item.strip()} if found else None
+
+
 def remote(system, entry, command, input=None, check=True, capture=True):
     """A command as root on the server (with sudo -n when the login is not root)"""
     sudo = "" if entry["user"] == "root" else "sudo -n "
@@ -253,6 +263,13 @@ def add(system, name, host, user="root", port="22", password=""):
     # server that takes keys only would refuse it
     if password and remote(system, entry, "true", check=False).ok:
         password = ""
+    # A server that takes keys only (password logins off, as cloud-init leaves a VM): the password typed cannot help and
+    # is not tried; Harbor's key is put there through Proxmox, or said where to put it
+    keys_only = False
+    if password:
+        methods = login_methods(system, entry)
+        if methods is not None and not methods & {"password", "keyboard-interactive"}:
+            password, keys_only = "", True
     system.plan([*([f"Put Harbor's key on {host}"] if password else []), f"Log in to {host} with Harbor's key"])
     if password:
         system.step(f"Put Harbor's key on {host}")
@@ -267,17 +284,19 @@ def add(system, name, host, user="root", port="22", password=""):
                 system.say(f"{host} takes SSH keys only: Harbor's key was put there through Proxmox (its QEMU guest agent).")
             elif re.search(r"Permission denied \(publickey\)", said):
                 hint = proxmox_hint(system)
-                raise Stop(f"{host} takes SSH keys only: password logins are off there. {hint}{'put' if hint else 'Put'} Harbor's key there "
-                           f"(Proxmox: the VM's Cloud-Init, SSH public key, then Regenerate Image and restart it; or ~/.ssh/authorized_keys), "
-                           f"and add it without a password. Harbor's key: {public}")
+                raise Stop(f"{host} takes SSH keys only: password logins are off there. {hint}{'put' if hint else 'Put'} Harbor's key "
+                           f"{key_place(user)}, and add the server again. Harbor's key: {public}")
             else:
                 raise Stop(f"Could not log in to {user}@{host}: {said.splitlines()[-1] if said else 'the password was not accepted'}")
     system.step(f"Log in to {host} with Harbor's key")
     # Added without a password to a VM that has not Harbor's key: put there through Proxmox, as above
     if not remote(system, entry, "true", check=False).ok and not (key_through_proxmox(system, host, user, public) and remote(system, entry, "true", check=False).ok):
+        if keys_only:
+            hint = proxmox_hint(system)
+            raise Stop(f"{host} takes SSH keys only, so the password is not needed: password logins are off there. {hint}{'put' if hint else 'Put'} "
+                       f"Harbor's key {key_place(user)}, and add the server again. Harbor's key: {public}")
         raise Stop(f"Harbor's key does not let it in as root on {user}@{host} (a login other than root needs passwordless "
-                   f"sudo). Add the server with its password, or put Harbor's key in ~/.ssh/authorized_keys there "
-                   f"(Proxmox: the VM's Cloud-Init, SSH public key): {public}")
+                   f"sudo). Add the server with its password, or put Harbor's key {key_place(user)}: {public}")
     entry["added"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     found = servers(system)
     found[name] = entry
@@ -287,6 +306,16 @@ def add(system, name, host, user="root", port="22", password=""):
     except Stop:
         pass
     system.say(f"{name} ({user}@{host}) is added. Harbor reaches it with its own key; no password is kept.")
+
+
+def key_place(user):
+    """Where Harbor's key is put for the login it is added with. Proxmox's Cloud-Init puts it on the VM's own user
+    (such as ubuntu), never on root: a server added as root with the key put there so is still refused"""
+    if user == "root":
+        return ("in /root/.ssh/authorized_keys there (Proxmox's Cloud-Init puts it on the VM's own user, such as ubuntu, not on "
+                "root: then add the server with that login, which needs passwordless sudo)")
+    return (f"in ~{user}/.ssh/authorized_keys there (Proxmox: the VM's Cloud-Init, SSH public key, then Regenerate Image and "
+            "restart it)")
 
 
 def proxmox_hint(system):
