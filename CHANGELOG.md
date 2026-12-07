@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.211] - Unreleased
+
+### Changed
+
+- Usage: the server an environment runs on is in that server's own colour, as on Health and Servers; every one was the
+  same green
+- Mail: the server a message was sent from, and a domain's server on Mail DNS, are in that server's own colour; a
+  site's environment on another server shows that server's colour and name too
+
 ## [1.0.210] - 2026-12-07
 
 ### Changed

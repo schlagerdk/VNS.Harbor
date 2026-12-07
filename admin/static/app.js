@@ -2502,10 +2502,12 @@ const osLogos = {
 function remoteIcon(env) {
 	const os = env.mode === "windows" ? "windows" : "linux";
 	// Its address is an administrator's alone
-	const label = `Remote ${os === "windows" ? "Windows" : "Linux"} server` + (currentUser.admin ? `: ${env.host}` : "");
+	// A server Harbor knows by name: named, in that server's colour as everywhere else
+	const name = serverNameOf(env.host);
+	const label = `Remote ${os === "windows" ? "Windows" : "Linux"} server` + (name ? ` ${name}` : "") + (currentUser.admin ? `: ${env.host}` : "");
 	const icon = el("span", { className: "remote-icon", title: label, ariaLabel: label }, svgIcon("server"));
 	icon.append(el("span", { className: "os-logo os-" + os, innerHTML: osLogos[os] }));
-	return icon;
+	return name ? toneServer(icon, name) : icon;
 }
 
 function environmentLabel(site, env) {
@@ -12900,8 +12902,12 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 			name?.prepend(el("span", { className: "usage-env-bend", ariaHidden: "true" }, svgIcon("corner")));
 			name?.append(el("span", { className: "badge usage-kind env-" + String(item.environment || "").toLowerCase(), textContent: item.environment || item.target }),
 				// Local plain; remote in its own colour, with its server's OS and name
-			el("small", { className: "usage-owner none usage-where" + (local && !named ? "" : " remote"), title: named ? whereTitle.replace(/^This server/, server) : whereTitle },
-				...(local && !named ? [] : [el("span", { className: "os-logo", innerHTML: osLogos[item.windows ? "windows" : "linux"] })]), where),
+			((chip) => {
+				// A server Harbor knows by name in its own colour, as everywhere else (not one only known by its address)
+				const known = named ? server : env?.host && !item.windows && serverName(env.host) !== env.host ? serverName(env.host) : "";
+				return known ? toneServer(chip, known) : chip;
+			})(el("small", { className: "usage-owner none usage-where" + (local && !named ? "" : " remote"), title: named ? whereTitle.replace(/^This server/, server) : whereTitle },
+				...(local && !named ? [] : [el("span", { className: "os-logo", innerHTML: osLogos[item.windows ? "windows" : "linux"] })]), where)),
 				// Locked alone: said after where it runs (the whole site's is said on the site's line)
 				...(env && !siteOf(item.site)?.locked ? [envLockedMark(siteOf(item.site), env)].filter(Boolean) : []));
 			// One set above the site's before that was held to: it can never be reached, and says so

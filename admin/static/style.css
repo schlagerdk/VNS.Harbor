@@ -2128,6 +2128,9 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-where { display: inline-flex; align-items: center; gap: 5px; }
 .usage-where .os-logo { display: inline-flex; }
 .usage-overview .usage-owner.none.usage-where.remote { background: rgba(57, 197, 187, .13); color: #5fd4cb; box-shadow: inset 0 0 0 1px rgba(57, 197, 187, .3); }
+/* A server Harbor knows by name: its own colour, as its chip has it on Health and Servers */
+.usage-overview .usage-owner.none.usage-where.remote.server-toned { background: color-mix(in srgb, var(--server-tone) 14%, transparent);
+	color: color-mix(in srgb, var(--server-tone) 75%, #fff); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--server-tone) 35%, transparent); }
 .usage-where .os-logo svg { width: 12px; height: 12px; }
 .usage-owner.in-limit, .usage-overview .usage-owner.none.in-limit { background: rgba(210, 153, 34, .12); color: #e3b341; }
 @media (max-width: 640px) { .usage-site-line > .usage-parts-bar, .usage-site-line > .usage-parts-wrap, .usage-site-line > .usage-parts { margin-left: 0; } }
@@ -5151,6 +5154,8 @@ dialog.newsite .locked-field > input.locked-field-input:focus { outline: none; }
 .convert-where.server-toned .ico { color: var(--server-tone); }
 .user-chip.server-toned { color: color-mix(in srgb, var(--server-tone) 75%, #fff); background: color-mix(in srgb, var(--server-tone) 14%, transparent); }
 .health-site-server.server-toned { color: color-mix(in srgb, var(--server-tone) 75%, #fff); background: color-mix(in srgb, var(--server-tone) 14%, transparent); }
+.rspamd-sender.server-toned, .dns-chip.server-toned { border-color: color-mix(in srgb, var(--server-tone) 40%, var(--line)); background: color-mix(in srgb, var(--server-tone) 12%, transparent); color: color-mix(in srgb, var(--server-tone) 75%, #fff); }
+.rspamd-sender.server-toned > .ico, .dns-chip.server-toned > .ico, .remote-icon.server-toned > .ico { color: var(--server-tone); }
 /* Mail, Relay: each network a row (the network, its name, Remove), one more added below; mailcow's own as chips; the two
    files under Advanced */
 .relay-list { display: grid; }
