@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.214] - Unreleased
+
+### Added
+
+- Mail settings: the shared SPF record each domain's SPF includes can be chosen (Shared SPF record); empty, Harbor
+  finds _spf beside the mail server's name as before. The mailcow card says which is used
+
+### Changed
+
+- Mail DNS: an SPF that is right by the mail server's own name or address shows the record as it had better be, by the
+  shared SPF record; where Harbor does not keep the domain's DNS, Copy gives it to send on
+
 ## [1.0.213] - 2026-12-07
 
 ### Fixed

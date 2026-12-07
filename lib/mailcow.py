@@ -19,6 +19,8 @@ import urllib.request
 
 SETTINGS = Path("/etc/harbor/secrets/mailcow.json")
 HOST = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
+# A DNS name that may have labels such as _spf
+SPF_NAME = re.compile(r"(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
 KEY = re.compile(r"[A-Za-z0-9-]{16,128}")
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
 LOCAL_PART = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*")
@@ -64,7 +66,7 @@ def load(path=SETTINGS):
 def shown(settings):
 	"""What a page may know of the server: whether there is one, its host, and the server in Servers it runs on; never
 	the key"""
-	return {"configured": True, "host": settings["host"], "server": settings.get("server", "")} if settings else {"configured": False}
+	return {"configured": True, "host": settings["host"], "server": settings.get("server", ""), "spf": settings.get("spf", "")} if settings else {"configured": False}
 
 
 def validate(data, current=None):
@@ -79,6 +81,12 @@ def validate(data, current=None):
 	if not KEY.fullmatch(key or ""):
 		raise ValueError("Paste the API key from mailcow (Configuration, Access, API: read and write).")
 	settings = {"host": host, "key": key}
+	# The shared SPF record each domain's SPF includes, chosen: else found by itself beside the server (spf_include)
+	spf = str(data.get("spf") or "").strip().lower().removeprefix("include:").rstrip(".")
+	if spf:
+		if not SPF_NAME.fullmatch(spf):
+			raise ValueError("Enter the shared SPF record's name, such as _spf.example.com, or leave it empty.")
+		settings["spf"] = spf
 	# Rspamd's own password (for Clear), and the server in Servers it runs on with the names of its relay networks: they
 	# stay with the same server
 	if current.get("host") == host:
@@ -585,10 +593,12 @@ def wanted_records(host, name, key=None, relay="", pending=None, include=""):
 SPF_INCLUDE = {"host": "", "until": 0, "found": ""}
 
 
-def spf_include(host, resolver=None, now=None):
+def spf_include(host, resolver=None, now=None, chosen=""):
 	"""The shared SPF record beside the mailcow server (_spf.example.com for mail.example.com, or under a domain above
 	it), where there is one that lets the server send: each domain's SPF includes it then, so a new address of the
-	server is changed there alone. "" where there is none"""
+	server is changed there alone. "" where there is none. One chosen in the server's settings is that one"""
+	if chosen:
+		return chosen
 	now = now or time.time()
 	if SPF_INCLUDE["host"] == host and SPF_INCLUDE["until"] > now:
 		return SPF_INCLUDE["found"]
@@ -602,6 +612,16 @@ def spf_include(host, resolver=None, now=None):
 			break
 	SPF_INCLUDE.update(host=host, until=now + 3600, found=found)
 	return found
+
+
+def check_spf_include(name, host, resolver=None):
+	"""A shared SPF record chosen in the settings: it is there, and lets the server send (else a ValueError that says)"""
+	resolver = resolver or Resolver()
+	records = [record for record in resolver.txt(name) if flat(record).startswith("v=spf1")]
+	if not records:
+		raise ValueError(f"{name} has no SPF record in public DNS: make it first, such as v=spf1 a:{host} -all.")
+	if not any(spf_allows(record, {"host": host, "allow": ""}, resolver) for record in records):
+		raise ValueError(f"{name} does not let {host} send: put a:{host} in it, or choose another.")
 
 
 def flat(text):
@@ -759,7 +779,8 @@ def check_records(wanted, current, resolver=None):
 			for record in there if ok else []:
 				named = spf_addresses_named(record["content"], item, resolver)
 				if named:
-					extra = {"by_address": named, "by_address_id": record["id"]}
+					# And the record as it had better be: shown, and sent on where Harbor does not keep the DNS
+					extra = {"by_address": named, "by_address_id": record["id"], "better": spf_named(record["content"], named, item["allow"])}
 					break
 		elif item["kind"] == "dmarc":
 			there = [record for record in same if record["type"] == "TXT" and flat(record["content"]).startswith("v=dmarc1")]

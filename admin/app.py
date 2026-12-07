@@ -548,6 +548,8 @@ def api_mail_settings():
     if request.method == "PUT":
         try:
             settings = _mailcow.validate(request.get_json(silent=True), current)
+            if settings.get("spf"):
+                _mailcow.check_spf_include(settings["spf"], settings["host"])
             version = _mailcow.verify(settings)
         except ValueError as exc:
             return error(str(exc))
@@ -556,7 +558,8 @@ def api_mail_settings():
         _mailcow.save(settings)
         audit(f"Set the mailcow server {settings['host']}")
         return jsonify(**_mailcow.shown(settings), version=version)
-    return jsonify(_mailcow.shown(current))
+    # The shared SPF record found by itself, for the settings to say what an empty field means
+    return jsonify(**_mailcow.shown(current), **({"spf_found": _mailcow.spf_include(current["host"])} if current and not current.get("spf") else {}))
 
 
 @app.route("/api/mail/status")
@@ -1105,7 +1108,7 @@ def mail_dns(mailcow, name, relay=None):
     key = _mailcow.dkim(mailcow, name)
     relay = _mailcow.domain(mailcow, name)["relay"] if relay is None else relay
     pending = _mailcow.pending_dkim(name)
-    wanted = _mailcow.wanted_records(mailcow["host"], name, key, relay, pending, _mailcow.spf_include(mailcow["host"]))
+    wanted = _mailcow.wanted_records(mailcow["host"], name, key, relay, pending, _mailcow.spf_include(mailcow["host"], chosen=mailcow.get("spf", "")))
     selector = key["selector"] if key else None
     cloudflare, zone = mail_zone(name)
     if not zone:

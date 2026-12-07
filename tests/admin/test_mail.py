@@ -46,7 +46,7 @@ class ServerTests(unittest.TestCase):
 			mailcow.validate({"host": "other.example.com", "key": ""}, SETTINGS)
 		with self.assertRaises(ValueError):
 			mailcow.validate({"host": "not a host", "key": SETTINGS["key"]})
-		self.assertEqual(mailcow.shown(SETTINGS), {"configured": True, "host": "mail.example.com", "server": ""})
+		self.assertEqual(mailcow.shown(SETTINGS), {"configured": True, "host": "mail.example.com", "server": "", "spf": ""})
 		# The server in Servers it runs on is shown, never its key (1.0.149)
 		self.assertEqual(mailcow.shown({**SETTINGS, "server": "mail-01"})["server"], "mail-01")
 
@@ -134,6 +134,19 @@ class SharedSpfTests(unittest.TestCase):
 		self.assertEqual(mailcow.spf_include("mail.example.com", other, now=1000), "", "one that does not let the server send is not offered")
 		mailcow.SPF_INCLUDE.update(host="", until=0, found="")
 		self.assertEqual(mailcow.spf_include("mail.example.com", self.Fake({}), now=1000), "")
+
+	def test_one_chosen_in_the_settings_is_used_once_it_lets_the_server_send(self):
+		key = "a" * 40
+		settings = mailcow.validate({"host": "mail.example.org", "key": key, "spf": "include:_SPF.Example.org."})
+		self.assertEqual(settings["spf"], "_spf.example.org")
+		self.assertNotIn("spf", mailcow.validate({"host": "mail.example.org", "key": key, "spf": ""}))
+		with self.assertRaises(ValueError):
+			mailcow.validate({"host": "mail.example.org", "key": key, "spf": "not a name"})
+		self.assertEqual(mailcow.spf_include("mail.example.org", self.Fake({}), now=1000, chosen="_spf.example.org"), "_spf.example.org")
+		mailcow.check_spf_include("_spf.example.org", "mail.example.org", self.Fake({"_spf.example.org": ['"v=spf1 a:mail.example.org -all"']}))
+		for records in ({}, {"_spf.example.org": ['"v=spf1 ip4:198.51.100.0/24 -all"']}):
+			with self.assertRaises(ValueError):
+				mailcow.check_spf_include("_spf.example.org", "mail.example.org", self.Fake(records))
 
 	def test_each_domain_includes_it_mailboxes_or_relay(self):
 		for relay in ("", "all"):
@@ -239,7 +252,7 @@ class MailFixTests(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as folder:
 			ns = {"json": json, "os": os, "MAIL_LOCK": threading.Lock(), "MAIL_DNS": os.path.join(folder, "mail-dns.json"), "audit": lambda message: None,
 			      "_mailcow": mock.Mock(dkim=lambda settings, name: None, domain=lambda settings, name: {"relay": ""}, pending_dkim=lambda name: None,
-			                            wanted_records=mailcow.wanted_records, check_records=mailcow.check_records, spf_include=lambda host: "",
+			                            wanted_records=mailcow.wanted_records, check_records=mailcow.check_records, spf_include=lambda host, chosen="": chosen,
 			                            record_body=mailcow.record_body),
 			      "_cloudflare": cloudflare, "mail_zone": lambda name: ({"token": "t"}, {"id": "z1", "name": "shop.dk"}),
 			      "is_admin": lambda: True, "CLOUDFLARE_LOCKS": os.path.join(folder, "locks.json")}
@@ -396,6 +409,10 @@ class SpfByNameTests(unittest.TestCase):
 		# Already through the shared record, or another server by name: nothing to change
 		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 include:_spf.example.com -all"', item, self.resolver()), [])
 		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 a:other.example.net ~all"', item, self.resolver()), [])
+		# Right as it is, and the record as it had better be said with it
+		record = '"v=spf1 include:spf.protection.outlook.com ip4:185.150.199.46 -all"'
+		checked = mailcow.check_records([item], [{"id": "r1", "type": "TXT", "name": "shop.dk", "content": record}], self.resolver())[0]
+		self.assertEqual((checked["state"], checked["better"]), ("ok", "v=spf1 include:_spf.example.com include:spf.protection.outlook.com -all"))
 		# Without the shared record, a:mail.example.com is what Harbor writes itself
 		plain = mailcow.wanted_records("mail.example.com", "shop.dk", relay="all")[0]
 		self.assertEqual(mailcow.spf_addresses_named('"v=spf1 a:mail.example.com ~all"', plain, self.resolver()), [])

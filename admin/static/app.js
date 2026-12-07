@@ -14832,6 +14832,9 @@ async function openMailSettings() {
 		const shown = toolCard({ icon: "mail", tone: allUp ? "blue" : "amber", title: `mailcow ${found.version}`, detail: found.host,
 			state: allUp ? "Runs" : `${down.length} stopped`, stateClass: allUp ? "ok" : "warn", text,
 			rows: [toolRow("Containers", `${found.running} of ${found.total} running`, { on: allUp }),
+				// What each domain's SPF includes: chosen, found by itself, or none (each names the server)
+				toolRow("Shared SPF", mailSettings.spf ? `include:${mailSettings.spf}` : mailSettings.spf_found ? `include:${mailSettings.spf_found} (found by itself)` : "None: each domain names the server",
+					{ on: Boolean(mailSettings.spf || mailSettings.spf_found) }),
 				...(found.disk.total ? [toolRow("Mail storage", `${found.disk.used} of ${found.disk.total} (${found.disk.percent} %)`, { on: Number(found.disk.percent) < 90 })] : []),
 				...down.map((item) => toolRow(item.name, item.state || "stopped", { on: false }))],
 			actions: actions() });
@@ -14849,12 +14852,17 @@ function askMailServer() {
 	const host = el("input", { name: "mailcow_host", type: "text", ...ignore, autocapitalize: "off", placeholder: "mail.example.com", value: mailSettings.host || "", required: true });
 	const key = el("input", { name: "mailcow_api_key", type: "password", ...ignore, required: !mailSettings.configured,
 		placeholder: mailSettings.configured ? "Kept: leave empty to keep it" : "Paste the API key" });
+	// The shared SPF record each domain's SPF includes: empty, the one Harbor finds beside the server
+	const spf = el("input", { name: "mailcow_spf", type: "text", ...ignore, autocapitalize: "off", value: mailSettings.spf || "",
+		placeholder: mailSettings.spf_found ? `Found by itself: ${mailSettings.spf_found}` : "_spf.example.com" });
 	openFormDialog({ icon: "mail", title: mailSettings.configured ? "mailcow server" : "Connect mailcow", ok: mailSettings.configured ? "Save" : "Connect",
 		text: "Harbor tries it against mailcow before it is kept. The key is kept for root only, and never shown again.",
 		fields: [el("div", { className: "ns-grid" }, el("label", {}, "Server", host), el("label", {}, "API key", key)),
-			el("p", { className: "hint", textContent: "mailcow, Configuration, Access, API: the key with read and write access, and this server's public address under Allow API access from." })],
+			el("p", { className: "hint", textContent: "mailcow, Configuration, Access, API: the key with read and write access, and this server's public address under Allow API access from." }),
+			el("label", {}, "Shared SPF record", spf),
+			el("p", { className: "hint", textContent: "Each domain's SPF includes it (include:_spf.example.com), so a new address of the server is changed there alone. Empty: Harbor looks for _spf beside the server's name, and else names the server itself." })],
 		submit: async () => {
-			const saved = await api("/api/mail/settings", { method: "PUT", json: { host: host.value.trim(), key: key.value.trim() } });
+			const saved = await api("/api/mail/settings", { method: "PUT", json: { host: host.value.trim(), key: key.value.trim(), spf: spf.value.trim() } });
 			toast(`mailcow ${saved.version} reached.`, "ok");
 			await refreshDnsMenu();
 			await openMailSettings();
@@ -15123,13 +15131,18 @@ async function drawMailDns(box, after = null, quiet = false) {
 		// What is there now, under one that differs: a line each, indented after a bent arrow
 		const now = item.state === "differs" ? item.current.map((record) => el("div", { className: "mail-dns-now" }, svgIcon("corner"),
 			el("span", { className: "mail-dns-now-label", textContent: item.current.length > 1 ? `Now (${record.type})` : "Now" }),
-			el("code", { className: "dns-record-content", textContent: record.content, title: record.content }))) : [];
+			el("code", { className: "dns-record-content", textContent: record.content, title: record.content })))
+			// Right, but by the server's address or name where the shared SPF record would do: that record, as it had
+			// better be
+			: item.better ? [el("div", { className: "mail-dns-now better", title: `${item.by_address.join(", ")} put by ${item.allow}: a new address of the mail server is changed in one place then` },
+				svgIcon("corner"), el("span", { className: "mail-dns-now-label", textContent: "Better" }),
+				el("code", { className: "dns-record-content", textContent: item.better, title: item.better }))] : [];
 		return [el("div", { className: "dns-record mail-dns-row" + (now.length ? " has-now" : ""), title: item.what },
 			el("div", { className: "dns-record-name" }, el("strong", { textContent: short }), el("small", { textContent: item.what })),
 			el("span", { className: "badge dns-type dns-type-" + item.type.toLowerCase(), textContent: item.type }),
 			el("code", { className: "dns-record-content wraps", title: shownValue }, el("span", { textContent: shownValue })),
 			el("div", { className: "dns-record-chips" }, el("span", { className: "dns-chip mail-state " + tone, textContent: label })),
-			el("div", { className: "dns-record-actions" }, ...(!found.zone && (item.state === "missing" || item.state === "differs")
+			el("div", { className: "dns-record-actions" }, ...(!found.zone && (item.state === "missing" || item.state === "differs" || item.better)
 				? [Object.assign(tonedButton("Copy", "copy", "purple", () => copyMailDns([item], `${item.type} ${short}`)), { title: "What to add or change, as text to send on" })] : []),
 				...(found.zone && item.state === "missing" ? [Object.assign(busyButton("Add", "plus", "green", () => fixMailDns(box, { kinds: [item.kind] })),
 				{ title: `Make ${item.type} ${short} in ${found.zone.name} in ${found.zone.simply ? "Simply.com" : "Cloudflare"}` })] : []), ...(found.zone && item.state === "differs" ? [busyButton("Fix…", "sync", "amber", async () => {
@@ -15177,13 +15190,15 @@ async function drawMailDns(box, after = null, quiet = false) {
 // record there keeps its other senders: what lets this server send is put in after v=spf1
 function mailDnsText(item) {
 	const now = item.current[0]?.content || "";
-	const spf = item.kind === "spf" && item.state === "differs" && now
-		? now.replace(/"\s*"/g, "").replace(/^"|"$/g, "").replace(/^v=spf1\b/i, `v=spf1 ${item.allow}`) : "";
+	// Right but better by the shared SPF record: changed to that
+	const change = item.state === "differs" || Boolean(item.better);
+	const spf = item.better || (item.kind === "spf" && item.state === "differs" && now
+		? now.replace(/"\s*"/g, "").replace(/^"|"$/g, "").replace(/^v=spf1\b/i, `v=spf1 ${item.allow}`) : "");
 	const value = item.type === "SRV" ? `${item.data.priority} ${item.data.weight} ${item.data.port} ${item.data.target}` : spf || item.content;
-	return [`${item.state === "differs" ? "Change" : "Add"} a ${item.type} record (${item.what})`, `Name: ${item.name}`,
+	return [`${change ? "Change" : "Add"} a ${item.type} record (${item.what})`, `Name: ${item.name}`,
 		...(item.type === "MX" ? [`Priority: ${item.priority}`] : []),
 		...(item.type === "SRV" ? ["Priority, weight, port and target: " + value] : [`Value: ${value}`]),
-		...(item.state === "differs" && now ? [`It is now: ${now.replace(/"\s*"/g, "").replace(/^"|"$/g, "")}`] : [])].join("\n");
+		...(change && now ? [`It is now: ${now.replace(/"\s*"/g, "").replace(/^"|"$/g, "")}`] : [])].join("\n");
 }
 async function copyMailDns(items, what) {
 	await copyText(items.map(mailDnsText).join("\n\n") + "\n", $("#mail-panel"));
