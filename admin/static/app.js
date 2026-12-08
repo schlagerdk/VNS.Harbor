@@ -15133,8 +15133,8 @@ function drawMailDomains() {
 	const words = searchWords($("#mbox-domain-find").value);
 	const shown = mailDomains.filter((item) => mailDomainMatches(item, words));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
-		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name, mailRelayNote(item.relay)),
-		...(item.relay === "all" ? [] : [el("small", { className: "mail-domain-count", textContent: `${item.mailboxes}/${item.limit ?? item.max_mailboxes}`, title: "Mailboxes, and how many it may have" })])))
+		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name, mailRelayNote(item.relay),
+			item.relay === "all" ? null : el("small", { className: "mail-domain-count", textContent: `${item.mailboxes}/${item.limit ?? item.max_mailboxes}`, title: "Mailboxes, and how many it may have" }))))
 		: [el("p", { className: "muted dns-zones-none", textContent: mailDomains.length ? "No domain matches." : "No domains yet." })]));
 }
 // Safari takes a field named for mail as an email address, and offers saved logins in it: not named so, and read only
@@ -17155,12 +17155,14 @@ function dnsOwnerWords(zone) {
 	return owner ? `${owner.text} ${owner.tone}`.toLowerCase() : "not set";
 }
 // Its name, and whose it is on a line under it in its tone (a user's, our own, a customer's): read whole, never cut
-// The name and, on the line under it, whose it is and what else is said of it (extra: a mail domain's relay), so the
-// name has the row's whole width
-function domainRowText(item, name, extra = []) {
+// The name and, on the line under it, whose it is and what else is said of it (extra: a mail domain's relay, at the
+// right), so the name has the row's whole width; aside: said at the right of the name (a mail domain's count). Each in
+// its own column down the list, whatever the length of the name before it
+function domainRowText(item, name, extra = [], aside = null) {
 	const owner = dnsOwnerOf(item);
 	const under = [...(owner ? [el("small", { className: "dns-zone-owner " + owner.tone, title: owner.title }, svgIcon(owner.tone === "own" ? "flag" : "user"), el("span", { textContent: owner.text }))] : []), ...extra];
-	return el("span", { className: "dns-zone-text" }, el("span", { className: "dns-zone-name", textContent: name }),
+	const named = el("span", { className: "dns-zone-name", textContent: name });
+	return el("span", { className: "dns-zone-text" }, aside ? el("span", { className: "dns-zone-top" }, named, aside) : named,
 		...(extra.length ? [el("span", { className: "dns-zone-meta" }, ...under)] : under));
 }
 // The domains at Simply.com (an administrator's, with its account set up): read beside Cloudflare's, and listed with them

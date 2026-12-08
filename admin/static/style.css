@@ -4797,11 +4797,11 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 	.mail-row .mail-usage, .mail-row.alias .dns-record-content, .mail-dns-row .dns-record-content { grid-column: 1 / -1; grid-row: 2; }
 	.mail-row.alias .dns-record-arrow, .mail-dns-row .dns-type { display: none; }
 }
-/* A mail domain's row: its name over the row's width, whose it is and its relay under it, its count whole at the right */
+/* A mail domain's row: its name and count on the first line, whose it is and its relay under it */
 #mail-domains { min-width: 0; }
 #mail-domains .dns-zone { min-width: 0; max-width: 100%; }
 #mail-domains .dns-zone > span { flex: 1 1 0; }
-#mail-domains .dns-zone .mail-domain-count { flex: none; min-width: auto; overflow: visible; margin-left: 0; }
+#mail-domains .dns-zone .mail-domain-count { min-width: auto; overflow: visible; margin-left: 0; }
 #mail-domains .dns-zone.active { border-color: rgba(88, 166, 255, .5); background: rgba(88, 166, 255, .12); }
 #mail-domains .dns-zone.active > .ico { color: #9ecbff; }
 .dns-chip.relay { background: rgba(56, 139, 253, .16); color: #79c0ff; }
@@ -4825,10 +4825,16 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .dns-zone-owner.user { color: #7ee787; }
 .dns-zone-owner.own { color: #d2a8ff; }
 .dns-zone-owner.customer { color: #79c0ff; }
-/* More than whose it is on that line (a mail domain's relay, in its card's colour): side by side, cut where the room ends */
-.dns-zone .dns-zone-meta { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
-.dns-zone .dns-zone-meta > small { flex: none; }
-.dns-zone .dns-zone-relay { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; font-weight: 500; white-space: nowrap; color: #79c0ff; }
+/* Lined up down the list: the name and (Mail) its count on the first line, the count at the right; whose it is at the
+   left of the line under it and its relay at the right, in its card's colour, so each kind stands in its own column
+   whatever the length of the name before it */
+.dns-zone .dns-zone-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.dns-zone .dns-zone-top > .dns-zone-name { flex: 1 1 auto; }
+.dns-zone .dns-zone-top > small { flex: none; }
+.dns-zone .dns-zone-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dns-zone .dns-zone-meta > .dns-zone-owner { flex: 0 1 auto; }
+.dns-zone .dns-zone-meta > .dns-zone-owner > span { overflow: hidden; text-overflow: ellipsis; }
+.dns-zone .dns-zone-relay { display: flex; flex: none; align-items: center; gap: 5px; margin-left: auto; font-size: 11.5px; font-weight: 500; white-space: nowrap; color: #79c0ff; }
 .dns-zone .dns-zone-relay .ico { width: 11px; height: 11px; color: currentColor; }
 .dns-zone-relay.tone-amber { color: #e3b341; }
 .dns-zone-relay.tone-purple { color: #d2a8ff; }

@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.228] - Unreleased
+
+### Changed
+- Mail: the list of domains is lined up: whose a domain is at the left under its name, its relay at the right and its
+  count on the name's line, so neither moves from row to row with the length of the name before it
+
 ## [1.0.227] - 2026-12-08
 
 ### Changed
