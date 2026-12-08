@@ -4797,14 +4797,13 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 	.mail-row .mail-usage, .mail-row.alias .dns-record-content, .mail-dns-row .dns-record-content { grid-column: 1 / -1; grid-row: 2; }
 	.mail-row.alias .dns-record-arrow, .mail-dns-row .dns-type { display: none; }
 }
-.mail-relay-badge { flex: none; padding: 1px 7px; border-radius: 6px; background: rgba(56, 139, 253, .18); color: #79c0ff; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
-/* A mail domain's row: its name cut with … where the room ends, its relay badge and count whole at the right */
+/* A mail domain's row: its name over the row's width, whose it is and its relay under it, its count whole at the right */
 #mail-domains { min-width: 0; }
 #mail-domains .dns-zone { min-width: 0; max-width: 100%; }
-#mail-domains .dns-zone > span:not(.mail-relay-badge) { flex: 1 1 0; }
-#mail-domains .dns-zone .mail-relay-badge, #mail-domains .dns-zone .mail-domain-count { flex: none; min-width: auto; overflow: visible; margin-left: 0; }
+#mail-domains .dns-zone > span { flex: 1 1 0; }
+#mail-domains .dns-zone .mail-domain-count { flex: none; min-width: auto; overflow: visible; margin-left: 0; }
 #mail-domains .dns-zone.active { border-color: rgba(88, 166, 255, .5); background: rgba(88, 166, 255, .12); }
-#mail-domains .dns-zone.active .ico { color: #9ecbff; }
+#mail-domains .dns-zone.active > .ico { color: #9ecbff; }
 .dns-chip.relay { background: rgba(56, 139, 253, .16); color: #79c0ff; }
 /* How a mail domain takes mail: cards two by two, each its icon in its own colour, its name and what it does, a check
    on the chosen one */
@@ -4826,6 +4825,14 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .dns-zone-owner.user { color: #7ee787; }
 .dns-zone-owner.own { color: #d2a8ff; }
 .dns-zone-owner.customer { color: #79c0ff; }
+/* More than whose it is on that line (a mail domain's relay, in its card's colour): side by side, cut where the room ends */
+.dns-zone .dns-zone-meta { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
+.dns-zone .dns-zone-meta > small { flex: none; }
+.dns-zone .dns-zone-relay { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; font-weight: 500; white-space: nowrap; color: #79c0ff; }
+.dns-zone .dns-zone-relay .ico { width: 11px; height: 11px; color: currentColor; }
+.dns-zone-relay.tone-amber { color: #e3b341; }
+.dns-zone-relay.tone-purple { color: #d2a8ff; }
+.dns-zone-relay.tone-teal { color: #39c5cf; }
 /* Converting a site (and whose a domain is): the choices one under another across the dialog, each on a line, as
    Harbor's other dialogs have their options */
 .root-file-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 4px; }
@@ -5024,7 +5031,6 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 /* A Relay All domain in the user window: a small mark on its chip, and its row says it has no mailboxes */
 .grant-chip-relay { padding: 0 6px; border-radius: 6px; background: rgba(56, 139, 253, .18); color: #79c0ff; font-size: 10.5px; font-weight: 600; }
 .mail-limit-row.relay .mail-limit-icon { color: #79c0ff; }
-.mail-limit-row.relay .mail-relay-badge { flex: none; }
 /* A Relay All domain: a card in its own colour, and the way its mail goes as three steps with arrows between */
 .mail-head { margin-bottom: 14px; }
 .mail-relay-panel { margin-bottom: 14px; padding: 16px; border: 1px solid rgba(57, 197, 207, .32); border-radius: 14px;

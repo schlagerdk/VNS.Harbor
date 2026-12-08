@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.227] - Unreleased
+
+### Changed
+- DNS: a record's name and the names and addresses it points to (CNAME, MX, NS, SRV and PTR's target, an IPv6 address)
+  are in lower case as they are typed, as DNS reads them in any case; TXT and CAA's value keep theirs, where case can
+  matter (a DKIM key, a verification token)
+- DNS: choosing a type in New record puts the caret in its Name, and the dialog opens with it there
+- Mail: a relay domain's kind is said under its name in the list of domains, beside whose it is, in its card's icon and
+  colour (Relay Non-Local amber, Relay purple, Relay All teal), not as a blue badge beside a name it left cut short;
+  the chosen domain's colour no longer takes the icons on that line
+
 ## [1.0.226] - 2026-12-08
 
 ### Fixed

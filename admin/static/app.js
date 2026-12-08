@@ -15133,8 +15133,7 @@ function drawMailDomains() {
 	const words = searchWords($("#mbox-domain-find").value);
 	const shown = mailDomains.filter((item) => mailDomainMatches(item, words));
 	$("#mail-domains").replaceChildren(...(shown.length ? shown.map((item) => el("button", { type: "button", className: "dns-zone" + (item.domain === mailDomain ? " active" : ""),
-		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name),
-		...(item.relay ? [el("span", { className: "mail-relay-badge", textContent: mailRelayName(item.relay), title: MAIL_RELAYS.find(([value]) => value === item.relay)[2] })] : []),
+		ariaCurrent: item.domain === mailDomain ? "true" : "false", onclick: () => run(() => showMailDomain(item.domain)) }, svgIcon("mail"), domainRowText(item, item.name, mailRelayNote(item.relay)),
 		...(item.relay === "all" ? [] : [el("small", { className: "mail-domain-count", textContent: `${item.mailboxes}/${item.limit ?? item.max_mailboxes}`, title: "Mailboxes, and how many it may have" })])))
 		: [el("p", { className: "muted dns-zones-none", textContent: mailDomains.length ? "No domain matches." : "No domains yet." })]));
 }
@@ -15895,6 +15894,13 @@ const MAIL_RELAYS = [["", "Mailboxes here", "Mail is delivered to its mailboxes 
 	["relay", "Relay", "Passed on to its own mail server, for addresses with a mailbox", "send", "purple"],
 	["all", "Relay All", "Passed on to its own mail server, for every address", "globe", "teal"]];
 const mailRelayName = (relay) => (MAIL_RELAYS.find(([value]) => value === relay) || MAIL_RELAYS[0])[1];
+// How a relay domain takes mail, under its name in Mail's list: its card's icon and colour, what it is on hover
+const mailRelayNote = (relay) => {
+	const found = relay && MAIL_RELAYS.find(([value]) => value === relay);
+	if (!found) return [];
+	const [, title, text, icon, tone] = found;
+	return [el("small", { className: "dns-zone-relay tone-" + tone, title: text }, svgIcon(icon), el("span", { textContent: title }))];
+};
 function mailRelayCards(relay = "", onchange = () => {}) {
 	// Each a card with its icon in its own colour, its name and what it does, two by two
 	return el("div", { className: "mail-relay-cards", role: "radiogroup", ariaLabel: "How it takes mail" }, ...MAIL_RELAYS.map(([value, title, text, icon, tone]) =>
@@ -17149,10 +17155,13 @@ function dnsOwnerWords(zone) {
 	return owner ? `${owner.text} ${owner.tone}`.toLowerCase() : "not set";
 }
 // Its name, and whose it is on a line under it in its tone (a user's, our own, a customer's): read whole, never cut
-function domainRowText(item, name) {
+// The name and, on the line under it, whose it is and what else is said of it (extra: a mail domain's relay), so the
+// name has the row's whole width
+function domainRowText(item, name, extra = []) {
 	const owner = dnsOwnerOf(item);
+	const under = [...(owner ? [el("small", { className: "dns-zone-owner " + owner.tone, title: owner.title }, svgIcon(owner.tone === "own" ? "flag" : "user"), el("span", { textContent: owner.text }))] : []), ...extra];
 	return el("span", { className: "dns-zone-text" }, el("span", { className: "dns-zone-name", textContent: name }),
-		...(owner ? [el("small", { className: "dns-zone-owner " + owner.tone, title: owner.title }, svgIcon(owner.tone === "own" ? "flag" : "user"), el("span", { textContent: owner.text }))] : []));
+		...(extra.length ? [el("span", { className: "dns-zone-meta" }, ...under)] : under));
 }
 // The domains at Simply.com (an administrator's, with its account set up): read beside Cloudflare's, and listed with them
 let simplyDomains = [];
@@ -17961,20 +17970,23 @@ function editDnsRecord(record = null) {
 	const typeHead = el("div", { className: "dns-type-head" });
 	const field = (label, input, hint = "") => el("label", { className: "dns-field" }, label, input, ...(hint ? [el("small", { className: "hint", textContent: hint })] : []));
 	const text = (name, props = {}) => el("input", { name, autocomplete: "off", spellcheck: false, ...props });
+	// A name in DNS is the same in any case (RFC 4343): typed in lower case, as Cloudflare and Simply.com show it. Not
+	// TXT or CAA's value, whose case can matter (a DKIM key, a verification token)
+	const host = (name, props = {}) => lowerCaseField(text(name, { autocapitalize: "off", ...props }));
 	const number = (name, value, max = 65535) => el("input", { name, type: "number", min: 0, max, step: 1, inputMode: "numeric", value });
 	const data = record?.data || {};
 	// The name, with the domain after it
 	// Not a name the browser fills in (Safari offered a contact on "name")
-	const name = text("dns_host", { required: true, value: record ? dnsShortName(record.name) : "", "data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other", autocapitalize: "off" });
+	const name = host("dns_host", { required: true, value: record ? dnsShortName(record.name) : "", "data-1p-ignore": "", "data-lpignore": "true", "data-form-type": "other", autocapitalize: "off" });
 	const nameField = el("label", { className: "dns-field" }, "Name", el("span", { className: "dns-name-input" }, name, el("span", { className: "dns-name-suffix", textContent: "." + dnsOpenName() })),
 		el("small", { className: "hint dns-name-hint" }));
 	const ttlPick = premiumSelect({ label: "TTL", className: "dns-ttl-select", value: record?.ttl ?? 1, options: DNS_TTLS.map(([value, label]) => ({ value, label })) });
 	const unquote = (value) => value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
 	// The fields of each type
-	const address = text("dns_address"), target = text("dns_target"), txt = el("textarea", { name: "dns_text", rows: 4, spellcheck: false });
+	const address = host("dns_address"), target = host("dns_target"), txt = el("textarea", { name: "dns_text", rows: 4, spellcheck: false });
 	const mxPriority = number("dns_mx_priority", record?.priority ?? 10);
 	const srvPriority = number("dns_srv_priority", data.priority ?? 10), srvWeight = number("dns_srv_weight", data.weight ?? 5);
-	const srvPort = number("dns_srv_port", data.port ?? ""), srvTarget = text("dns_srv_target", { value: data.target || "" });
+	const srvPort = number("dns_srv_port", data.port ?? ""), srvTarget = host("dns_srv_target", { value: data.target || "" });
 	const caaTag = premiumSelect({ label: "Tag", className: "dns-caa-tag", value: data.tag || "issue",
 		options: [{ value: "issue", label: "issue", sub: "May issue certificates" }, { value: "issuewild", label: "issuewild", sub: "May issue wildcard certificates" }, { value: "iodef", label: "iodef", sub: "Where to report a breach" }] });
 	const caaValue = text("dns_caa_value", { value: data.value || "" }), caaFlags = number("dns_caa_flags", data.flags ?? 0, 255);
@@ -18015,10 +18027,14 @@ function editDnsRecord(record = null) {
 		nameField.querySelector(".dns-name-hint").textContent = nameHints[kind] || "@ for the domain itself, * for every name under it";
 		proxyRow.hidden = !dnsZone || !["A", "AAAA", "CNAME"].includes(kind);
 	};
-	for (const input of types.querySelectorAll("input")) input.onchange = show;
+	// A type chosen: its name is typed next, the caret there (also when the type is chosen with the keys)
+	for (const input of types.querySelectorAll("input")) input.onchange = () => {
+		show();
+		name.focus();
+	};
 	show();
-	// A record changed: its value has the focus, not its name (what is changed is mostly where it points)
-	if (record) ({ A: address, AAAA: address, TXT: txt, SRV: srvTarget, CAA: caaValue }[record.type] || target).dataset.focus = "";
+	// A record changed: its value has the focus, not its name (what is changed is mostly where it points); a new one its name
+	(record ? { A: address, AAAA: address, TXT: txt, SRV: srvTarget, CAA: caaValue }[record.type] || target : name).dataset.focus = "";
 	// A record changed is one type: a dialog of normal width, its type said in the head (SRV's four fields want room)
 	const [, typeTitle, typeAbout] = DNS_TYPES.find(([value]) => value === type0) || [type0, type0, ""];
 	openFormDialog({ icon: dnsZone ? "cloud" : "globe", title: record ? `${record.type} ${dnsShortName(record.name)}` : `New record in ${dnsOpenName()}`, ok: record ? "Save" : "Create record",

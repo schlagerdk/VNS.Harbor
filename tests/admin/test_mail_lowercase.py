@@ -41,6 +41,16 @@ assert.equal(input.selectionStart, 3, "the caret where it was");
 		self.assertIn('el("input", { name: "sender", type: "email"', source)
 		self.assertIn("const lower = address.toLowerCase();", source, "chips in lower case")
 
+	def test_dns_names_lower_case_but_not_text(self):
+		"""A DNS record's names are typed in lower case (SMTP.GOOGLE.COM stood in MX's field); TXT and CAA's value keep
+		theirs, where case can matter (1.0.227)"""
+		source = APP.read_text()
+		self.assertIn('const host = (name, props = {}) => lowerCaseField(text(name, { autocapitalize: "off", ...props }));', source)
+		for name in ("dns_host", "dns_address", "dns_target", "dns_srv_target"):
+			self.assertIn(f'host("{name}"', source, name)
+		self.assertIn('caaValue = text("dns_caa_value"', source)
+		self.assertIn('txt = el("textarea", { name: "dns_text"', source)
+
 	def test_alias_goes_to_as_chips(self):
 		source = APP.read_text()
 		self.assertIn('className: "dns-record-content mail-alias-goto" }, ...alias.goto.map(', source)
