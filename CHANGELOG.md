@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.227] - Unreleased
+## [1.0.227] - 2026-12-08
 
 ### Changed
 - DNS: a record's name and the names and addresses it points to (CNAME, MX, NS, SRV and PTR's target, an IPv6 address)
