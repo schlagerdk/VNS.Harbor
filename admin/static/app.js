@@ -16589,27 +16589,26 @@ function showMailLimits(limits, relay) {
 	if (quotas) quotas.hidden = relay === "relay";
 }
 const mailLimitsOf = (form) => form.querySelector(".mail-limits")?.read() || {};
-// A domain's name filled in (Add to mail… on DNS), and what is done once it is made there in place of opening it in Mail
-function newMailDomain(domain = "", made = null) {
-	const name = el("input", { name: "domain", required: true, placeholder: "example.com", autocomplete: "off", spellcheck: false, autocapitalize: "off", value: domain });
-	// Its DNS made where the domain (or the one it is under) is kept, as the server finds it (mail_zone): an active zone
-	// in Cloudflare first, then a domain whose DNS Simply.com keeps, then one still pending in Cloudflare. Read once and
-	// checked as it is typed; kept elsewhere, the records it needs are listed under the domain, to be made there
+// Make its DNS records, for a domain's name as it is typed: shown only where the domain (or the one it is under) is
+// kept, as the server finds it (mail_zone): an active zone in Cloudflare first, then a domain whose DNS Simply.com
+// keeps, then one still pending in Cloudflare. Read once and checked as it is typed; kept elsewhere, a hint says the
+// records it needs are listed under the domain, to be made there. relay(): whether its MX stays with its own server.
+// {keepers, fields, zoneOf, show}
+function mailDnsOption(name, relay = () => "") {
 	const cloudflare = Boolean(currentUser.cloudflare || currentUser.dns_account);
 	const simply = Boolean(currentUser.simply);
 	const keepers = cloudflare || simply;
 	// [{name, where: "Cloudflare" | "Simply.com", rank}], lower rank first
 	let zones = [];
-	let relay = "";
 	const zoneOf = () => {
 		// As DNS compares it: tømrerentreprisen.dk typed or its punycode, the zone found either way
 		const typed = dnsAscii(name.value.trim().toLowerCase().replace(/\.$/, ""));
 		return zones.filter((zone) => typed === zone.name || typed.endsWith("." + zone.name)).sort((a, b) => b.name.length - a.name.length || a.rank - b.rank)[0] || null;
 	};
-	const dnsText = () => `${relay ? "SPF, DKIM and DMARC (its MX stays with its own mail server)" : "MX, autodiscover, SPF, DKIM and DMARC"} in ${zoneOf()?.name}. Records there now are not changed`;
+	const dnsText = () => `${relay() ? "SPF, DKIM and DMARC (its MX stays with its own mail server)" : "MX, autodiscover, SPF, DKIM and DMARC"} in ${zoneOf()?.name}. Records there now are not changed`;
 	const dns = keepers ? checkOption("make_dns", "Make its DNS records", "", true, "cloud", "orange") : null;
 	const elsewhere = el("p", { className: "hint", hidden: true });
-	const showDns = () => {
+	const show = () => {
 		const zone = zoneOf();
 		if (dns) {
 			dns.hidden = !zone;
@@ -16625,25 +16624,32 @@ function newMailDomain(domain = "", made = null) {
 		elsewhere.textContent = keepers ? `${typed} is neither in Cloudflare nor kept at Simply.com: the records it needs are listed under it, to be made where its DNS is kept.`
 			: "The records it needs are listed under it, to be made where its DNS is kept.";
 	};
-	name.addEventListener("input", showDns);
+	name.addEventListener("input", show);
+	show();
+	Promise.all([
+		cloudflare ? api("/api/dns/zones").then((found) => (found.zones || []).map((zone) => ({ name: dnsAscii(zone.name.toLowerCase()), where: "Cloudflare", rank: zone.status === "active" ? 0 : 2 }))).catch(() => []) : [],
+		simply ? api("/api/dns/simply/domains").then((found) => (found.domains || []).filter((item) => item.at_simply).map((item) => ({ name: dnsAscii(item.ascii), where: "Simply.com", rank: 1 }))).catch(() => []) : [],
+	]).then(([inCloudflare, atSimply]) => { zones = [...inCloudflare, ...atSimply]; show(); });
+	return { keepers, fields: [...(dns ? [dns] : []), elsewhere], zoneOf, show };
+}
+// A domain's name filled in (Add to mail… on DNS), and what is done once it is made there in place of opening it in Mail
+function newMailDomain(domain = "", made = null) {
+	const name = el("input", { name: "domain", required: true, placeholder: "example.com", autocomplete: "off", spellcheck: false, autocapitalize: "off", value: domain });
+	let relay = "";
+	const dns = mailDnsOption(name, () => relay);
 	// Relay All has no mailboxes here: its limits are not asked, and are the least mailcow takes
 	const limits = mailLimitFields();
 	const relays = mailRelayCards("", (value) => {
 		relay = value;
-		showDns();
+		dns.show();
 		showMailLimits(limits, value);
 	});
-	showDns();
-	Promise.all([
-		cloudflare ? api("/api/dns/zones").then((found) => (found.zones || []).map((zone) => ({ name: dnsAscii(zone.name.toLowerCase()), where: "Cloudflare", rank: zone.status === "active" ? 0 : 2 }))).catch(() => []) : [],
-		simply ? api("/api/dns/simply/domains").then((found) => (found.domains || []).filter((item) => item.at_simply).map((item) => ({ name: dnsAscii(item.ascii), where: "Simply.com", rank: 1 }))).catch(() => []) : [],
-	]).then(([inCloudflare, atSimply]) => { zones = [...inCloudflare, ...atSimply]; showDns(); });
 	openFormDialog({ icon: "mail", title: "New mail domain", ok: "Make domain",
-		text: keepers ? "Made in mailcow with its DKIM key; its DNS made where the domain is kept, in Cloudflare or at Simply.com." : "Made in mailcow with its DKIM key. The DNS records it needs are listed under it.",
-		fields: [el("label", {}, "Domain", name), el("div", { className: "ns-section", textContent: "How it takes mail" }), relays, limits, ...(dns ? [dns] : []), elsewhere],
+		text: dns.keepers ? "Made in mailcow with its DKIM key; its DNS made where the domain is kept, in Cloudflare or at Simply.com." : "Made in mailcow with its DKIM key. The DNS records it needs are listed under it.",
+		fields: [el("label", {}, "Domain", name), el("div", { className: "ns-section", textContent: "How it takes mail" }), relays, limits, ...dns.fields],
 		submit: async (form) => {
 			const answer = await api("/api/mail/domains", { method: "POST", json: { domain: name.value.trim(), relay: mailRelayOf(form), ...mailLimitsOf(form),
-				dns: Boolean(zoneOf() && form.elements.make_dns?.checked) } });
+				dns: Boolean(dns.zoneOf() && form.elements.make_dns?.checked) } });
 			toast(answer.steps.join(". ") + ".", "ok");
 			if (made) await made(answer);
 			else await openMail(answer.domain);
@@ -16667,17 +16673,17 @@ function editMailDomain(domain) {
 			await openMail(domain.domain);
 		} });
 }
-// Another name of the domain: made in mailcow with its DKIM key, its DNS made in Cloudflare where it is in the account
+// Another name of the domain: made in mailcow with its DKIM key, its DNS made where it is kept (Cloudflare or
+// Simply.com), offered only when it is kept there
 function newMailAliasDomain(domain) {
 	const name = el("input", { name: "alias", required: true, placeholder: "example.net", autocomplete: "off", spellcheck: false, autocapitalize: "off" });
-	const cloudflare = Boolean(currentUser.dns_account);
-	const dns = cloudflare ? checkOption("make_dns", "Make its DNS records in Cloudflare", "MX, autodiscover, SPF, DKIM and DMARC, where it is in the account. Records there now are not changed", true, "cloud", "orange") : null;
+	const dns = mailDnsOption(name);
 	openFormDialog({ icon: "globe", title: `New alias domain of ${domain.name}`, ok: "Make alias domain",
 		text: `Mail to any address of it comes to the same address of ${domain.name}: info@ the alias domain to info@${domain.name}. Made in mailcow with its DKIM key.`,
-		fields: [el("label", {}, "Alias domain", name), ...(dns ? [dns] : [])],
+		fields: [el("label", {}, "Alias domain", name), ...dns.fields],
 		submit: async (form) => {
 			const made = await api(`/api/mail/domains/${mailPath(domain.domain)}/alias-domains`, { method: "POST",
-				json: { alias: name.value.trim(), dns: Boolean(form.elements.make_dns?.checked) } });
+				json: { alias: name.value.trim(), dns: Boolean(dns.zoneOf() && form.elements.make_dns?.checked) } });
 			toast(made.steps.join(". ") + ".", "ok");
 			await showMailDomain(domain.domain);
 		} });

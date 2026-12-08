@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.226] - Unreleased
+
+### Fixed
+- Mail: New alias domain… offers to make its DNS records only where the alias domain is kept, in Cloudflare or at
+  Simply.com (as New mail domain does), not for every domain whatever its DNS
+- An admin behind Cloudflare's proxy said "The admin site is starting" when mailcow, Cloudflare or another server
+  refused something (an alias domain that is a domain in mailcow already): Cloudflare put its own page in place of the
+  error, which is now sent as 424 and shown as it was said
+
 ## [1.0.225] - 2026-12-07
 
 ### Added

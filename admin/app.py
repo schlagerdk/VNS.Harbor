@@ -4359,6 +4359,16 @@ def headers(response):
     return response
 
 
+@app.after_request
+def past_cloudflare(response):
+    """An API's 502 or 504 (another server, mailcow or Cloudflare refused or did not answer) sent as 424 when the admin
+    is behind Cloudflare's proxy: Cloudflare puts its own page in place of the body of either, and the page then reads
+    no error of its own and says the admin site is starting"""
+    if response.status_code in (502, 504) and request.path.startswith("/api/") and request.headers.get("CF-Ray"):
+        response.status_code = 424
+    return response
+
+
 @app.context_processor
 def asset_version():
     """A version in the address of app.js and style.css that changes with them, so a browser never keeps an old copy"""
