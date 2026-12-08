@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.226] - Unreleased
+## [1.0.226] - 2026-12-08
 
 ### Fixed
 - Mail: New alias domain… offers to make its DNS records only where the alias domain is kept, in Cloudflare or at
