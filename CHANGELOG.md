@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.228] - Unreleased
+## [1.0.228] - 2026-12-08
 
 ### Changed
 - Mail: the list of domains is lined up: whose a domain is at the left under its name, its relay at the right and its
