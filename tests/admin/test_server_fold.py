@@ -64,5 +64,14 @@ class ServerFoldTests(unittest.TestCase):
 		self.assertEqual(out, {key: True for key in out}, out)
 
 
+	def test_the_head_keeps_its_height_when_folded(self):
+		"""Its grid-or-list choice taken out when folded made the head lower: it jumped up and down (1.0.234)"""
+		import re
+		css = (ADMIN / "static/style.css").read_text()
+		folded = [line for line in css.splitlines() if ".site-server-group.folded" in line and ".site-server-layout" in line]
+		self.assertTrue(folded, "no rule for the choice when folded")
+		self.assertTrue(all("visibility: hidden" in line and not re.search(r"display:\s*none", line) for line in folded), folded)
+
+
 if __name__ == "__main__":
 	unittest.main()

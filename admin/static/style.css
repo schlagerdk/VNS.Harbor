@@ -4623,7 +4623,9 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .site-server-head.foldable > :not(.site-server-layout, button, a, input, label) { cursor: pointer; }
 .site-server-fold { flex: none; width: 26px; height: 26px; margin-right: -4px; }
 .site-server-group.folded { gap: 0; }
-.site-server-group.folded > :not(.site-server-head), .site-server-group.folded .site-server-layout { display: none; }
+.site-server-group.folded > :not(.site-server-head) { display: none; }
+/* Its grid-or-list choice hidden, its room kept: the head is as tall folded as open, so it does not jump (1.0.234) */
+.site-server-group.folded .site-server-layout { visibility: hidden; }
 .site-server-group.folded .site-server-head { opacity: .75; }
 .site-server-group.folded .site-server-head:hover:not(:where(:disabled, .disabled, .off)) { opacity: 1; }
 /* A Windows server's sites, listed where they are: its logo, its share, and Read again at the right */
