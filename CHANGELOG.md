@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.236] - Unreleased
+
+### Added
+- Sites: a Windows server's sites are shown as a grid or a list, chosen on its head as on the other servers' (each kept
+  in the browser); in a list each is one row, its binding, links, Files and Edit…
+
 ## [1.0.235] - 2026-12-09
 
 ### Fixed

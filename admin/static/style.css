@@ -4636,6 +4636,8 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 /* The server's name on one line, shortened when there is no room */
 .winlist-group .site-server-head strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .winlist-reread { flex: none; margin-left: auto; }
+/* Its grid-or-list choice right after Read again, at the right as the other servers' */
+.site-server-head .winlist-reread + .site-server-layout { margin-left: 0; }
 .winlist-error { margin: 10px 0 0; }
 .site-emblem.os-icon { border-color: rgba(76, 194, 255, .3); background: linear-gradient(135deg, rgba(76, 194, 255, .14), rgba(88, 166, 255, .1)); }
 .site-emblem.os-icon svg { width: 22px; height: 22px; }

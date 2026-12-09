@@ -82,5 +82,16 @@ class ServerFoldTests(unittest.TestCase):
 		self.assertIn(".site-server-group.folded :is(.site-server-layout, .winlist-reread) { visibility: hidden; }", css)
 		self.assertNotIn("winlist-share", (ADMIN / "static/app.js").read_text())
 
+	def test_a_windows_server_has_grid_or_list_as_the_others(self):
+		"""A Windows server's sites were cards only: no grid-or-list choice on its head (1.0.236)"""
+		js = (ADMIN / "static/app.js").read_text()
+		groups = function_source(js, "windowsSiteGroups")
+		self.assertIn("serverLayoutToggle(key)", groups)
+		self.assertIn('"cards" + (list ? " list" : "")', groups)
+		self.assertIn("windowsSiteCard(server, site, list)", groups)
+		card = function_source(js, "windowsSiteCard")
+		self.assertIn('className: "site-link-group compact"', card)
+
+
 if __name__ == "__main__":
 	unittest.main()

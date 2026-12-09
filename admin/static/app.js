@@ -2301,18 +2301,23 @@ function windowsSiteGroups() {
 		const icon = el("span", { className: "site-server-icon os-icon" });
 		icon.innerHTML = osLogos.windows;
 		// As the other servers' heads: its name and count (its share when the pointer is on its name, as Servers shows it)
+		// Grid or list, its own choice as each server's (kept as "windows:<name>"), at the right after Read again
+		const key = "windows:" + server.name;
+		const list = serverLayout(key) === "list";
 		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name, title: server.share }),
 			el("span", { className: "site-server-count", textContent: String(sites.length) }),
-			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }));
-		return serverFold("windows:" + server.name, el("section", { className: "site-server-group winlist-group" }, head,
+			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }),
+			// On a phone every list is a list: no choice there
+			...(phoneWidth.matches ? [] : [serverLayoutToggle(key)]));
+		return serverFold(key, el("section", { className: "site-server-group winlist-group" }, head,
 			server.error ? el("p", { className: "muted winlist-error", textContent: server.error })
-				: el("div", { className: "cards" }, ...sites.map((site) => windowsSiteCard(server, site)))), head);
+				: el("div", { className: "cards" + (list ? " list" : "") }, ...sites.map((site) => windowsSiteCard(server, site, list)))), head);
 	}).filter(Boolean);
 }
 // A Windows site's card: its folder, Windows, where it is reached (as noted here), and its files a click away
 // A Windows site as a site of Harbor's for whose it is: its folder its name, its binding its environment's
 const windowsAsSite = (site) => ({ name: site.folder, environments: site.binding ? [{ binding: site.binding }] : [] });
-function windowsSiteCard(server, site) {
+function windowsSiteCard(server, site, list = false) {
 	const files = () => run(() => openFiles("", `windows:${server.name}/${site.folder}`));
 	const links = el("div", { className: "site-environment-links" });
 	if (site.binding) {
@@ -2329,6 +2334,10 @@ function windowsSiteCard(server, site) {
 	const own = (button) => { button.addEventListener("click", (event) => event.stopPropagation()); return button; };
 	const emblem = el("span", { className: "site-emblem os-icon" });
 	emblem.innerHTML = osLogos.windows;
+	const binding = el("div", { className: "site-environment-head" }, site.binding ? el("span", { className: "winlist-binding", textContent: site.binding })
+		: el("span", { className: "muted", textContent: "No binding noted" }));
+	const actions = [own(Object.assign(tonedButton("Files", "folder", "blue", files), { title: `The files of ${site.folder}` })),
+		own(Object.assign(tonedButton("Edit…", "pencil", "amber", () => editWindowsSite(server, site)), { title: "Its binding and backend, as noted here" }))];
 	return el("article", { className: "site winlist-site", onclick: files, title: `${site.folder}: its files` },
 		el("div", { className: "site-head" }, emblem,
 			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: site.folder, title: site.folder }),
@@ -2338,17 +2347,14 @@ function windowsSiteCard(server, site) {
 			el("span", { className: "dot" + (site.keep_alive ? " " + site.keep_alive.state : ""),
 				title: !site.keep_alive ? (site.binding ? "Not asked by keep-alive yet" : "No binding noted: keep-alive does not ask it")
 					: site.keep_alive.state === "active" ? `Answered keep-alive at ${site.binding}` : `Not answering at ${site.binding}: ${site.keep_alive.error || "no answer"}` })),
-		el("div", { className: "site-links" },
-			el("div", { className: "site-link-group" },
-				el("div", { className: "site-environment-head" }, site.binding ? el("span", { className: "winlist-binding", textContent: site.binding })
-					: el("span", { className: "muted", textContent: "No binding noted" })),
-				links),
-			// Its files and its note, a row of their own as an environment's are
-			el("div", { className: "site-link-group" },
-				el("div", { className: "site-environment-head" }, el("span", { className: "muted", textContent: "On Windows, over SMB" })),
-				el("div", { className: "site-environment-links winlist-actions" },
-					own(Object.assign(tonedButton("Files", "folder", "blue", files), { title: `The files of ${site.folder}` })),
-					own(Object.assign(tonedButton("Edit…", "pencil", "amber", () => editWindowsSite(server, site)), { title: "Its binding and backend, as noted here" }))))));
+		el("div", { className: "site-links" }, ...(list
+			// In a list, one row as an environment's there: its binding, then its links, Files and Edit… at the right
+			? [el("div", { className: "site-link-group compact" }, binding, el("div", { className: "site-environment-links winlist-actions" }, ...links.childNodes, ...actions))]
+			: [el("div", { className: "site-link-group" }, binding, links),
+				// Its files and its note, a row of their own as an environment's are
+				el("div", { className: "site-link-group" },
+					el("div", { className: "site-environment-head" }, el("span", { className: "muted", textContent: "On Windows, over SMB" })),
+					el("div", { className: "site-environment-links winlist-actions" }, ...actions))])));
 }
 // What a Windows site is, as the other sites' badges say it (read from its web.config or build), and Windows beside it
 function windowsSiteBadges(site) {
