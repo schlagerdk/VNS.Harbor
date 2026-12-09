@@ -118,6 +118,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.current(), "releases/1.0.0-a")
         self.assertIn("python3 /opt/harbor/current/bin/harbor admin update admin.example.test", system.commands)
 
+    def test_rollback_to_an_earlier_release_chosen(self):
+        """Roll back… chooses among the releases kept here, not only the one before this one (1.0.238)"""
+        self.installed(("1.3.0-old", "someone/Other"), ("1.0.0-a", "schlagerdk/VNS.Harbor"), ("1.0.1-b", "schlagerdk/VNS.Harbor"),
+                       ("1.0.2-c", "schlagerdk/VNS.Harbor"))
+        earlier, _ = release.rollback_targets(RecordingSystem(root=self.root))
+        self.assertEqual([item["name"] for item in earlier], ["1.0.1-b", "1.0.0-a"], "newest first, and none from before VNS Harbor")
+        self.assertEqual(main(["self", "rollback", "1.3.0-old"], RecordingSystem(root=self.root)), 1)
+        self.assertEqual(self.current(), "releases/1.0.2-c")
+        self.harbor("self", "rollback", "1.0.0-a")
+        self.assertEqual(self.current(), "releases/1.0.0-a")
+
     def test_no_rollback_to_a_release_from_before_harbor(self):
         """test-01 had the old installation's release beside 1.0.0 and 1.0.1"""
         self.installed(("1.3.0-old", "someone/Other"), ("1.0.0-a", "schlagerdk/VNS.Harbor"))

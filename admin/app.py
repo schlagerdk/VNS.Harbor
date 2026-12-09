@@ -7118,12 +7118,18 @@ def api_run_system_update():
         if state["status"] == "running":
             abort(409, "A system update is already running")
         # A rollback runs as an update does: the admin starts again on the release it goes back to
-        rollback = (request.get_json(silent=True) or {}).get("action") == "rollback"
+        sent = request.get_json(silent=True) or {}
+        rollback = sent.get("action") == "rollback"
         if rollback:
-            earlier = rollback_release()
-            if not earlier:
+            # The release chosen among those kept here, or the one before this one
+            kept = rollback_releases()
+            if not kept:
                 abort(400, "There is no earlier release of Harbor to go back to.")
-            command = ["/usr/bin/python3", HARBOR_COMMAND, "self", "rollback"]
+            name = sent.get("release") or kept[0]["name"]
+            earlier = next((item for item in kept if item["name"] == name), None)
+            if not earlier:
+                abort(400, "That release is not kept here: choose one of the earlier releases.")
+            command = ["/usr/bin/python3", HARBOR_COMMAND, "self", "rollback", earlier["name"]]
         else:
             _, command, _ = build_command({"kind": "update_system"})
         helper = Path(LIB_DIR) / "system_update.py"
@@ -7330,6 +7336,7 @@ def system_update_status(refresh=False):
             app.logger.error("System update check failed: %s", exc)
             response = {"status": "error", "error": "Could not check GitHub for updates. Try again in one minute."}
         response["rollback"] = rollback_release()
+        response["rollbacks"] = rollback_releases()
         SYSTEM_UPDATE_CACHE.update(checked_at=time.monotonic(), result=response)
         return response
 
@@ -7360,16 +7367,22 @@ def api_system_update_auto():
         return jsonify(on=False, time="04:00", last=None, unavailable=True)
 
 
-def rollback_release():
-    """The release a rollback goes back to ({version, name}), or None: only one installed before the one in use, from
-    VNS Harbor (harbor self rollback)"""
+def rollback_releases():
+    """The releases a rollback can go back to ({version, name, installed}), newest first: those installed before the one
+    in use and kept here, from VNS Harbor (harbor self rollback <name>)"""
     try:
         from harbor.core.system import System
         from harbor.install import release
-        earlier, _ = release.rollback_target(System())
+        earlier, _ = release.rollback_targets(System())
     except (ImportError, OSError, ValueError):
-        return None
-    return {"version": earlier["version"], "name": earlier["name"]} if earlier else None
+        return []
+    return [{"version": item["version"], "name": item["name"], "installed": item["installed"]} for item in earlier]
+
+
+def rollback_release():
+    """The release a rollback goes back to by itself ({version, name, installed}): the one before the one in use, or None"""
+    kept = rollback_releases()
+    return kept[0] if kept else None
 
 
 UPDATE_CHECK_LOCK = threading.Lock()

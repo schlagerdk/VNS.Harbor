@@ -142,34 +142,49 @@ def repository_of(system, name):
         return ""
 
 
-def rollback_target(system):
-    """The release a rollback goes back to: the one installed before the one in use, from the same repository (one from
-    before VNS Harbor is never gone back to). None, and why, when there is none."""
+def rollback_targets(system):
+    """The releases a rollback can go back to, newest first: those installed before the one in use and kept here, from
+    the same repository (one from before VNS Harbor, and any before it, is never gone back to). And why, when none."""
     found = releases(system)
     current = next((index for index, item in enumerate(found) if item["current"]), None)
     if current is None:
-        return None, "No release of Harbor is in use."
+        return [], "No release of Harbor is in use."
     if current + 1 >= len(found):
-        return None, "There is no earlier release to go back to."
-    earlier = found[current + 1]
-    if repository_of(system, earlier["name"]) != repository_of(system, found[current]["name"]):
-        return None, f"The release before this one ({earlier['name']}) is from before VNS Harbor: there is no earlier release to go back to."
+        return [], "There is no earlier release to go back to."
+    own = repository_of(system, found[current]["name"])
+    earlier = []
+    for item in found[current + 1:]:
+        if repository_of(system, item["name"]) != own:
+            break
+        earlier.append(item)
+    if not earlier:
+        return [], f"The release before this one ({found[current + 1]['name']}) is from before VNS Harbor: there is no earlier release to go back to."
     return earlier, ""
 
 
-def rollback(system):
-    """The release installed before the one in use is used again, the admin site too: it starts again on that
-    release's code, which also brings its Python packages back to that release"""
+def rollback_target(system):
+    """The release a rollback goes back to by itself: the one installed before the one in use. None, and why, when
+    there is none."""
+    earlier, why = rollback_targets(system)
+    return (earlier[0], "") if earlier else (None, why)
+
+
+def rollback(system, name=""):
+    """An earlier release kept here is used again (the one installed before the one in use, unless another is named),
+    the admin site too: it starts again on that release's code, which also brings its Python packages back to it"""
     from harbor.install import admin
-    earlier, why = rollback_target(system)
+    earlier, why = rollback_targets(system)
     if not earlier:
         raise Stop(why)
-    link(system, CURRENT, f"releases/{earlier['name']}")
-    system.say(f"Harbor {earlier['name']} is in use again ({CURRENT}).")
+    chosen = next((item for item in earlier if item["name"] == name), None) if name else earlier[0]
+    if not chosen:
+        raise Stop(f"{name} is not an earlier release kept here: {', '.join(item['name'] for item in earlier)}.")
+    link(system, CURRENT, f"releases/{chosen['name']}")
+    system.say(f"Harbor {chosen['name']} is in use again ({CURRENT}).")
     names = admin.admin_sites(system)
-    system.plan([f"Start the admin site {name} on {earlier['name']}" for name in names])
+    system.plan([f"Start the admin site {name} on {chosen['name']}" for name in names])
     for name in names:
-        system.step(f"Start the admin site {name} on {earlier['name']}")
+        system.step(f"Start the admin site {name} on {chosen['name']}")
         # The earlier release's own code moves the admin: it knows what that release needs
         system.run("python3", f"{CURRENT}/bin/harbor", "admin", "update", name)
 

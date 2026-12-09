@@ -41,7 +41,7 @@ class SystemUpdateTests(unittest.TestCase):
                        release_versions=lambda: [release["version"] for release in self.releases or []] if self.tags is None else self.tags,
                        commit_details=lambda installed, latest: {"compare_url": "compare", "latest_commit": {"subject": "fix: x"}},
                        version_key=lambda value: tuple(int(part) for part in value.split(".")),
-                       rollback_release=lambda: self.rollback)
+                       rollback_release=lambda: self.rollback, rollback_releases=lambda: [self.rollback] if self.rollback else [])
         self.rollback = None
         self.version = ""
         self.releases = None
@@ -60,6 +60,7 @@ class SystemUpdateTests(unittest.TestCase):
         self.assertEqual(response.json["latest"], self.latest)
         self.assertEqual(self.run.call_args.kwargs["timeout"], 15)
         self.assertIsNone(response.json["rollback"])
+        self.assertEqual(response.json["rollbacks"], [])
         self.client.get("/api/system-update")
         self.assertEqual(self.run.call_count, 1)
         self.clock.return_value = 1061
@@ -180,6 +181,15 @@ class SystemUpdateTests(unittest.TestCase):
         app = (APP / "app.py").read_text()
         for name in ("system-update.json", "system-update.log"):
             self.assertIn(f'Path(DATA) / "{name}"', app)
+        # Roll back… to a release chosen among those kept here, not only the one before (1.0.238)
+        kept = [{"version": "1.0.236", "name": "1.0.236-aa", "installed": "2"}, {"version": "1.0.235", "name": "1.0.235-bb", "installed": "1"}]
+        self.ns["rollback_releases"] = lambda: kept
+        with patch.object(subprocess, "Popen") as launch:
+            self.assertEqual(client.post("/api/system-update/run", json={"action": "rollback", "release": "1.0.199-zz"}).status_code, 400)
+            launch.assert_not_called()
+            response = client.post("/api/system-update/run", json={"action": "rollback", "release": "1.0.235-bb"})
+        self.assertEqual(response.json["to"], "v1.0.235")
+        self.assertEqual(launch.call_args.args[0][-3:], ["self", "rollback", "1.0.235-bb"])
 
 if __name__ == "__main__":
     unittest.main()

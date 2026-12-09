@@ -935,7 +935,7 @@ def _self(args, system):
     elif args.command == "install":
         release.install(system, args.source)
     elif args.command == "rollback":
-        release.rollback(system)
+        release.rollback(system, getattr(args, "release", "") or "")
     elif args.command == "use":
         release.use(system, args.release)
     elif args.command == "update":
@@ -1685,8 +1685,11 @@ def parser():
     command = own.add_parser("install", help="install a release from a copy of the repository and use it")
     command.add_argument("source")
     command.set_defaults(handler=_self)
-    for name, text in (("version", "the release in use"), ("releases", "the installed releases"), ("rollback", "use the release before the one in use again")):
+    for name, text in (("version", "the release in use"), ("releases", "the installed releases")):
         own.add_parser(name, help=text).set_defaults(handler=_self)
+    command = own.add_parser("rollback", help="use an earlier release kept here again: the one before the one in use, or the one named")
+    command.add_argument("release", nargs="?", default="")
+    command.set_defaults(handler=_self)
 
     state = groups.add_parser("state", help="Harbor's own copy of the state in the site folders").add_subparsers(dest="command", required=True, metavar="<command>")
     command = state.add_parser("sync", help="make Harbor's copy equal to the site folders, of one site or all")

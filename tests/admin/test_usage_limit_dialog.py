@@ -35,7 +35,8 @@ class UsageLimitDialogTests(unittest.TestCase):
 		"""Not measured (a member on an older Harbor, or within the first hour): an administrator still sees the Disk chip
 		and sets the limit from it"""
 		source = APP.read_text(encoding="utf-8")
-		self.assertIn('const uses = env.usage || (currentUser.admin && env.disk_limit && env.mode !== "windows") ? usageMeters(site, env) : null;', source)
+		# Never on the admin site: its own use is the server's, on Health (1.0.238)
+		self.assertIn('const uses = !site.admin && (env.usage || (currentUser.admin && env.disk_limit && env.mode !== "windows")) ? usageMeters(site, env) : null;', source)
 		meters = source.split("function usageMeters")[1].split("\nfunction ")[0]
 		self.assertIn("} else if (currentUser.admin || limit.mb) {", meters)
 		self.assertEqual(meters.count("onclick: () => run(() => askEnvironmentLimit(site, env))"), 2)

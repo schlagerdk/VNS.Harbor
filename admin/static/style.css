@@ -2960,7 +2960,9 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .tool-group-title { font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .tool-group-count { padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--muted); font-size: 12px; font-weight: 600; }
 .tool-card.actions-below > .tool-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: auto; }
-@media (max-width: 1000px) { #server-pane-tools .server-tools, #server-pane-users .users-list, #server-pane-templates .users-list, #servers-list, #server-settings-list { grid-template-columns: minmax(0, 1fr); } }
+/* A check (Check now) at the left of the row, apart from the buttons that change something at the right */
+.tool-card.actions-below > .tool-actions > .tool-action-first { margin-right: auto; }
+@media (max-width: 1000px) { #server-pane-tools .server-tools, #server-pane-users .users-list, #server-pane-templates .users-list, #servers-list, #server-settings-list, #server-updates-list { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
 	.server-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 	.server-nav { position: static; display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; }
@@ -5491,7 +5493,9 @@ dialog .access-chips.choose .grant-chip input { appearance: none; -webkit-appear
 dialog .access-chips.choose .grant-chip input:checked { border-color: var(--red); background-color: var(--red); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
 dialog .access-chips.choose .grant-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .22); }
 /* The regions: tiles, red with a check when kept out */
-dialog .access-regions { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; margin: 0 0 14px; }
+/* Regions side by side, each wide enough for its name and its line: North America and "52 of 53 kept out" whole, not
+   cut or wrapped (1.0.238) */
+dialog .access-regions { display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 6px; margin: 0 0 14px; }
 dialog .access-region { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); cursor: pointer; transition: border-color .15s, background .15s; }
 dialog .access-region:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(255, 255, 255, .2); }
 dialog .access-region input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -5503,6 +5507,7 @@ dialog .access-region:has(input:focus-visible:not(:checked)) { outline: 2px soli
 .access-region-text { display: grid; gap: 1px; min-width: 0; padding-right: 16px; }
 .access-region-text strong { overflow: hidden; color: var(--text); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .access-region-text small { color: var(--muted); font-size: 11px; }
+dialog .access-regions .access-region-text small { white-space: nowrap; }
 .access-region-check { position: absolute; top: 7px; right: 7px; display: none; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: #fff; background: var(--red); }
 .access-region-check .ico { width: 10px; height: 10px; margin: 0; stroke-width: 3.5; }
 dialog .access-region:has(input:checked) { border-color: rgba(248, 81, 73, .6); background: linear-gradient(135deg, rgba(248, 81, 73, .16), rgba(247, 129, 102, .06)), var(--panel2); }

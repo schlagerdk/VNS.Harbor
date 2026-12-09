@@ -3866,8 +3866,9 @@ function envPanel(site, env) {
 	}
 	// What it uses, where it runs: its memory now and its CPU over the last 5 minutes (Health has each site's day), set
 	// apart under the rest, as it is no setting of it
-	// What it uses, always to an administrator (its disk's limit set from there, measured or not); a Windows server's not
-	const uses = env.usage || (currentUser.admin && env.disk_limit && env.mode !== "windows") ? usageMeters(site, env) : null;
+	// What it uses, always to an administrator (its disk's limit set from there, measured or not); a Windows server's not,
+	// nor the admin site's own (Health has the server's)
+	const uses = !site.admin && (env.usage || (currentUser.admin && env.disk_limit && env.mode !== "windows")) ? usageMeters(site, env) : null;
 	if (uses) meta.append(el("dt", { className: "meta-apart", textContent: "Uses" }), uses);
 
 	const actions = el("div", { className: "actions" });
@@ -11780,16 +11781,21 @@ function drawUpdates() {
 	const available = result.status === "available", unknown = result.status === "unknown";
 	const installed = result.installed_version ? `v${result.installed_version}` : shortCommit(result.installed || "") || "Unknown";
 	const latest = result.mode === "release" ? `v${result.latest_version}` : result.latest ? `main (${shortCommit(result.latest)})` : "";
-	const check = tonedButton("Check for updates", "sync", "blue", async () => {
+	// Check now, as the OS updates' card beside it says it, first in its row
+	const check = tonedButton("Check now", "search", "teal", async () => {
 		await checkSystemUpdate(true);
 		toast(lastUpdateCheck.status === "available" ? "An update is there." : lastUpdateCheck.status === "current" ? "Harbor is up to date." : "Checked.", "ok");
 	});
+	// Roll back on the same card as the release it goes back from: the release before this one, when there is one
+	const earlier = result.rollback;
 	const version = toolCard({ icon: "package", tone: "purple", attention: "harbor", title: `Harbor ${installed}`, detail: available ? `${latest} is out` : unknown ? "The version installed is not known" : "The newest release",
 		state: result.status === "error" ? "Not checked" : available ? "Update available" : unknown ? "Unknown" : "Up to date",
 		stateClass: result.status === "error" ? "bad" : available || unknown ? "warn" : "ok",
-		text: result.status === "error" ? result.error : `Checked ${lastUpdateCheck?.checkedAt ? formatDate(lastUpdateCheck.checkedAt) : "—"}.`,
+		text: [result.status === "error" ? result.error : `Checked ${lastUpdateCheck?.checkedAt ? formatDate(lastUpdateCheck.checkedAt) : "—"}.`,
+			...(earlier ? [`Roll back goes to an earlier release kept here (${(result.rollbacks || [earlier]).map((item) => "v" + item.version).join(", ")}); the sites keep running.`] : [])].join(" "),
 		actions: [check, ...(available || unknown ? [toolButton(unknown ? "Initialize / update…" : `Update to ${latest}…`, openSystemUpdateDialog, "primary")] : []),
-			...(available && result.mode === "release" ? [tonedButton("What changed", "file", "blue", () => showWhatChanged(result))] : [])] });
+			...(available && result.mode === "release" ? [tonedButton("What changed", "file", "blue", () => showWhatChanged(result))] : []),
+			...(earlier ? [tonedButton("Roll back…", "undo", "amber", rollbackHarbor)] : [])] });
 	version.classList.add("actions-below");
 	// Whether Harbor updates itself, as the OS updates card says it for the security updates
 	const auto = harborAutoUpdate;
@@ -11804,15 +11810,14 @@ function drawUpdates() {
 			...(auto.on || auto.last ? [el("span", { className: "crontab-chip" + (failed ? " bad" : ""), title: autoUpdateLast(auto.last) }, svgIcon(failed ? "alert" : "clock"),
 				autoUpdateLast(auto.last).replace(/^Last run /, "").replace(/\.$/, ""))] : [])));
 	}
-	const earlier = result.rollback;
-	const back = toolCard({ icon: "undo", tone: "amber", title: "Roll back", detail: earlier ? `To v${earlier.version}` : "Nothing to go back to",
-		text: earlier ? `Harbor goes back to the release installed before this one (${earlier.name}). The sites keep running; a later update brings the newest back.`
-			: "Only the release installed before the one in use can be gone back to, and none is here.",
-		actions: earlier ? [tonedButton(`Roll back to v${earlier.version}…`, "undo", "amber", () => rollbackHarbor(earlier))] : [] });
-	back.classList.add("actions-below");
+	// Side by side with Harbor's, each half the row: its buttons under its chips, as Harbor's are, not crowded into its head
 	const os = healthUpdatesCard(osUpdates);
-	os.classList.add("tool-card-wide");
-	$("#server-updates-list").replaceChildren(version, back, os);
+	const osActions = os.querySelector(".tool-head > .tool-actions");
+	if (osActions) os.append(osActions);
+	os.classList.add("actions-below");
+	// Check now at the left of each card's buttons, apart from what changes something
+	for (const card of [version, os]) card.querySelector(":scope > .tool-actions > button")?.classList.add("tool-action-first");
+	$("#server-updates-list").replaceChildren(version, os);
 }
 $("#header-files").onclick = () => $("#btn-browse").click();
 
@@ -14904,15 +14909,27 @@ $("#system-update-cancel").onclick = () => $("#dlg-system-update").close();
 $("#settings-update").onclick = () => run(openSystemUpdateDialog);
 // This server back to the release installed before the one in use: only from its card in Servers, never from a menu
 // where it is clicked by mistake
-async function rollbackHarbor(earlier) {
-	if (!earlier) return;
+// Roll back…: an earlier release kept here chosen (the newest first, the one before this one marked), then Harbor goes
+// back to it as an update does. Only one kept: it is chosen already
+async function rollbackHarbor() {
+	const kept = lastUpdateCheck?.rollbacks?.length ? lastUpdateCheck.rollbacks : (await api("/api/system-update")).rollbacks || [];
+	if (!kept.length) return toast("There is no earlier release of Harbor kept here to go back to.", "error");
 	const installed = $("#settings-version").textContent;
-	if (!(await ask({
-		title: `Roll back to v${earlier.version}?`,
-		message: `Harbor goes back to the release installed before ${installed || "this one"} (${earlier.name}), and the admin starts again on it. The sites keep running. A later update brings the newest release back.`,
-		input: false, ok: "Roll back",
-	}))) return;
-	await runSystemUpdate(await api("/api/system-update/run", { json: { action: "rollback" } }));
+	const [cards, release] = pickCards("release", kept.map((item, index) => ({ value: item.name, title: `v${item.version}`,
+		sub: [index === 0 ? "The one before this" : "", item.installed ? `Installed ${formatDate(Date.parse(item.installed))}` : ""].filter(Boolean).join(" · ") })),
+		"package", "Release", kept.length === 1 ? kept[0].name : "", () => {
+			delete release.dataset.blocked;
+			release.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+	if (!release.value) release.dataset.blocked = "";
+	openFormDialog({ icon: "undo", title: "Roll back", ok: "Roll back", okIcon: "undo",
+		text: `Harbor goes back from ${installed || "this release"} to a release kept here, and the admin starts again on it. The sites keep running; a later update brings the newest back.`,
+		fields: [cards, release],
+		submit: async () => {
+			if (!release.value) throw new Error("Choose the release to go back to.");
+			formDialog.close();
+			await runSystemUpdate(await api("/api/system-update/run", { json: { action: "rollback", release: release.value } }));
+		} });
 }
 applyTone($("#settings-update"), "purple");
 $("#settings-update").prepend(svgIcon("sync"));
@@ -22225,7 +22242,7 @@ function serverCard(item, release) {
 		return toolCard({ icon: "server", tone: "purple", title: item.name, detail: item.host || "Installs and updates the others",
 			state: "This server", stateClass: "ok", rows,
 			actions: [...(proxmoxReached() && !pickedServer && item.host ? [proxmoxButton(item)] : []),
-				...(item.rollback ? [tonedButton(`Roll back to ${item.rollback.version}`, "undo", "gray", () => rollbackHarbor(item.rollback))] : [])] });
+				...(item.rollback ? [tonedButton("Roll back…", "undo", "gray", rollbackHarbor)] : [])] });
 	}
 	if (fellow) return toolCard({ icon: "server", tone: "blue", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions: [] });

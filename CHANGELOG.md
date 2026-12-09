@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.238] - Unreleased
+
+### Changed
+- Settings, Updates: Roll back is a button on Harbor's card, said in a line of its text, not a card of its own; Harbor's
+  card and the OS updates' stand side by side, each with its buttons under its chips, Check now (as both say it now) at
+  the left of them
+- Settings, Updates and Servers: Roll back… chooses which earlier release to go back to, among those kept here (the
+  newest three), not only the one before this one (harbor self rollback <release> too)
+- Sites: the admin site's card no longer shows what it uses (memory, CPU, disk): Health has the server's
+- Blocking and Access: the regions' tiles are wide enough for their names and lines, so North America and "52 of 53 kept
+  out" are whole, not cut or wrapped
+
 ## [1.0.237] - 2026-12-09
 
 ### Changed
