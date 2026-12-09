@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.247] - Unreleased
+
+### Fixed
+- Sites: New script…, shown while an environment has no scripts yet, stands at the right of the Deploy row, as Run
+  custom script does when there are some
+
 ## [1.0.246] - 2026-12-09
 
 ### Changed

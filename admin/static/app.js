@@ -4069,11 +4069,11 @@ function envPanel(site, env) {
 	if (extraTools) panel.append(extraTools);
 	if (actions.children.length) panel.append(actions);
 	if (manage.children.length) panel.append(manage);
-	// Tools that are rarely the point of the row stand to the right: clearing logs, editing files, the syncs, custom scripts,
-	// and logs, shell and files beside Stop and Restart. Only with something to their left, so a row of edit
-	// buttons alone (on Windows) stays at the left.
+	// Tools that are rarely the point of the row stand to the right: clearing logs, editing files, the syncs, custom scripts
+	// (New script… in their place while there are none), and logs, shell and files beside Stop and Restart. Only with
+	// something to their left, so a row of edit buttons alone (on Windows) stays at the left.
 	for (const row of [quick, sync, extraTools, actions]) {
-		const first = row && [...row.children].find((node) => node.classList.contains("script-menu") || /^(Clear logs|Sync settings…|Sync data…|Edit .*|Logs|Shell|Files)$/.test(node.textContent));
+		const first = row && [...row.children].find((node) => node.classList.contains("script-menu") || /^(Clear logs|Sync settings…|Sync data…|Edit .*|Logs|Shell|Files|New script…)$/.test(node.textContent.trim()));
 		if (first && first !== row.firstElementChild) first.classList.add("push-right");
 	}
 	// Kinds of work set apart in small groups by a thin line: reading the logs from Shell and Files, clearing them
