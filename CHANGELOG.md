@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.230] - Unreleased
+## [1.0.230] - 2026-12-09
 
 ### Fixed
 - Servers: a Windows server added installs rclone first when the server has none, so the master's Windows servers reach
