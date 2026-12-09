@@ -2330,15 +2330,14 @@ function windowsSiteCard(server, site, list = false) {
 		backend.classList.add("backend");
 		links.append(backend);
 	}
-	// Its buttons do their own: a click on one does not also open the files, as a click on the card does
-	const own = (button) => { button.addEventListener("click", (event) => event.stopPropagation()); return button; };
 	const emblem = el("span", { className: "site-emblem os-icon" });
 	emblem.innerHTML = osLogos.windows;
 	const binding = el("div", { className: "site-environment-head" }, site.binding ? el("span", { className: "winlist-binding", textContent: site.binding })
 		: el("span", { className: "muted", textContent: "No binding noted" }));
-	const actions = [own(Object.assign(tonedButton("Files", "folder", "blue", files), { title: `The files of ${site.folder}` })),
-		own(Object.assign(tonedButton("Edit…", "pencil", "amber", () => editWindowsSite(server, site)), { title: "Its binding and backend, as noted here" }))];
-	return el("article", { className: "site winlist-site", onclick: files, title: `${site.folder}: its files` },
+	// Its files by Files, not by a click anywhere on the card
+	const actions = [Object.assign(tonedButton("Files", "folder", "blue", files), { title: `The files of ${site.folder}` }),
+		Object.assign(tonedButton("Edit…", "pencil", "amber", () => editWindowsSite(server, site)), { title: "Its binding and backend, as noted here" })];
+	return el("article", { className: "site winlist-site" },
 		el("div", { className: "site-head" }, emblem,
 			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: site.folder, title: site.folder }),
 				// Whose it is, as the other sites' cards say it (an administrator's): from its domain

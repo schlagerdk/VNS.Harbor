@@ -78,7 +78,7 @@ class ServerFoldTests(unittest.TestCase):
 		share stood on its head where no other server has its address (1.0.235)"""
 		css = (ADMIN / "static/style.css").read_text()
 		self.assertNotIn(".site-server-group.folded .site-server-head:hover", css)
-		self.assertIn(".site-server-group.folded .site-server-head:has(> :not(.site-server-layout, .winlist-reread):hover) { opacity: 1; }", css)
+		self.assertIn(".site-server-group.folded .site-server-head:has(> :not(.site-server-layout, .winlist-reread):hover:not(:where(:disabled, .disabled, .off))) { opacity: 1; }", css)
 		self.assertIn(".site-server-group.folded :is(.site-server-layout, .winlist-reread) { visibility: hidden; }", css)
 		self.assertNotIn("winlist-share", (ADMIN / "static/app.js").read_text())
 
@@ -91,6 +91,17 @@ class ServerFoldTests(unittest.TestCase):
 		self.assertIn("windowsSiteCard(server, site, list)", groups)
 		card = function_source(js, "windowsSiteCard")
 		self.assertIn('className: "site-link-group compact"', card)
+
+
+	def test_a_windows_sites_card_is_not_clicked(self):
+		"""A click anywhere on a Windows site's card opened its files, and the card lit up for it: Files is its button
+		(1.0.237)"""
+		card = function_source((ADMIN / "static/app.js").read_text(), "windowsSiteCard")
+		self.assertIn('el("article", { className: "site winlist-site" },', card)
+		self.assertNotIn("onclick: files", card)
+		css = (ADMIN / "static/style.css").read_text()
+		self.assertIn(".winlist-site { cursor: default; }", css)
+		self.assertTrue(all(".winlist-site" in line for line in css.splitlines() if line.startswith(".site:hover")))
 
 
 if __name__ == "__main__":

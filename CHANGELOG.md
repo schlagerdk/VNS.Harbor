@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.237] - Unreleased
+
+### Changed
+- Sites: a Windows site's card no longer opens its files when it is clicked anywhere (Files does), and no longer lights
+  up under the pointer
+
+### Fixed
+- Sites: a folded server's head is lit under the pointer only where nothing is disabled, as every hover is (the test of
+  that failed on GitHub for 1.0.235 and 1.0.236)
+
 ## [1.0.236] - 2026-12-09
 
 ### Added

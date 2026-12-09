@@ -208,7 +208,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .multi-site-tag > span { min-width: 0; overflow-wrap: anywhere; }
 #multi-action-description { font-size: 13px; line-height: 1.6; }
 .site { background: linear-gradient(135deg, rgba(88, 166, 255, .04), transparent 60%), var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: 0 4px 16px rgba(0, 0, 0, .15); display: flex; flex-direction: column; gap: 20px; position: relative; cursor: pointer; transition: border-color .2s, box-shadow .2s; }
-.site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(88, 166, 255, .5); box-shadow: 0 10px 28px rgba(0, 0, 0, .3), 0 0 20px rgba(88, 166, 255, .07); }
+.site:hover:not(:where(:disabled, .disabled, .off, .winlist-site)) { border-color: rgba(88, 166, 255, .5); box-shadow: 0 10px 28px rgba(0, 0, 0, .3), 0 0 20px rgba(88, 166, 255, .07); }
 .site.is-admin { border-color: rgba(163, 113, 247, .5); }
 .site-head { display: flex; align-items: center; gap: 12px; }
 .site-identity { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
@@ -645,7 +645,7 @@ body.login { display: grid; place-items: center; min-height: 100vh; min-height: 
 .back .ico { width: 18px; height: 18px; }
 
 .site { cursor: pointer; transition: border-color .15s, box-shadow .15s; }
-.site:hover:not(:where(:disabled, .disabled, .off)) { border-color: var(--blue); }
+.site:hover:not(:where(:disabled, .disabled, .off, .winlist-site)) { border-color: var(--blue); }
 .env-rows { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
 .env-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
 .env-label { font-weight: 600; }
@@ -4629,7 +4629,7 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 /* Folded, it is dimmed; lit when the pointer is on what folds it (its chevron, icon, name and count), not on the empty
    room beside them, which does nothing (1.0.235) */
 .site-server-group.folded .site-server-head { opacity: .75; }
-.site-server-group.folded .site-server-head:has(> :not(.site-server-layout, .winlist-reread):hover) { opacity: 1; }
+.site-server-group.folded .site-server-head:has(> :not(.site-server-layout, .winlist-reread):hover:not(:where(:disabled, .disabled, .off))) { opacity: 1; }
 /* A Windows server's sites, listed where they are: its logo, and Read again at the right (its share on its name) */
 .winlist-group .site-server-icon { background: rgba(76, 194, 255, .12); }
 .site-server-icon.os-icon svg { width: 15px; height: 15px; }
@@ -4647,7 +4647,8 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .winlist-site .site-environment-head { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; }
 .winlist-actions { flex-wrap: wrap; justify-content: flex-end; }
 .winlist-actions > button { padding: 5px 12px; font-size: 12.5px; }
-.winlist-site { cursor: pointer; }
+/* A Windows site's card is not clicked (Files is its button): no pointer, and no hover where a click does nothing (1.0.237) */
+.winlist-site { cursor: default; }
 /* A master's own Usage, Convert DB and Export Site: a section a member, its head over that member's part, the whole row */
 .member-pane { grid-column: 1 / -1; display: grid; gap: 12px; min-width: 0; }
 .member-pane + .member-pane { margin-top: 14px; }
