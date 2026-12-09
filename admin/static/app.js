@@ -236,6 +236,8 @@ function applyAccess() {
 	markServer();
 	// Adding a server (Servers, and its card in the dialogs that choose one) is an administrator's alone
 	document.body.classList.toggle("not-admin", !currentUser.admin);
+	// Network is kept where there is no master above: a member's is its master's
+	$("#server-tab-network").hidden = !currentUser.admin || Boolean(currentUser.member_of);
 	// Web Server and SQL Server in the menu: for a user while they have them, for an administrator as set in Settings
 	const menu = serverContext ? memberMenu || { web: true, sql: true } : currentUser.menu;
 	$("#switch-sites").hidden = !currentUser.web || menu?.web === false;
@@ -1892,6 +1894,7 @@ function matches(site) {
 // ------------------------------------------------------------------ button icons
 // Inline SVG (Lucide-style, 24x24 stroke icons); the CSP does not allow external images
 const iconPaths = {
+	network: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8",
 	cpu: "M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
 	memory: "M3 7h18a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM6 17v3M10 17v3M14 17v3M18 17v3M6 10v4M10 10v4M14 10v4M18 10v4",
 	"hard-drive": "M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
@@ -20497,7 +20500,7 @@ $("#audit-clear").onclick = () => run(async () => {
 // Each tool is a part of its own in the side menu; they share one pane, drawn from one look at the server
 // SSH and Samba are one part, Access: how the server itself is reached
 const TOOL_TABS = ["sql", "dotnet", "node", "access"];
-const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "settings", "dns", "mail", "notifications", "health", "servers", "users", "templates", "usage", "windows", "updates", "menu"];
+const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"];
 const TOOL_OF_CARD = { "Microsoft SQL Server": "sql", "Microsoft SQL Server tools": "sql", "sa password": "sql", PostgreSQL: "sql", "PostgreSQL tools": "sql", "postgres password": "sql", Backups: "sql", "Node.js": "node", SSH: "access", Samba: "access" };
 // Settings opens on General: what most often is looked for
 let serverTab = "settings";
@@ -20506,7 +20509,8 @@ const serverTabOpen = (tab) => currentView === "server" && paneOf(serverTab) ===
 let toolsDrawn = false;
 // What the master shows of every member at once, and what is the master's alone (its Cloudflare, top menu, users and
 // templates): not a member's tab, so a member chosen there opens on General
-const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "dns", "mail", "menu", "users", "templates"];
+// The network too: the master's is its members'
+const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "dns", "mail", "menu", "users", "templates", "network"];
 async function showServerTab(tab) {
 	// A master hosts nothing: its own Settings have no software (.NET, Node.js, SQL Server), its members' have
 	const hostsNothing = !pickedServer && Boolean(currentUser?.master) && joinedMembers().length > 0 && ["dotnet", "node", "sql"].includes(tab);
@@ -20520,7 +20524,7 @@ async function showServerTab(tab) {
 		$("#server-tab-" + name).setAttribute("aria-selected", String(name === tab));
 		$("#server-tab-" + name).classList.toggle("active", name === tab);
 	}
-	for (const pane of ["tools", "apache", "jobs", "convert", "export", "settings", "dns", "mail", "notifications", "health", "servers", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
+	for (const pane of ["tools", "apache", "jobs", "convert", "export", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
 	// The admin site's page, when it was open here, is not
 	$("#server-pane-admin").hidden = true;
 	$("#server-tab-admin").classList.remove("active");
@@ -20534,7 +20538,7 @@ async function showServerTab(tab) {
 		// Another tool is shown from what was read already; Refresh, or coming from another part, reads again
 		if (toolsDrawn && before === "tools") return;
 	}
-	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, servers: openServers, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
+	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
 	// Users, Convert and Export: the filter has the focus, where there is enough for one (opened from the menu only, never
 	// when a list is drawn again after a task)
 	const filterOf = { users: "people", convert: "convert", export: "export" }[tab];
@@ -22303,6 +22307,254 @@ function serverCard(item, release) {
 	for (const action of actions) if (/^(Set up|Trust new key|Use for Mail|Relay)/.test(action.textContent.trim())) action.dataset.keep = "";
 	return toolCard({ icon: "server", tone: item.reachable ? "blue" : "amber", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
 		state: state[0], stateClass: state[1], rows, actions: compactActions(actions) });
+}
+
+// ---- Settings, Network (lib/network.py): the networks with their names and VLANs, what each address is used by (written
+// in, or a server Harbor knows), and what is free. On a Harbor that is no member (a member's network is its master's)
+let networkData = null;
+// Internal: the private ranges, shared address space (CGNAT), loopback and link-local, as lib/network.py says; any other
+// is public, and may have its WAN and forward to an internal address
+const NETWORK_INTERNAL = [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16]];
+const ipNumber = (ip) => {
+	const parts = String(ip || "").trim().split(".");
+	return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+		? parts.reduce((sum, part) => sum * 256 + Number(part), 0) : null;
+};
+const ipInternal = (ip) => {
+	const value = ipNumber(ip);
+	return value !== null && NETWORK_INTERNAL.some(([base, bits]) => Math.floor(value / 2 ** (32 - bits)) === Math.floor(ipNumber(base) / 2 ** (32 - bits)));
+};
+async function openNetwork() {
+	const list = $("#network-list");
+	list.setAttribute("aria-busy", "true");
+	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the networks…"));
+	try {
+		drawNetwork(await api("/api/network"));
+	} finally {
+		list.removeAttribute("aria-busy");
+	}
+}
+function drawNetwork(data) {
+	networkData = data;
+	const networks = data.networks || [];
+	$("#network-count").textContent = networks.length ? String(networks.length) : "";
+	$("#network-tools").replaceChildren(...(networks.length ? [tonedButton("Export…", "download", "purple", () => run(exportNetwork)),
+		tonedButton("Add network…", "plus", "green", () => askNetwork())] : []));
+	const outside = (data.outside || []).length ? [networkOutsideCard(data.outside)] : [];
+	// The public networks first, then the internal ones, each by its address
+	const ordered = [...networks].sort((a, b) => Number(b.public) - Number(a.public) || ipNumber(a.cidr.split("/")[0]) - ipNumber(b.cidr.split("/")[0]));
+	$("#network-list").replaceChildren(...ordered.map(networkCard), ...outside,
+		...(networks.length ? [] : [addFirstCard("Add a network", "Its name, VLAN and prefix, such as LAN 192.168.1.0/24: what each address in it is used by is kept here, and what is free shown", () => askNetwork())]));
+}
+// What an address is used by, in one line: written in, and the servers Harbor knows on it
+function networkUsedBy(item) {
+	const written = item.written;
+	const names = [];
+	if (written) names.push(el("strong", { textContent: written.name }));
+	for (const server of item.servers || []) {
+		if (written && server.name === written.name) continue;
+		names.push(el("span", { className: "network-server", title: server.source === "this" ? "This server" : "In Servers" }, svgIcon(server.windows ? "windows" : "server"), server.name));
+	}
+	// Nothing written in or found on it, but a public address forwards to it: that one's name
+	if (!names.length) for (const from of item.forwarded_from || []) {
+		if (from.name && !names.some((name) => name.textContent === from.name)) names.push(el("strong", { title: `Kept on ${from.ip}, which forwards here`, textContent: from.name }));
+	}
+	if (!names.length) names.push(el("span", { className: "muted", textContent: item.role === "suggested" ? "Gateway?" : item.role === "gateway" ? "Gateway" : item.role === "network" ? "Network address" : item.role === "broadcast" ? "Broadcast" : item.freeText || "Free" }));
+	else if (item.role === "gateway" && written?.name.toLowerCase() !== "gateway") names.push(el("span", { className: "dns-chip", textContent: "Gateway" }));
+	return names;
+}
+// The network an address is in, by its name: said beside an address forwarded to or from
+function networkNameOf(ip) {
+	const value = ipNumber(ip);
+	const found = value === null ? null : (networkData?.networks || []).find((network) => {
+		const [base, bits] = network.cidr.split("/");
+		const size = 2 ** (32 - Number(bits));
+		return Math.floor(value / size) === Math.floor(ipNumber(base) / size);
+	});
+	return found?.name || "";
+}
+// What a public address forwards to, or which public address forwards here: the network it is in, its WAN and ports
+function networkForwards(item) {
+	const written = item.written || {};
+	const parts = [];
+	if (item.role === "reserved") parts.push(el("span", { className: "dns-chip", title: "Set aside: not offered as free", textContent: `Reserved · ${item.count}` }));
+	const inside = (ip) => {
+		const name = networkNameOf(ip);
+		return name ? [el("span", { className: "network-forward-net", textContent: name })] : [];
+	};
+	if (written.forward) parts.push(el("span", { className: "network-forward", title: "Forwards to" }, svgIcon("arrow-right"), written.forward, ...inside(written.forward)));
+	for (const from of item.forwarded_from || []) parts.push(el("span", { className: "network-forward", title: "Forwarded from" }, svgIcon("globe"), from.ip, ...inside(from.ip),
+		...(from.wan ? [el("span", { className: "dns-chip", textContent: from.wan })] : [])));
+	const ports = written.ports || (item.forwarded_from || []).map((from) => from.ports).filter(Boolean).join(",");
+	if (written.wan) parts.push(el("span", { className: "dns-chip", textContent: written.wan }));
+	if (ports) parts.push(el("span", { className: "dns-chip", title: "Ports" }, svgIcon("link"), ports.replaceAll(",", ", ")));
+	return parts;
+}
+function networkRow(network, item) {
+	// The gateway, with nothing written in or found on it, is said as the network and broadcast addresses are: Edit… on
+	// the network changes it
+	const bare = item.role === "gateway" && !item.written && !(item.servers || []).length;
+	// An internal address a public one forwards to is kept on that one: nothing to write in here
+	const forwarded = !item.written && Boolean(item.forwarded_from?.length);
+	const free = item.free || item.role === "network" || item.role === "broadcast" || bare;
+	const kept = Boolean(item.written);
+	// Free ones in a row are one line, their count said; Add on it writes in its first
+	const action = item.free ? el("button", { type: "button", className: "network-add", title: `Write in ${item.ip}`, onclick: () => askNetworkAddress(network, { ip: item.ip }) }, svgIcon("plus"), "Add")
+		: free || forwarded ? null : tonedButton(kept ? "Edit…" : "Write in…", "pencil", "gray", () => askNetworkAddress(network, kept ? item.written
+		: { ip: item.ip, name: item.role === "suggested" ? "Gateway" : (item.servers || [])[0]?.name || (item.forwarded_from || [])[0]?.name || "" }, kept));
+	const ip = networkSpan(item.ip, item.last);
+	if (item.free && item.count > 1) item = { ...item, freeText: `Free · ${item.count}` };
+	return el("li", { className: "network-row" + (free || item.role === "suggested" ? " free" : "") },
+		el("code", { className: "network-ip", textContent: ip }),
+		el("span", { className: "network-used" }, ...networkUsedBy(item)),
+		el("span", { className: "network-forwards" }, ...networkForwards(item)),
+		el("span", { className: "network-note", textContent: item.written?.note || "", title: item.written?.note || "" }),
+		action ? (item.free ? action : Object.assign(action, { className: action.className + " small" })) : el("span"));
+}
+// A range said short: its first address and its last, by its last part when they differ only there
+const networkSpan = (first, last) => !last || last === first ? first
+	: `${first}–${first.split(".").slice(0, 3).join(".") === last.split(".").slice(0, 3).join(".") ? last.split(".").pop() : last}`;
+function networkCard(network) {
+	const card = toolCard({ icon: network.public ? "globe" : "network", tone: network.public ? "blue" : "purple", title: network.name,
+		detail: [network.cidr, network.netmask, network.vlan ? `VLAN ${network.vlan}` : "", network.gateway ? `gateway ${network.gateway}` : ""].filter(Boolean).join(" · "),
+		state: `${network.used_count} used · ${network.free_count} free`, stateClass: network.free_count ? "ok" : "warn",
+		text: network.note || "",
+		// Remove… not while a public address forwards into it: that one is changed first
+		actions: [...(network.forwarded_into?.length ? [] : [tonedButton("Remove…", "trash", "red", () => run(() => removeNetwork(network)))]),
+			tonedButton("Edit…", "pencil", "gray", () => askNetwork(network))] });
+	card.classList.add("actions-below", "network-card");
+	card.dataset.network = network.id;
+	// Remove… at the left, apart from Edit… at the right
+	if (!network.forwarded_into?.length) card.querySelector(":scope > .tool-actions > button").classList.add("tool-action-first");
+	// Every address in its place, small network or big: the free ones in a row as one line
+	card.querySelector(".tool-actions").before(el("ul", { className: "network-rows" }, ...(network.listed || []).map((item) => networkRow(network, item))));
+	return card;
+}
+// What Harbor knows that is in none of the networks: said, with its network offered (a /24 round it)
+function networkOutsideCard(outside) {
+	// A server by its name; an address a public one forwards to by that one's name and address
+	const said = (item) => [...item.servers.map((server) => server.name),
+		...(item.forwarded_from || []).filter((from) => !item.servers.some((server) => server.name === from.name)).map((from) => `${from.name || "Forwarded"} (from ${from.ip})`)].join(", ");
+	return toolCard({ icon: "alert", tone: "amber", title: "Not in a network", detail: "Servers Harbor knows, and addresses forwarded to, that none of the networks holds",
+		rows: outside.map((item) => toolRow(item.ip, said(item),
+			{ action: tonedButton("Add its network…", "plus", "green", () => askNetwork(null, item.ip.replace(/\.\d+$/, ".0/24"))) })) });
+}
+// A network added or changed: its name and VLAN side by side, its prefix and gateway, a note. The gateway offered as the
+// first address of the network while it is not typed
+function askNetwork(network = null, cidr = "") {
+	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, ...props }));
+	openFormDialog({ icon: "network", title: network ? `Edit ${network.name}` : "Add network", ok: network ? "Save" : "Add",
+		text: "A network the servers here are on: its name (LAN, DMZ, VLAN3), its VLAN when it has one, and its prefix.",
+		fields: [el("div", { className: "ns-grid" }, field("Name", { name: "name", required: true, maxLength: 60, value: network?.name || "", placeholder: "Such as LAN", "data-focus": "" }),
+			field("VLAN", { name: "vlan", type: "number", min: 1, max: 4094, value: network?.vlan ?? "", placeholder: "None" })),
+			el("div", { className: "ns-grid" }, field("Network", { name: "cidr", required: true, value: network?.cidr || cidr, placeholder: "192.0.2.0/24", pattern: "\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}" }),
+				field("Gateway", { name: "gateway", value: network?.gateway || "", placeholder: "None", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" })),
+			field("Note", { name: "note", maxLength: 300, value: network?.note || "", placeholder: "Optional" })],
+		submit: async (form) => {
+			const values = form.elements;
+			drawNetwork(await api("/api/network/networks", { method: network ? "PUT" : "POST", json: { id: network?.id, name: values.name.value, vlan: values.vlan.value,
+				cidr: values.cidr.value, gateway: values.gateway.value, note: values.note.value } }));
+			toast(network ? `${values.name.value} is saved.` : `${values.name.value} is added.`, "ok");
+		} });
+	const form = $("#form-dialog");
+	// The first address of the network as its gateway, as most gateways are: filled in on a new network until the gateway
+	// is typed (emptied, it has none), offered on one that has none
+	const gateway = form.elements.gateway;
+	let offered = "";
+	const offer = () => {
+		const match = form.elements.cidr.value.trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+		const base = match ? ipNumber(match[1]) : null;
+		const bits = match ? Number(match[2]) : 0;
+		const first = base === null || bits < 16 || bits > 30 ? ""
+			: [24, 16, 8, 0].map((shift) => (((base - base % 2 ** (32 - bits)) + 1) >>> shift) & 255).join(".");
+		gateway.placeholder = first || "None";
+		if (!network && gateway.value === offered) gateway.value = first;
+		offered = first;
+	};
+	gateway.addEventListener("input", () => { offered = null; });
+	form.elements.cidr.addEventListener("input", offer);
+	offer();
+}
+// Remove…: what goes with the network said, its addresses written in and what they forward to (left free there unless a
+// server Harbor knows is on it)
+async function removeNetwork(network) {
+	const written = network.used.filter((item) => item.written).length + (network.reserved || []).length;
+	const forwards = network.used.filter((item) => item.written?.forward).map((item) => `${item.written.forward}${networkNameOf(item.written.forward) ? ` (${networkNameOf(item.written.forward)})` : ""}`);
+	const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+	const goes = written ? ` ${plural(written, "address")} written in ${written === 1 ? "goes" : "go"} with it`.replace("addresss", "addresses") : "";
+	const pointed = forwards.length ? `, and ${forwards.length === 1 ? "the forward" : "the forwards"} to ${forwards.join(", ")}: ${forwards.length === 1 ? "that address is" : "those are"} free there unless a server Harbor knows is on it` : "";
+	if (!await ask({ title: `Remove ${network.name}?`, message: `${network.name} (${network.cidr}) is forgotten here.${goes ? goes + pointed + "." : ""} Nothing on the network itself changes.`,
+		input: false, ok: "Remove", danger: true })) return;
+	drawNetwork(await api("/api/network/networks", { method: "DELETE", json: { id: network.id } }));
+	toast(`${network.name} is removed.`, "ok");
+}
+// An address written in or changed: what it is used by, and for a public one its WAN, the internal address it forwards
+// to and the ports. Or a range set aside (DHCP's, say: 192.0.2.100-199): only what it is for and a note. Forget, on one
+// written in already
+function askNetworkAddress(network, address, kept = false) {
+	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, ...props }));
+	const said = networkSpan(address.ip || "", address.last);
+	const span = said.replace("–", "-");
+	const publicPart = el("div", { className: "network-public-part" },
+		el("div", { className: "ns-grid" }, field("WAN", { name: "wan", maxLength: 30, value: address.wan || "", placeholder: "Such as WAN3" }),
+			field("Forwards to", { name: "forward", value: address.forward || "", placeholder: "Internal address", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" })));
+	const ports = field("Ports", { name: "ports", value: address.ports || "", placeholder: "Such as 80,443" });
+	const forget = kept ? [tonedButton("Forget", "trash", "red", () => run(async () => {
+		if (!await ask({ title: `Forget ${said}?`, message: `What ${said} is used by (${address.name}) is forgotten here: it is shown free, unless a server Harbor knows is on it.`, input: false, ok: "Forget", danger: true })) return;
+		drawNetwork(await api("/api/network/addresses", { method: "DELETE", json: { ip: address.ip } }));
+		formDialog.close();
+		toast(`${said} is forgotten.`, "ok");
+	}))] : [];
+	openFormDialog({ icon: "network", title: kept ? `Edit ${said}` : "Add address", ok: kept ? "Save" : "Add",
+		text: `In ${network.name} (${network.cidr}): what the address is used by, such as a firewall or an old server, or a range set aside, such as DHCP's.`,
+		fields: [el("div", { className: "ns-grid" }, field("Address or range", { name: "ip", required: true, value: span, placeholder: `Such as ${network.cidr.split(".").slice(0, 3).join(".")}.100-199`,
+			pattern: "\\s*\\d{1,3}(\\.\\d{1,3}){3}\\s*([-–]\\s*\\d{1,3}((\\.\\d{1,3}){3})?\\s*)?" }),
+			field("Used by", { name: "name", required: true, maxLength: 60, value: address.name || "", placeholder: "Such as Firewall or DHCP", "data-focus": "" })),
+			publicPart,
+			el("div", { className: "ns-grid" }, ports, field("Note", { name: "note", maxLength: 300, value: address.note || "", placeholder: "Optional" }))],
+		extra: forget,
+		submit: async (form) => {
+			const values = form.elements;
+			const range = /[-–]/.test(values.ip.value);
+			const outward = !range && !ipInternal(values.ip.value);
+			drawNetwork(await api("/api/network/addresses", { method: kept ? "PUT" : "POST", json: { original: kept ? address.ip : "", ip: values.ip.value.trim(),
+				name: values.name.value, ports: range ? "" : values.ports.value, note: values.note.value,
+				wan: outward ? values.wan.value : "", forward: outward ? values.forward.value : "" } }));
+			toast(`${values.ip.value.trim()} is ${kept ? "saved" : range ? "set aside" : "written in"}.`, "ok");
+		} });
+	// WAN and Forwards to only for a public address, Ports not for a range (its Note then the row's whole width)
+	const form = $("#form-dialog");
+	const shown = () => {
+		const range = /[-–]/.test(form.elements.ip.value);
+		publicPart.hidden = range || ipInternal(form.elements.ip.value);
+		ports.hidden = range;
+		ports.parentElement.classList.toggle("network-one", range);
+	};
+	form.elements.ip.addEventListener("input", shown);
+	shown();
+}
+// Export…: the networks as Markdown, to keep a copy outside Harbor (for when the servers it runs on are down). Shown as
+// DNS' Export is: copied from the window, or downloaded
+async function exportNetwork() {
+	const file = await api("/api/network/export");
+	const area = el("textarea", { className: "dns-import-text", readOnly: true, spellcheck: false, value: file.text });
+	const download = () => {
+		const link = el("a", { href: URL.createObjectURL(new Blob([file.text], { type: "text/markdown" })), download: file.name });
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+		toast(`${file.name} is downloaded.`, "ok");
+	};
+	const copy = tonedButton("Copy", "copy", "pink", () => run(async () => {
+		await copyText(file.text, formDialog);
+		toast("The networks are copied.", "ok");
+	}));
+	openFormDialog({ icon: "download", title: "Export the networks", ok: "Download", okIcon: "download",
+		text: "The networks and what each address is used by, as Markdown tables: a copy to keep outside Harbor, for when the servers it runs on are down.",
+		fields: [el("label", { className: "dns-field" }, "Markdown", area, el("small", { className: "hint", textContent: file.name }))],
+		extra: [copy],
+		submit: async () => { download(); } });
 }
 
 // ---- Proxmox (harbor/server/proxmox.py): the cluster, its API token tried before it is kept, and New VM from its template

@@ -143,6 +143,7 @@
         <button type="button" role="tab" id="server-tab-sql" data-tab="sql" aria-controls="server-pane-tools" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>SQL Server</span></button>
         <div class="server-nav-group">Servers</div>
         <button type="button" role="tab" id="server-tab-servers" data-tab="servers" aria-controls="server-pane-servers" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg><span>Servers</span></button>
+        <button type="button" role="tab" id="server-tab-network" data-tab="network" aria-controls="server-pane-network" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg><span>Network</span></button>
         <button type="button" role="tab" id="server-tab-windows" data-tab="windows" aria-controls="server-pane-windows" aria-selected="false" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l8-1v8H3zM13 3.8 21 3v9h-8zM3 13h8v7l-8-1zM13 13h8v8l-8-1z"/></svg><span>Windows</span></button>
       </nav>
       <div class="server-content">
@@ -177,6 +178,10 @@
         <div id="server-pane-servers" class="server-pane" role="tabpanel" aria-labelledby="server-tab-servers" hidden>
         <div class="server-pane-head"><div><h3>Servers <span id="servers-count" class="server-pane-count"></span></h3><p id="servers-release">Other servers this Harbor works with</p></div></div>
           <div id="servers-list" class="server-tools" aria-busy="true"></div>
+        </div>
+        <div id="server-pane-network" class="server-pane" role="tabpanel" aria-labelledby="server-tab-network" hidden>
+          <div class="server-pane-head"><div><h3>Network <span id="network-count" class="server-pane-count"></span></h3><p>The networks here, public and internal, with their names and VLANs: what each address is used by, and what is free</p></div><div id="network-tools" class="network-tools"></div></div>
+          <div id="network-list" class="server-tools"></div>
         </div>
         <div id="server-pane-apache" class="server-pane" role="tabpanel" aria-labelledby="server-tab-apache" hidden>
           <div class="server-pane-head"><div><h3>Apache</h3><p>The web server in front of every site here</p></div></div>

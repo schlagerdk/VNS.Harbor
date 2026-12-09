@@ -97,6 +97,9 @@ _simply_spec.loader.exec_module(_simply)
 _zonefile_spec = importlib.util.spec_from_file_location("vns_zonefile", os.path.join(LIB_DIR, "zonefile.py"))
 _zonefile = importlib.util.module_from_spec(_zonefile_spec)
 _zonefile_spec.loader.exec_module(_zonefile)
+_network_spec = importlib.util.spec_from_file_location("vns_network", os.path.join(LIB_DIR, "network.py"))
+_network = importlib.util.module_from_spec(_network_spec)
+_network_spec.loader.exec_module(_network)
 _mailcow_spec = importlib.util.spec_from_file_location("vns_mailcow", os.path.join(LIB_DIR, "mailcow.py"))
 _mailcow = importlib.util.module_from_spec(_mailcow_spec)
 _mailcow_spec.loader.exec_module(_mailcow)
@@ -11195,6 +11198,92 @@ def api_server_wildcard(name):
         if found & targets or via_cloudflare(sorted(found)):
             return jsonify(domain=domain)
     return jsonify(domain="")
+
+
+# ---- Settings, Network (lib/network.py): the networks, with their names and VLANs, and what each address is used by.
+# On any Harbor that is not a member: a member's network is its master's
+NETWORK = os.path.join(DATA, "network.json")
+NETWORK_LOCK = threading.Lock()
+
+
+def network_known():
+    """The addresses the servers Harbor knows are on: this one (and the public address it is reached at) and those in
+    Servers"""
+    from harbor.core.system import System
+    from harbor.server import servers
+    try:
+        kept = servers.servers(System())
+    except (OSError, ValueError):
+        kept = {}
+    # The public address set under Preferences, else the one found, as the header's External says
+    public = cfg.get("public_address") or detected_public_address() or ""
+    return _network.known_servers(kept, socket.gethostname().split(".")[0], server_addresses(), public)
+
+
+def network_answer():
+    store = _network.load(NETWORK)
+    return {**_network.overview(store, network_known()), "member_of": (member_of() or {}).get("name", "")}
+
+
+@app.route("/api/network", methods=["GET"])
+def api_network():
+    require_admin()
+    return jsonify(network_answer())
+
+
+@app.route("/api/network/networks", methods=["POST", "PUT", "DELETE"])
+def api_network_networks():
+    """A network added (POST), changed (PUT, by its id) or forgotten with what was written in for it (DELETE)"""
+    require_admin()
+    if member_of():
+        return error("This server's network is kept on its master.", 409)
+    data = request.get_json(silent=True) or {}
+    with NETWORK_LOCK:
+        store = _network.load(NETWORK)
+        try:
+            if request.method == "DELETE":
+                gone = _network.remove_network(store, data.get("id"))
+                said = f"Removed the network {gone['name']} ({gone['cidr']})"
+            else:
+                identifier = _network.edit_network(store, data, data.get("id") if request.method == "PUT" else None)
+                found = next(item for item in store["networks"] if item["id"] == identifier)
+                said = f"{'Changed' if request.method == 'PUT' else 'Added'} the network {found['name']} ({found['cidr']}" + (f", VLAN {found['vlan']})" if found.get("vlan") else ")")
+        except ValueError as exc:
+            return error(str(exc))
+        _network.save(NETWORK, store)
+    audit(said)
+    return jsonify(network_answer())
+
+
+@app.route("/api/network/addresses", methods=["POST", "PUT", "DELETE"])
+def api_network_addresses():
+    """An address written in (POST), changed (PUT, original: the address it had) or forgotten (DELETE)"""
+    require_admin()
+    if member_of():
+        return error("This server's network is kept on its master.", 409)
+    data = request.get_json(silent=True) or {}
+    with NETWORK_LOCK:
+        store = _network.load(NETWORK)
+        try:
+            if request.method == "DELETE":
+                _network.remove_address(store, data.get("ip"))
+                said = f"Forgot what {data.get('ip')} is used by"
+            else:
+                ip = _network.edit_address(store, data, data.get("original") or "" if request.method == "PUT" else "")
+                said = f"Wrote in {ip} as {data.get('name', '').strip()}"
+        except ValueError as exc:
+            return error(str(exc), field="ip" if "address" in str(exc) and "used by" not in str(exc) else None)
+        _network.save(NETWORK, store)
+    audit(said)
+    return jsonify(network_answer())
+
+
+@app.route("/api/network/export")
+def api_network_export():
+    """The networks as Markdown, to keep a copy outside Harbor (for when the servers it runs on are down)"""
+    require_admin()
+    name = socket.gethostname().split(".")[0]
+    return jsonify(name=f"network-{name}.md", text=_network.markdown(_network.load(NETWORK), network_known(), f"Network of {name}"))
 
 
 def learnt_servers():
