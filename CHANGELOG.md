@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.236] - Unreleased
+## [1.0.236] - 2026-12-09
 
 ### Added
 - Sites: a Windows server's sites are shown as a grid or a list, chosen on its head as on the other servers' (each kept
