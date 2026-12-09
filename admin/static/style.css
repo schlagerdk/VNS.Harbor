@@ -5610,6 +5610,11 @@ dialog .access-search + .grant-no-match { margin: -4px 0 12px; }
 /* A network's note beside its name, quieter */
 .network-card .tool-title > strong { display: flex; align-items: baseline; min-width: 0; }
 .network-card-note { min-width: 0; margin-left: 10px; overflow: hidden; color: var(--muted); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* The free addresses between two lines: a slim line of their own, an arrow up and down, how many and which, quiet */
+.network-gap { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-height: 18px; margin: 1px 0; padding: 0 12px; color: var(--muted); font-size: 11px; }
+.network-gap .ico { flex: none; width: 12px; height: 12px; margin: 0; opacity: .7; }
+.network-gap-span { opacity: .7; font-variant-numeric: tabular-nums; }
+.network-gap.network-match { border-radius: 6px; }
 /* A network nothing is written in or found on yet */
 .network-empty { margin: 0; padding: 6px 12px; color: var(--muted); font-size: 12.5px; }
 /* Its buttons at the bottom of the card, apart from the addresses: Remove… at the left, Add address… and Edit… at the right */

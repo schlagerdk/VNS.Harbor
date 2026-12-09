@@ -1941,6 +1941,7 @@ const iconPaths = {
 	undo: "M3 7v6h6M21 17a9 9 0 0 0-15-6.7L3 13",
 	"arrow-right": "M5 12h14M12 5l7 7-7 7",
 	"arrow-left": "M19 12H5M12 19l-7-7 7-7",
+	"arrows-v": "M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4",
 	flag: "M4 22V4M4 4h12l-2 4 2 4H4",
 	trash: "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2",
 	play: "M6 3l14 9-14 9z",
@@ -22404,10 +22405,11 @@ function drawNetwork(data) {
 function networkUsedBy(item) {
 	const written = item.written;
 	const names = [];
-	// A server Harbor knows in its own colour, as everywhere it is named (serverTone; this server is "")
+	// A server Harbor knows in its own colour, as everywhere it is named (serverTone; this server is ""); one it does not
+	// know with the same icon, grey, so every name has one
 	const name = (text, server = null, title = "") => {
-		const icon = server ? (server.windows ? "windows" : "server") : "";
-		const part = el("span", { className: "network-name", title }, el("span", { className: "network-kind" }, ...(icon ? [svgIcon(icon)] : [])), text);
+		const icon = server?.windows ? "windows" : "server";
+		const part = el("span", { className: "network-name", title }, el("span", { className: "network-kind" }, svgIcon(icon)), text);
 		return server ? toneServer(part, server.source === "this" ? "" : server.name) : part;
 	};
 	const known = (server) => server.source === "this" ? "This server" : "In Servers";
@@ -22555,6 +22557,19 @@ function networkFold(card, network) {
 	head.onclick = (event) => { if (!event.target.closest("a, button, input, label")) flip(); };
 	show(!foldedNetworks.has(network.id));
 }
+// The free addresses between two lines of a network's table (its free lines are not listed): a slim line with an arrow
+// up and down and how many, so a gap (.35-.36 between .34 and .37) is seen where it is. It only shows: Add address…
+// adds one
+function networkGap(network, above, below) {
+	const free = (network.listed || []).filter((item) => item.free && ipNumber(item.ip) > ipNumber(above.last || above.ip) && ipNumber(item.last) < ipNumber(below.ip));
+	const count = free.reduce((sum, item) => sum + item.count, 0);
+	if (!count) return null;
+	const first = free[0].ip, last = free[free.length - 1].last;
+	const span = networkSpan(first, last);
+	return el("li", { className: "network-gap", "data-first": first, "data-last": last, title: `${count} free: ${span}` },
+		svgIcon("arrows-v"), el("span", { className: "network-gap-text", textContent: `${count} free` }),
+		el("span", { className: "network-gap-span", textContent: count > 1 ? `.${first.split(".").pop()}–.${last.split(".").pop()}` : `.${first.split(".").pop()}` }));
+}
 function networkCard(network) {
 	const broadcast = (network.listed || []).find((item) => item.role === "broadcast")?.ip;
 	const card = toolCard({ icon: network.public ? "globe" : "network", tone: network.public ? "blue" : "purple", title: network.name,
@@ -22574,10 +22589,11 @@ function networkCard(network) {
 	if (!network.forwarded_into?.length) card.querySelector(":scope > .tool-actions > button").classList.add("tool-action-first");
 	const listed = networkListed(network);
 	card.querySelector(".tool-actions").before(listed.length
-		// A public address written in more than once: its lines together, the address dimmed after the first, and
-		// another forward added from the last
-		? el("ul", { className: "network-rows" }, networkHead(), ...listed.map((item, index) => networkRow(network,
-			{ ...item, again: listed[index - 1]?.ip === item.ip, moreAfter: listed[index + 1]?.ip === item.ip })))
+		// A public address written in more than once: its lines together, and another forward added from the last.
+		// Between two lines, the free addresses there said in a slim line of their own
+		? el("ul", { className: "network-rows" }, networkHead(), ...listed.flatMap((item, index) => [
+			...(index ? [networkGap(network, listed[index - 1], item)] : []).filter(Boolean),
+			networkRow(network, { ...item, again: listed[index - 1]?.ip === item.ip, moreAfter: listed[index + 1]?.ip === item.ip })]))
 		: el("p", { className: "network-empty", textContent: "No address written in or found yet." }));
 	networkFold(card, network);
 	return card;
@@ -22606,8 +22622,8 @@ function findInNetwork({ step = 0, scroll = true, typed = false } = {}) {
 		const said = network ? [network.name, network.cidr, network.netmask, network.vlan ? `vlan ${network.vlan} vlan${network.vlan}` : "", network.note || ""].join(" ").toLowerCase() : "";
 		if (network && address === null && matchesWords(words, (word) => said.includes(word))) cards.push(card);
 		const before = hits.length;
-		for (const row of card.querySelectorAll(".network-row")) {
-			const text = [...row.querySelectorAll(".network-ip, .network-used, .network-forwards, .network-net, .network-ports, .network-note")].map((part) => part.textContent).join(" ").toLowerCase();
+		for (const row of card.querySelectorAll(".network-row, .network-gap")) {
+			const text = [...row.querySelectorAll(".network-ip, .network-used, .network-forwards, .network-net, .network-ports, .network-note, .network-gap-text")].map((part) => part.textContent).join(" ").toLowerCase();
 			const within = address !== null && ipNumber(row.dataset.first) <= address && address <= ipNumber(row.dataset.last);
 			if (within || matchesWords(words, (word) => text.includes(word))) hits.push(row);
 		}
@@ -22627,7 +22643,7 @@ function findInNetwork({ step = 0, scroll = true, typed = false } = {}) {
 		: kept >= 0 ? kept : typed ? 0 : Math.min(networkFoundAt, hits.length - 1);
 	hits.forEach((hit) => hit.classList.add("network-match"));
 	// A folded network shows what is found in it while it is found
-	for (const hit of hits) if (hit.classList.contains("network-row")) hit.closest(".network-card")?.classList.add("find-open");
+	for (const hit of hits) if (hit.matches(".network-row, .network-gap")) hit.closest(".network-card")?.classList.add("find-open");
 	const hit = networkFoundHit = hits[networkFoundAt];
 	count.textContent = `${networkFoundAt + 1} of ${hits.length}`;
 	if (!scroll) {

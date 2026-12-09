@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.242] - Unreleased
+
+### Changed
+- Settings, Network: between two lines, the free addresses there are shown in a slim line of their own, with an arrow
+  up and down, how many and which (2 free .35–.36), so a gap is seen where it is; Find finds them too
+- Settings, Network: a name Harbor does not know as a server also gets the server icon, grey, so every name has one
+
 ## [1.0.241] - 2026-12-09
 
 ### Fixed
