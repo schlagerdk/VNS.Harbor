@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.231] - Unreleased
+## [1.0.231] - 2026-12-09
 
 ### Added
 - OS updates (Health and Updates): Restart… where the server asks to be restarted after an update, as the mail server
