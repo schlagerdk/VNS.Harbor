@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.234] - Unreleased
+## [1.0.234] - 2026-12-09
 
 ### Fixed
 - Sites: a server's head no longer jumps up and down as it is folded and opened: its grid-or-list choice keeps its room
