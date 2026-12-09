@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.233] - Unreleased
+## [1.0.233] - 2026-12-09
 
 ### Fixed
 - Sites: a server's head folds its sites by its name, icon and count, not by the empty room beside them, which looked
