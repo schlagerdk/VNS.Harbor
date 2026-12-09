@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.243] - Unreleased
+## [1.0.243] - 2026-12-09
 
 ### Fixed
 - Users, Access on a member: Mail is no longer shown there (it is the master's own, as DNS), nor SQL Server on a member
