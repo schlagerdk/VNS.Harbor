@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.242] - Unreleased
+## [1.0.242] - 2026-12-09
 
 ### Changed
 - Settings, Network: between two lines, the free addresses there are shown in a slim line of their own, with an arrow
