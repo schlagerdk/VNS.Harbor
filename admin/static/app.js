@@ -14920,6 +14920,12 @@ async function rollbackHarbor() {
 	const kept = lastUpdateCheck?.rollbacks?.length ? lastUpdateCheck.rollbacks : (await api("/api/system-update")).rollbacks || [];
 	if (!kept.length) return toast("There is no earlier release of Harbor kept here to go back to.", "error");
 	const installed = $("#settings-version").textContent;
+	askRollback(kept, `Harbor goes back from ${installed || "this release"} to a release kept here, and the admin starts again on it. The sites keep running; a later update brings the newest back.`,
+		async (release) => runSystemUpdate(await api("/api/system-update/run", { json: { action: "rollback", release } })));
+}
+// Roll back…, here and on a member's card in Servers: the releases kept there as cards (the newest first, the one before
+// the one in use marked), one chosen before Roll back; only one: it is chosen already
+function askRollback(kept, text, go, title = "Roll back") {
 	const [cards, release] = pickCards("release", kept.map((item, index) => ({ value: item.name, title: `v${item.version}`,
 		sub: [index === 0 ? "The one before this" : "", item.installed ? `Installed ${formatDate(Date.parse(item.installed))}` : ""].filter(Boolean).join(" · ") })),
 		"package", "Release", kept.length === 1 ? kept[0].name : "", () => {
@@ -14927,13 +14933,11 @@ async function rollbackHarbor() {
 			release.dispatchEvent(new Event("change", { bubbles: true }));
 		});
 	if (!release.value) release.dataset.blocked = "";
-	openFormDialog({ icon: "undo", title: "Roll back", ok: "Roll back", okIcon: "undo",
-		text: `Harbor goes back from ${installed || "this release"} to a release kept here, and the admin starts again on it. The sites keep running; a later update brings the newest back.`,
-		fields: [cards, release],
+	openFormDialog({ icon: "undo", title, ok: "Roll back", okIcon: "undo", text, fields: [cards, release],
 		submit: async () => {
 			if (!release.value) throw new Error("Choose the release to go back to.");
 			formDialog.close();
-			await runSystemUpdate(await api("/api/system-update/run", { json: { action: "rollback", release: release.value } }));
+			await go(release.value);
 		} });
 }
 applyTone($("#settings-update"), "purple");
@@ -22328,12 +22332,10 @@ function serverCard(item, release) {
 	// The release installed there before the one in use, while it is still there: Roll back… as on this server's card,
 	// the release it goes to said in the question
 	if (item.reachable && item.rollback) {
-		actions.push(tonedButton("Roll back…", "undo", "gray", async () => {
-			if (!(await ask({ title: `Roll back ${item.name} to ${item.rollback.version}?`,
-				message: `${item.name} goes back to Harbor ${item.rollback.name}, the release installed there before ${harbor}. Its sites keep running.`,
-				input: false, ok: "Roll back" }))) return;
-			await runServers({ action: "rollback", name: item.name });
-		}));
+		// Every release kept there to choose from, as on this server's own Roll back… (an older Harbor there says only the one before)
+		actions.push(tonedButton("Roll back…", "undo", "gray", () => askRollback(item.rollbacks?.length ? item.rollbacks : [item.rollback],
+			`${item.name} goes back from ${harbor} to a release kept there, and its admin starts again on it. Its sites keep running; a later update brings the newest back.`,
+			(release) => runServers({ action: "rollback", name: item.name, release }), `Roll back ${item.name}`)));
 	}
 	// Its own admin, in a tab of its own: what is done there is done by that server's Harbor
 	const admin = item.reachable && harbor && (item.admin_names?.[0] || item.admin);

@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.246] - Unreleased
+
+### Changed
+- Servers: a member's Roll back… offers every release kept there to choose from, as this server's own Roll back… does,
+  not only the one before
+
 ## [1.0.245] - 2026-12-09
 
 ### Fixed

@@ -8430,7 +8430,11 @@ def servers_command(data):
         return (f"List the sites of {name}" if on else f"No longer list the sites of {name}"), \
             harbor + ["windows-sites", name, "on" if on else "off", *[part for folder in exclude for part in ("--exclude", folder)]], {}
     if action == "rollback":
-        return f"Roll back Harbor on {name}", harbor + ["rollback", name], {}
+        # An earlier release kept there, chosen by its folder's name (Roll back… on its card); none: the one before
+        release = data.get("release") or ""
+        if not isinstance(release, str) or (release and not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,80}", release)):
+            abort(400, "Choose the release to go back to")
+        return f"Roll back Harbor on {name}", harbor + ["rollback", name, *(["--release", release] if release else [])], {}
     if action == "join":
         # A member makes no members: only a server that is no one's member is a master
         if member_of():

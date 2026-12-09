@@ -192,10 +192,23 @@ class ServerTests(unittest.TestCase):
         earlier = {**STATUS, "rollback": {"name": "1.0.0-abc", "version": "1.0.0"}}
         system = self.system(ssh=lambda argv: json.dumps(earlier) if argv[-1] == "python3 -" else "")
         self.assertEqual(main(["servers", "rollback", "two"], system), 0, system.said)
-        self.assertTrue(system.commands[-1].endswith("python3 /opt/harbor/current/bin/harbor self rollback"), system.commands[-1])
+        self.assertTrue(system.commands[-1].endswith("python3 /opt/harbor/current/bin/harbor self rollback 1.0.0-abc"), system.commands[-1])
         system = self.system(ssh=lambda argv: json.dumps({**STATUS, "rollback": None}) if argv[-1] == "python3 -" else "")
         self.assertEqual(main(["servers", "rollback", "two"], system), 1)
         self.assertIn("no earlier release", system.said[-1])
+        self.assertFalse(any("self rollback" in command for command in system.commands))
+
+    def test_rollback_to_a_release_chosen_among_those_kept_there(self):
+        # Roll back… on a member's card: every release kept there to choose from, as on this server's own (not only the one before)
+        self.add(self.system(ssh=lambda argv: ""))
+        kept = [{"name": "1.0.2-bb", "version": "1.0.2", "installed": "2"}, {"name": "1.0.1-aa", "version": "1.0.1", "installed": "1"}]
+        found = {**STATUS, "rollback": {"name": "1.0.2-bb", "version": "1.0.2"}, "rollbacks": kept}
+        system = self.system(ssh=lambda argv: json.dumps(found) if argv[-1] == "python3 -" else "")
+        self.assertEqual(main(["servers", "rollback", "two", "--release", "1.0.1-aa"], system), 0, system.said)
+        self.assertTrue(system.commands[-1].endswith("harbor self rollback 1.0.1-aa"), system.commands[-1])
+        system = self.system(ssh=lambda argv: json.dumps(found) if argv[-1] == "python3 -" else "")
+        self.assertEqual(main(["servers", "rollback", "two", "--release", "0.9.0-zz"], system), 1)
+        self.assertIn("not an earlier release kept on two", system.said[-1])
         self.assertFalse(any("self rollback" in command for command in system.commands))
 
     def test_the_public_address_is_kept_with_the_server(self):

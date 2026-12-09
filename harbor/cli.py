@@ -566,7 +566,7 @@ def _servers(args, system):
         if failed:
             raise Stop(f"Not updated: {', '.join(failed)}. The others are.")
     elif args.command == "rollback":
-        servers.rollback(system, args.name)
+        servers.rollback(system, args.name, args.release or "")
     elif args.command == "web":
         entry = servers.servers(system).get(args.name) or {}
         if entry.get("member") and not args.here:
@@ -1476,8 +1476,9 @@ def parser():
     command.add_argument("state", choices=("on", "closed", "off"))
     command.add_argument("--here", action="store_true", help="only in this server's own Servers (as the master tells a member)")
     command.set_defaults(handler=_servers)
-    command = other.add_parser("rollback", help="the release installed there before the one in use, used again there")
+    command = other.add_parser("rollback", help="an earlier release kept there used again: the one before the one in use, or the one named")
     command.add_argument("name")
+    command.add_argument("--release", default="", help="the release kept there to go back to, by its folder's name")
     command.set_defaults(handler=_servers)
     command = other.add_parser("list", help="the servers, as JSON")
     command.set_defaults(handler=_servers)

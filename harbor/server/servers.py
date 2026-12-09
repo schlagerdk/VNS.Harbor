@@ -40,7 +40,8 @@ try:
     found["harbor"]["name"] = os.path.basename(os.path.realpath("/opt/harbor/current"))
 except (OSError, ValueError):
     found["harbor"] = None
-# The release a rollback there goes back to: the one installed before the one in use, from the same repository
+# The releases a rollback there can go back to (rollbacks, newest first): those installed before the one in use and kept
+# there, from the same repository; rollback the one before it, which it goes back to by itself
 def release(name):
     folder = os.path.join("/opt/harbor/releases", name)
     try:
@@ -58,12 +59,16 @@ except OSError:
     names = []
 found_releases = sorted((release(name) for name in names), key=lambda item: (item["installed"], item["name"]), reverse=True)
 found["rollback"] = None
+found["rollbacks"] = []
 if found["harbor"]:
     index = next((index for index, item in enumerate(found_releases) if item["name"] == found["harbor"]["name"]), None)
-    if index is not None and index + 1 < len(found_releases) and found_releases[index + 1]["repository"] == found_releases[index]["repository"]:
-        before = found_releases[index + 1]
+    for before in found_releases[index + 1:] if index is not None else []:
+        if before["repository"] != found_releases[index]["repository"]:
+            break
         # A test build (its folder ends in -dev) said with -dev, so it is not taken for the release it was made from
-        found["rollback"] = {"name": before["name"], "version": before["version"] + ("-dev" if before["name"].endswith("-dev") else "")}
+        found["rollbacks"].append({"name": before["name"], "version": before["version"] + ("-dev" if before["name"].endswith("-dev") else ""),
+                                   "installed": before["installed"]})
+    found["rollback"] = {key: found["rollbacks"][0][key] for key in ("name", "version")} if found["rollbacks"] else None
 try:
     found["vns"] = open("/vns/VERSION").read().strip()
 except OSError:
@@ -786,18 +791,24 @@ def remember_public(system, name, public, fqdn=None, admin_names=None, mailcow=N
         write_json(system.path(SERVERS), found)
 
 
-def rollback(system, name):
-    """The other server goes back to the release installed there before the one in use (harbor self rollback there)"""
+def rollback(system, name, release=""):
+    """The other server goes back to an earlier release kept there (harbor self rollback there): the one named, or the
+    one installed before the one in use"""
     entry = server(system, name)
     found = status(system, name)
     if not found["reachable"]:
         raise Stop(f"{name} does not answer: {' '.join(found['error'])}")
     if not found.get("rollback"):
         raise Stop(f"{name} has no earlier release of VNS Harbor to go back to.")
-    system.plan([f"Roll {name} back to Harbor {found['rollback']['name']}"])
-    system.step(f"Roll {name} back to Harbor {found['rollback']['name']}")
-    remote(system, entry, "python3 /opt/harbor/current/bin/harbor self rollback", capture=False)
-    system.say(f"{name} runs Harbor {found['rollback']['name']} again.")
+    # An older Harbor there says only the one before (rollback), not every one kept (rollbacks)
+    kept = found.get("rollbacks") or [found["rollback"]]
+    chosen = next((item for item in kept if item["name"] == release), None) if release else kept[0]
+    if not chosen:
+        raise Stop(f"{release} is not an earlier release kept on {name}: {', '.join(item['name'] for item in kept)}.")
+    system.plan([f"Roll {name} back to Harbor {chosen['name']}"])
+    system.step(f"Roll {name} back to Harbor {chosen['name']}")
+    remote(system, entry, f"python3 /opt/harbor/current/bin/harbor self rollback {shlex.quote(chosen['name'])}", capture=False)
+    system.say(f"{name} runs Harbor {chosen['name']} again.")
 
 
 def install(system, name, after_update=True):
