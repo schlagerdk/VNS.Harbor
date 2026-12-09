@@ -11986,6 +11986,27 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "che
 	} else if (formDialog.contains(document.activeElement)) document.activeElement.blur();
 }
 $("#form-dialog-cancel").onclick = () => formDialog.close();
+// A dialog whose fields need an answer that takes a while (Proxmox's templates and nodes): opened at once with a spinner
+// saying what is asked, so the click is seen; load() gives what fills it, by openFormDialog in its place. Closed while
+// it waits, nothing opens later; what went wrong is said in it
+let formDialogLoads = 0;
+async function openLoadingDialog({ icon, title, text = "", waiting }, load) {
+	const id = String(++formDialogLoads);
+	openFormDialog({ icon, title, text, fields: [loadingState(waiting)] });
+	formDialog.dataset.loading = id;
+	const still = () => formDialog.open && formDialog.dataset.loading === id;
+	try {
+		const found = await load();
+		if (still()) return found;
+	} catch (failure) {
+		if (still()) {
+			$("#form-dialog-fields").replaceChildren();
+			showFormError(failure.message || "It could not be read.");
+		}
+	}
+	return null;
+}
+formDialog.addEventListener("close", () => { delete formDialog.dataset.loading; });
 // A field kept read only against suggestions is writable again before the dialog's own check of what is required (the
 // browser skips read only fields), also on Enter, which clicks this button
 $("#form-dialog-ok").addEventListener("click", () => {
@@ -22508,7 +22529,11 @@ function suggestOnBridge(choices, name, address, gateway) {
 	}
 }
 async function askNewVm() {
-	const choices = await api("/api/proxmox/choices");
+	// Proxmox is asked for its templates, nodes and bridges: the dialog is open while it answers
+	const choices = await openLoadingDialog({ icon: "cloud", title: "New VM", waiting: "Asking Proxmox for its templates and nodes…" },
+		() => api("/api/proxmox/choices"));
+	if (!choices) return;
+	delete formDialog.dataset.loading;
 	// None to clone: one made first, from Ubuntu's newest cloud image
 	if (!choices.templates.length) return askProxmoxTemplate(choices);
 	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, required: true, ...props }));

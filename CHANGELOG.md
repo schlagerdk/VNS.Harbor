@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.232] - Unreleased
+
+### Fixed
+- Proxmox: New VM… opens its dialog at once, with a spinner while Proxmox is asked for its templates and nodes, in place
+  of a long wait in which the click seemed not to be taken
+
 ## [1.0.231] - 2026-12-09
 
 ### Added
