@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.240] - Unreleased
+## [1.0.240] - 2026-12-09
 
 ### Changed
 - Settings, Network: each network is a table across the page, its columns said once over them and the same in every
