@@ -191,6 +191,21 @@ for (const item of {json.dumps(items)}) {{
 		self.assertEqual(written[1], "Edit 192.0.2.33")
 
 
+class HostNameTests(unittest.TestCase):
+	"""A server kept in Servers by its name (prod-01, kikayo) is found on its address, looked up: only one kept by its
+	address (test-01) was, so the others had no icon or colour"""
+
+	def test_a_host_kept_as_a_name_is_looked_up(self):
+		names = {"prod-01": "10.3.0.20", "kikayo": "10.3.0.18"}
+		known = network.known_servers({"prod-01": {"host": "prod-01"}, "kikayo": {"host": "kikayo"}, "gone": {"host": "gone"},
+									   "test-01": {"host": "10.3.0.19"}, "old": {"kind": "windows", "share": "//old-prod/d$"}},
+									  resolve=lambda host: names.get(host, {"old-prod": "10.3.0.10"}.get(host, "")))
+		self.assertEqual({ip: [server["name"] for server in servers] for ip, servers in known.items()},
+						 {"10.3.0.10": ["old"], "10.3.0.18": ["kikayo"], "10.3.0.19": ["test-01"], "10.3.0.20": ["prod-01"]})
+		# Without a way to look it up, as before: only the addresses
+		self.assertEqual(list(network.known_servers({"prod-01": {"host": "prod-01"}})), [])
+
+
 class SeveralForwardsTests(unittest.TestCase):
 	"""A public address written in once more for each thing it forwards, on its own ports (185.150.199.34: 80,443 to
 	harbor, 8110 to a Proxmox node): it was refused as written in already"""
@@ -469,7 +484,7 @@ class NetworkKnownTests(unittest.TestCase):
 		modules = {"harbor": types.ModuleType("harbor"), "harbor.core": types.ModuleType("harbor.core"), "harbor.core.system": system,
 				   "harbor.server": server, "harbor.server.servers": kept}
 		namespace = {"cfg": preferences, "_network": network, "socket": socket, "server_addresses": lambda: ["10.3.0.17"],
-					 "detected_public_address": lambda: "192.0.2.42"}
+					 "detected_public_address": lambda: "192.0.2.42", "host_address": lambda host: ""}
 		exec(compile(ast.Module(body=[node], type_ignores=[]), "network", "exec"), namespace)
 		saved = {name: sys.modules.get(name) for name in modules}
 		sys.modules.update(modules)

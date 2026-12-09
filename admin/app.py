@@ -11206,9 +11206,29 @@ NETWORK = os.path.join(DATA, "network.json")
 NETWORK_LOCK = threading.Lock()
 
 
+HOST_ADDRESSES = {}
+HOST_ADDRESSES_LOCK = threading.Lock()
+
+
+def host_address(host):
+    """A server's host kept as a name (prod-01), as its IPv4 address: looked up, kept ten minutes ("" for one that
+    does not resolve, five)"""
+    with HOST_ADDRESSES_LOCK:
+        cached = HOST_ADDRESSES.get(host)
+        if cached and time.monotonic() < cached[1]:
+            return cached[0]
+    try:
+        address = socket.gethostbyname(host)
+    except (OSError, UnicodeError):
+        address = ""
+    with HOST_ADDRESSES_LOCK:
+        HOST_ADDRESSES[host] = (address, time.monotonic() + (600 if address else 300))
+    return address
+
+
 def network_known():
     """The addresses the servers Harbor knows are on: this one (and the public address it is reached at) and those in
-    Servers"""
+    Servers, a host kept as a name looked up"""
     from harbor.core.system import System
     from harbor.server import servers
     try:
@@ -11217,7 +11237,7 @@ def network_known():
         kept = {}
     # The public address set under Preferences, else the one found, as the header's External says
     public = cfg.get("public_address") or detected_public_address() or ""
-    return _network.known_servers(kept, socket.gethostname().split(".")[0], server_addresses(), public)
+    return _network.known_servers(kept, socket.gethostname().split(".")[0], server_addresses(), public, host_address)
 
 
 def network_answer():

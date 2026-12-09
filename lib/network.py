@@ -284,17 +284,20 @@ def remove_address(store, ip, forward=None, ports=None):
 	store["addresses"] = [item for item in store["addresses"] if item is not found]
 
 
-def known_servers(servers, own_name="", own_addresses=(), own_public=""):
+def known_servers(servers, own_name="", own_addresses=(), own_public="", resolve=None):
 	"""The addresses the servers Harbor knows are on: {ip: [{name, source, public?}]}. This server by its own addresses
 	(and the public one it is reached at), each Linux server in Servers by its host and its public address, a Windows
-	server by its share's host"""
+	server by its share's host. A host kept as a name (prod-01, as Servers keeps one added by its name) is looked up
+	with resolve, where one is given: it was left out, so the server was not found on its address"""
 	found = {}
 
 	def put(ip, item):
 		try:
 			ip = str(ipaddress.ip_address(ip))
 		except ValueError:
-			return
+			ip = resolve(ip) if resolve and ip else ""
+			if not ip:
+				return
 		if not any(other["name"] == item["name"] for other in found.get(ip, [])):
 			found.setdefault(ip, []).append(item)
 	for ip in own_addresses:
