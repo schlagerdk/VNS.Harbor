@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.238] - Unreleased
+## [1.0.238] - 2026-12-09
 
 ### Added
 - Settings, Network: the networks this Harbor keeps track of, each with its name, VLAN, range, netmask and gateway (a
