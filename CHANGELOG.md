@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.237] - Unreleased
+## [1.0.237] - 2026-12-09
 
 ### Changed
 - Sites: a Windows site's card no longer opens its files when it is clicked anywhere (Files does), and no longer lights
