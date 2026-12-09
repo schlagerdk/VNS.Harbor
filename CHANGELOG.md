@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.239] - Unreleased
+## [1.0.239] - 2026-12-09
 
 ### Changed
 - Settings on a master: Software shows .NET, Node.js and SQL Server again while something of it is still installed from
