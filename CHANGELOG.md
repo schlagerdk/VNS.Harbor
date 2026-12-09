@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.229] - Unreleased
+
+### Fixed
+- SQL Server: while it restarts or is updated, its refusals ("Login failed … Server is in script upgrade mode",
+  databases still being recovered, a shutdown in progress) are said in plain words, that it is starting up or shutting
+  down and to try again in a minute, in place of sqlcmd's message; a check of a connection no longer takes them for a
+  wrong password
+
 ## [1.0.228] - 2026-12-08
 
 ### Changed

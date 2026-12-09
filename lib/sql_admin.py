@@ -251,12 +251,34 @@ def execute(settings, query, table=False, timeout=3600, database="master", separ
         result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                                 env=os.environ | {"SQLCMDPASSWORD": settings["password"]}, timeout=timeout)
         if result.returncode:
-            raise RuntimeError((result.stderr or result.stdout or "SQL command failed").strip())
+            said = (result.stderr or result.stdout or "SQL command failed").strip()
+            raise RuntimeError(not_ready(settings, said) or said)
         if result.stderr.strip():
             print(result.stderr, file=sys.stderr, end="", flush=True)
         return result.stdout
     finally:
         os.unlink(filename)
+
+
+# What SQL Server answers while it restarts, and what that means in plain words. Script upgrade mode (18401) is the
+# minute after a start or an update in which it upgrades its own databases and lets only an administrator in
+NOT_READY = (
+    (("script upgrade mode",), "is starting up: after a restart or an update it upgrades its own databases before it "
+                               "lets anyone in. Try again in a minute or two."),
+    (("is being recovered", "Waiting until recovery is finished"),
+     "is starting up and still recovering its databases. Try again in a minute."),
+    (("SHUTDOWN is in progress", "because it is shutting down"),
+     "is shutting down, for a restart or an update. Try again in a minute or two."),
+)
+
+
+def not_ready(settings, text):
+    """What it means when SQL Server refused because it is starting or stopping, in place of sqlcmd's words; None
+    when it is not that"""
+    for signs, meaning in NOT_READY:
+        if any(sign in text for sign in signs):
+            return f'SQL Server on {settings["host"]}:{settings["port"]} {meaning}'
+    return None
 
 
 # A line that ends a batch, as sqlcmd reads it: GO, maybe a count, maybe a comment after it
@@ -898,6 +920,9 @@ def connect_error(settings, error, source="saved"):
         return pg().connect_error(settings, error, source)
     text = str(error)
     where = f'{settings["host"]}:{settings["port"]}'
+    # Refused while it restarts: not a wrong password
+    if said := not_ready(settings, text):
+        return RuntimeError(said)
     if "Login failed" in text:
         return RuntimeError(f"SQL Server on {where} refused the login of {settings['username']}: the password does not match the "
                             f"one SQL Server has. {tried_password(settings.get('password') or '', source)} Edit the connection and "

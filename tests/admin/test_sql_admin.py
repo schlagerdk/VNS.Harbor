@@ -252,6 +252,24 @@ class SqlAdminTests(unittest.TestCase):
         self.assertIn("the saved password of 6 characters.", said)
         self.assertNotIn("blank", said)
 
+    def test_a_server_that_restarts_is_said_to_start_up_not_to_refuse_the_password(self):
+        """sqlcmd's 'Login failed … Server is in script upgrade mode' was shown as it is, and taken for a wrong
+        password (1.0.229)"""
+        said = ("Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'. Reason: Server is "
+                "in script upgrade mode. Only administrator can connect at this time..")
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr=said)
+        with patch.object(sql, "sqlcmd_path", return_value="/usr/bin/sqlcmd"), \
+                patch.object(sql.subprocess, "run", return_value=failed), \
+                self.assertRaises(RuntimeError) as raised:
+            sql.execute(self.settings, "SELECT 1")
+        text = str(raised.exception)
+        self.assertIn(f'SQL Server on {self.settings["host"]}:{self.settings["port"]} is starting up', text)
+        self.assertNotIn("Sqlcmd", text)
+        self.assertNotIn("password", str(sql.connect_error(self.settings, raised.exception)))
+        self.assertIn("is starting up", str(sql.connect_error(self.settings, RuntimeError(said))))
+        self.assertIn("is shutting down", sql.not_ready(self.settings, "Msg 6005: SHUTDOWN is in progress."))
+        self.assertIsNone(sql.not_ready(self.settings, "Login failed for user 'sa'."))
+
     def test_ssh_connection_credentials_are_validated_preserved_and_redacted(self):
         fields = dict(ssh_enabled=True, ssh_host="linux.example", ssh_port=2222,
                       ssh_username="backup", ssh_password="ssh-only-test-secret")
