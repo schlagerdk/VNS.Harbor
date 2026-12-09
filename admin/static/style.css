@@ -5538,40 +5538,81 @@ dialog .access-search + .grant-no-match { margin: -4px 0 12px; }
 .alert-mail-error > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .alert-mail-error > button { flex: none; }
 
-/* Settings, Network: a card per network, a row per address (its address, what uses it, what it forwards, its note, its
-   button), the free ones in a row as one dimmed line */
-/* The networks side by side, as every Settings tab's cards; a card stacks its rows when it is narrow */
+/* Settings, Network: a card per network, a line per address used (its address, what uses it, where it forwards, its
+   WAN, its ports, its note, its button); what is free is counted in its state and added with Add address… */
+/* A card stacks its rows when it is narrow */
 .network-card { container-type: inline-size; }
 .network-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.network-rows { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.network-row { display: grid; grid-template-columns: 124px minmax(0, 118px) minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 2px; min-width: 0; min-height: 36px; padding: 3px 6px 3px 10px; border-radius: 8px; background: rgba(0, 0, 0, .18); font-size: 12.5px; }
-.network-row > .network-ip { grid-column: 1; grid-row: 1; }
-.network-row > .network-used { grid-column: 2; grid-row: 1; }
-.network-row > .network-forwards { grid-column: 3; grid-row: 1; }
-/* A note under what uses the address, only when there is one; the button on the first line */
-.network-row > .network-note { grid-column: 2 / 4; grid-row: 2; margin-bottom: 3px; }
-.network-row > .network-note:empty, .network-row > .network-forwards:empty { display: none; }
-.network-row > button, .network-row > span:last-child { grid-column: 4; grid-row: 1; }
-.network-row.free { background: transparent; color: var(--muted); }
+/* A network's addresses as a table: one line each, its columns shared by every line (subgrid) and said once over them,
+   the same in every network; the whole width of the page, a network under another */
+#network-list { grid-template-columns: minmax(0, 1fr); }
+.network-rows { display: grid; grid-template-columns: 136px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .6fr) minmax(210px, 1.3fr) minmax(0, 1.2fr) 64px; column-gap: 18px; row-gap: 2px; margin: 0; padding: 0; list-style: none; }
+.network-row, .network-head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-width: 0; min-height: 34px; padding: 2px 6px 2px 12px; border-radius: 8px; font-size: 12.5px; }
+.network-row { background: rgba(0, 0, 0, .18); }
+.network-row > * { min-width: 0; }
+.network-row > :last-child { justify-self: end; }
+.network-head { min-height: 26px; padding-bottom: 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.network-row.free { min-height: 30px; background: transparent; color: var(--muted); }
 .network-row.free .network-ip { color: var(--muted); }
+/* The same public address again, for another forward (each on the same level): its lines one block (no gap, the
+   corners only at its ends, a faint line between) */
+.network-row.more-after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.network-row.again { margin-top: -2px; border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04); }
+/* In place of the address, a bent arrow: down from the address above, round its corner and across as wide as the
+   address is, in grey as an environment's bent arrow under its site. Its parts overlap rather than meet (a line drawn to the edge of a line left a gap
+   between them): the trunk reaches well into the line above and just into this one, and on past the corner into the
+   one below while there are more; the branch draws its own line down and its rounded corner (the trunk drawn into the
+   corner stuck out below it, a pixel short where it bent), and its head at its end */
+.network-ip.network-again { position: relative; align-self: stretch; --arrow: var(--muted); }
+.network-ip.network-again::before, .network-branch, .network-branch-head { position: absolute; pointer-events: none; }
+.network-ip.network-again::before { content: ""; left: 7px; width: 2px; top: -12px; bottom: calc(100% - 3px); background: var(--arrow); }
+.network-row.again + .network-row.again .network-ip.network-again::before { top: -18px; }
+.network-row.again.more-after .network-ip.network-again::before { bottom: -4px; }
+.network-branch { left: 7px; width: calc(var(--ip-chars, 14) * 1ch - 8px); top: 0; bottom: calc(50% - 1px); border-bottom: 2px solid var(--arrow); border-left: 2px solid var(--arrow); border-bottom-left-radius: 7px; }
+.network-branch-head { top: 50%; left: calc(var(--ip-chars, 14) * 1ch - 8px); width: 7px; height: 7px; border-top: 2px solid var(--arrow); border-right: 2px solid var(--arrow); transform: translateY(-50%) rotate(45deg); }
 .network-ip { color: var(--text); font-size: 12px; white-space: nowrap; }
-.network-used, .network-forwards { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.network-used strong { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
-.network-server, .network-forward { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--text); white-space: nowrap; }
-.network-server .ico, .network-forward .ico { width: 13px; height: 13px; margin: 0; color: var(--muted); }
+.network-used, .network-forwards { display: flex; align-items: center; gap: 6px 12px; min-width: 0; overflow: hidden; }
+.network-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.network-name + .network-name { color: var(--muted); font-weight: 500; }
+/* A server Harbor knows: its name and icon in its own colour (serverTone), as on Sites, Health and Usage */
+.network-name.server-toned { color: color-mix(in srgb, var(--server-tone) 75%, #fff); }
+.network-name.server-toned .network-kind .ico { color: var(--server-tone); }
+/* A server Harbor knows has its icon; a name only written in keeps the place empty, so every name starts in line */
+.network-kind { display: inline-grid; flex: none; place-items: center; width: 14px; }
+.network-kind .ico { width: 13px; height: 13px; margin: 0; color: var(--muted); }
+.network-forward .network-wan { margin-left: 2px; }
+.network-forward { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); white-space: nowrap; }
+.network-forward .ico { flex: none; width: 13px; height: 13px; margin: 0; color: var(--muted); }
 /* The network an address forwarded to or from is in, by its name */
-.network-forward-net { color: var(--muted); }
-.network-forward-net::before { content: "·"; margin-right: 5px; }
-.network-forwards .dns-chip { padding: 1px 7px; font-size: 11px; }
-.network-forwards .dns-chip .ico { width: 11px; height: 11px; margin: 0; }
+.network-net, .network-ports { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.network-row .dns-chip { padding: 1px 7px; font-size: 11px; }
+.network-ports .dns-chip { font-variant-numeric: tabular-nums; }
+/* Each kind of port its colour (PORT_KINDS): web blue, mail pink, SSH teal, remote desktop orange, databases amber,
+   files purple, DNS green; one not known stays gray */
+.network-ports .port-web { background: rgba(88, 166, 255, .15); color: #79c0ff; }
+.network-ports .port-mail { background: rgba(247, 120, 186, .15); color: #ff9bce; }
+.network-ports .port-shell { background: rgba(57, 197, 187, .15); color: #56d4dd; }
+.network-ports .port-remote { background: rgba(240, 136, 62, .16); color: #ffa657; }
+.network-ports .port-data { background: rgba(210, 153, 34, .16); color: #e3b341; }
+.network-ports .port-files { background: rgba(188, 140, 255, .15); color: #d2a8ff; }
+.network-ports .port-dns { background: rgba(63, 185, 80, .15); color: #56d364; }
+/* The network's own colour (networkTone), as its icon */
+.network-net .net-toned { background: color-mix(in srgb, var(--net-tone) 15%, transparent); color: color-mix(in srgb, var(--net-tone) 75%, #fff); }
+/* Not reached from outside: a quiet tag, in the place where it would forward */
+.network-forwards .net-only { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .network-note { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
-.network-row > button.small { padding: 4px 10px; font-size: 12px; }
-/* Add on a free line: a small green link at its right, its first address written in */
-.network-add { display: inline-flex; align-items: center; gap: 4px; justify-self: end; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--green); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-.network-add .ico { width: 12px; height: 12px; margin: 0; }
-.network-add:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(63, 185, 80, .1); }
-.network-add:focus-visible { outline: 2px solid rgba(63, 185, 80, .5); outline-offset: 1px; }
-/* Its buttons at the bottom of the card, apart from the addresses: Remove… at the left, Edit… at the right */
+.network-actions { display: inline-flex; gap: 4px; }
+.network-actions > .icon-action { width: 28px; height: 28px; }
+/* Folded: only its head, by its chevron or a click on it (Find opens it while it finds something in it) */
+.network-card.folded:not(.find-open) > :not(.tool-head) { display: none; }
+.network-card > .tool-head.foldable { cursor: pointer; user-select: none; }
+.network-card > .tool-head .site-server-fold { margin-right: -6px; }
+/* A network's note beside its name, quieter */
+.network-card .tool-title > strong { display: flex; align-items: baseline; min-width: 0; }
+.network-card-note { min-width: 0; margin-left: 10px; overflow: hidden; color: var(--muted); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* A network nothing is written in or found on yet */
+.network-empty { margin: 0; padding: 6px 12px; color: var(--muted); font-size: 12.5px; }
+/* Its buttons at the bottom of the card, apart from the addresses: Remove… at the left, Add address… and Edit… at the right */
 .network-card > .tool-actions { padding-top: 4px; }
 /* Find beside the heading, as Convert's filter; how many it found, and which, inside it before Clear */
 #server-pane-network .server-pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
@@ -5590,11 +5631,25 @@ dialog .access-search + .grant-no-match { margin: -4px 0 12px; }
 .ns-grid.network-one { grid-template-columns: minmax(0, 1fr); }
 /* A public address's WAN and what it forwards to: shown in its dialog only for a public one */
 .network-public-part[hidden] { display: none; }
-@container (max-width: 460px) {
-	.network-row { grid-template-columns: minmax(0, 1fr) auto; padding: 6px 6px 6px 10px; }
-	.network-row > .network-ip { grid-column: 1; grid-row: 1; }
-	.network-row > .network-used { grid-column: 1; grid-row: 2; }
-	.network-row > .network-forwards { grid-column: 1; grid-row: 3; }
-	.network-row > .network-note { grid-column: 1; grid-row: 4; }
-	.network-row > button, .network-row > span:last-child { grid-column: 2; grid-row: 1 / span 4; }
+/* Narrow (a phone): no columns; each address its name beside it and its button at the right, under them where it
+   forwards with its WAN, its ports, its note */
+@container (max-width: 900px) {
+	.network-rows { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+	.network-head { display: none; }
+	.network-row { grid-template-columns: 112px minmax(0, 1fr) auto; grid-template-areas: "ip used action" "forwards forwards net" "ports ports ports" "note note note"; column-gap: 12px; row-gap: 3px; padding: 5px 6px 6px 12px; }
+	.network-row > .network-ip { grid-area: ip; }
+	.network-row > .network-used { grid-area: used; }
+	.network-row > .network-forwards { grid-area: forwards; }
+	.network-row > .network-net { grid-area: net; }
+	.network-row > .network-ports { grid-area: ports; }
+	.network-row > .network-note { grid-area: note; }
+	.network-row > :last-child { grid-area: action; }
+	.network-row > .network-net { justify-self: end; }
+	.network-row > :is(.network-forwards, .network-net, .network-ports, .network-note):empty { display: none; }
+	.network-row.free { grid-template-areas: "ip used action"; }
+	.network-row.again { margin-top: -4px; }
+	/* No address straight above to bend from: the address, dimmed, in place of the arrow */
+	.network-ip.network-again::before, .network-branch, .network-branch-head { display: none; }
+	.network-ip.network-again > .visually-hidden { position: static; width: auto; height: auto; overflow: visible; clip: auto; color: var(--muted); opacity: .5; }
+}
 }

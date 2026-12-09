@@ -6,7 +6,12 @@ node's iDRAC, an old server), with what a public address forwards to, and ranges
 Servers) are put on their addresses by themselves. What is left in a network is free, and the first free one is offered.
 
 {"networks": [{"id", "name", "cidr", "vlan", "gateway", "note"}],
- "addresses": [{"ip", "name", "note", "ports", "wan", "forward"}, {"ip", "last", "name", "note"} (a range)]}
+ "addresses": [{"ip", "name", "note", "ports", "forward"}, {"ip", "last", "name", "note"} (a range)]}
+(A "wan" kept before 1.0.240 is left as it is, and no longer said.)
+
+A public address may be written in more than once, a line each thing it forwards: each to its own internal address,
+on ports none of the others has (80,443 to the web server, 8110 to a Proxmox node's). An address is found by its ip,
+what it forwards to and its ports (two may forward to the same internal address, on other ports).
 """
 import ipaddress
 import json
@@ -16,7 +21,6 @@ import secrets
 
 NAME = re.compile(r"[^\x00-\x1f]{1,60}")
 PORTS = re.compile(r"\d{1,5}(?:-\d{1,5})?(?:\s*,\s*\d{1,5}(?:-\d{1,5})?)*")
-WAN = re.compile(r"[A-Za-z0-9 ._/-]{1,30}")
 NOTE_MAX = 300
 
 
@@ -173,10 +177,31 @@ def containing(store, address):
 	return next((item for item in store["networks"] if address in ipaddress.ip_network(item["cidr"])), None)
 
 
-def edit_address(store, data, original=""):
+def _ports(text):
+	"""The ports a list says, as (first, last) spans; none said is every port"""
+	if not text:
+		return [(1, 65535)]
+	return [(int(part.split("-")[0]), int(part.split("-")[-1])) for part in text.split(",")]
+
+
+def _overlap(one, other):
+	return any(a <= d and c <= b for a, b in _ports(one) for c, d in _ports(other))
+
+
+def _find(store, ip, forward=None, ports=None):
+	"""The address written in as ip (or the range from it); a public one written in more than once, the one forwarding
+	there on those ports, where they are said"""
+	said = lambda value: None if value is None else re.sub(r"\s+", "", str(value))
+	forward, ports = said(forward), said(ports)
+	return next((item for item in store["addresses"] if item["ip"] == ip and (item.get("last") or (
+		(forward is None or (item.get("forward") or "") == forward) and (ports is None or (item.get("ports") or "") == ports)))), None)
+
+
+def edit_address(store, data, original="", known=None):
 	"""An address written in, or changed: in one of the networks, not its network or broadcast address, not written in
-	twice. A public one may say its WAN and the internal address and ports it forwards to. Or a range set aside (DHCP's,
-	say): in one network, over no other range, with what it is for and a note"""
+	twice. A public one may say the internal address and ports it forwards to. Or a range set aside (DHCP's,
+	say): in one network, over no other range, with what it is for and a note. What it is used by may be left out where
+	Harbor finds it (known: known_servers): a server it knows on the address, or on the one it forwards to"""
 	if not isinstance(data, dict):
 		raise ValueError("Expected an address")
 	address, last = span_of(data.get("ip"))
@@ -190,27 +215,32 @@ def edit_address(store, data, original=""):
 	if last and last not in net:
 		raise ValueError(f"A range is in one network: {last} is not in {network['name']} ({network['cidr']})")
 	name = _text(data, "name", NAME, 60, "name")
-	if not name:
-		raise ValueError("Say what the address is used by, such as Firewall or iDRAC node 01")
+	nameless = ValueError("Say what the address is used by, such as Firewall or iDRAC node 01")
+	if not name and last:
+		raise nameless
+	# The one changed: by its address and, a public one written in more than once, what it forwarded to
+	before = None
 	if original:
 		original = str(address_of(original))
-		if not any(item["ip"] == original for item in store["addresses"]):
+		before = _find(store, original, data.get("original_forward"), data.get("original_ports"))
+		if not before:
 			raise ValueError("Unknown address")
-	if str(address) != original and any(item["ip"] == str(address) for item in store["addresses"]):
-		raise ValueError(f"{address} is written in already")
+	others = [item for item in store["addresses"] if item is not before]
 	# An internal address a public one forwards to is kept on that one: it says what it is
-	source = next((item for item in store["addresses"] if item.get("forward") == str(address) and item["ip"] != original), None)
+	source = next((item for item in others if item.get("forward") == str(address)), None)
 	if source and str(address) != original and not last:
 		raise ValueError(f"{address} is kept on {source['ip']} ({source['name']}), which forwards to it: change it there")
 	if last:
-		if any(_text(data, key, what=key) for key in ("ports", "wan", "forward")):
+		if any(_text(data, key, what=key) for key in ("ports", "forward")):
 			raise ValueError("A range keeps what it is for and a note: write its addresses in one by one for more")
-		other = next((item for item in store["addresses"] if item.get("last") and item["ip"] != original
+		if any(item["ip"] == str(address) and not item.get("last") for item in others):
+			raise ValueError(f"{address} is written in already")
+		other = next((item for item in others if item.get("last")
 					  and int(address) <= int(ipaddress.ip_address(item["last"])) and int(ipaddress.ip_address(item["ip"])) <= int(last)), None)
 		if other:
 			raise ValueError(f"{other['ip']}-{other['last'].split('.')[-1]} ({other['name']}) is set aside in that range already")
 		fields = {"ip": str(address), "last": str(last), "name": name, "note": _text(data, "note", what="note")}
-		kept = [item for item in store["addresses"] if item["ip"] != original] if original else store["addresses"]
+		kept = others
 		store["addresses"] = sorted(kept + [fields], key=lambda item: ipaddress.ip_address(item["ip"]))
 		return f"{fields['ip']}-{last}"
 	forward = _text(data, "forward", what="address it forwards to")
@@ -219,29 +249,39 @@ def edit_address(store, data, original=""):
 		if not internal(target):
 			raise ValueError("A public address forwards to an internal one, such as 192.168.1.10")
 		forward = str(target)
+	if not name and not (known or {}).get(str(address)) and not (forward and (known or {}).get(forward)):
+		raise nameless
 	fields = {"ip": str(address), "name": name, "note": _text(data, "note", what="note"),
-			  "ports": re.sub(r"\s+", "", _text(data, "ports", PORTS, 200, "ports")),
-			  "wan": _text(data, "wan", WAN, 30, "WAN"), "forward": forward}
+			  "ports": re.sub(r"\s+", "", _text(data, "ports", PORTS, 200, "ports")), "forward": forward}
 	if fields["ports"] and any(not 1 <= int(port) <= 65535 for port in re.split(r"[,-]", fields["ports"])):
 		raise ValueError("A port is a number from 1 to 65535")
-	if internal(address) and (fields["wan"] or fields["forward"]):
-		raise ValueError("Only a public address has a WAN and forwards to another")
-	kept = [item for item in store["addresses"] if item["ip"] != original] if original else store["addresses"]
+	if internal(address) and fields["forward"]:
+		raise ValueError("Only a public address forwards to another")
+	# Written in already: once more only as another forward of a public address, on ports none of its others has
+	same = [item for item in others if item["ip"] == str(address) and not item.get("last")]
+	if same:
+		if not forward or any(not item.get("forward") for item in same):
+			raise ValueError(f"{address} is written in already: a public address is written in again only for another forward, each with its own ports")
+		clash = next((item for item in same if _overlap(item.get("ports", ""), fields["ports"])), None)
+		if clash:
+			raise ValueError(f"{address} forwards {'every port' if not clash.get('ports') else 'port ' + clash['ports'].replace(',', ', ')} to {clash['forward']} already: give this forward other ports")
+	kept = others
 	# Used by the gateway: it is the network's gateway, and kept as an address only when more is said of it
-	if name.casefold() == "gateway":
+	if name and name.casefold() == "gateway":
 		network["gateway"] = fields["ip"]
-		if not any(fields[key] for key in ("note", "ports", "wan", "forward")):
+		if not any(fields[key] for key in ("note", "ports", "forward")):
 			store["addresses"] = kept
 			return fields["ip"]
 	store["addresses"] = sorted(kept + [fields], key=lambda item: ipaddress.ip_address(item["ip"]))
 	return fields["ip"]
 
 
-def remove_address(store, ip):
-	ip = str(address_of(ip))
-	if not any(item["ip"] == ip for item in store["addresses"]):
+def remove_address(store, ip, forward=None, ports=None):
+	"""An address forgotten; a public one written in more than once, the one forwarding there on those ports"""
+	found = _find(store, str(address_of(ip)), forward, ports)
+	if not found:
 		raise ValueError("Unknown address")
-	store["addresses"] = [item for item in store["addresses"] if item["ip"] != ip]
+	store["addresses"] = [item for item in store["addresses"] if item is not found]
 
 
 def known_servers(servers, own_name="", own_addresses=(), own_public=""):
@@ -290,13 +330,17 @@ def overview(store, known=None):
 	"""Each network with its addresses: what each is used by (written in, a server Harbor knows, or both), its gateway,
 	network and broadcast addresses; how many are used and free, the first free one, and the free ranges"""
 	known = known or {}
-	written = {item["ip"]: item for item in store["addresses"] if not item.get("last")}
+	written = {}
+	for item in store["addresses"]:
+		if not item.get("last"):
+			written.setdefault(item["ip"], []).append(item)
 	spans = [item for item in store["addresses"] if item.get("last")]
 	# What a public address forwards to, said on the internal address too
 	forwarded = {}
 	for item in store["addresses"]:
 		if item.get("forward"):
-			forwarded.setdefault(item["forward"], []).append({"ip": item["ip"], "name": item.get("name", ""), "wan": item.get("wan", ""), "ports": item.get("ports", "")})
+			forwarded.setdefault(item["forward"], []).append({"ip": item["ip"], "name": item.get("name", ""), "ports": item.get("ports", ""),
+															  "note": item.get("note", "")})
 	result = []
 	# The public networks first, then the internal ones, each by its address: so the page and the export say them
 	order = lambda item: (internal(ipaddress.ip_network(item["cidr"]).network_address), ipaddress.ip_network(item["cidr"]))
@@ -309,15 +353,27 @@ def overview(store, known=None):
 				  for item in spans if ipaddress.ip_address(item["ip"]) in net]
 		aside = {number: span for span in ranges for number in range(int(ipaddress.ip_address(span["ip"])), int(ipaddress.ip_address(span["last"])) + 1)}
 		used, free, reserved = [], [], 0
+		used_count = 0
 		for address in hosts:
 			ip = str(address)
-			entry = written.get(ip)
-			servers = known.get(ip, [])
 			role = "gateway" if ip == network.get("gateway") else ""
-			# Used also when a public address forwards to it: by what that one is written in as
-			if entry or servers or role or forwarded.get(ip):
-				used.append({"ip": ip, "written": entry, "servers": servers, "role": role,
-							 "forwarded_from": forwarded.get(ip, []), "public": not internal(address)})
+			# A line each time it is written in (a public one once each thing it forwards), else one
+			entries = sorted(written.get(ip, []), key=lambda item: _ports(item.get("ports", ""))[0]) or [None]
+			if entries[0] or known.get(ip) or role or forwarded.get(ip):
+				# The gateway is in every network: not counted as used (nor free)
+				used_count += 0 if role else 1
+				for entry in entries:
+					servers = known.get(ip, [])
+					# A public address that forwards in is answered by what it forwards to: a server only seen from outside
+					# at it (its NAT's address, as it goes out) is not on it
+					if entry and entry.get("forward"):
+						inside = {server["name"] for server in known.get(entry["forward"], [])}
+						servers = [server for server in servers if not server.get("public") or server["name"] in inside]
+					# Used also when a public address forwards to it: by what that one is written in as
+					used.append({"ip": ip, "written": entry, "servers": servers, "role": role,
+								 "forwarded_from": forwarded.get(ip, []), "public": not internal(address),
+								 # What it forwards to, as Harbor knows it: its name where none is written in
+								 "forward_servers": known.get(entry.get("forward") or "", []) if entry else []})
 			elif int(address) in aside:
 				reserved += 1
 			else:
@@ -328,7 +384,9 @@ def overview(store, known=None):
 			suggested = str(hosts[0])
 		# Every address in its place: the network and broadcast addresses, the used ones, a range set aside as one line,
 		# and the free ones in a row as one line (its first, last and how many)
-		by_ip = {item["ip"]: item for item in used}
+		by_ip = {}
+		for item in used:
+			by_ip.setdefault(item["ip"], []).append(item)
 		listed, said = [], set()
 		if net.prefixlen < 31:
 			listed.append({"ip": str(net.network_address), "role": "network"})
@@ -336,7 +394,7 @@ def overview(store, known=None):
 			ip = str(address)
 			span = aside.get(int(address))
 			if ip in by_ip:
-				listed.append(by_ip[ip])
+				listed.extend(by_ip[ip])
 			elif span:
 				if span["ip"] not in said:
 					said.add(span["ip"])
@@ -350,7 +408,7 @@ def overview(store, known=None):
 				listed.append({"ip": ip, "last": ip, "free": True, "count": 1})
 		if net.prefixlen < 31:
 			listed.append({"ip": str(net.broadcast_address), "role": "broadcast"})
-		result.append({**network, "public": not internal(net.network_address), "netmask": str(net.netmask), "size": len(hosts), "used": used, "used_count": len(used),
+		result.append({**network, "public": not internal(net.network_address), "netmask": str(net.netmask), "size": len(hosts), "used": used, "used_count": used_count,
 					   "free_count": len(free), "forwarded_into": [item["ip"] for item in forwarded_into(store, net)], "reserved": ranges, "reserved_count": reserved, "suggested_gateway": suggested,
 					   "next_free": next((str(address) for address in free if str(address) != suggested), str(free[0]) if free else ""), "free_ranges": _ranges(free),
 					   "listed": listed})
@@ -375,21 +433,25 @@ def markdown(store, known=None, title="Network"):
 		lines += [f"## {network['name']} · {network['cidr']} · {network['netmask']}{vlan}", ""]
 		if network.get("gateway"):
 			lines += [f"Gateway {network['gateway']}", ""]
-		lines += ["| Address | Used by | WAN | Forwards to | Ports | Note |", "| --- | --- | --- | --- | --- | --- |"]
+		lines += ["| Address | Used by | Forwards to | Ports | Note |", "| --- | --- | --- | --- | --- |"]
 		for item in sorted(network["used"] + network["reserved"], key=lambda item: ipaddress.ip_address(item["ip"])):
 			written = item.get("written") or {}
 			if item["role"] == "reserved":
 				cell = lambda text: str(text or "").replace("|", "\\|")
-				lines.append(f"| {item['ip']}-{item['last']} | {cell(written.get('name'))} (set aside) |  |  |  | {cell(written.get('note'))} |")
+				lines.append(f"| {item['ip']}-{item['last']} | {cell(written.get('name'))} (set aside) |  |  | {cell(written.get('note'))} |")
 				continue
 			names = [written.get("name", "")] + [server["name"] for server in item["servers"] if server["name"] != written.get("name")]
 			if item["role"] == "gateway" and not any(names):
 				names = ["Gateway"]
 			if not any(names):
+				names = [server["name"] for server in item.get("forward_servers") or []]
+			if not any(names):
 				names = [source["name"] for source in item.get("forwarded_from") or []]
 			forwards = written.get("forward", "")
 			cell = lambda text: str(text or "").replace("|", "\\|")
-			lines.append(f"| {item['ip']} | {cell(', '.join(name for name in names if name))} | {cell(written.get('wan'))} | {cell(forwards)} "
-						 f"| {cell(written.get('ports'))} | {cell(written.get('note'))} |")
+			# Nothing written in here: the note of the public address that forwards to it
+			note = written.get("note") or "; ".join(source["note"] for source in item.get("forwarded_from") or [] if source.get("note"))
+			lines.append(f"| {item['ip']} | {cell(', '.join(name for name in names if name))} | {cell(forwards)} "
+						 f"| {cell(written.get('ports'))} | {cell(note)} |")
 		lines += ["", f"{network['used_count']} used, {network['free_count']} free" + (f", {network['reserved_count']} set aside" if network["reserved_count"] else "") + (f": the first {network['next_free']}" if network["next_free"] else ""), ""]
 	return "\n".join(lines)

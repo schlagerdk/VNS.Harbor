@@ -2,6 +2,37 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.240] - Unreleased
+
+### Changed
+- Settings, Network: each network is a table across the page, its columns said once over them and the same in every
+  network: the address, what uses it, where it forwards (→ to an internal address, ← from a public one), the network
+  that one is in, its ports, its note, and its buttons; the network and each port as a tag, each network in its own
+  colour, on its icon and its tags, so no two look alike (VLAN2, VLAN3 and the DMZ were all purple); an internal address
+  no public one forwards to is tagged Internal only. Each port in the colour of its kind (web, mail, SSH, remote
+  desktop, databases, files, DNS), what it is said under the pointer. A server Harbor knows is named in its own colour,
+  as on Sites, Health and Usage. A network folds away to its head by its chevron or a click on its head, kept in this
+  browser; Find opens one while it finds something in it. Its note stands beside its name, not on a line of its own. An
+  internal address a public one forwards to shows that one's note, as its name and ports (also in Export). One line an
+  address; every name in the same type, a server Harbor knows with its icon; Edit is a small pencil. On a phone an
+  address is a few lines, its name beside it
+- Settings, Network: the table lists only the addresses used and the ranges set aside; what is free is counted in the
+  network's state and added with Add address… (the first free one filled in), and the network address, gateway and
+  broadcast are said in its head instead of three lines of their own. Find on a free address shows its network. The
+  gateway is counted neither used nor free: every network has one
+- Settings, Network: a public address forwards to several internal ones, a line each with its own ports (80,443 to
+  harbor, 8110 to a Proxmox node), its lines one block, a grey arrow down from the address and across as wide as it to
+  each line after the first (on a phone the address, dimmed), another added with + on its last line; two on the same
+  ports are refused
+- Settings, Network: no WAN any more (in the dialog, the table and Export): one kept before is left as it is
+- Settings, Network: Used by need not be typed where Harbor finds it: a server it knows on the address, or on the
+  internal address a public one forwards to, names it (the dialog says the name it found); a name is still needed for
+  anything else, and for a range set aside
+
+### Fixed
+- Settings, Network: a server behind NAT is not said to be on the public address it is only seen from outside at, when
+  that address forwards to another (sql-02 beside harbor on the address that forwards to harbor)
+
 ## [1.0.239] - 2026-12-09
 
 ### Changed

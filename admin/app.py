@@ -11266,11 +11266,12 @@ def api_network_addresses():
         store = _network.load(NETWORK)
         try:
             if request.method == "DELETE":
-                _network.remove_address(store, data.get("ip"))
+                _network.remove_address(store, data.get("ip"), data.get("forward"), data.get("ports"))
                 said = f"Forgot what {data.get('ip')} is used by"
             else:
-                ip = _network.edit_address(store, data, data.get("original") or "" if request.method == "PUT" else "")
-                said = f"Wrote in {ip} as {data.get('name', '').strip()}"
+                ip = _network.edit_address(store, data, data.get("original") or "" if request.method == "PUT" else "", network_known())
+                name = str(data.get("name") or "").strip()
+                said = f"Wrote in {ip}" + (f" as {name}" if name else "")
         except ValueError as exc:
             return error(str(exc), field="ip" if "address" in str(exc) and "used by" not in str(exc) else None)
         _network.save(NETWORK, store)

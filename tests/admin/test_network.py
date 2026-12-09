@@ -38,7 +38,7 @@ class NetworkTests(unittest.TestCase):
 	def test_what_an_address_is_used_by_and_what_is_free(self):
 		found = store()
 		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
-		network.edit_address(found, {"ip": "192.0.2.37", "name": "Old prod", "wan": "WAN3", "forward": "10.3.0.10", "ports": "80, 443"})
+		network.edit_address(found, {"ip": "192.0.2.37", "name": "Old prod", "forward": "10.3.0.10", "ports": "80, 443"})
 		known = network.known_servers({"test-01": {"host": "10.3.0.19", "public": "192.0.2.44"}, "old": {"kind": "windows", "share": "//10.3.0.10/d$/web"}},
 									  own_name="harbor", own_addresses=["10.3.0.5"])
 		seen = network.overview(found, known)
@@ -47,10 +47,10 @@ class NetworkTests(unittest.TestCase):
 		self.assertEqual(sorted(used), ["10.3.0.1", "10.3.0.10", "10.3.0.12", "10.3.0.19", "10.3.0.5"])
 		self.assertEqual(used["10.3.0.1"]["role"], "gateway")
 		self.assertEqual(used["10.3.0.19"]["servers"][0]["name"], "test-01")
-		self.assertEqual(used["10.3.0.10"]["forwarded_from"], [{"ip": "192.0.2.37", "name": "Old prod", "wan": "WAN3", "ports": "80,443"}])
+		self.assertEqual(used["10.3.0.10"]["forwarded_from"], [{"ip": "192.0.2.37", "name": "Old prod", "ports": "80,443", "note": ""}])
 		self.assertEqual(vlan3["next_free"], "10.3.0.2", "the first free one is offered")
 		self.assertEqual(vlan3["free_ranges"][:2], [("10.3.0.2", "10.3.0.4"), ("10.3.0.6", "10.3.0.9")])
-		self.assertEqual((vlan3["used_count"], vlan3["free_count"]), (5, 249))
+		self.assertEqual((vlan3["used_count"], vlan3["free_count"]), (4, 249), "the gateway is neither")
 		# Every address in its place, the network and broadcast address too, the free ones in a row as one line
 		public = next(item for item in seen["networks"] if item["name"] == "Public")
 		self.assertEqual([(item["ip"], item.get("last"), item.get("count")) for item in public["listed"]][:4],
@@ -70,7 +70,7 @@ class NetworkTests(unittest.TestCase):
 		network.edit_address(found, {"ip": "10.10.10.100", "name": "mail"})
 		for wrong, said in (({"ip": "10.10.10.100", "name": "again"}, "already"), ({"ip": "172.16.0.1", "name": "x"}, "none of the networks"),
 							({"ip": "10.10.10.0", "name": "x"}, "network address"), ({"ip": "10.10.10.255", "name": "x"}, "broadcast"),
-							({"ip": "10.10.10.7", "name": ""}, "used by"), ({"ip": "10.10.10.7", "name": "x", "wan": "WAN1"}, "Only a public"),
+							({"ip": "10.10.10.7", "name": ""}, "used by"), ({"ip": "10.10.10.7", "name": "x", "forward": "10.3.0.9"}, "Only a public"),
 							({"ip": "192.0.2.40", "name": "x", "forward": "198.51.100.1"}, "internal"),
 							({"ip": "192.0.2.40", "name": "x", "ports": "80,99999"}, "65535"), ({"ip": "192.0.2.40", "name": "x", "ports": "web"}, "ports")):
 			with self.subTest(wrong), self.assertRaisesRegex(ValueError, said):
@@ -95,7 +95,7 @@ class NetworkTests(unittest.TestCase):
 
 	def test_kept_and_exported(self):
 		found = store()
-		network.edit_address(found, {"ip": "192.0.2.37", "name": "Old | prod", "wan": "WAN3", "forward": "10.3.0.10", "ports": "80,443"})
+		network.edit_address(found, {"ip": "192.0.2.37", "name": "Old | prod", "forward": "10.3.0.10", "ports": "80,443"})
 		with tempfile.TemporaryDirectory() as folder:
 			path = str(Path(folder) / "network.json")
 			network.save(path, found)
@@ -107,7 +107,7 @@ class NetworkTests(unittest.TestCase):
 		network.edit_network(found, {"name": "Public 2", "cidr": "198.51.100.0/28"})
 		text = network.markdown(found, title="Network of example")
 		self.assertEqual([line.split(" · ")[0] for line in text.splitlines() if line.startswith("## ")], ["## Public", "## Public 2", "## VLAN3", "## DMZ"])
-		self.assertIn("| 192.0.2.37 | Old \\| prod | WAN3 | 10.3.0.10 | 80,443 |  |", text)
+		self.assertIn("| 192.0.2.37 | Old \\| prod | 10.3.0.10 | 80,443 |  |", text)
 
 
 
@@ -149,18 +149,21 @@ class GatewayRowTests(unittest.TestCase):
 		source = (ROOT / "admin/static/app.js").read_text()
 		lift = lambda name: re.search(r"\n(function " + name + r"\(.*?\n\}\n)", source, re.S).group(1)
 		harness = """
-const el = (tag, props = {}, ...children) => ({ tag, ...props, children });
+const el = (tag, props = {}, ...children) => ({ tag, ...props, children, style: { setProperty() {} } });
+const networkTone = () => "";
 const svgIcon = (name) => ({ tag: "svg", name });
+const toneServer = (node, name) => Object.assign(node, { tone: name });
 const tonedButton = (label) => ({ tag: "button", label, className: "button" });
 const askNetworkAddress = () => {};
 const networkSpan = (first, last) => !last || last === first ? first : `${first}–${last}`;
 const networkData = { networks: [{ name: "DMZ", cidr: "10.10.10.0/24" }, { name: "Public", cidr: "192.0.2.32/28" }] };
 const ipNumber = (ip) => ip.split(".").reduce((sum, part) => sum * 256 + Number(part), 0);
-""" + lift("networkNameOf") + lift("networkUsedBy") + lift("networkForwards") + lift("networkRow") + f"""
+""" + lift("networkNameOf") + lift("networkUsedBy") + lift("networkForwards") + lift("networkForwardsNet") + lift("portTag") + "const PORT_KINDS = {};\n" + lift("networkRow") + f"""
 for (const item of {json.dumps(items)}) {{
 	const row = networkRow({{ name: "Public" }}, item);
-	const last = row.children[row.children.length - 1];
-	console.log(JSON.stringify([row.className, last.tag === "button" ? last.label || last.children.filter((part) => typeof part === "string").join("") : "", row.children[{2 if forwards else 1}].children.map((part) => part.textContent || part.children?.slice(1).map((bit) => typeof bit === "string" ? bit : bit.textContent).join(" ") || "").join(" ")]));
+	const actions = row.children[row.children.length - 1].children;
+	const last = actions[actions.length - 1] || {{}};
+	console.log(JSON.stringify([row.className, last.tag === "button" ? last.label || (last.children || []).filter((part) => typeof part === "string").join("") || last.title : "", row.children[{2 if forwards else 1}].children.map((part) => part.textContent || part.children?.slice(1).map((bit) => typeof bit === "string" ? bit : bit.textContent).join(" ") || "").join(" "), row.children[3].children.map((part) => part.textContent).join(" ")]));
 }}"""
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
@@ -171,18 +174,137 @@ for (const item of {json.dumps(items)}) {{
 			{"ip": "192.0.2.33", "role": "gateway", "servers": [], "written": None},
 			{"ip": "192.0.2.33", "role": "suggested"},
 			{"ip": "192.0.2.33", "role": "gateway", "servers": [], "written": {"ip": "192.0.2.33", "name": "Router", "note": ""}}])
-		# A free line has Add, its first address written in (Add address… under the card is gone)
-		free, = self.rows([{"ip": "192.0.2.34", "last": "192.0.2.36", "free": True, "count": 3}])
-		self.assertEqual(free, ["network-row free", "Add", "Free · 3"])
 		# Forwarded to from a public address: kept there, no Write in… here
-		forwarded, = self.rows([{"ip": "10.10.10.100", "role": "", "servers": [], "written": None, "forwarded_from": [{"ip": "192.0.2.46", "name": "Mail", "wan": "", "ports": ""}]}])
-		self.assertEqual(forwarded, ["network-row", "", "Mail"])
-		# The address forwarded to said with its network (it was said without)
-		public, = self.rows([{"ip": "192.0.2.46", "role": "", "servers": [], "written": {"ip": "192.0.2.46", "name": "Mail", "note": "", "forward": "10.10.10.100", "wan": "", "ports": ""}}], forwards=True)
-		self.assertEqual(public[2], "10.10.10.100 DMZ")
-		self.assertEqual(gateway, ["network-row free", "", "Gateway"])
-		self.assertEqual(offered, ["network-row free", "Write in…", "Gateway?"])
-		self.assertEqual(written[1], "Edit…")
+		forwarded, = self.rows([{"ip": "10.10.10.100", "role": "", "servers": [], "written": None, "forwarded_from": [{"ip": "192.0.2.46", "name": "Mail", "ports": "", "note": ""}]}])
+		self.assertEqual(forwarded, ["network-row", "", "Mail", "Public"])
+		# An internal address nothing forwards to says so where it would forward; a public one, or the gateway, does not
+		internal, public_only, gateway_inside = self.rows([
+			{"ip": "10.10.10.22", "role": "", "servers": [], "public": False, "written": {"ip": "10.10.10.22", "name": "sql-02", "note": ""}},
+			{"ip": "192.0.2.40", "role": "", "servers": [], "public": True, "written": {"ip": "192.0.2.40", "name": "Spare", "note": ""}},
+			{"ip": "10.10.10.1", "role": "gateway", "servers": [], "public": False, "written": {"ip": "10.10.10.1", "name": "Router", "note": ""}}], forwards=True)
+		self.assertEqual((internal[2], public_only[2], gateway_inside[2]), ("Internal only", "", ""))
+		# The address forwarded to, its network in a column of its own beside it (it was said without, then after it)
+		public, = self.rows([{"ip": "192.0.2.46", "role": "", "servers": [], "written": {"ip": "192.0.2.46", "name": "Mail", "note": "", "forward": "10.10.10.100", "ports": ""}}], forwards=True)
+		self.assertEqual(public[2:], ["10.10.10.100", "DMZ"])
+		self.assertEqual(gateway, ["network-row free", "", "Gateway", ""])
+		self.assertEqual(offered, ["network-row free", "Write in 192.0.2.33", "Gateway?", ""])
+		self.assertEqual(written[1], "Edit 192.0.2.33")
+
+
+class SeveralForwardsTests(unittest.TestCase):
+	"""A public address written in once more for each thing it forwards, on its own ports (185.150.199.34: 80,443 to
+	harbor, 8110 to a Proxmox node): it was refused as written in already"""
+
+	def test_a_public_address_forwards_to_several(self):
+		found = store()
+		network.edit_network(found, {"name": "LAN", "cidr": "192.168.88.0/24"})
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "harbor", "forward": "10.3.0.5", "ports": "80,443"})
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "PVE01", "forward": "192.168.88.110", "ports": "8110"})
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "PVE02", "forward": "192.168.88.120", "ports": "8120-8121"})
+		for wrong, said in (({"ip": "192.0.2.34", "name": "X", "forward": "192.168.88.130", "ports": "443"}, "port 80, 443 to 10.3.0.5"),
+							({"ip": "192.0.2.34", "name": "X", "forward": "192.168.88.130", "ports": "8121"}, "8120-8121"),
+							({"ip": "192.0.2.34", "name": "X", "forward": "192.168.88.130"}, "already"),
+							({"ip": "192.0.2.34", "name": "X"}, "another forward")):
+			with self.subTest(wrong), self.assertRaisesRegex(ValueError, said):
+				network.edit_address(found, wrong)
+		public = next(item for item in network.overview(found)["networks"] if item["name"] == "Public")
+		self.assertEqual([(item["ip"], item["written"]["name"]) for item in public["used"]], [("192.0.2.34", "harbor"), ("192.0.2.34", "PVE01"), ("192.0.2.34", "PVE02")])
+		self.assertEqual(public["used_count"], 1)
+		self.assertEqual([item["written"]["name"] for item in public["listed"] if item.get("written")], ["harbor", "PVE01", "PVE02"])
+		# Each changed and forgotten by what it forwards to
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "PVE01", "forward": "192.168.88.110", "ports": "8111", "original_forward": "192.168.88.110"}, original="192.0.2.34")
+		self.assertEqual(next(item for item in found["addresses"] if item.get("forward") == "192.168.88.110")["ports"], "8111")
+		network.remove_address(found, "192.0.2.34", "192.168.88.120")
+		self.assertEqual(sorted(item["name"] for item in found["addresses"]), ["PVE01", "harbor"])
+
+	def test_two_forwards_to_the_same_address_are_told_apart_by_their_ports(self):
+		# pve03 written in to .120 by mistake (pve02's), on its own port, then changed to .130: it was taken for pve02
+		# and refused as its own port
+		found = store()
+		network.edit_network(found, {"name": "LAN", "cidr": "192.168.88.0/24"})
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "pve02", "forward": "192.168.88.120", "ports": "8120"})
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "pve03", "forward": "192.168.88.120", "ports": "8130"})
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "pve03", "forward": "192.168.88.130", "ports": "8130",
+									 "original_forward": "192.168.88.120", "original_ports": "8130"}, original="192.0.2.34")
+		self.assertEqual(sorted((item["name"], item["forward"], item["ports"]) for item in found["addresses"]),
+						 [("pve02", "192.168.88.120", "8120"), ("pve03", "192.168.88.130", "8130")])
+		network.remove_address(found, "192.0.2.34", "192.168.88.120", "8120")
+		self.assertEqual([item["name"] for item in found["addresses"]], ["pve03"])
+
+
+class FoundNameTests(unittest.TestCase):
+	"""What an address is used by need not be typed where Harbor finds it: a server it knows on the address, or on the
+	internal address a public one forwards to (each was typed by hand, though Harbor knew them)"""
+
+	def setUp(self):
+		self.found = store()
+		self.known = network.known_servers({"linux-02": {"host": "10.3.0.16"}})
+
+	def test_a_known_address_or_one_forwarding_to_it_needs_no_name(self):
+		network.edit_address(self.found, {"ip": "10.3.0.16", "note": "Ubuntu - Harbor"}, known=self.known)
+		network.edit_address(self.found, {"ip": "192.0.2.41", "forward": "10.3.0.16", "ports": "80,443"}, known=self.known)
+		public = next(item for item in network.overview(self.found, self.known)["networks"] if item["name"] == "Public")
+		self.assertEqual([server["name"] for server in public["used"][0]["forward_servers"]], ["linux-02"])
+		self.assertIn("| 192.0.2.41 | linux-02 | 10.3.0.16 |", network.markdown(self.found, self.known))
+		# Nothing Harbor knows, and a range: a name is still needed
+		for data in ({"ip": "10.3.0.40"}, {"ip": "192.0.2.42", "forward": "10.3.0.40"}, {"ip": "10.3.0.100-199"}):
+			with self.subTest(data), self.assertRaisesRegex(ValueError, "used by"):
+				network.edit_address(self.found, data, known=self.known)
+
+	def test_the_name_is_taken_from_what_it_forwards_to(self):
+		import json
+		import re
+		import subprocess
+		source = (ROOT / "admin/static/app.js").read_text()
+		lift = lambda name: re.search(r"\n(function " + name + r"\(.*?\n\}\n)", source, re.S).group(1)
+		item = {"ip": "192.0.2.41", "role": "", "servers": [], "written": {"ip": "192.0.2.41", "name": "", "forward": "10.3.0.16"},
+				"forward_servers": [{"name": "linux-02", "source": "servers"}]}
+		harness = """const el = (tag, props = {}, ...children) => ({ tag, ...props, children, textContent: props.textContent ?? children.filter((part) => typeof part === "string").join("") });
+const svgIcon = (name) => ({ tag: "svg", name });
+const toneServer = (node, name) => Object.assign(node, { tone: name });
+""" + lift("networkUsedBy") + f"console.log(JSON.stringify(networkUsedBy({json.dumps(item)}).map((part) => [part.textContent, part.children[0].children[0]?.name || ''])))"
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["linux-02", "server"]])
+
+
+class PortTagTests(unittest.TestCase):
+	"""Each port a tag in the colour of its kind, what it is said under the pointer, so an open port is seen at a glance"""
+
+	def test_a_port_is_tagged_by_its_kind(self):
+		import json
+		import re
+		import subprocess
+		source = (ROOT / "admin/static/app.js").read_text()
+		start = source.index("const PORT_KINDS = {")
+		harness = "const el = (tag, props = {}) => ({ tag, ...props });\n" + source[start:source.index("\n};\n", start) + 4] \
+			+ re.search(r"\n(function portTag\(.*?\n\}\n)", source, re.S).group(1) \
+			+ "console.log(JSON.stringify(['443', '993', '22', '3389', '1433', '8000-8100'].map((port) => [portTag(port).className, portTag(port).title])))"
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["dns-chip port-web", "HTTPS (443)"], ["dns-chip port-mail", "IMAPS (993)"],
+			["dns-chip port-shell", "SSH (22)"], ["dns-chip port-remote", "Remote Desktop (3389)"],
+			["dns-chip port-data", "Microsoft SQL Server (1433)"], ["dns-chip", "Port 8000-8100"]])
+
+
+class ListedTests(unittest.TestCase):
+	"""A network's table lists only what is used and set aside: no free lines, and the network address, the broadcast and
+	a gateway nothing is known of are said in its head (they took three lines of every network)"""
+
+	def test_only_the_used_addresses_are_listed(self):
+		import json
+		import re
+		import subprocess
+		found = store()
+		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
+		network.edit_address(found, {"ip": "10.3.0.100 - 199", "name": "DHCP"})
+		vlan3 = next(item for item in network.overview(found)["networks"] if item["name"] == "VLAN3")
+		source = (ROOT / "admin/static/app.js").read_text()
+		lifted = re.search(r"\n(const networkListed = .*?\n)(?=function )", source, re.S).group(1)
+		result = subprocess.run(["node", "-e", lifted + f"console.log(JSON.stringify(networkListed({json.dumps(vlan3)}).map((item) => item.ip)))"], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), ["10.3.0.12", "10.3.0.100"])
+		self.assertEqual(vlan3["next_free"], "10.3.0.2")
 
 
 class ReservedRangeTests(unittest.TestCase):
@@ -194,7 +316,8 @@ class ReservedRangeTests(unittest.TestCase):
 		self.assertEqual(network.edit_address(found, {"ip": "10.3.0.100 - 199", "name": "DHCP", "note": "On the firewall"}), "10.3.0.100-10.3.0.199")
 		self.assertEqual(found["addresses"][0], {"ip": "10.3.0.100", "last": "10.3.0.199", "name": "DHCP", "note": "On the firewall"})
 		vlan3 = next(item for item in network.overview(found, network.known_servers({"test-01": {"host": "10.3.0.150"}}))["networks"] if item["name"] == "VLAN3")
-		self.assertEqual((vlan3["reserved_count"], vlan3["used_count"], vlan3["free_count"]), (99, 2, 153))
+		# The gateway (10.3.0.1) is neither used nor free: every network has one (it was counted as used)
+		self.assertEqual((vlan3["reserved_count"], vlan3["used_count"], vlan3["free_count"]), (99, 1, 153))
 		self.assertEqual(vlan3["reserved"][0]["count"], 100)
 		self.assertEqual(vlan3["free_ranges"], [("10.3.0.2", "10.3.0.99"), ("10.3.0.200", "10.3.0.254")])
 		self.assertIn("| 10.3.0.100-10.3.0.199 | DHCP (set aside) |", network.markdown(found))
@@ -226,22 +349,40 @@ class ForwardedTests(unittest.TestCase):
 
 	def test_the_address_forwarded_to_is_used(self):
 		found = store()
-		network.edit_address(found, {"ip": "192.0.2.46", "name": "Mail", "wan": "WAN12", "forward": "10.10.10.100", "ports": "25,443"})
+		network.edit_address(found, {"ip": "192.0.2.46", "name": "Mail", "forward": "10.10.10.100", "ports": "25,443"})
 		dmz = next(item for item in network.overview(found)["networks"] if item["name"] == "DMZ")
 		self.assertEqual([item["ip"] for item in dmz["used"]], ["10.10.10.100"])
 		self.assertEqual(dmz["used"][0]["forwarded_from"][0]["name"], "Mail")
 		self.assertEqual(dmz["free_count"], 253)
 		self.assertIn("| 10.10.10.100 | Mail |", network.markdown(found))
+		# Its note too, as its name and ports (it was left out)
+		network.edit_address(found, {"ip": "192.0.2.46", "name": "Mail", "forward": "10.10.10.100", "ports": "25,443", "note": "mailcow"}, original="192.0.2.46")
+		dmz = next(item for item in network.overview(found)["networks"] if item["name"] == "DMZ")
+		self.assertEqual(dmz["used"][0]["forwarded_from"][0]["note"], "mailcow")
+		self.assertIn("| 10.10.10.100 | Mail |  |  | mailcow |", network.markdown(found))
 		# Kept on the public address: not written in here
 		with self.assertRaisesRegex(ValueError, "kept on 192.0.2.46"):
 			network.edit_address(found, {"ip": "10.10.10.100", "name": "Mail again"})
+
+	def test_a_server_that_only_goes_out_through_a_public_address_is_not_on_it(self):
+		# sql-02 behind NAT is seen from outside at the public address that forwards to harbor: it answers nothing there
+		found = store()
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "harbor", "forward": "10.3.0.5", "ports": "80,443"})
+		known = network.known_servers({"sql-02": {"host": "10.3.0.22", "public": "192.0.2.34"}}, "harbor", ["10.3.0.5"], "192.0.2.34")
+		public = next(item for item in network.overview(found, known)["networks"] if item["name"] == "Public")
+		self.assertEqual([server["name"] for server in public["used"][0]["servers"]], ["harbor"])
+		self.assertIn("| 192.0.2.34 | harbor |", network.markdown(found, known))
+		# Nothing forwarded: who is found on it stays said
+		network.edit_address(found, {"ip": "192.0.2.34", "name": "harbor"}, original="192.0.2.34")
+		public = next(item for item in network.overview(found, known)["networks"] if item["name"] == "Public")
+		self.assertEqual([server["name"] for server in public["used"][0]["servers"]], ["harbor", "sql-02"])
 
 	def test_an_address_forwarded_to_in_no_network_is_said(self):
 		# Its network removed (before that was refused): the address still forwarded to is said, its network offered
 		found = store()
 		network.edit_address(found, {"ip": "192.0.2.46", "name": "Mail", "forward": "172.16.5.100"})
 		outside = network.overview(found)["outside"]
-		self.assertEqual(outside, [{"ip": "172.16.5.100", "servers": [], "forwarded_from": [{"ip": "192.0.2.46", "name": "Mail", "wan": "", "ports": ""}]}])
+		self.assertEqual(outside, [{"ip": "172.16.5.100", "servers": [], "forwarded_from": [{"ip": "192.0.2.46", "name": "Mail", "ports": "", "note": ""}]}])
 
 	def test_a_network_pointed_into_stays(self):
 		found = store()
