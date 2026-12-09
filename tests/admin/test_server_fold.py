@@ -68,10 +68,19 @@ class ServerFoldTests(unittest.TestCase):
 		"""Its grid-or-list choice taken out when folded made the head lower: it jumped up and down (1.0.234)"""
 		import re
 		css = (ADMIN / "static/style.css").read_text()
-		folded = [line for line in css.splitlines() if ".site-server-group.folded" in line and ".site-server-layout" in line]
+		folded = [line for line in css.splitlines() if ".site-server-group.folded" in line and ".site-server-layout" in line and "visibility" in line]
 		self.assertTrue(folded, "no rule for the choice when folded")
 		self.assertTrue(all("visibility: hidden" in line and not re.search(r"display:\s*none", line) for line in folded), folded)
 
+
+	def test_a_folded_head_shows_only_what_folds_it(self):
+		"""Folded, the empty room beside a head lit it on hover, and a Windows server kept its share and Read again; its
+		share stood on its head where no other server has its address (1.0.235)"""
+		css = (ADMIN / "static/style.css").read_text()
+		self.assertNotIn(".site-server-group.folded .site-server-head:hover", css)
+		self.assertIn(".site-server-group.folded .site-server-head:has(> :not(.site-server-layout, .winlist-reread):hover) { opacity: 1; }", css)
+		self.assertIn(".site-server-group.folded :is(.site-server-layout, .winlist-reread) { visibility: hidden; }", css)
+		self.assertNotIn("winlist-share", (ADMIN / "static/app.js").read_text())
 
 if __name__ == "__main__":
 	unittest.main()

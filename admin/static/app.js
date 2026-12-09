@@ -2300,9 +2300,9 @@ function windowsSiteGroups() {
 		if (!sites.length && !(server.error && filter === "all")) return null;
 		const icon = el("span", { className: "site-server-icon os-icon" });
 		icon.innerHTML = osLogos.windows;
-		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name }),
+		// As the other servers' heads: its name and count (its share when the pointer is on its name, as Servers shows it)
+		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name, title: server.share }),
 			el("span", { className: "site-server-count", textContent: String(sites.length) }),
-			el("span", { className: "winlist-share", textContent: server.share, title: server.share }),
 			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }));
 		return serverFold("windows:" + server.name, el("section", { className: "site-server-group winlist-group" }, head,
 			server.error ? el("p", { className: "muted winlist-error", textContent: server.error })

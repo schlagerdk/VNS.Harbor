@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.235] - Unreleased
+
+### Fixed
+- Sites: a Windows server's head folds by its name, not by the empty room after its share, which filled the row. Its
+  share is no longer on its head, where no other server has its address: it shows on its name, under the pointer
+- Sites: a folded server's head lights up only with the pointer on what folds it, not on the empty room beside it; a
+  folded Windows server hides Read again, as the others hide their grid-or-list choice
+
 ## [1.0.234] - 2026-12-09
 
 ### Fixed

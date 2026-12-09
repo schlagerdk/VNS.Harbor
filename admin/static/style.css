@@ -4625,15 +4625,16 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .site-server-group.folded { gap: 0; }
 .site-server-group.folded > :not(.site-server-head) { display: none; }
 /* Its grid-or-list choice hidden, its room kept: the head is as tall folded as open, so it does not jump (1.0.234) */
-.site-server-group.folded .site-server-layout { visibility: hidden; }
+.site-server-group.folded :is(.site-server-layout, .winlist-reread) { visibility: hidden; }
+/* Folded, it is dimmed; lit when the pointer is on what folds it (its chevron, icon, name and count), not on the empty
+   room beside them, which does nothing (1.0.235) */
 .site-server-group.folded .site-server-head { opacity: .75; }
-.site-server-group.folded .site-server-head:hover:not(:where(:disabled, .disabled, .off)) { opacity: 1; }
-/* A Windows server's sites, listed where they are: its logo, its share, and Read again at the right */
+.site-server-group.folded .site-server-head:has(> :not(.site-server-layout, .winlist-reread):hover) { opacity: 1; }
+/* A Windows server's sites, listed where they are: its logo, and Read again at the right (its share on its name) */
 .winlist-group .site-server-icon { background: rgba(76, 194, 255, .12); }
 .site-server-icon.os-icon svg { width: 15px; height: 15px; }
-/* The server's name on one line, shortened only when the share has given up all its room */
+/* The server's name on one line, shortened when there is no room */
 .winlist-group .site-server-head strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.winlist-share { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .winlist-reread { flex: none; margin-left: auto; }
 .winlist-error { margin: 10px 0 0; }
 .site-emblem.os-icon { border-color: rgba(76, 194, 255, .3); background: linear-gradient(135deg, rgba(76, 194, 255, .14), rgba(88, 166, 255, .1)); }
