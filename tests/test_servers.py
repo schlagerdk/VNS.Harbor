@@ -260,6 +260,8 @@ class ServerTests(unittest.TestCase):
             system = self.system()
             self.assertEqual(main(["servers", "add-windows", "windows-01", "//10.0.0.7/d$/sites/", "--user", "Administrator"], system), 0, system.said)
         opened.assert_called_once_with(system, "//10.0.0.7/d$/sites", "Administrator", "pw", "")
+        self.assertTrue(any("rclone.org/install.sh" in command for command in system.commands),
+                        "a member without rclone (kikayo, test-01, prod-01) could not be given the master's Windows server (1.0.230)")
         kept = json.loads((self.root / "var/lib/harbor/servers.json").read_text())["windows-01"]
         self.assertEqual((kept["kind"], kept["share"], kept["user"]), ("windows", "//10.0.0.7/d$/sites", "Administrator"))
         self.assertNotIn("pw", json.dumps(kept))

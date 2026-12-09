@@ -174,7 +174,13 @@ def add_windows(system, name, share, user, password, domain=""):
         raise Stop(f"There is a server {name} already.")
     if not SHARE.fullmatch(share) or not WINDOWS_USER.fullmatch(user or "") or not DOMAIN.fullmatch(domain or "") or not password:
         raise Stop("Give the share as //server/share/folder, the login and its password.")
-    system.plan([f"Log in to {share}"])
+    # rclone reaches the share: a server set up before harbor server init installed it has none, and a member the
+    # master shares its Windows servers with could not log in to them (1.0.230)
+    rclone = system.which("rclone")
+    system.plan([*([] if rclone else ["Install rclone"]), f"Log in to {share}"])
+    if not rclone:
+        system.step("Install rclone")
+        system.run("bash", "-c", "curl -fsSL https://rclone.org/install.sh | bash")
     system.step(f"Log in to {share}")
     open_share(system, share, user, password, domain)
     found = servers(system)

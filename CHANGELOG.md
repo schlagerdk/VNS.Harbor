@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.230] - Unreleased
+
+### Fixed
+- Servers: a Windows server added installs rclone first when the server has none, so the master's Windows servers reach
+  every member, not only the ones set up with it (kikayo, test-01 and prod-01 had none and did not get them)
+
 ## [1.0.229] - 2026-12-09
 
 ### Fixed
