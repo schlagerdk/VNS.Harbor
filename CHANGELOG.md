@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.244] - Unreleased
+## [1.0.244] - 2026-12-09
 
 ### Changed
 - Users: the DNS badge says where their domains are, Cloudflare, Simply.com or both, when both accounts are set up
