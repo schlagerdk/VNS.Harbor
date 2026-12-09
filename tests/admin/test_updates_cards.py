@@ -17,8 +17,14 @@ class UpdatesCardsTests(unittest.TestCase):
 		self.assertIn('tonedButton("Roll back…", "undo", "amber", rollbackHarbor)', actions)
 		dialog = source[source.index("async function rollbackHarbor() {"):]
 		dialog = dialog[:dialog.index("\n}\n")]
-		self.assertIn('pickCards("release", kept.map(', dialog)
-		self.assertIn('json: { action: "rollback", release: release.value }', dialog)
+		self.assertIn("askRollback(kept, ", dialog)
+		self.assertIn('json: { action: "rollback", release }', dialog)
+		# The same choice on a member's card in Servers (1.0.246): the releases as cards, one chosen before Roll back
+		chooser = source[source.index("function askRollback("):]
+		chooser = chooser[:chooser.index("\n}\n")]
+		self.assertIn('pickCards("release", kept.map(', chooser)
+		self.assertIn("await go(release.value);", chooser)
+		self.assertIn('askRollback(item.rollbacks?.length ? item.rollbacks : [item.rollback],', source)
 		# Half the row each: neither wide, the OS updates' buttons under its chips
 		self.assertNotIn("tool-card-wide", part)
 		self.assertIn('os.classList.add("actions-below");', part)
