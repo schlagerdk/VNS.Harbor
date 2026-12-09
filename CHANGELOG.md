@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.235] - Unreleased
+## [1.0.235] - 2026-12-09
 
 ### Fixed
 - Sites: a Windows server's head folds by its name, not by the empty room after its share, which filled the row. Its
