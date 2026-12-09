@@ -5571,6 +5571,19 @@ dialog .access-search + .grant-no-match { margin: -4px 0 12px; }
 .network-add:focus-visible { outline: 2px solid rgba(63, 185, 80, .5); outline-offset: 1px; }
 /* Its buttons at the bottom of the card, apart from the addresses: Remove… at the left, Edit… at the right */
 .network-card > .tool-actions { padding-top: 4px; }
+/* Find beside the heading, as Convert's filter; how many it found, and which, inside it before Clear */
+#server-pane-network .server-pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+#server-pane-network .server-pane-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+#server-pane-network .network-find-box { flex: 0 1 300px; min-width: 200px; margin-left: auto; }
+#server-pane-network .network-find-box + .network-tools { margin-left: 0; }
+.network-find-box .sql-filter:not(:placeholder-shown) { padding-right: 96px; }
+.network-find-count { position: absolute; right: 36px; color: var(--muted); font-size: 12px; white-space: nowrap; pointer-events: none; }
+@media (max-width: 800px) { #server-pane-network .network-find-box { flex: 1 1 100%; margin-left: 0; } }
+/* Found: every hit ringed, the one at hand ringed in blue and lit up a moment as an environment scrolled to is */
+.network-row.network-match, .network-card.network-match, #network-list > .tool-card.network-match { box-shadow: 0 0 0 1px rgba(88, 166, 255, .35); }
+.network-row.network-found, .network-card.network-found, #network-list > .tool-card.network-found { box-shadow: 0 0 0 2px var(--blue); animation: network-found 1.8s ease-out; }
+@keyframes network-found { 0%, 35% { box-shadow: 0 0 0 2px var(--blue), 0 0 22px rgba(88, 166, 255, .45); background-color: rgba(88, 166, 255, .12); } 100% { box-shadow: 0 0 0 2px var(--blue); } }
+@media (prefers-reduced-motion: reduce) { .network-found { animation: none; } }
 /* A range set aside: no Ports, its Note the row's whole width */
 .ns-grid.network-one { grid-template-columns: minmax(0, 1fr); }
 /* A public address's WAN and what it forwards to: shown in its dialog only for a public one */

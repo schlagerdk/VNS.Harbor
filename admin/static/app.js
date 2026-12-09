@@ -22333,11 +22333,14 @@ async function openNetwork() {
 	} finally {
 		list.removeAttribute("aria-busy");
 	}
+	// Ready to find in, as Cloudflare's and Mail's domains are; not when a dialog is open over it
+	if (!$("#network-find-box").hidden && !document.querySelector("dialog[open]")) $("#network-find").focus({ preventScroll: true });
 }
 function drawNetwork(data) {
 	networkData = data;
 	const networks = data.networks || [];
 	$("#network-count").textContent = networks.length ? String(networks.length) : "";
+	$("#network-find-box").hidden = !networks.length;
 	$("#network-tools").replaceChildren(...(networks.length ? [tonedButton("Export…", "download", "purple", () => run(exportNetwork)),
 		tonedButton("Add network…", "plus", "green", () => askNetwork())] : []));
 	const outside = (data.outside || []).length ? [networkOutsideCard(data.outside)] : [];
@@ -22345,6 +22348,8 @@ function drawNetwork(data) {
 	const ordered = [...networks].sort((a, b) => Number(b.public) - Number(a.public) || ipNumber(a.cidr.split("/")[0]) - ipNumber(b.cidr.split("/")[0]));
 	$("#network-list").replaceChildren(...ordered.map(networkCard), ...outside,
 		...(networks.length ? [] : [addFirstCard("Add a network", "Its name, VLAN and prefix, such as LAN 192.168.1.0/24: what each address in it is used by is kept here, and what is free shown", () => askNetwork())]));
+	// What was being found is found again in what is drawn now, where it is, without scrolling
+	findInNetwork({ scroll: false });
 }
 // What an address is used by, in one line: written in, and the servers Harbor knows on it
 function networkUsedBy(item) {
@@ -22404,7 +22409,7 @@ function networkRow(network, item) {
 		: { ip: item.ip, name: item.role === "suggested" ? "Gateway" : (item.servers || [])[0]?.name || (item.forwarded_from || [])[0]?.name || "" }, kept));
 	const ip = networkSpan(item.ip, item.last);
 	if (item.free && item.count > 1) item = { ...item, freeText: `Free · ${item.count}` };
-	return el("li", { className: "network-row" + (free || item.role === "suggested" ? " free" : "") },
+	return el("li", { className: "network-row" + (free || item.role === "suggested" ? " free" : ""), "data-first": item.ip, "data-last": item.last || item.ip },
 		el("code", { className: "network-ip", textContent: ip }),
 		el("span", { className: "network-used" }, ...networkUsedBy(item)),
 		el("span", { className: "network-forwards" }, ...networkForwards(item)),
@@ -22430,6 +22435,78 @@ function networkCard(network) {
 	card.querySelector(".tool-actions").before(el("ul", { className: "network-rows" }, ...(network.listed || []).map((item) => networkRow(network, item))));
 	return card;
 }
+// Find: the networks and rows that hold what is typed (a name, an address, a note, a WAN, a port; a whole address also
+// the free line it is in), each ringed as it is typed, the page never scrolled by typing. Enter goes to the one at hand,
+// lit up, then to the next (Shift+Enter the one before)
+let networkFoundAt = 0, networkFoundHit = null, networkFindGone = false;
+function findInNetwork({ step = 0, scroll = true, typed = false } = {}) {
+	const list = $("#network-list");
+	for (const found of list.querySelectorAll(".network-match")) found.classList.remove("network-match", "network-found");
+	const words = searchWords($("#network-find").value);
+	const count = $("#network-find-count");
+	if (!words.length) {
+		count.textContent = "";
+		networkFoundAt = 0;
+		networkFoundHit = null;
+		return;
+	}
+	const address = words.length === 1 ? ipNumber(words[0]) : null;
+	// A network found by its name, VLAN or range comes first, then the rows in their order
+	const cards = [], hits = [];
+	for (const card of list.querySelectorAll(".network-card")) {
+		const network = (networkData?.networks || []).find((item) => item.id === card.dataset.network);
+		const said = network ? [network.name, network.cidr, network.netmask, network.vlan ? `vlan ${network.vlan} vlan${network.vlan}` : "", network.note || ""].join(" ").toLowerCase() : "";
+		if (network && address === null && matchesWords(words, (word) => said.includes(word))) cards.push(card);
+		for (const row of card.querySelectorAll(".network-row")) {
+			const text = [...row.querySelectorAll(".network-ip, .network-used, .network-forwards, .network-note")].map((part) => part.textContent).join(" ").toLowerCase();
+			const within = address !== null && ipNumber(row.dataset.first) <= address && address <= ipNumber(row.dataset.last);
+			if (within || matchesWords(words, (word) => text.includes(word))) hits.push(row);
+		}
+	}
+	for (const card of list.querySelectorAll(":scope > .tool-card:not(.network-card)")) {
+		if (matchesWords(words, (word) => card.textContent.toLowerCase().includes(word))) hits.push(card);
+	}
+	hits.unshift(...cards);
+	if (!hits.length) {
+		count.textContent = "None";
+		return;
+	}
+	const kept = hits.indexOf(networkFoundHit);
+	networkFoundAt = step ? ((kept < 0 ? networkFoundAt : kept) + step + hits.length) % hits.length
+		: kept >= 0 ? kept : typed ? 0 : Math.min(networkFoundAt, hits.length - 1);
+	hits.forEach((hit) => hit.classList.add("network-match"));
+	const hit = networkFoundHit = hits[networkFoundAt];
+	count.textContent = `${networkFoundAt + 1} of ${hits.length}`;
+	if (!scroll) {
+		hit.classList.add("network-found");
+		return;
+	}
+
+	// Lit up again each time it is come to: the class taken off and put back starts its glow over
+	hit.classList.remove("network-found");
+	void hit.offsetWidth;
+	hit.classList.add("network-found");
+	hit.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+noAutofill($("#network-find"));
+$("#network-find").addEventListener("input", () => {
+	networkFindGone = false;
+	findInNetwork({ scroll: false, typed: true });
+});
+$("#network-find").addEventListener("keydown", (event) => {
+	if (event.key === "Enter") {
+		event.preventDefault();
+		// The first Enter after typing goes to the hit at hand (1 of …), each after it to the next
+		findInNetwork({ step: networkFindGone ? (event.shiftKey ? -1 : 1) : 0 });
+		networkFindGone = true;
+	} else if (event.key === "Escape" && event.target.value) {
+		event.preventDefault();
+		event.target.value = "";
+		networkFindGone = false;
+		findInNetwork();
+	}
+});
+$("#network-find-clear").onclick = () => { $("#network-find").value = ""; networkFindGone = false; findInNetwork(); $("#network-find").focus(); };
 // What Harbor knows that is in none of the networks: said, with its network offered (a /24 round it)
 function networkOutsideCard(outside) {
 	// A server by its name; an address a public one forwards to by that one's name and address

@@ -11,8 +11,10 @@ All notable changes to VNS Harbor are listed here, newest first.
   in). A network with no gateway offers its first address as it: Write in…, Save, and it is the gateway. Harbor's own
   servers are found by themselves, this one also at the public address it is reached at; an address can be written in
   with a name, a note, its ports, and for a public one its WAN and the internal address it forwards to. A range can be
-  set aside the same way (172.23.3.100-199 used by DHCP): one line, not free, not offered. Export… gives it all as
-  Markdown. On a standalone Harbor and on a master; a member's network is its master's
+  set aside the same way (172.23.3.100-199 used by DHCP): one line, not free, not offered. Find rings what holds a name,
+  an address (a free one too), a note or a port as it is typed; Enter scrolls to it, lit up, and on to the next. Export…
+  gives it all as Markdown, the public networks first. On a standalone Harbor and on a master; a member's network is its
+  master's
 
 ### Changed
 - Settings, Updates: Roll back is a button on Harbor's card, said in a line of its text, not a card of its own; Harbor's
