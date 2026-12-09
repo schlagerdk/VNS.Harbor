@@ -4596,7 +4596,8 @@ body.switching-server main > section { display: none !important; }
 .user-server-segments .cf-segment { display: inline-flex; align-items: center; gap: 6px; }
 .user-server-segments .cf-segment .ico { width: 13px; height: 13px; margin: 0; }
 .user-server-has { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-#dlg-user.on-member-access #user-dns-part { display: none; }
+/* DNS and Mail are the master's own: not a member's */
+#dlg-user.on-member-access #user-dns-part, #dlg-user.on-member-access #user-mail-part { display: none; }
 /* Safari's AutoFill key in a search field (it takes a field named for users for a login): never in a filter */
 input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]::-webkit-contacts-auto-fill-button {
 	visibility: hidden; display: none !important; pointer-events: none; }
@@ -4676,6 +4677,7 @@ body.not-admin .server-card.add { display: none; }
 #dlg-user.on-master-access #user-sftp-part { display: none; }
 /* A member that hosts no sites: no Web Server, nor SFTP to a site's folder there */
 #dlg-user.no-web-access #user-scope .user-part.tone-web, #dlg-user.no-web-access #user-sftp-part { display: none; }
+#dlg-user.no-sql-access #user-scope .user-part.tone-sql { display: none; }
 /* A member that keeps its sites and takes no new one: no site or environment is made there */
 #dlg-user.closed-access #user-web .option-row:has(input[name="create_sites"]), #dlg-user.closed-access #user-create-envs,
 #dlg-user.closed-access #user-site-limits { display: none; }

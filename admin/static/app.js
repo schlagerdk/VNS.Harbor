@@ -19987,6 +19987,8 @@ function fillUserAccess(access, owner, asTemplate = false) {
 	$("#dlg-user").classList.toggle("on-member-access", Boolean(userServer));
 	// A master hosts nothing: its own access is Cloudflare's alone (Web Server and SQL Server are its members')
 	$("#dlg-user").classList.toggle("on-master-access", !userServer && Boolean((usersData?.members || []).length));
+	// A member with no SQL connections (no SQL Server on it, none added): no SQL Server part, unless they have it there
+	$("#dlg-user").classList.toggle("no-sql-access", Boolean(userServer) && !(data.connections || []).length && !access?.sql);
 	// A member that hosts no sites (a SQL Server's): its SQL Server alone
 	$("#dlg-user").classList.toggle("no-web-access", Boolean(userServer) && (currentUser.members_no_web || []).includes(userServer));
 	// One that keeps its sites: theirs there stay theirs, and they make no new one there
@@ -20031,7 +20033,8 @@ async function switchUserServer(name) {
 	// A template has no sites or connections of its own: its parts on each server alone
 	const asTemplate = userForm.dataset.mode === "template";
 	userDrafts[userServer] = { ...(userDrafts[userServer] || {}), ...(asTemplate ? templateServerParts() : serverAccess(userAccess())) };
-	if (name && !asTemplate && !userServerData[name]) {
+	// A template's too: whether the member has SQL connections says whether its SQL Server part is shown
+	if (name && !userServerData[name]) {
 		const data = await api(`/api/via/${encodeURIComponent(name)}/users`);
 		userServerData[name] = { sites: data.sites || {}, connections: data.connections || [] };
 	}
