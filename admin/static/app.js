@@ -12317,6 +12317,7 @@ function healthUpdatesCard(updates) {
 			: "Nothing installs updates by itself here: turn on the automatic security updates, so a hole is closed without waiting for someone.",
 		actions: [tonedButton("Check now", "search", "blue", checkHealthUpdates),
 			...(updates.count ? [tonedButton("Install updates…", "download", "green", () => askOsUpdate(updates))] : []),
+			...(updates.reboot ? [tonedButton("Restart…", "restart", "orange", restartServer)] : []),
 			updates.unattended ? tonedButton("Turn off automatic security updates…", "stop", "red", turnOffUnattended)
 				: tonedButton("Turn on automatic security updates…", "shield", "purple", turnOnUnattended)] });
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
@@ -12371,6 +12372,38 @@ function askOsUpdate(updates, start = null, serves = "the sites") {
 			const t = await openTask({ kind: "server_tool", tool: "os_update", scope });
 			if (t) t.afterTask = afterOsUpdate;
 		} });
+}
+// The server restarted, as an update asks: the page waits (the update's overlay) until it runs in a new boot, then reads
+// its updates again. A member chosen at the top is restarted through the master, which waits for it the same way
+async function restartServer() {
+	const name = pickedServer || PAGE_AS_LOADED.heading || "the server";
+	if (!await ask({ title: `Restart ${name}?`, message: `${name} restarts: its sites, SQL Server and this admin are away for the minute or two it takes, and start again by themselves.`,
+		input: false, ok: "Restart" })) return;
+	const { boot } = await api("/api/health/reboot", { json: {} });
+	const overlay = $("#system-update-overlay");
+	$("#system-update-title").textContent = `Restarting ${name}`;
+	$("#system-update-message").textContent = "Please wait. The page goes on by itself when the server is back.";
+	for (const id of ["#system-update-versions-line", "#system-update-step", "#system-update-output", "#system-update-close", "#system-update-reload"]) $(id).hidden = true;
+	overlay.classList.remove("failed");
+	$(".update-spinner").hidden = false;
+	overlay.showModal();
+	const deadline = Date.now() + 10 * 60 * 1000;
+	while (Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 3000));
+		const now = await api("/api/health/reboot", { signal: AbortSignal.timeout(5000) }).catch(() => null);
+		if (!now?.boot || now.boot === boot) continue;
+		overlay.close();
+		toast(`${name} is back`);
+		osUpdates = await api("/api/health/updates", { method: "POST", json: {} }).catch(() => osUpdates);
+		await afterOsUpdate();
+		return;
+	}
+	$("#system-update-title").textContent = "Not back yet";
+	$("#system-update-message").textContent = `${name} has not answered within ten minutes of its restart: look at it in Proxmox.`;
+	$(".update-spinner").hidden = true;
+	overlay.classList.add("failed");
+	$("#system-update-close").hidden = false;
+	$("#system-update-reload").hidden = false;
 }
 async function checkHealthUpdates() {
 	toast("Reading the updates…");

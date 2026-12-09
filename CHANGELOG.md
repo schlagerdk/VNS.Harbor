@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.231] - Unreleased
+
+### Added
+- OS updates (Health and Updates): Restart… where the server asks to be restarted after an update, as the mail server
+  had: it restarts a few seconds later, and the page waits until it is back (a member chosen at the top too)
+
+### Fixed
+- Mail: Restart… on the mail server waits until mailcow answers, not only the server: Mail read again at once got a
+  502 while mailcow's containers were still starting
+
 ## [1.0.230] - 2026-12-09
 
 ### Fixed

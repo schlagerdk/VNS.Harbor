@@ -280,6 +280,37 @@ class OsUpdateTests(unittest.TestCase):
 			mail_server.os_update(self.system, "mail-01", "everything")
 
 
+class RebootMailServerTests(unittest.TestCase):
+	"""Restart… on the mail server was said to be done as soon as SSH answered: mailcow's containers were still starting,
+	and Mail, read again at once, got a 502 (1.0.231)"""
+
+	def test_it_is_back_only_once_mailcow_answers(self):
+		import json
+		import tempfile
+		from pathlib import Path
+		from unittest.mock import patch
+		from harbor.core.system import RecordingSystem
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		root = Path(folder.name)
+		(root / "var/lib/harbor").mkdir(parents=True)
+		(root / "var/lib/harbor/servers.json").write_text(json.dumps({"mail-01": {"host": "10.0.0.100", "user": "root", "port": 22, "mail": True}}))
+		codes = ["000", "502", "200"]
+		asked = []
+
+		def ssh(argv):
+			if "http_code" in argv[-1]:
+				asked.append(argv[-1])
+				return codes.pop(0)
+			return ""
+		system = RecordingSystem(root=root, answers={"ssh": ssh})
+		with patch.object(mail_server.time, "sleep"):
+			mail_server.reboot(system, "mail-01")
+		self.assertEqual(len(asked), 3, "it waited until mailcow said 200, not only for SSH")
+		self.assertIn("HTTPS_PORT", asked[0])
+		self.assertIn("mailcow answers", " ".join(system.said))
+
+
 class RemoveMailServerTests(unittest.TestCase):
 	"""Remove server on the mail server asks whether Mail keeps its mailcow: kept, only the server is no longer named
 	(Relay and Update need it); forgotten, Mail's address and API key go too"""

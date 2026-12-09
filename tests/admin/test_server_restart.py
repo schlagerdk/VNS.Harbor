@@ -1,0 +1,62 @@
+"""Restart… on OS updates: a server that asks to be restarted after an update is restarted from Harbor, as the mail
+server was, and the page waits for its next boot (1.0.231)"""
+import ast
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import types
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "admin/app.py"
+JS = ROOT / "admin/static/app.js"
+
+
+class FakeApp:
+	logger = types.SimpleNamespace(exception=lambda *args: None)
+
+	def route(self, *args, **kwargs):
+		return lambda function: function
+
+
+class ServerRestartTests(unittest.TestCase):
+	def setUp(self):
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		self.boot = Path(folder.name) / "boot_id"
+		self.boot.write_text("first-boot\n")
+		self.ran, self.audited = [], []
+		self.request = types.SimpleNamespace(method="POST")
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("boot_id", "api_health_reboot")]
+
+		def run(command, **kwargs):
+			self.ran.append(command)
+			return subprocess.CompletedProcess(command, 0)
+		self.namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda **data: data, "request": self.request,
+						  "subprocess": types.SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError),
+						  "audit": self.audited.append, "error": lambda text, status=400: ({"error": text}, status), "BOOT_ID": str(self.boot)}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "restart", "exec"), self.namespace)
+
+	def test_the_restart_is_put_off_a_moment_and_said_with_the_boot_it_leaves(self):
+		self.assertEqual(self.namespace["api_health_reboot"](), {"boot": "first-boot"})
+		self.assertEqual(self.ran, [["systemd-run", "--on-active=5", "systemctl", "reboot"]], "the answer reaches the page before it goes")
+		self.assertEqual(self.audited, ["Restarted the server"])
+
+	def test_the_page_learns_the_boot_it_is_in_without_restarting(self):
+		self.request.method = "GET"
+		self.boot.write_text("next-boot\n")
+		self.assertEqual(self.namespace["api_health_reboot"](), {"boot": "next-boot"})
+		self.assertEqual(self.ran, [])
+
+	def test_os_updates_has_restart_where_a_restart_is_asked_for(self):
+		"""Only the mail server had Restart…: a Harbor server's OS updates said Restart needed and offered nothing"""
+		source = JS.read_text()
+		card = source[source.index("function healthUpdatesCard("):source.index("const OS_UPDATE_RESTARTS")]
+		self.assertRegex(card, re.escape('...(updates.reboot ? [tonedButton("Restart…", "restart", "orange", restartServer)] : [])'))
+		self.assertIn('api("/api/health/reboot", { json: {} })', source)
+
+
+if __name__ == "__main__":
+	unittest.main()

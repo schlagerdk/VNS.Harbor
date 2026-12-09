@@ -897,17 +897,36 @@ def reboot(system, name):
     """The mail server restarted: mailcow's containers start again with Docker. Mail sent meanwhile waits at the sender"""
     from harbor.server.servers import remote
     entry = _entry(system, name)
-    system.plan([f"Restart {name}", "Wait for it to answer"])
+    system.plan([f"Restart {name}", "Wait for it to answer", "Wait for mailcow to answer"])
     system.step(f"Restart {name}")
     remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
     system.step("Wait for it to answer")
     time.sleep(20)
     for _ in range(36):
         if _run(system, entry, "true", check=False).ok:
-            system.say(f"{name} is back. mailcow's containers start with Docker: Status shows when they run.")
+            break
+        time.sleep(5)
+    else:
+        raise Stop(f"{name} did not answer within three minutes of its restart: look at it in Proxmox.")
+    # The server answering is not mailcow answering: its containers start after it, and its API says 502 until they
+    # run, which Mail showed when it was said to be back at once (1.0.231)
+    system.step("Wait for mailcow to answer")
+    for _ in range(60):
+        if mailcow_answers(system, entry):
+            system.say(f"{name} is back, and mailcow answers.")
             return
         time.sleep(5)
-    raise Stop(f"{name} did not answer within three minutes of its restart: look at it in Proxmox.")
+    raise Stop(f"{name} is back, but mailcow has not answered within five minutes: see docker compose ps on the server.")
+
+
+# Its API over HTTPS on the server itself, at the port mailcow.conf gives it: a code under 500 is mailcow's own answer
+MAILCOW_ANSWERS = (f"port=$(sed -n 's/^HTTPS_PORT=//p' {MAILCOW}/mailcow.conf); "
+                   "curl -sk -m 5 -o /dev/null -w '%{http_code}' \"https://127.0.0.1:${port:-443}/api/v1/get/status/version\"")
+
+
+def mailcow_answers(system, entry):
+    code = (_run(system, entry, MAILCOW_ANSWERS, check=False).stdout or "").strip()
+    return code.isdigit() and 200 <= int(code) < 500
 
 
 # ---- mailcow's own update (update.sh), run on its server

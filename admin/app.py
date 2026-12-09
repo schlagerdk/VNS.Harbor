@@ -8513,6 +8513,34 @@ def api_health_updates():
         return error("The updates could not be read. Inspect the admin app log.", 502)
 
 
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+
+
+def boot_id():
+    try:
+        with open(BOOT_ID, encoding="utf-8") as stream:
+            return stream.read().strip()
+    except OSError:
+        return ""
+
+
+@app.route("/api/health/reboot", methods=["GET", "POST"])
+def api_health_reboot():
+    """This server restarted, as an update asks (POST): a few seconds later, so the answer reaches the page first. GET
+    tells which boot it is in, for the page that waits for it to be back"""
+    require_admin()
+    if request.method == "GET":
+        return jsonify(boot=boot_id())
+    booted = boot_id()
+    try:
+        subprocess.run(["systemd-run", "--on-active=5", "systemctl", "reboot"], capture_output=True, text=True, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError):
+        app.logger.exception("reboot")
+        return error("The restart could not be started. Inspect the admin app log.", 502)
+    audit("Restarted the server")
+    return jsonify(boot=booted)
+
+
 @app.route("/api/health/alerts", methods=["GET", "PUT"])
 def api_health_alerts():
     """The health alerts: who is mailed, and the limits of each check"""
