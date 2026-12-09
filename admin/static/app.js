@@ -2167,8 +2167,11 @@ function serverFold(key, section, head) {
 	head.prepend(toggle);
 	if (!searching) {
 		head.classList.add("foldable");
-		// The whole head folds it, except its own buttons
-		head.onclick = (event) => { if (!event.target.closest("a, button, input, label")) flip(); };
+		// Its name, icon and count fold it, as the chevron does; not the empty room beside them, nor its own buttons
+		head.onclick = (event) => {
+			if (event.target === head || event.target.closest("a, button, input, label, .site-server-layout")) return;
+			flip();
+		};
 	}
 	show(searching || !foldedServers.has(key));
 	return section;

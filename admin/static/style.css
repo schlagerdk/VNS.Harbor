@@ -4618,7 +4618,9 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 /* Each server's own grid or list, at the end of its head */
 .site-server-head .site-server-layout { margin-left: auto; }
 /* A server's sites folded away under its name: the head, with its count, all that is left; the chevron before its icon */
-.site-server-head.foldable { cursor: pointer; user-select: none; }
+.site-server-head.foldable { user-select: none; }
+/* Only what is there is clicked: its name, icon and count, not the empty room beside them */
+.site-server-head.foldable > :not(.site-server-layout, button, a, input, label) { cursor: pointer; }
 .site-server-fold { flex: none; width: 26px; height: 26px; margin-right: -4px; }
 .site-server-group.folded { gap: 0; }
 .site-server-group.folded > :not(.site-server-head), .site-server-group.folded .site-server-layout { display: none; }

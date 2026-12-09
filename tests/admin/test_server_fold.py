@@ -42,6 +42,9 @@ one.head.onclick({ target: { closest: () => null } });
 out.openedByHead = !one.section.classes.has("folded");
 one.head.onclick({ target: { closest: () => ({}) } });
 out.buttonInHeadIgnored = !one.section.classes.has("folded");
+// The empty room beside its name is the head itself: nothing happens there (1.0.233)
+one.head.onclick({ target: one.head });
+out.emptyRoomIgnored = !one.section.classes.has("folded");
 // A search shows a folded server's sites, without the chevron
 one.toggle.onclick({ stopPropagation() {} });
 query = "shop";
