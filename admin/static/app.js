@@ -20511,9 +20511,36 @@ let toolsDrawn = false;
 // templates): not a member's tab, so a member chosen there opens on General
 // The network too: the master's is its members'
 const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "dns", "mail", "menu", "users", "templates", "network"];
+// On a master: the software still installed from before it became one (.NET, Node.js, SQL Server), each a part of
+// Software until it is removed; null until read
+let masterLeftovers = null;
+const MASTER_SOFTWARE = ["dotnet", "node", "sql"];
+function leftoversOf(status) {
+	return {
+		dotnet: (status.dotnet || []).length > 0,
+		node: Boolean(status.node?.version),
+		sql: Boolean(status.sql_server?.installed || status.sql_tools?.installed || status.postgres?.installed || status.postgres_tools?.installed),
+	};
+}
+function markLeftovers() {
+	for (const tab of MASTER_SOFTWARE) document.body.classList.toggle("master-has-" + tab, Boolean(masterLeftovers?.[tab]));
+}
+async function readLeftovers() {
+	try {
+		masterLeftovers = leftoversOf(await api("/api/server/tools"));
+		markLeftovers();
+	} catch {
+		// Not read: the parts stay hidden, as before
+	}
+}
 async function showServerTab(tab) {
-	// A master hosts nothing: its own Settings have no software (.NET, Node.js, SQL Server), its members' have
-	const hostsNothing = !pickedServer && Boolean(currentUser?.master) && joinedMembers().length > 0 && ["dotnet", "node", "sql"].includes(tab);
+	// A master hosts nothing: its own Settings have no software (.NET, Node.js, SQL Server), its members' have; what was
+	// installed before it became one is shown until it is removed. Read once, in the background unless it is asked for.
+	if (!pickedServer && currentUser?.master && !masterLeftovers) {
+		const reading = readLeftovers();
+		if (MASTER_SOFTWARE.includes(tab)) await reading;
+	}
+	const hostsNothing = !pickedServer && Boolean(currentUser?.master) && joinedMembers().length > 0 && MASTER_SOFTWARE.includes(tab) && !masterLeftovers?.[tab];
 	if ((pickedServer && MASTER_WIDE_TABS.includes(tab)) || hostsNothing) {
 		tab = "settings";
 		history.replaceState(null, "", "#server/settings");
@@ -20773,7 +20800,15 @@ async function openServerTools() {
 	if (!list.childElementCount) list.replaceChildren(loadingState("Looking at the server…"));
 	try {
 		const status = await api("/api/server/tools");
-		$("#server-tools-os").textContent = status.os.name ? `${status.os.name} · what this server has for its sites` : "What this server has for its sites";
+		const master = onMasterItself();
+		const what = master ? "left from before it became a master: its members host the sites" : "what this server has for its sites";
+		$("#server-tools-os").textContent = status.os.name ? `${status.os.name} · ${what}` : what[0].toUpperCase() + what.slice(1);
+		// On the master: a part whose software is all removed leaves the menu, and General is shown in its place
+		if (master) {
+			masterLeftovers = leftoversOf(status);
+			markLeftovers();
+			if (MASTER_SOFTWARE.includes(serverTab) && !masterLeftovers[serverTab] && serverTabOpen("tools")) return go("#server/settings");
+		}
 		list.replaceChildren(...serverToolCards(status));
 		toolsDrawn = true;
 		showToolCards();
@@ -20885,24 +20920,28 @@ function toolRow(name, detail, { on = null, action = null, code = false } = {}) 
 function serverToolCards(status) {
 	const sql = status.sql_server, tools = status.sql_tools, sa = status.sa_password;
 	const cards = [];
+	// The master's own: only what is still installed, and only to remove it (it hosts nothing, so nothing is added or
+	// updated there)
+	const master = onMasterItself();
 	// SQL Server: Microsoft SQL Server and PostgreSQL, a group each with its server, its tools and its password, the
 	// password only while the server is here
 	const sqlGroup = (title) => el("div", { className: "tool-group-head" }, el("span", { className: "tool-group-icon" }, svgIcon("database")),
 		el("span", { className: "tool-group-title", textContent: title }));
-	cards.push(sqlGroup("Microsoft SQL Server"));
-	cards.push(toolCard({
+	const mssqlCards = [sqlGroup("Microsoft SQL Server")];
+	mssqlCards.push(toolCard({
 		icon: "database", tone: "purple", title: "Microsoft SQL Server", detail: sql.installed ? `Version ${sql.version}` : "For the sites' databases",
 		state: sql.installed ? (sql.running ? "Running" : "Stopped") : "Not installed", stateClass: sql.installed ? (sql.running ? "ok" : "bad") : "",
 		// Its own login, which the backups and the database scripts use: said once, and a short line of it changed from there
 		text: sql.installed ? "The backups (in Scheduled jobs) and the database scripts log in with its sa password." : "Not needed when the sites use a Microsoft SQL Server elsewhere.",
-		rows: sql.installed ? [flushRow(toolRow("sa password", sa.set ? "Set" : "Not set",
+		rows: sql.installed && !master ? [flushRow(toolRow("sa password", sa.set ? "Set" : "Not set",
 			{ on: sa.set, action: Object.assign(tonedButton(sa.set ? "Change…" : "Set…", "key", sa.set ? "blue" : "green", () => askServerTool("sa_password")), { className: "tool-row-action" }) }))] : [],
-		actions: sql.installed
+		actions: sql.installed && master ? [toolButton("Remove…", () => askServerTool("sql_uninstall", { tools: tools.installed }), "ghost tool-danger")]
+			: sql.installed
 			? [updateButton(sql.newer ?? null, () => confirmServerTool("Update Microsoft SQL Server?", `Takes the newest update of this version${sql.newer ? ` (${sql.newer})` : ""}. The service restarts, so take a backup first.`, "Update", { tool: "sql_update" })),
 				toolButton("Remove…", () => askServerTool("sql_uninstall", { tools: tools.installed }), "ghost tool-danger")]
 			: [toolButton("Install…", () => askServerTool("sql_install", { older: sql.packages_for, ubuntu: status.os.version, tools: tools.installed }), "primary")],
 	}));
-	cards.push(toolCard({
+	mssqlCards.push(toolCard({
 		icon: "terminal", tone: "blue", title: "Microsoft SQL Server tools", detail: tools.installed ? `sqlcmd ${tools.version || ""}`.trim() : "sqlcmd",
 		state: tools.installed ? "Installed" : "Not installed", stateClass: tools.installed ? "ok" : "",
 		text: "Runs the backups and the database scripts, and this admin's connections to Microsoft SQL Server.",
@@ -20910,20 +20949,24 @@ function serverToolCards(status) {
 			? toolButton("Remove", () => confirmServerTool("Remove the Microsoft SQL Server tools?", "sqlcmd goes, the backups stop, and the Microsoft SQL Server connections on the SQL Server page are removed: none of them works without it. Microsoft SQL Server and its databases stay.", "Remove", { tool: "tools_uninstall" }, true), "ghost tool-danger")
 			: toolButton("Install", () => runServerTool({ tool: "tools_install" }), "primary")],
 	}));
+	// On the master: a card only for what is there, the group only while something of it is
+	if (!master) cards.push(...mssqlCards);
+	else if (sql.installed || tools.installed) cards.push(mssqlCards[0], ...[sql.installed && mssqlCards[1], tools.installed && mssqlCards[2]].filter(Boolean));
 	const pg = status.postgres || {}, pgTools = status.postgres_tools || {}, pgPassword = status.postgres_password || {};
-	cards.push(sqlGroup("PostgreSQL"));
-	cards.push(toolCard({
+	const pgCards = [sqlGroup("PostgreSQL")];
+	pgCards.push(toolCard({
 		icon: "database", tone: "blue", title: "PostgreSQL", detail: pg.installed ? `Version ${pg.version}` : "For C# and Python sites' databases",
 		state: pg.installed ? (pg.running ? "Running" : "Stopped") : "Not installed", stateClass: pg.installed ? (pg.running ? "ok" : "bad") : "",
 		text: pg.installed ? "The backups (in Scheduled jobs) and the connection here log in with its postgres password." : "Not needed when the sites use a PostgreSQL elsewhere. Umbraco does not run on PostgreSQL.",
-		rows: pg.installed ? [flushRow(toolRow("postgres password", pgPassword.set ? "Set" : "Not set",
+		rows: pg.installed && !master ? [flushRow(toolRow("postgres password", pgPassword.set ? "Set" : "Not set",
 			{ on: pgPassword.set, action: Object.assign(tonedButton(pgPassword.set ? "Change…" : "Set…", "key", pgPassword.set ? "blue" : "green", () => askServerTool("pg_password")), { className: "tool-row-action" }) }))] : [],
-		actions: pg.installed
+		actions: pg.installed && master ? [toolButton("Remove…", () => askServerTool("pg_uninstall"), "ghost tool-danger")]
+			: pg.installed
 			? [updateButton(pg.newer ?? null, () => confirmServerTool("Update PostgreSQL?", `Takes the newest update of this version${pg.newer ? ` (${pg.newer})` : ""}. The service restarts, so take a backup first.`, "Update", { tool: "pg_update" })),
 				toolButton("Remove…", () => askServerTool("pg_uninstall"), "ghost tool-danger")]
 			: [toolButton("Install…", () => askServerTool("pg_install"), "primary")],
 	}));
-	cards.push(toolCard({
+	pgCards.push(toolCard({
 		icon: "terminal", tone: "teal", title: "PostgreSQL tools", detail: pgTools.installed ? `psql ${pgTools.version || ""}`.trim() : "psql, pg_dump, pg_restore",
 		state: pgTools.installed ? "Installed" : "Not installed", stateClass: pgTools.installed ? "ok" : "",
 		text: pg.installed ? "Come with PostgreSQL here, and reach a PostgreSQL elsewhere too." : "Run the backups, and this admin's connections to PostgreSQL.",
@@ -20932,6 +20975,8 @@ function serverToolCards(status) {
 			? toolButton("Remove", () => confirmServerTool("Remove the PostgreSQL tools?", "psql, pg_dump and pg_restore go, and the PostgreSQL connections on the SQL Server page are removed: none of them works without them.", "Remove", { tool: "pg_tools_uninstall" }, true), "ghost tool-danger")
 			: toolButton("Install", () => runServerTool({ tool: "pg_tools_install" }), "primary")],
 	}));
+	if (!master) cards.push(...pgCards);
+	else if (pg.installed || pgTools.installed) cards.push(pgCards[0], ...[pg.installed && pgCards[1], pgTools.installed && pgCards[2]].filter(Boolean));
 	// The backups are jobs of Scheduled jobs, suggested there once SQL Server and its tools are here
 	// Scheduled jobs is a tab of its own
 	const installed = new Set(status.dotnet.map((item) => item.channel));
@@ -20945,8 +20990,8 @@ function serverToolCards(status) {
 			// What uses it is the button under it: the state says whether it is current
 			state: item.update ? "Update available" : "Installed", stateClass: item.update ? "warn" : "ok",
 			actions: [usageToggle(sites, list),
-				updateButton(item.update === null || item.update === undefined ? null : item.update ? (item.latest_runtime || item.latest_sdk) : false,
-					() => confirmServerTool(`Update .NET ${item.channel}?`, `Installs its newest SDK${item.latest_sdk ? ` (${item.latest_sdk})` : ""} and ASP.NET Core runtime${item.latest_runtime ? ` (${item.latest_runtime})` : ""}. Sites use the new runtime when they restart.`, "Update", { tool: "dotnet_update", channel: item.channel })),
+				...(master ? [] : [updateButton(item.update === null || item.update === undefined ? null : item.update ? (item.latest_runtime || item.latest_sdk) : false,
+					() => confirmServerTool(`Update .NET ${item.channel}?`, `Installs its newest SDK${item.latest_sdk ? ` (${item.latest_sdk})` : ""} and ASP.NET Core runtime${item.latest_runtime ? ` (${item.latest_runtime})` : ""}. Sites use the new runtime when they restart.`, "Update", { tool: "dotnet_update", channel: item.channel }))]),
 				// Any version can go but one a site uses, or the only one: the button says why, rather than the task failing.
 				// The newest host stays when its version goes, so the others keep running.
 				Object.assign(toolButton("Remove", () => confirmServerTool(`Remove .NET ${item.channel}?`,
@@ -20960,7 +21005,7 @@ function serverToolCards(status) {
 		card.classList.add("actions-below");
 		cards.push(card);
 	}
-	if (missing.length) {
+	if (missing.length && !master) {
 		const add = addFirstCard(status.dotnet.length ? "Add a version" : "Install .NET", `${missing.join(" · ")} can be added, a site uses the one it is built for`,
 			() => askServerTool("dotnet_install", { channels: missing }));
 		add.dataset.tool = "dotnet";
@@ -20973,7 +21018,9 @@ function serverToolCards(status) {
 		icon: "hexagon", tone: "green", title: "Node.js", detail: node.version ? `Version ${node.version}` + (node.npm ? ` · npm ${node.npm}` : "") : "Not installed",
 		state: node.version ? "Installed" : "Not installed", stateClass: node.version ? "ok" : "",
 		text: node.version ? "" : "For sites that build their front end with npm. From NodeSource's repository.",
-		actions: node.version
+		actions: node.version && master
+			? [usageToggle(nodeSites, nodeList), toolButton("Remove", () => confirmServerTool("Remove Node.js?", "node and npm go from this server.", "Remove", { tool: "node_remove" }, true), "tool-danger")]
+			: node.version
 			? [usageToggle(nodeSites, nodeList),
 				...(node.newer ? [toolButton(`Update to ${node.newer.split(/[-+~]/)[0]}`, () => confirmServerTool("Update Node.js?", `Its newest ${node.version.split(".")[0]} (${node.newer}). Build the sites that use it after, and restart a service that runs node.`, "Update", { tool: "node_install", major: node.version.split(".")[0] }), "primary")] : []),
 				toolButton("Change version…", () => askServerTool("node_install", { current: node.version.split(".")[0], sites: nodeSites })),
@@ -20983,7 +21030,7 @@ function serverToolCards(status) {
 			: [toolButton("Install…", () => askServerTool("node_install", { sites: nodeSites }), "primary")],
 	});
 	if (node.version) nodeCard.append(nodeList);
-	cards.push(nodeCard);
+	if (!master || node.version) cards.push(nodeCard);
 	// SSH: how root may log in. Harbor reaches other servers as root with a key, so a key only keeps that working.
 	const sshStatus = status.ssh || {};
 	const rootLogin = { yes: "Password or key", "prohibit-password": "Key only", no: "Off" }[sshStatus.root_login] || "Unknown";

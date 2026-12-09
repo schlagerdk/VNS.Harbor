@@ -4658,8 +4658,10 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .member-pane.only-empty > .site-server-head { display: none; }
 .server-tools.member-pane-list { grid-template-columns: minmax(0, 1fr); }
 .member-pane-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
-/* A master's own Settings: no software to host sites with (.NET, Node.js, SQL Server): its members host them */
-body.is-master #server-group-software, body.is-master #server-tab-dotnet, body.is-master #server-tab-node, body.is-master #server-tab-sql { display: none; }
+/* A master hosts nothing: of Software only what is still installed from before it became one, until it is removed */
+body.is-master:not(.master-has-dotnet):not(.master-has-node):not(.master-has-sql) #server-group-software,
+body.is-master:not(.master-has-dotnet) #server-tab-dotnet, body.is-master:not(.master-has-node) #server-tab-node,
+body.is-master:not(.master-has-sql) #server-tab-sql { display: none; }
 /* New site on a master: the member it is made on, as the kind of site is chosen */
 .site-server-cards .tc-title { display: inline-flex; align-items: center; gap: 8px; }
 .site-server-cards .tc-title .ico { width: 15px; height: 15px; margin: 0; color: #d2a8ff; }
