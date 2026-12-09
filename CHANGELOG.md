@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.229] - Unreleased
+## [1.0.229] - 2026-12-09
 
 ### Fixed
 - SQL Server: while it restarts or is updated, its refusals ("Login failed … Server is in script upgrade mode",
