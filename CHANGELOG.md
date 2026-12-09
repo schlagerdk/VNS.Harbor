@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.244] - Unreleased
+
+### Changed
+- Users: the DNS badge says where their domains are, Cloudflare, Simply.com or both, when both accounts are set up
+
+### Fixed
+- Users: "What they may in each" under Mail, and "May use in Cloudflare" and "at Simply.com" under DNS, no longer
+  sit right on what they head
+
 ## [1.0.243] - 2026-12-09
 
 ### Fixed

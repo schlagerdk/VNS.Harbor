@@ -1911,6 +1911,8 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .grant-switch { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
 .grant-switch input, .grant-flag input, .grant-chip input, .grant-head input { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
 .grant-area { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
+/* A label and what it heads kept together in a box of their own: the same space between them as in the area */
+#user-cf-parts-box:not([hidden]), #user-simply-parts-box:not([hidden]), #user-mail-limits-box:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .grant-flag { display: flex; align-items: center; gap: 9px; color: var(--text); font-size: 13px; cursor: pointer; }
 .grant-flag.small { font-size: 12.5px; color: var(--muted); }
 .grant-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -5162,6 +5164,7 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .user-chip.tone-blue { color: #79c0ff; background: rgba(88, 166, 255, .13); }
 .user-chip.tone-sky { color: #9ecbff; background: rgba(56, 139, 253, .16); }
 .user-chip-part { padding-right: 5px; margin-right: 1px; border-right: 1px solid currentColor; font-weight: 800; letter-spacing: .02em; opacity: .85; }
+.user-chip-where { margin-left: 2px; font-weight: 500; opacity: .7; }
 /* A mailbox's setup, for its user: three ways in, each a box with its icon, and what to type in code */
 .mail-setup { display: grid; gap: 10px; }
 .mail-setup-section { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .02); }

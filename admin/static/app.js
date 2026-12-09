@@ -19363,6 +19363,12 @@ function userChips(user) {
 	const mailDomains = Object.entries(user.mail_domains || {});
 	const cfParts = (user.cloudflare_parts || ["dns"]).map((part) => (CF_PARTS.find(([key]) => key === part) || [part, part])[1]);
 	const simplyParts = (user.simply_parts || ["records"]).map((part) => (SIMPLY_PARTS.find(([key]) => key === part) || [part, part])[1]);
+	// DNS: where their domains are (Cloudflare, Simply.com or both), when both accounts are set up; quiet after how many
+	const zoneSet = (names) => new Set((names || []).map((name) => dnsAscii(name.toLowerCase())));
+	const onCloudflare = zoneSet(usersData?.dns_zones), onSimply = zoneSet(usersData?.simply_zones);
+	const dnsGiven = (user.dns_domains || []).map((name) => dnsAscii(name.toLowerCase()));
+	const dnsWhere = usersData?.dns_zones && usersData?.simply_zones
+		? [dnsGiven.some((name) => onCloudflare.has(name)) && "Cloudflare", dnsGiven.some((name) => onSimply.has(name)) && "Simply.com"].filter(Boolean).join(" + ") : "";
 	// On a member: which parts they have there
 	const partsOn = (access) => [access?.web && "Web", access?.sql && "SQL"].filter(Boolean).join(", ") || "Nothing yet";
 	const chips = [
@@ -19371,7 +19377,10 @@ function userChips(user) {
 		...(user.sql ? [chip("database", "purple", "SQL", plural(count(user.connections), "connection"),
 			`SQL Server: ${plural(count(user.connections), "connection")}${user.manage_connections ? "; may add connections" : ""}`)] : []),
 		...(user.dns ? [chip("cloud", "orange", "DNS", plural((user.dns_domains || []).length, "domain"),
-			`DNS (Cloudflare: ${cfParts.join(", ")}${usersData?.simply_zones ? `; Simply.com: ${simplyParts.join(", ")}` : ""}): ${(user.dns_domains || []).join(", ")}`)] : []),
+			`DNS (Cloudflare: ${cfParts.join(", ")}${usersData?.simply_zones ? `; Simply.com: ${simplyParts.join(", ")}` : ""}): ${(user.dns_domains || []).join(", ")}`)] : []).map((part) => {
+			if (dnsWhere) part.append(el("span", { className: "user-chip-where", textContent: dnsWhere }));
+			return part;
+		}),
 		...(user.mail ? [chip("mail", "sky", "Mail", plural(mailDomains.length, "domain"),
 			`Mail: ${mailDomains.map(([name, grant]) => `${name} (${grant?.mailboxes === undefined ? "any number of" : grant.mailboxes} mailbox${grant?.mailboxes === 1 ? "" : "es"}${grant?.settings ? ", its settings" : ""})`).join(", ")}`)] : []),
 		...Object.entries(user.servers || {}).map(([name, access]) => toneServer(chip("server", "teal", name, partsOn(access), `On ${name}: ${partsOn(access)}`), name)),
