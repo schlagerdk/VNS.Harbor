@@ -7379,7 +7379,10 @@ def rollback_releases():
         earlier, _ = release.rollback_targets(System())
     except (ImportError, OSError, ValueError):
         return []
-    return [{"version": item["version"], "name": item["name"], "installed": item["installed"]} for item in earlier]
+    # A test build (dev/deploy.sh, its folder ends in -dev) has the version of the release it was made from: said with -dev,
+    # so it is not taken for that release
+    return [{"version": item["version"] + ("-dev" if item["name"].endswith("-dev") else ""), "name": item["name"], "installed": item["installed"]}
+            for item in earlier]
 
 
 def rollback_release():

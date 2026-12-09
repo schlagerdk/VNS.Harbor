@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.245] - Unreleased
+
+### Fixed
+- Servers, Roll back: a test build kept beside the release it was made from is said with -dev (v1.0.243-dev), so the
+  two are no longer both v1.0.243
+- Servers: a member's Roll back is "Roll back…", as on this server's card, the release it goes to said when it asks
+
 ## [1.0.244] - 2026-12-09
 
 ### Changed

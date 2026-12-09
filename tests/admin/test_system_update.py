@@ -191,5 +191,25 @@ class SystemUpdateTests(unittest.TestCase):
         self.assertEqual(response.json["to"], "v1.0.235")
         self.assertEqual(launch.call_args.args[0][-3:], ["self", "rollback", "1.0.235-bb"])
 
+class RollbackReleaseNameTests(unittest.TestCase):
+    """A test build (dev/deploy.sh) kept beside the release it was made from: both v1.0.243 in Roll back…, now the build
+    says -dev"""
+
+    def test_dev_build_says_dev(self):
+        import types
+        from unittest.mock import patch
+        nodes = [node for node in ast.parse((APP / "app.py").read_text()).body if isinstance(node, ast.FunctionDef) and node.name == "rollback_releases"]
+        ns = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "rollback releases", "exec"), ns)
+        kept = [{"version": "1.0.243", "name": "1.0.243-4ba54b3982d2-dev", "installed": "2"}, {"version": "1.0.243", "name": "1.0.243-4ba54b3982d2", "installed": "1"}]
+        release = types.SimpleNamespace(rollback_targets=lambda system: (kept, ""))
+        system = types.SimpleNamespace(System=lambda: None)
+        install = types.SimpleNamespace(release=release)
+        with patch.dict(sys.modules, {"harbor": types.ModuleType("harbor"), "harbor.core": types.ModuleType("harbor.core"), "harbor.core.system": system,
+                                      "harbor.install": install, "harbor.install.release": release}):
+            found = ns["rollback_releases"]()
+        self.assertEqual([item["version"] for item in found], ["1.0.243-dev", "1.0.243"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,9 @@ found["rollback"] = None
 if found["harbor"]:
     index = next((index for index, item in enumerate(found_releases) if item["name"] == found["harbor"]["name"]), None)
     if index is not None and index + 1 < len(found_releases) and found_releases[index + 1]["repository"] == found_releases[index]["repository"]:
-        found["rollback"] = {key: found_releases[index + 1][key] for key in ("name", "version")}
+        before = found_releases[index + 1]
+        # A test build (its folder ends in -dev) said with -dev, so it is not taken for the release it was made from
+        found["rollback"] = {"name": before["name"], "version": before["version"] + ("-dev" if before["name"].endswith("-dev") else "")}
 try:
     found["vns"] = open("/vns/VERSION").read().strip()
 except OSError:

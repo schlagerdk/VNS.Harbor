@@ -22325,9 +22325,10 @@ function serverCard(item, release) {
 	else if (!item.mailcow && item.reachable && item.compatible && release && !current) {
 		actions.push(toolButton(harbor ? `Update to ${release.split("-")[0]}` : "Install Harbor", () => runServers({ action: "install", name: item.name }), "primary"));
 	}
-	// The release installed there before the one in use, while it is still there
+	// The release installed there before the one in use, while it is still there: Roll back… as on this server's card,
+	// the release it goes to said in the question
 	if (item.reachable && item.rollback) {
-		actions.push(tonedButton(`Roll back to ${item.rollback.version}`, "undo", "gray", async () => {
+		actions.push(tonedButton("Roll back…", "undo", "gray", async () => {
 			if (!(await ask({ title: `Roll back ${item.name} to ${item.rollback.version}?`,
 				message: `${item.name} goes back to Harbor ${item.rollback.name}, the release installed there before ${harbor}. Its sites keep running.`,
 				input: false, ok: "Roll back" }))) return;
