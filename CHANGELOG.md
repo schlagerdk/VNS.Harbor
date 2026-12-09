@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.241] - Unreleased
+## [1.0.241] - 2026-12-09
 
 ### Fixed
 - Settings, Network: a server kept in Servers by its name (prod-01, kikayo) is found on its address, looked up in DNS:
