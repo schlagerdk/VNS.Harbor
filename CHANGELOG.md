@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.248] - Unreleased
+
+### Fixed
+- Sites: a new Umbraco 19 site targets .NET 11 (and installs it when it is not there); its project was made for .NET
+  10, and the site could not be created
+- Sites: a new Umbraco site gets the newest VNS.Harbor made for its Umbraco version, and none (with a warning) when
+  there is none yet; Umbraco 19 got the one for 18, whose restore failed, and the site could not be built
+
 ## [1.0.247] - 2026-12-09
 
 ### Fixed

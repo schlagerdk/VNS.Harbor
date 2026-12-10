@@ -5,6 +5,7 @@ The arguments are the script's, in its order, and asked for when not given:
   [Debug|Release] [y|n certificate] [template-name] [Development|Test|Staging|Production] [NuGet-template-package]
 """
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import re
@@ -253,6 +254,9 @@ class Creation:
                 if not match or (int(match[1]), int(match[2])) < (3, 2):
                     raise Stop("Umbraco 13 requires version 13.3.2 or newer for VNS.Umbraco.")
                 self.dotnet_version = "net8.0"
+            elif re.match(r"(19|[2-9][0-9])\.", version):
+                # Umbraco 19 targets .NET 11: its packages do not install in a net10.0 project
+                self.dotnet_version = "net11.0"
             # The .NET the site builds on, installed first when it is not here (as after Remove in Server tools):
             # without it the Umbraco template says only "is not supported", and the site is left half made
             ensure_channel(system, self.dotnet_version.removeprefix("net"))
@@ -341,7 +345,12 @@ class Creation:
             # VNS Harbor in the backoffice (the Backend login and the sync dashboard), for Umbraco 18 and newer: its versions
             # follow Umbraco's. A site is made also when it cannot be added, for instance before it is on the package source.
             system.step("Install VNS Harbor package")
-            if not system.run("dotnet", "add", "package", "VNS.Harbor", cwd=root, check=False).ok:
+            # Only a version made for this Umbraco: dotnet add package takes the newest, also one for an older Umbraco,
+            # which writes it into the project though its restore fails (exit 0), and then the site cannot be built
+            version = vns_harbor_version(system, root, major)
+            if not version:
+                system.warn(f"VNS.Harbor has no version for Umbraco {major} yet. Add it to the project later: dotnet add package VNS.Harbor")
+            elif not system.run("dotnet", "add", "package", "VNS.Harbor", "-v", version, cwd=root, check=False).ok:
                 system.warn("VNS.Harbor could not be added. Add it to the project later: dotnet add package VNS.Harbor")
         if major >= 18:
             system.say("Delete default wwwroot, views and default settings")
@@ -422,3 +431,16 @@ def name_problem(system, name):
 
 def create_site(system, arguments=()):
     Creation(system, arguments).run()
+
+
+def vns_harbor_version(system, root, major):
+    """The newest released VNS.Harbor for an Umbraco major version (its versions follow Umbraco's), or nothing"""
+    result = system.run("dotnet", "package", "search", "VNS.Harbor", "--exact-match", "--format", "json", cwd=root, check=False, capture=True)
+    try:
+        found = json.loads(result.stdout or "{}")
+    except ValueError:
+        return ""
+    versions = [package.get("version", "") for source in found.get("searchResult", []) for package in source.get("packages", [])
+                if package.get("id", "").lower() == "vns.harbor"]
+    versions = [version for version in versions if re.fullmatch(r"[0-9]+(\.[0-9]+)*", version) and int(version.split(".")[0]) == major]
+    return max(versions, key=lambda version: [int(part) for part in version.split(".")], default="")

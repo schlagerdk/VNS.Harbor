@@ -1,4 +1,5 @@
 """harbor site create against create_site.sh (frozen in tests/legacy): the same files and the same programs run"""
+import json
 import re
 import tempfile
 import unittest
@@ -27,6 +28,11 @@ def comparable(files):
             content = STAMP.sub(rb"\1STAMP\2", UUID.sub(b"UUID", content))
         found[name] = content
     return found
+
+
+SEARCH = "dotnet package search VNS.Harbor --exact-match --format json"
+VNS_HARBOR_VERSIONS = json.dumps({"version": 2, "problems": [], "searchResult": [{"sourceName": "nuget.org", "packages": [
+    {"id": "VNS.Harbor", "version": version} for version in ("18.3.1.7", "18.3.2", "18.3.3.1", "17.9.9")]}]})
 
 
 @NEEDS_BASH_4
@@ -62,7 +68,7 @@ class CreateSiteTests(unittest.TestCase):
         # The script ran the .NET installer with bash, which the fake server does not record
         # VNS.Harbor is added to an Umbraco 17+ site by harbor, which the script did not (test_umbraco_gets_vns_harbor)
         commands = [line for line in without_temporary(harbor_commands(system))
-                    if not line.startswith("bash TEMP ") and not line.startswith("dotnet add package VNS.Harbor")
+                    if not line.startswith("bash TEMP ") and not line.startswith(("dotnet add package VNS.Harbor", "dotnet package search VNS.Harbor"))
                     and not line.startswith("/usr/lib/dotnet/dotnet --list-")
                     # harbor sets up the service's security settings (lib/harden_service.py), which the script did not
                     and "harden_service.py" not in line
@@ -112,14 +118,25 @@ class CreateSiteTests(unittest.TestCase):
                                     for line in system.commands), system.commands)
 
     def test_umbraco_gets_vns_harbor(self):
-        # Umbraco 18 and newer: the package's versions follow Umbraco's
+        # Umbraco 18 and newer: the package's versions follow Umbraco's, and a site gets the newest for its own
         for version, expected in (("18.3.1", True), ("17.2.0", False)):
             with self.subTest(version=version):
                 self.setUp()
                 result, system = self.compare("shop.dk", "csharp", "umbraco", version, "Shop", "shop.dk", "_publish", "Release", "y")
-                self.assertEqual("dotnet add package VNS.Harbor" in system.commands, expected)
+                self.assertEqual("dotnet package search VNS.Harbor --exact-match --format json" in system.commands, expected)
+        for version, added in (("18.3.1", "18.3.3.1"), ("19.0.0", None)):
+            with self.subTest(version=version):
+                system = Server(tempfile.mkdtemp(), "x").system(answers={SEARCH: VNS_HARBOR_VERSIONS})
+                self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", version, "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
+                adds = [line for line in system.commands if line.startswith("dotnet add package VNS.Harbor")]
+                if added:
+                    self.assertEqual(adds, ["dotnet add package VNS.Harbor -v " + added])
+                else:
+                    # Umbraco 19 before VNS.Harbor has a version for it: the 18 one made its restore fail, and the site was not made
+                    self.assertEqual(adds, [])
+                    self.assertIn("VNS.Harbor has no version for Umbraco 19 yet. Add it to the project later: dotnet add package VNS.Harbor", system.said)
         # Not found on the package source: the site is made all the same, and it says so
-        system = Server(tempfile.mkdtemp(), "x").system(answers={"dotnet add package VNS.Harbor": __import__("harbor.core.system", fromlist=["Result"]).Result(1)})
+        system = Server(tempfile.mkdtemp(), "x").system(answers={SEARCH: VNS_HARBOR_VERSIONS, "dotnet add package VNS.Harbor": __import__("harbor.core.system", fromlist=["Result"]).Result(1)})
         self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", "18.3.1", "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
         self.assertIn("VNS.Harbor could not be added. Add it to the project later: dotnet add package VNS.Harbor", system.said)
 
@@ -132,6 +149,16 @@ class CreateSiteTests(unittest.TestCase):
         system = self.new.system()
         self.assertEqual(main(["site", "create", "older.dk", "csharp", "umbraco", "13.3.1", "Older", "older.dk", "", "Debug", "n"], system), result.returncode)
         self.assertEqual(system.said[-1], result.stderr.strip())
+
+    def test_umbraco_19_targets_dotnet_11(self):
+        # Umbraco 19 needs .NET 11: its project was made for net10.0, and the build failed
+        for version, framework in (("19.0.0", "net11.0"), ("18.3.1", "net10.0")):
+            with self.subTest(version=version):
+                server = Server(tempfile.mkdtemp(), "x")
+                system = server.system()
+                self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", version, "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
+                self.assertIn(f"<TargetFramework>{framework}</TargetFramework>", (server.root / "var/www/x.dk/X.csproj").read_text())
+                self.assertTrue(any(line.startswith("bash ") and f"--channel {framework[3:]}" in line for line in system.commands), system.commands)
 
     def test_the_dotnet_a_site_needs_is_installed_first(self):
         # .NET 10 removed in Server tools, only 8.0 left: an Umbraco 18 site installs .NET 10 before its template
