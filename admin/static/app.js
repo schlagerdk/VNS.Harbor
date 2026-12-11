@@ -1677,9 +1677,12 @@ async function loadSites() {
 	// A user's sites are those given on this server and on each member, in one list: each knows where it is
 	const userMembers = joinedMembers();
 	if (userMembers.length) serverContext = "";
-	for (const name of Object.keys(memberSitesRead)) if (!userMembers.includes(name)) delete memberSitesRead[name];
+	// A member that hosts no sites (Web Server: Hosts no sites, as a SQL server) is not asked for them, nor shown in the
+	// list when it does not answer
+	const siteMembers = userMembers.filter((name) => !(currentUser.members_no_web || []).includes(name));
+	for (const name of Object.keys(memberSitesRead)) if (!siteMembers.includes(name)) delete memberSitesRead[name];
 	// Each member asked at once, beside this server: one not shown yet spins in its group meanwhile
-	for (const name of userMembers) if (!memberSitesRead[name] || memberSitesRead[name].state === "quiet") memberSitesRead[name] = { state: "loading", sites: memberSitesRead[name]?.sites || [] };
+	for (const name of siteMembers) if (!memberSitesRead[name] || memberSitesRead[name].state === "quiet") memberSitesRead[name] = { state: "loading", sites: memberSitesRead[name]?.sites || [] };
 	let local = null;
 	// What reads the list meanwhile (Export Site's databases, Usage) finds each member's sites as they were until its
 	// new ones come
@@ -1690,7 +1693,7 @@ async function loadSites() {
 		renderSites();
 		if (currentView === "site") renderSite(decodeURIComponent(location.hash.slice(6)));
 	};
-	const reads = userMembers.map((name) => memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)
+	const reads = siteMembers.map((name) => memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)
 		.then((there) => { memberSitesRead[name] = { state: "done", sites: there.sites || [] }; },
 			() => { memberSitesRead[name] = { state: "quiet", sites: memberSitesRead[name]?.sites || [] }; })
 		.then(show));
@@ -2287,12 +2290,18 @@ function serverFold(key, section, head) {
 	show(searching || !foldedServers.has(key));
 	return section;
 }
-// How a server's sites are, beside their count in its group's head: how many answer and how many are down (a site
-// with no service, or a Windows site keep-alive does not ask, is neither)
+// How a server's sites are, beside their count in its group's head: how many of their environments run and how many are
+// down, each as its dot in the list says it (one with no service, starting or unknown is neither; a Windows site keep-alive
+// does not ask neither)
+function envUpState(env) {
+	const known = env.unit || (env.mode === "windows" && env.state) || (env.mode === "remote" && env.state && env.state !== "unknown");
+	if (!known) return "";
+	return env.state === "active" ? "up" : ["inactive", "failed"].includes(env.state) ? "down" : "";
+}
 function serverSiteStates(states) {
 	const up = states.filter((state) => state === "up").length, down = states.filter((state) => state === "down").length;
 	if (!up && !down) return [];
-	return [el("span", { className: "site-server-states", title: `${up} running, ${down} down` },
+	return [el("span", { className: "site-server-states", title: `Environments: ${up} running, ${down} down` },
 		...(up ? [el("span", { className: "site-server-state up" }, el("span", { className: "dot active" }), `${up} up`)] : []),
 		...(down ? [el("span", { className: "site-server-state down" }, el("span", { className: "dot inactive" }), `${down} down`)] : []))];
 }
@@ -2359,7 +2368,7 @@ function renderSites() {
 					el("strong", { textContent: server || "This server" }),
 					reading && !here.length ? loadingState("Reading its sites…", "span")
 						: el("span", { className: "site-server-count", textContent: String(here.length) }),
-					...serverSiteStates(here.map((site) => ({ active: "up", inactive: "down" })[siteState(site)] || "")),
+					...serverSiteStates(here.flatMap((site) => site.environments.map(envUpState))),
 					...(reading && here.length ? [loadingState("Reading again…", "span")] : []),
 					...(quiet ? [el("span", { className: "tool-state bad site-server-quiet", textContent: "Does not answer" })] : []),
 					// On a phone every list is a list: no choice there

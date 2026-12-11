@@ -49,9 +49,9 @@ const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsa
 
 
 	def test_a_servers_group_says_how_many_sites_are_up_and_down(self):
-		"""(7) beside old-prod-01 said nothing of how they were: 5 up · 2 down, a site with no service neither"""
+		"""(7) beside old-prod-01 said nothing of how they were: 5 up · 2 down, by each environment (a site's 9 said 1 up)"""
 		source = (APP / "static/app.js").read_text()
-		states = source[source.index("function serverSiteStates("):source.index("function renderSites() {")]
+		states = source[source.index("function envUpState("):source.index("function renderSites() {")]
 		harness = states + r"""
 const el = (tag, props = {}, ...children) => ({ tag, ...props, children });
 const text = (node) => typeof node === "string" ? node : (node.children || []).map(text).join(" ");
@@ -59,6 +59,10 @@ const [box] = serverSiteStates(["up", "up", "down", "", "up"]);
 if (text(box).replace(/\s+/g, " ").trim() !== "3 up 1 down") throw new Error(text(box));
 if (serverSiteStates(["", ""]).length) throw new Error("none to say");
 if (text(serverSiteStates(["up"])[0]).trim() !== "1 up") throw new Error("only up");
+// Each environment counted, not the site: kikayo's one site with 9 running said "1 up"
+const envs = [{ unit: "a", state: "active" }, { unit: "b", state: "failed" }, { unit: "c", state: "inactive" }, { unit: "d", state: "activating" },
+	{ mode: "remote", state: "unknown" }, { mode: "remote", state: "active" }, {}];
+if (envs.map(envUpState).join(",") !== "up,down,down,,,up,") throw new Error(envs.map(envUpState).join(","));
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)

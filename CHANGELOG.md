@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.270] - Unreleased
+
+### Fixed
+- The up and down beside each server's group of sites counts their environments, each as its dot in the list says it:
+  a site with 9 environments running said 1 up
+- A member that hosts no sites (Web Server: Hosts no sites, as sql-02) is not asked for sites, and not shown in the
+  list as not answering while it restarts
+- A server with environments on another that restarts (test-01's on prod-01) answers at once: their status is asked in
+  the background, what they said before given meanwhile (never read: 3 seconds, then not known yet). It waited 20
+  seconds an environment, so Harbor Master said test-01 did not answer while prod-01 restarted
+
 ## [1.0.269] - 2026-12-11
 
 ### Changed

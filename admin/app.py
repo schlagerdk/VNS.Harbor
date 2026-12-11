@@ -5999,6 +5999,12 @@ def https_status(unit):
 
 
 REMOTE_STATUS = {}
+# An environment's status asked of its server in the background (remote_status): one restarting held this server's own
+# list of sites (and Harbor Master's page with it) for 20 seconds a reading. What it said last is given meanwhile
+REMOTE_ASKING = {}
+REMOTE_POOL = ThreadPoolExecutor(max_workers=8)
+# How long a status never read is waited for before it is given as not known yet
+REMOTE_FIRST_WAIT = 3
 
 
 def publishable_targets(site, root):
@@ -6180,10 +6186,25 @@ def windows_details(site, target, environment):
 
 
 def remote_status(site, target="prod"):
+    """An environment's status on its server: what it said in the last 15 seconds; else asked again in the background, what
+    it said before given at once meanwhile (never read: waited for a few seconds, then said not to have answered yet)"""
+    from concurrent.futures import TimeoutError as Late
     key = remote_key(site, target)
     cached = REMOTE_STATUS.get(key)
     if cached and time.time() - cached[0] < 15:
         return cached[1]
+    asking = REMOTE_ASKING.get(key)
+    if asking is None or asking.done():
+        asking = REMOTE_ASKING[key] = REMOTE_POOL.submit(read_remote_status, site, target)
+    try:
+        return asking.result(timeout=0 if cached else REMOTE_FIRST_WAIT)
+    except Late:
+        return cached[1] if cached else {"https": None, "state": "unknown", "remote_error": "Its server has not answered yet: it may be restarting."}
+
+
+def read_remote_status(site, target="prod"):
+    """An environment's status read on its server (harbor remote status there), kept for remote_status"""
+    key = remote_key(site, target)
     try:
         result = remote_command(site, "status", timeout=20, target=target, text=True)
         status = json.loads(result.stdout)

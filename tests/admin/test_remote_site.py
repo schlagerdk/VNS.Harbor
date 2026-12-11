@@ -1,4 +1,5 @@
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import importlib.util
 import io
@@ -119,11 +120,11 @@ class RemoteApiTests(unittest.TestCase):
             file_metadata=remote_files.file_metadata,
             safe_path=lambda path: path, rel=lambda path: path,
             HTTPException=HTTPException, HARBOR_DIR=str(ROOT_DIR), LIB_DIR=str(ROOT_DIR / "lib"), WEB_ROOT="/var/www",
-            REMOTE_STATUS={}, site_dirs=lambda: ["example.test"],
+            REMOTE_STATUS={}, REMOTE_ASKING={}, REMOTE_POOL=ThreadPoolExecutor(max_workers=2), REMOTE_FIRST_WAIT=3, site_dirs=lambda: ["example.test"],
             parse_prod=lambda root, target="prod": {"PROD_LOCAL_PATH": "", "PROD_FOLDER": "production.test"},
             site_arg=lambda data: "example.test",
         )
-        functions = {"error", "remote_command", "remote_status", "remote_site", "api_service", "api_logs", "build_command", "remote_fs",
+        functions = {"error", "remote_command", "remote_status", "read_remote_status", "remote_site", "api_service", "api_logs", "build_command", "remote_fs",
                      "service_environment", "server_aliases", "environment_info", "managed_config", "fs_list",
                      "server_files", "fs_root", "fs_path", "fs_relative"}
         nodes = [node for node in ast.parse(APP_SOURCE.read_text()).body
@@ -179,6 +180,34 @@ class RemoteApiTests(unittest.TestCase):
         self.assertEqual(self.ns["remote_status"]("example.test"), status)
         self.ns["remote_status"]("example.test")
         self.assertEqual(command.call_count, 1)
+
+    def test_a_server_that_restarts_does_not_hold_the_list_of_sites(self):
+        """prod-01 restarting held test-01's list of sites 20 seconds an environment there, so Harbor Master said test-01
+        did not answer: what it said before is given at once, and it is asked again in the background"""
+        import threading
+        status = {"unit": "production.test", "state": "active", "scheme": "https", "https": True, "exists": True}
+        hanging = threading.Event()
+        def slow(*args, **kwargs):
+            hanging.wait(5)
+            return Mock(stdout=json.dumps(status))
+        self.ns["remote_command"] = slow
+        self.ns["REMOTE_FIRST_WAIT"] = 0.2
+        # Never read: waited a moment, then not known yet
+        started = time.time()
+        first = self.ns["remote_status"]("example.test")
+        self.assertLess(time.time() - started, 2)
+        self.assertEqual(first["state"], "unknown")
+        self.assertIn("not answered yet", first["remote_error"])
+        # Read before (older than 15 seconds): given at once while it is asked again
+        key = next(iter(self.ns["REMOTE_ASKING"]))
+        self.ns["REMOTE_STATUS"][key] = (time.time() - 60, {**status, "state": "inactive"})
+        started = time.time()
+        self.assertEqual(self.ns["remote_status"]("example.test")["state"], "inactive")
+        self.assertLess(time.time() - started, 1)
+        # Its answer kept once it comes
+        hanging.set()
+        self.ns["REMOTE_ASKING"][key].result(timeout=5)
+        self.assertEqual(self.ns["remote_status"]("example.test")["state"], "active")
 
     def test_server_aliases_parsing_is_case_insensitive_and_skips_binding_comments(self):
         aliases = self.ns["server_aliases"](

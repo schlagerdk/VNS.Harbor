@@ -104,6 +104,9 @@ memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
 		self.assertIn("memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)", load)
 		self.assertIn("memberAnswer(api(viaPath(server, \"/api/keep-alive/log\")), server)", load)
 		self.assertIn("setTimeout(() => run(loadSites), 20000)", load)
+		# A member that hosts no sites (sql-02) is not asked for them, nor said not to answer in the list
+		self.assertIn("const siteMembers = userMembers.filter((name) => !(currentUser.members_no_web || []).includes(name));", load)
+		self.assertIn("const reads = siteMembers.map(", load)
 		# The list drawn with this server's sites before the members have answered, each member's group filled as it does
 		self.assertLess(load.index("sitesFirstShown?.()"), load.index("await Promise.all([...reads, ...memberChecks])"))
 		self.assertIn(".then(show)", load)
