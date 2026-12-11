@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.257] - Unreleased
+## [1.0.257] - 2026-12-11
 
 ### Added
 - Health: Reboot… on a VM's row when something waits for a reboot (Waits for a reboot, Hotplug after a reboot), so the
