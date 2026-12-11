@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.252] - Unreleased
+## [1.0.252] - 2026-12-11
 
 ### Changed
 - Servers, Set up, New: chosen Internal or Public first. An internal server (a SQL Server, a backup) is asked only for
