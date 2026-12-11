@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.261] - Unreleased
+## [1.0.261] - 2026-12-11
 
 ### Added
 - Health: Grid or List, the choice kept. List is a line a server in one card: its name and how it is, then each measure
