@@ -11017,7 +11017,9 @@ def api_me():
                    # A user's header: the site search, never the server's addresses, files or terminal
                    header=header_shown(user) if admin else {part: part == "search" for part in HEADER_PARTS},
                    sites={} if admin else {site: {"envs": grant.get("envs", []), "new_envs": grant.get("new_envs", False),
-                                                  "known": grant.get("known", []), "actions": access.site_actions(grant.get("actions", []))}
+                                                  "known": grant.get("known", []), "actions": access.site_actions(grant.get("actions", [])),
+                                                  # Made by them: Convert to Python, C# or HTML is theirs too
+                                                  "made": access.made_site(user, site)}
                                            for site, grant in (user.get("sites") or {}).items()},
                    # A connection where they have made as many databases as they may: full, so Create and Copy are not shown
                    connections={} if admin else {connection: dict(grant, full=bool(access.may_make(user, "databases", connection=connection)))
@@ -14482,6 +14484,11 @@ def authorize_task(data):
     site = data.get("site", "")
     deny = lambda: abort(403, "You do not have access to do this.")
     need = lambda env, action: access.can(user, site, env, action) or deny()
+    # An HTML site they made themselves, made a Python or C# site (or back): theirs, as everything on it is, while they
+    # still have its files
+    if kind == "convert_kind" and access.made_site(user, site):
+        need("main", "files")
+        return None
     if kind in ADMIN_TASKS:
         deny()
     if kind == "sql_action":

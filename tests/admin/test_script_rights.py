@@ -61,6 +61,26 @@ class ScriptRightsTests(unittest.TestCase):
 		(folder / "publish.sh").write_text("id")
 		self.assertFalse(self.allowed("publish.sh"))
 
+	def test_a_user_converts_a_site_they_made_and_no_other(self):
+		"""susanne.schlager.dk, made by her as an HTML site and then holding a Flask app, had no Convert to Python for
+		her: converting was an administrator's alone"""
+		def converts(site):
+			try:
+				self.ns["authorize_task"]({"kind": "convert_kind", "site": site})
+				return True
+			except Denied:
+				return False
+		self.user["sites"]["mine.dk"] = {"envs": ["main"], "new_envs": True, "actions": sorted(access.SITE_ACTION_NAMES)}
+		self.user["sites"]["given.dk"] = {"envs": ["main"], "new_envs": True, "actions": sorted(access.SITE_ACTION_NAMES)}
+		self.user["made"] = {"sites": ["mine.dk"]}
+		self.assertTrue(converts("mine.dk"))
+		# Given every right, but not made by them: still an administrator's
+		self.assertFalse(converts("given.dk"))
+		# Made by them, its files taken away since
+		self.user["sites"]["mine.dk"]["actions"] = ["publish"]
+		self.assertFalse(converts("mine.dk"))
+		self.assertFalse(access.made_site({"role": "admin", "made": {"sites": ["mine.dk"]}}, "mine.dk"))
+
 
 if __name__ == "__main__":
 	unittest.main()

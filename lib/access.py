@@ -295,6 +295,11 @@ def may_make(user, kind, exists=None, connection=None):
     return f"You have made {count} {noun}{'' if count == 1 else 's'} of the {limit} you may make. Delete one, or ask an administrator for more."
 
 
+def made_site(user, site):
+    """Whether a user made the site themselves (New site, Copy site): theirs to convert to another kind as well"""
+    return not is_admin(user) and site in (((user or {}).get("made") or {}).get("sites") or [])
+
+
 def record_made(user, kind, name, connection=None):
     """A site or database the user just made, for their limits"""
     if is_admin(user):

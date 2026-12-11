@@ -43,6 +43,10 @@ function can(siteName, envKey, action) {
 	if (currentUser.admin) return true;
 	return canSee(siteName, envKey) && (currentUser.sites[siteName].actions || []).includes(action);
 }
+// Convert to Python, C# or HTML: an administrator's, and a user's on a site they made themselves (while it has its files)
+function mayConvertKind(site) {
+	return currentUser.admin || Boolean(currentUser.sites?.[site.name]?.made && can(site.name, "main", "files"));
+}
 function canAnywhere(site, action) {
 	return currentUser.admin || (site.environments || []).some((env) => can(site.name, envKeyOf(env), action));
 }
@@ -3430,14 +3434,14 @@ function renderSite(name) {
 	}
 	// An HTML site whose folder now holds a Python app or a C# project or build: made a site of that kind, its bindings
 	// and certificate kept (harbor site convert-kind)
-	if (site.convertible && currentUser.admin) {
+	if (site.convertible && mayConvertKind(site)) {
 		const to = site.convertible === "python" ? "Python" : "C#";
 		const button = tonedButton(`Convert to ${to}…`, "sync", "purple", () => run(() => askConvertKind(site)));
 		button.classList.add("small", "env-head-action");
 		headActions.push(button);
 	}
 	// Back to HTML: a Python or C# site whose folder holds HTML pages and no app any more (harbor site convert-kind --to html)
-	if (site.html_leftovers && currentUser.admin) {
+	if (site.html_leftovers && mayConvertKind(site)) {
 		const button = tonedButton("Convert to HTML…", "sync", "purple", () => run(() => askConvertToHtml(site)));
 		button.classList.add("small", "env-head-action");
 		headActions.push(button);

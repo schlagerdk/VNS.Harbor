@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.282] - 2026-12-11
+
+### Fixed
+- Changes leaves out uSync's files: they are Umbraco's own record of what changed in its backoffice, not the site's work. Those a history kept already are no longer followed.
+- A user may convert a site they made themselves (Convert to Python…, C#… or HTML…), as an administrator does: an HTML site of theirs that came to hold a Python app had no Convert button for them. A site given to them, even with every right, is still converted by an administrator.
+
 ## [1.0.281] - 2026-12-11
 
 ### Fixed

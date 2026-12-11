@@ -10,7 +10,7 @@ is rolled back to the one chosen, keeping the owner and mode it had.
 
 Logs, builds, caches, media and databases are left out (EXCLUDE): they are not the site's work, and some are large. The
 main site's _publish is kept: Umbraco runs there, so what is changed in its backoffice (templates, views, uSync) is
-written there. Its folders are left out at any depth, there as in an environment's own folder.
+written there (uSync's own files left out: they are Umbraco's record of it, not the site's work). Its folders are left out at any depth, there as in an environment's own folder.
 Snapshots older than the months chosen under Settings (KEEP_CHOICES) go each night: the one at the limit becomes the
 history's first, so nothing after it changes (prune).
 """
@@ -37,6 +37,7 @@ node_modules/
 .vscode/
 .vns-publish/
 /scripts/
+uSync/
 **/umbraco/Data/
 **/umbraco/Logs/
 **/umbraco/mediacache/
@@ -125,6 +126,7 @@ def ensure(folder, skip=()):
 	if started(folder):
 		# What is left out changed (a Harbor update): what it takes in now is the start, not a change of the site's
 		if write_exclude(gitdir, skip):
+			untrack_excluded(folder)
 			snapshot(folder, "start", force=True)
 		return False
 	os.makedirs(HISTORY, mode=0o700, exist_ok=True)
@@ -154,6 +156,14 @@ def write_exclude(gitdir, skip=()):
 	with open(path, "w", encoding="utf-8") as out:
 		out.write(wanted)
 	return older
+
+
+def untrack_excluded(folder):
+	"""Files kept before that are left out now: no longer followed (git goes on with a file once it has it)"""
+	found = git(folder, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard", check=False)
+	paths = [path for path in found.stdout.split("\0") if path]
+	for at in range(0, len(paths), 500):
+		git(folder, "rm", "-q", "--cached", "--ignore-unmatch", "--", *paths[at:at + 500], check=False)
 
 
 def large_files(folder):

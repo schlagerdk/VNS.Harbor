@@ -79,6 +79,8 @@ class SiteHistoryTests(unittest.TestCase):
 		(publish / "refs" / "a.dll").write_bytes(b"\0")
 		(publish / "libicuuc.so.72.1.0.3").write_bytes(b"\0")
 		(publish / "wwwroot" / "scripts" / "site.js").write_text("let b;\n")
+		(publish / "uSync" / "Root" / "Templates").mkdir(parents=True)
+		(publish / "uSync" / "Root" / "Templates" / "78eb786a.config").write_text("<Template />\n")
 		self.assertEqual([item["path"] for item in site_history.changes(self.site)],
 			["_publish/Views/Angular.cshtml", "_publish/wwwroot/scripts/site.js"])
 
@@ -93,6 +95,15 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertFalse(site_history.ensure(self.site))
 		self.assertEqual(site_history.changes(self.site), [])
 		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start", "start"])
+		# One kept before that is left out now (uSync, 1.0.282) is no longer followed: changed, it is not listed
+		(self.site / "uSync").mkdir()
+		(self.site / "uSync" / "a.config").write_text("one\n")
+		site_history.snapshot(self.site, "auto")
+		with open(exclude, "a", encoding="utf-8") as out:
+			out.write("# older\n")
+		self.assertFalse(site_history.ensure(self.site))
+		(self.site / "uSync" / "a.config").write_text("two\n")
+		self.assertEqual(site_history.changes(self.site), [])
 
 	def test_each_change_is_a_version_of_its_own_and_the_list_starts_at_the_start(self):
 		"""Snapshots every few minutes make each change a version of the file; the list of changes stays since the start
