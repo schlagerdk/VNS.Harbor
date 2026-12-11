@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.276] - Unreleased
+## [1.0.276] - 2026-12-11
 
 ### Fixed
 - Servers shows every server at once, each as last read with a small Asking… by its state, and draws each card as its
