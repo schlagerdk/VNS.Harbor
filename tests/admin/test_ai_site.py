@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -332,6 +333,8 @@ if (got !== want) throw new Error(got);
 				self.answer({"id": "t1", "title": "Multi action: outdated"})
 
 			def do_GET(self):
+				if self.path == "/api/me":
+					return self.answer({"create_sites": True, "takes_sites": True})
 				polls.append(self.path)
 				self.answer({"running": len(polls) < 2, "exit": 0, "output": "\x1b[1mUpdated 2 packages\x1b[0m"})
 
@@ -363,6 +366,28 @@ if (got !== want) throw new Error(got);
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(seen, [("/api/term", "key1", {"kind": "create_site", "site": "new.example.com", "type": "html",
 													   "binding": "new.example.com", "certificate": "n"})])
+
+	def test_a_new_site_is_made_where_they_may_make_sites_as_new_site_does(self):
+		"""Susanne's Solution AI on the master was refused (403): it made the site on the master, where she may not, not on
+		prod-01, where she may (New site takes the first member that lets her)"""
+		sys.path.insert(0, str(APP.parent))
+		import ai_tool
+		answers = {"/api/me": {"create_sites": False, "takes_sites": False, "members": ["test-01", "sql-02", "kikayo", "prod-01"],
+							   "members_no_web": ["sql-02"], "members_closed": ["kikayo"]},
+				   "/api/via/test-01/me": {"create_sites": False}, "/api/via/kikayo/me": {"create_sites": True},
+				   "/api/via/sql-02/me": {"create_sites": True}, "/api/via/prod-01/me": {"create_sites": True}}
+		asked = []
+		old = ai_tool.call
+		ai_tool.call = lambda path, *rest: asked.append(path) or answers[path]
+		self.addCleanup(setattr, ai_tool, "call", old)
+		self.assertEqual(ai_tool.creates_on(ai_tool.call("/api/me")), "prod-01")
+		self.assertNotIn("/api/via/kikayo/me", asked)
+		self.assertEqual(ai_tool.creates_on({"create_sites": True, "takes_sites": True, "members": ["prod-01"]}), "")
+		answers["/api/via/prod-01/me"] = {"create_sites": False}
+		with self.assertRaises(SystemExit):
+			ai_tool.creates_on(answers["/api/me"])
+		# harbor-ai sites lists a user's members too, not only an administrator's on a master
+		self.assertEqual(ai_tool.members(answers["/api/me"]), ["test-01", "sql-02", "kikayo", "prod-01"])
 
 	def test_its_key_opens_the_sites_and_tasks_alone(self):
 		import re

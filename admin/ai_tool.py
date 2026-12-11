@@ -70,9 +70,33 @@ def describe_site(site):
 	return "\n".join(lines)
 
 
+def members(me):
+	"""The members the one chatting reaches through this server: an administrator's on a master, a user's those they have
+	access on"""
+	return [name for name in me.get("members") or [] if isinstance(name, str)]
+
+
+def creates_on(me):
+	"""Where a new site is made when no server is named, as New site makes it: this server when it takes new sites and
+	they may make them here, else the first member where they may (on a user's own rights there). "" for this server"""
+	if me.get("create_sites") and me.get("takes_sites", True):
+		return ""
+	shut = set(me.get("members_no_web") or []) | set(me.get("members_closed") or [])
+	for name in members(me):
+		if name in shut:
+			continue
+		try:
+			there = call(via(name, "/api/me"))
+		except SystemExit:
+			continue
+		if there.get("create_sites"):
+			return name
+	raise SystemExit("Harbor said no: they may not make sites on this server or any of its members.")
+
+
 def sites():
 	me = call("/api/me")
-	servers = [""] + [name for name in me.get("members") or [] if isinstance(name, str)] if me.get("master") else [""]
+	servers = [""] + members(me)
 	for server in servers:
 		found = call(via(server, "/api/sites")).get("sites") or []
 		listed = [site for site in found if not site.get("admin") and not site.get("managed_by")]
@@ -158,7 +182,7 @@ def create_site(argv):
 		raise SystemExit("Give the name and the type: harbor-ai create-site NAME --type html|python|csharp|umbraco")
 	task = {"kind": "create_site", "site": name, **SITE_TYPES[kind], "binding": option(argv, "--binding") or name,
 			"certificate": "n" if "--no-https" in argv else "y"}
-	return run(json.dumps(task), option(argv, "--server"))
+	return run(json.dumps(task), option(argv, "--server") or creates_on(call("/api/me")))
 
 
 def main(argv):

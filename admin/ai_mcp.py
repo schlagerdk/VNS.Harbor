@@ -48,7 +48,8 @@ SOLUTION_TOOLS = [
 	tool("harbor_service", "Restart, stop or start a site's service (the main site, or an environment by its target or unit), as its card's buttons do.",
 		 {"site": {"type": "string"}, "action": {"type": "string", "enum": ["restart", "stop", "start"]},
 		  "target": {"type": "string", "description": "An environment's target (production, staging, ...)"}, "unit": {"type": "string"}, **SERVER}, ["site", "action"]),
-	tool("harbor_create_site", "Make a new site, as New site does: its folder, service, Apache site, binding and (unless https is false) a certificate.",
+	tool("harbor_create_site", "Make a new site, as New site does: its folder, service, Apache site, binding and (unless https is false) a certificate. "
+		 "With no server it is made where they may make sites, as New site does (this server, else the first member that lets them).",
 		 {"name": {"type": "string", "description": "The site's name, also its folder (e.g. shop.example.com)"},
 		  "type": {"type": "string", "enum": ["html", "python", "csharp", "umbraco"]}, "binding": {"type": "string", "description": "The address it answers on; the name when none"},
 		  "https": {"type": "boolean", "default": True}, **SERVER}, ["name", "type"]),

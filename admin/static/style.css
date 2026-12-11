@@ -4680,6 +4680,9 @@ a.member-site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba
 .user-chip.admin { color: #c9a8ff; background: rgba(163, 113, 247, .16); }
 .user-chip.none { color: var(--muted); background: rgba(255, 255, 255, .05); font-weight: 500; }
 .user-line-login { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+/* Signed in: green (it was given .on, which nothing coloured, so it stayed as gray as never) */
+.user-line-login .dot { width: 8px; height: 8px; }
+.user-line-login .dot.on { background: var(--green); }
 .user-line-linux { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; color: var(--muted); }
 .user-line-linux .ico { flex: none; width: 13px; height: 13px; margin: 0; }
 .user-line-linux code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
