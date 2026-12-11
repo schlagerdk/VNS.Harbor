@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.258] - Unreleased
+## [1.0.258] - 2026-12-11
 
 ### Fixed
 - Health: a VM row's buttons (Reboot…, Change…, Turn on hotplug…) stand together at its end, with air above them where
