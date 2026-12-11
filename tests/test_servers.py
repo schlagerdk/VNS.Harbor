@@ -364,6 +364,12 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(any("grep -vxF" in command for command in system.commands), "the key is left there")
         self.assertEqual(system.said[-1], "two is removed here. Harbor's key stays on 10.0.0.2; Harbor stays installed there.")
         self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text()), {})
+        # Not with Harbor uninstalled there: its key goes with it (asked for both, Keep was offered beside Uninstall)
+        self.add(self.system(ssh=lambda argv: ""))
+        system = self.system(ssh=lambda argv: "")
+        self.assertEqual(main(["servers", "remove", "two", "--uninstall", "--keep-key"], system), 0, system.said)
+        self.assertTrue(any("grep -vxF" in command for command in system.commands), "the key goes with Harbor")
+        self.assertEqual(system.said[-1], "two is removed here.")
 
     def test_a_server_that_takes_keys_only_keeps_the_key(self):
         """Removed and added again (1.0.223): a server with password logins off (a cloud image's sshd_config.d) keeps

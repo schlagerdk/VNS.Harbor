@@ -24602,6 +24602,17 @@ function askRemoveServer(item) {
 	}
 	$("#server-action-fields").replaceChildren(...fields);
 	if (form.elements.uninstall) form.elements.uninstall.disabled = !reachable || !item.harbor || (item.keep_harbor || []).length > 0;
+	// Harbor uninstalled there takes its key with it: Keep Harbor's key there only where Harbor stays
+	const keepKey = form.elements.keep_key;
+	if (keepKey && form.elements.uninstall) {
+		const sync = () => {
+			const gone = form.elements.uninstall.checked;
+			keepKey.closest("label").hidden = gone;
+			if (gone) keepKey.checked = false;
+		};
+		form.elements.uninstall.addEventListener("change", sync);
+		sync();
+	}
 	form.onsubmit = (event) => {
 		event.preventDefault();
 		if (envs.length) return;

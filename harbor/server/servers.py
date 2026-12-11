@@ -643,7 +643,9 @@ def remove(system, name, uninstall=False, forget_mail=False, keep_key=False):
     there any more unseen: always, unless an environment of a site here runs there (it publishes and syncs with the
     key), or the server does not answer. With uninstall Harbor goes from it too (only /opt/harbor and its command),
     unless it is used there (uninstall_blockers). With forget_mail, Mail forgets the mailcow that ran on it too. With
-    keep_key Harbor's key stays there, so it is added again without a password (a server that takes keys only)."""
+    keep_key Harbor's key stays there, so it is added again without a password (a server that takes keys only). Not with
+    uninstall: Harbor gone from it, its key goes with it (where it takes keys only it stays all the same)."""
+    keep_key = keep_key and not uninstall
     found = servers(system)
     entry = found.get(name)
     if entry is None:
