@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.259] - Unreleased
+## [1.0.259] - 2026-12-11
 
 ### Fixed
 - Health: a server's hardware rows (its VM in Proxmox, hotplug, new hardware) show a small spinner while they are asked,
