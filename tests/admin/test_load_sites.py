@@ -48,6 +48,29 @@ const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsa
 		self.assertEqual(result.returncode, 0, result.stderr)
 
 
+	def test_a_members_site_reloaded_waits_for_its_member_instead_of_going_to_all_sites(self):
+		"""A site on a member, reloaded on the master, went to All sites: the master's own sites had come, the member's not"""
+		source = (APP / "static/app.js").read_text()
+		start = source.index("// Each member's sites as last read, shown as they come:")
+		helpers = source[start:source.index("// Each member's keep-alive problems as last read")]
+		render = source[source.index("function renderSite(name) {"):]
+		guard = render[render.index("const site = allSites.find"):render.index("const actions = el(")]
+		harness = helpers + "function guard(name) {\n" + guard + "\treturn site;\n}\n" + r"""
+let allSites = [{name: "own.example.com"}], sitesLoaded = true, went = "", said = "";
+const go = (hash) => { went = hash; };
+const node = () => ({replaceChildren() {}, append(item) { said = item.textContent; }, classList: {remove() {}}});
+const $ = () => node();
+const el = (tag, props) => props;
+memberSitesRead["test-01"] = {state: "loading", sites: []};
+guard("shop.example.com");
+if (went || said !== "Loading…") throw new Error("first read: " + went + " " + said);
+memberSitesRead["test-01"] = {state: "done", sites: [], answered: true};
+guard("shop.example.com");
+if (went !== "#sites") throw new Error("answered: " + went);
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_a_servers_group_says_how_many_sites_are_up_and_down(self):
 		"""(7) beside old-prod-01 said nothing of how they were: 5 up · 2 down, by each environment (a site's 9 said 1 up)"""
 		source = (APP / "static/app.js").read_text()

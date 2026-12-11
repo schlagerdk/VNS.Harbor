@@ -8,7 +8,9 @@ Changes are what differs from the start (the history's start, the last publish o
 over SFTP, in Files, by AI or by a publish alike. Each file has its versions, one for each snapshot it changed in, and
 is rolled back to the one chosen, keeping the owner and mode it had.
 
-Logs, builds, caches, media and databases are left out (EXCLUDE): they are not the site's work, and some are large.
+Logs, builds, caches, media and databases are left out (EXCLUDE): they are not the site's work, and some are large. The
+main site's _publish is kept: Umbraco runs there, so what is changed in its backoffice (templates, views, uSync) is
+written there. Its folders are left out at any depth, there as in an environment's own folder.
 Snapshots older than the months chosen under Settings (KEEP_CHOICES) go each night: the one at the limit becomes the
 history's first, so nothing after it changes (prune).
 """
@@ -28,22 +30,21 @@ Logs/
 log/
 bin/
 obj/
-_publish/
 node_modules/
 .git/
 .vs/
 .idea/
 .vscode/
 .vns-publish/
-scripts/
-umbraco/Data/
-umbraco/Logs/
-umbraco/mediacache/
-umbraco/Data/TEMP/
-wwwroot/umbraco/
+/scripts/
+**/umbraco/Data/
+**/umbraco/Logs/
+**/umbraco/mediacache/
+**/wwwroot/umbraco/
 App_Data/
-wwwroot/media/
+**/wwwroot/media/
 /media/
+refs/
 TEMP/
 temp/
 cache/
@@ -51,6 +52,7 @@ cache/
 *.pdb
 *.exe
 *.so
+*.so.*
 *.nupkg
 *.zip
 *.gz
@@ -121,7 +123,9 @@ def ensure(folder, skip=()):
 	in it that are not its own (an environment's in the main site's folder, which has a history of its own)"""
 	gitdir = git_dir(folder)
 	if started(folder):
-		write_exclude(gitdir, skip)
+		# What is left out changed (a Harbor update): what it takes in now is the start, not a change of the site's
+		if write_exclude(gitdir, skip):
+			snapshot(folder, "start", force=True)
 		return False
 	os.makedirs(HISTORY, mode=0o700, exist_ok=True)
 	os.chmod(HISTORY, 0o700)
@@ -136,17 +140,20 @@ def ensure(folder, skip=()):
 
 
 def write_exclude(gitdir, skip=()):
+	"""What the history leaves out, written when it differs. True when an older list was there and changed"""
 	path = os.path.join(gitdir, "info", "exclude")
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 	wanted = EXCLUDE + "".join(f"/{name.strip('/')}/\n" for name in sorted(skip) if name.strip("/"))
 	try:
 		with open(path, encoding="utf-8") as kept:
 			if kept.read() == wanted:
-				return
+				return False
+		older = True
 	except OSError:
-		pass
+		older = False
 	with open(path, "w", encoding="utf-8") as out:
 		out.write(wanted)
+	return older
 
 
 def large_files(folder):

@@ -61,6 +61,39 @@ class SiteHistoryTests(unittest.TestCase):
 		kept = site_history.git(self.site, "show", "HEAD~2:Views/Home.cshtml").stdout
 		self.assertEqual(kept, "<h1>Changed</h1>\n")
 
+	def test_a_change_made_in_umbraco_in_the_main_sites_publish_folder_is_seen(self):
+		"""A view changed in Umbraco's backoffice on dev.vns.dk was not in Changes: Umbraco runs from the main site's
+		_publish, which was left out, and its own folders were left out only at the top"""
+		publish = self.site / "_publish"
+		(publish / "Views").mkdir(parents=True)
+		(publish / "Views" / "Angular.cshtml").write_text("<div></div>\n")
+		for folder in ("umbraco/Data/TEMP", "umbraco/Logs", "wwwroot/media/1", "wwwroot/scripts", "refs"):
+			(publish / folder).mkdir(parents=True)
+		(publish / "wwwroot" / "scripts" / "site.js").write_text("let a;\n")
+		site_history.ensure(self.site)
+		(publish / "Views" / "Angular.cshtml").write_text("<div>Changed in Umbraco</div>\n")
+		(publish / "umbraco" / "Data" / "Umbraco.sqlite.db-wal").write_bytes(b"\0")
+		(publish / "umbraco" / "Data" / "TEMP" / "state.invalid").write_text("x")
+		(publish / "umbraco" / "Logs" / "log.json").write_text("x")
+		(publish / "wwwroot" / "media" / "1" / "a.jpg").write_bytes(b"\0")
+		(publish / "refs" / "a.dll").write_bytes(b"\0")
+		(publish / "libicuuc.so.72.1.0.3").write_bytes(b"\0")
+		(publish / "wwwroot" / "scripts" / "site.js").write_text("let b;\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)],
+			["_publish/Views/Angular.cshtml", "_publish/wwwroot/scripts/site.js"])
+
+	def test_a_history_whose_exclude_list_changed_starts_again_from_what_it_takes_in_now(self):
+		"""After an update that keeps more (the main site's _publish), what it takes in is not listed as changed"""
+		site_history.ensure(self.site)
+		(self.site / "_publish").mkdir()
+		(self.site / "_publish" / "page.cshtml").write_text("x\n")
+		exclude = os.path.join(site_history.git_dir(self.site), "info", "exclude")
+		with open(exclude, "a", encoding="utf-8") as out:
+			out.write("_publish/\n")
+		self.assertFalse(site_history.ensure(self.site))
+		self.assertEqual(site_history.changes(self.site), [])
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start", "start"])
+
 	def test_each_change_is_a_version_of_its_own_and_the_list_starts_at_the_start(self):
 		"""Snapshots every few minutes make each change a version of the file; the list of changes stays since the start
 		(not the newest snapshot), and a file goes back to any version, not only to the start"""

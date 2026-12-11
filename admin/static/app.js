@@ -1643,6 +1643,9 @@ function siteOwnerChip(site) {
 const memberSitesRead = {};
 let quietMembersTimer = 0;
 const quietMembers = () => Object.keys(memberSitesRead).filter((name) => memberSitesRead[name].state === "quiet");
+// A member still read for the first time since the page opened: a site's page reloaded waits for it, as the site may be
+// that member's (it went to All sites, before the member's sites had come)
+const membersFirstRead = () => Object.values(memberSitesRead).some((read) => read.state === "loading" && read.answered === undefined);
 // Each member's keep-alive problems as last read, put with this server's as they come
 const memberProblems = {};
 // Told when the list is drawn the first time with this server's sites (the page's Loading… goes then, not when every
@@ -1697,6 +1700,8 @@ async function loadSites() {
 		if (local === null) return;
 		allSites = composeSites(local, userMembers);
 		keepAliveProblems = [...keepAliveProblems.filter((problem) => !problem.server), ...Object.values(memberProblems).flat()];
+		// A member's site opened before its server answered: what it works on is that server, now it is known
+		userContext();
 		renderSites();
 		if (currentView === "site") renderSite(decodeURIComponent(location.hash.slice(6)));
 	};
@@ -3340,9 +3345,9 @@ function renderSite(name) {
 	packagesPanel.replaceChildren();
 	packagesPanel.hidden = true;
 	$("#site-danger").hidden = true;
-	if (!site && sitesLoaded) { go("#sites"); return; }
+	if (!site && sitesLoaded && !membersFirstRead()) { go("#sites"); return; }
 	if (!site) {
-		head.append(el("p", { className: "empty", textContent: allSites.length ? "Site not found." : "Loading…" }));
+		head.append(el("p", { className: "empty", textContent: allSites.length && !membersFirstRead() ? "Site not found." : "Loading…" }));
 		return;
 	}
 	const actions = el("div", { className: "actions" });

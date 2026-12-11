@@ -8004,6 +8004,8 @@ def api_site_changes_count(name):
     if not site_history.started(folder):
         threading.Thread(target=history_snapshot, args=(site, folder, "start"), daemon=True).start()
         return jsonify(count=0)
+    # What it leaves out kept as this Harbor has it (a new start when an update changed it), so the count is as Changes
+    history_ready(site, folder)
     return jsonify(count=len(site_history.changes(folder)))
 
 
