@@ -22776,6 +22776,9 @@ async function openServers() {
 		// This server first, then the members in the order chosen, then the others by name
 		const rank = (item) => item.this ? -1 : joinedMembers().includes(item.name) ? joinedMembers().indexOf(item.name) : 1000;
 		const linux = data.servers.filter((item) => item.kind !== "windows").sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+		// A mail server (mailcow there, not one of Harbor's own): under a heading of its own after the Linux servers
+		const mailServer = (item) => Boolean(item.mailcow) && !item.this && !item.member;
+		const mails = linux.filter(mailServer);
 		// Those whose Harbor is older than this server's: Update all updates them one after another, where there are two
 		// (on a member, not the other members: the master updates them)
 		const behind = (items) => items.filter((item) => !item.this && item.kind !== "windows" && serverBehind(item, data.release)
@@ -22817,7 +22820,8 @@ async function openServers() {
 		// A newer read begun meanwhile draws them
 		if (read !== serversRead) return;
 		list.replaceChildren(...group("server", "Linux", master ? "Its members, and the servers Harbor installs and updates from here"
-			: pickedServer ? "The other members, made known here by Harbor Master, and the servers of its own" : "Harbor runs there: it installs and updates it from here", linux), addLinux,
+			: pickedServer ? "The other members, made known here by Harbor Master, and the servers of its own" : "Harbor runs there: it installs and updates it from here", linux.filter((item) => !mailServer(item))), addLinux,
+			...(mails.length ? group("mail", "Mail", "The mail server the sites send through: mailcow, its relay and its updates", mails) : []),
 			...group("windows", "Windows", master ? "Shares and their logins: their sites listed on Web Server" : "Shares and their logins, to import, copy or list sites from", windows), addWindows,
 			...proxmox);
 	} catch (error) {
