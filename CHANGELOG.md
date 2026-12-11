@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.263] - Unreleased
+## [1.0.263] - 2026-12-11
 
 ### Fixed
 - Remove server: Keep Harbor's key there is offered only where Harbor stays. With Uninstall Harbor there on it was
