@@ -24,7 +24,7 @@ def lifted(*names, **namespace):
 
 class EnvViaTests(unittest.TestCase):
 	def setUp(self):
-		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", re=re)["env_via_allows"]
+		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", "ENV_VIA_HISTORY", "ENV_VIA_HISTORY_CLEAR", re=re)["env_via_allows"]
 
 	def test_its_own_sites_changes_ai_and_files_go_on(self):
 		folder = "shop.example.com"
@@ -35,6 +35,22 @@ class EnvViaTests(unittest.TestCase):
 		self.assertTrue(self.allows(folder, "GET", "/api/ai/chat?site=shop.example.com&after=3", {"site": folder}))
 		self.assertTrue(self.allows(folder, "GET", "/api/ai/image?image=x", {}))
 		self.assertTrue(self.allows(folder, "GET", "/api/fs/read?path=shop.example.com/Views/a.cshtml", {"path": "shop.example.com/Views/a.cshtml"}))
+
+	def test_its_changes_turned_on_or_off_there_and_no_other_sites(self):
+		"""Settings, Changes: a remote environment had no On | Off, as its history is kept by Harbor on its server"""
+		folder = "shop.example.com"
+		self.assertTrue(self.allows(folder, "GET", "/api/history-sites?site=shop.example.com", {"site": folder}))
+		self.assertTrue(self.allows(folder, "PUT", "/api/history-sites?site=shop.example.com", {"site": folder, "on": False}))
+		# Every site there, another one, or a folder of it the query did not name
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites", {}))
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites?site=other.example.com", {"site": "other.example.com"}))
+		self.assertFalse(self.allows(folder, "PUT", "/api/history-sites?site=shop.example.com", {"site": "other.example.com", "on": False}))
+		self.assertFalse(self.allows(folder, "PUT", "/api/history-sites?site=shop.example.com", {"site": folder, "env": "staging", "on": False}))
+		# Its history cleared there: its own site alone
+		self.assertTrue(self.allows(folder, "POST", "/api/history-sites/clear?site=shop.example.com", {"site": folder}))
+		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear?site=shop.example.com", {"site": "other.example.com"}))
+		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear", {"site": folder}))
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/clear?site=shop.example.com", {"site": folder}))
 
 	def test_nothing_else_on_its_server(self):
 		folder = "shop.example.com"

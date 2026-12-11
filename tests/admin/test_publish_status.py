@@ -167,7 +167,8 @@ class PublishStatusTests(unittest.TestCase):
                                               PROD_PORT_HTTP="4001", PROD_IP="remote.test",
                                               PROD_USER="root", PROD_SSH_PORT="22", PROD_FOLDER="prod.test"),
                   remote_status=lambda name, target="prod": {}, blocking_summary=lambda name: None,
-                  site_layout_changes=lambda *args: {"to_environment": False, "to_main": False}, app=SimpleNamespace(logger=logging.getLogger(__name__)))
+                  site_layout_changes=lambda *args: {"to_environment": False, "to_main": False}, app=SimpleNamespace(logger=logging.getLogger(__name__)),
+                  site_history=SimpleNamespace(tracked=lambda site, env=None: True), history_folders=lambda site: {})
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "site publish status", "exec"), ns)
         add_target_helpers(ns)
         ns["target_ids"] = lambda root: ["prod"]

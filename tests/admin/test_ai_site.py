@@ -386,6 +386,12 @@ if (got !== want) throw new Error(got);
 		answers["/api/via/prod-01/me"] = {"create_sites": False}
 		with self.assertRaises(SystemExit):
 			ai_tool.creates_on(answers["/api/me"])
+		# Where it was made, and how its files are reached there: Claude looked for it on the master, whose Files answered
+		# "Invalid site file root"
+		said = ai_tool.on_member("susanne.example.com", "prod-01")
+		self.assertIn("made on prod-01", said)
+		self.assertIn("POST /api/site-fs/susanne.example.com/save", said)
+		self.assertIn("AI_MEMBER_FILES + AI_TOOL_HELP", APP.read_text())
 		# harbor-ai sites lists a user's members too, not only an administrator's on a master
 		self.assertEqual(ai_tool.members(answers["/api/me"]), ["test-01", "sql-02", "kikayo", "prod-01"])
 

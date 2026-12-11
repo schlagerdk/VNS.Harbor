@@ -31,6 +31,13 @@ log/
 bin/
 obj/
 node_modules/
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.key
+*.pem
+.env
 .git/
 .vs/
 .idea/
@@ -124,11 +131,11 @@ def ensure(folder, skip=()):
 	in it that are not its own (an environment's in the main site's folder, which has a history of its own)"""
 	gitdir = git_dir(folder)
 	if started(folder):
-		# What is left out changed (a Harbor update): what it takes in now is the start, not a change of the site's
-		if write_exclude(gitdir, skip):
-			untrack_excluded(folder)
-			snapshot(folder, "start", force=True)
-		return False
+		# What is left out changed (a Harbor update): the history starts again from the folder as it is now, so neither
+		# what it takes in now is listed as changed, nor do the earlier snapshots keep (and take room for) what it leaves out
+		if not write_exclude(gitdir, skip):
+			return False
+		shutil.rmtree(gitdir, ignore_errors=True)
 	os.makedirs(HISTORY, mode=0o700, exist_ok=True)
 	os.chmod(HISTORY, 0o700)
 	if not os.path.isfile(os.path.join(gitdir, "HEAD")):
@@ -142,28 +149,22 @@ def ensure(folder, skip=()):
 
 
 def write_exclude(gitdir, skip=()):
-	"""What the history leaves out, written when it differs. True when an older list was there and changed"""
+	"""What the history leaves out, written when it differs. True when an older list was there and Harbor's own part of it
+	changed (an update); the folders skipped alone (an environment added or gone) are written without it"""
 	path = os.path.join(gitdir, "info", "exclude")
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 	wanted = EXCLUDE + "".join(f"/{name.strip('/')}/\n" for name in sorted(skip) if name.strip("/"))
 	try:
 		with open(path, encoding="utf-8") as kept:
-			if kept.read() == wanted:
-				return False
-		older = True
+			before = kept.read()
+		if before == wanted:
+			return False
+		older = not before.startswith(EXCLUDE)
 	except OSError:
 		older = False
 	with open(path, "w", encoding="utf-8") as out:
 		out.write(wanted)
 	return older
-
-
-def untrack_excluded(folder):
-	"""Files kept before that are left out now: no longer followed (git goes on with a file once it has it)"""
-	found = git(folder, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard", check=False)
-	paths = [path for path in found.stdout.split("\0") if path]
-	for at in range(0, len(paths), 500):
-		git(folder, "rm", "-q", "--cached", "--ignore-unmatch", "--", *paths[at:at + 500], check=False)
 
 
 def large_files(folder):
@@ -188,8 +189,13 @@ def snapshot(folder, reason, force=False):
 	git(folder, "add", "-A", "--ignore-errors", check=False)
 	for path in large:
 		git(folder, "rm", "-q", "--cached", "--ignore-unmatch", "--", path, check=False)
-	if not force and head(folder) and git(folder, "diff", "--cached", "--quiet", check=False).returncode == 0:
-		return ""
+	if head(folder) and git(folder, "diff", "--cached", "--quiet", check=False).returncode == 0:
+		if not force:
+			return ""
+		# A start on a start with nothing changed (Changes turned off and on again): the one there is the start, not a
+		# second snapshot that made it look as if it had a history
+		if git(folder, "log", "-1", "--format=%s", check=False).stdout.strip() in STARTS:
+			return head(folder)
 	made = git(folder, "commit", "-q", *(["--allow-empty"] if force else []), "-m", reason, check=False)
 	return head(folder) if made.returncode == 0 else ""
 
@@ -399,7 +405,31 @@ def settings():
 	except (OSError, ValueError):
 		saved = {}
 	months = saved.get("keep_months", KEEP_DEFAULT)
-	return {"keep_months": months if months in KEEP_CHOICES else KEEP_DEFAULT, "last_cleanup": saved.get("last_cleanup")}
+	off = saved.get("off_sites")
+	return {"keep_months": months if months in KEEP_CHOICES else KEEP_DEFAULT, "last_cleanup": saved.get("last_cleanup"),
+			"off_sites": sorted(name for name in off if isinstance(name, str)) if isinstance(off, list) else []}
+
+
+def tracked(site, env=None):
+	"""Whether a site's history is kept, or one environment's of it (Settings, Changes: an administrator turns it off for
+	a whole site, "site", or one environment, "site|env"). Off, no snapshot is taken of its folder; what its history holds
+	is kept, and goes on from there when it is turned on again"""
+	off = set(settings()["off_sites"])
+	return site not in off and not (env and f"{site}|{env}" in off)
+
+
+def track(site, on, env=None):
+	"""A site's history turned on or off, or one environment's (env: its key, "main" for the main site)"""
+	off = set(settings()["off_sites"])
+	key = f"{site}|{env}" if env else site
+	# The whole site: each of its environments with it, so turned on again none stays off by itself
+	if not env:
+		off = {item for item in off if not item.startswith(site + "|")}
+	if on:
+		off.discard(key)
+	else:
+		off.add(key)
+	return save_settings(off_sites=sorted(off))
 
 
 def save_settings(**changes):
@@ -439,8 +469,29 @@ def prune(folder, months, now=None):
 	return gone
 
 
+def count(folder):
+	"""How many snapshots a folder's history holds (0 when it has none): one is its start alone, nothing kept since"""
+	if not started(folder):
+		return 0
+	found = git(folder, "rev-list", "--count", "HEAD", check=False)
+	return int(found.stdout.strip() or 0) if found.returncode == 0 else 0
+
+
+def folder_size(folder):
+	"""What one folder's history takes on the disk, in bytes (0 when it has none)"""
+	total = 0
+	for current, _, files in os.walk(git_dir(folder)):
+		for file in files:
+			try:
+				total += os.lstat(os.path.join(current, file)).st_size
+			except OSError:
+				pass
+	return total
+
+
 def size():
-	"""What the histories take on the disk, in bytes, and how many there are"""
+	"""What the histories take on the disk, in bytes, and how many there are: those with more than their start (one with
+	its start alone is no history yet, as Settings, Changes says of it)"""
 	total, count = 0, 0
 	try:
 		names = os.listdir(HISTORY)
@@ -448,6 +499,9 @@ def size():
 		return 0, 0
 	for name in names:
 		if not name.endswith(".git"):
+			continue
+		found = subprocess.run(["git", "--git-dir", os.path.join(HISTORY, name), "rev-list", "--count", "HEAD"], capture_output=True, text=True, check=False)
+		if found.returncode != 0 or int(found.stdout.strip() or 0) <= 1:
 			continue
 		count += 1
 		for current, _, files in os.walk(os.path.join(HISTORY, name)):

@@ -217,7 +217,8 @@ function showServerPicker() {
 		api(`${via}/site-tools`).then((tools) => {
 			$("#server-tab-convert").hidden = !tools.convert;
 			$("#server-tab-export").hidden = !tools.export;
-			$("#server-group-sites").hidden = !(tools.convert || tools.export);
+			$("#server-tab-changes").hidden = !tools.changes;
+			$("#server-group-sites").hidden = !(tools.convert || tools.export || tools.changes);
 		}).catch(() => {});
 	}
 }
@@ -938,7 +939,7 @@ function apiPath(url, options = {}) {
 // again there: its sites, SQL connections, addresses, version and menu
 const PAGE_AS_LOADED = { title: document.title, hostname: document.querySelector("meta[name=server-hostname]")?.content || "",
 	heading: document.querySelector(".server-page-title h2")?.textContent || "",
-	tools: ["#server-tab-convert", "#server-tab-export", "#server-group-sites"].map((selector) => [selector, document.querySelector(selector)?.hidden]) };
+	tools: ["#server-tab-convert", "#server-tab-export", "#server-tab-changes", "#server-group-sites"].map((selector) => [selector, document.querySelector(selector)?.hidden]) };
 async function chooseServer(name, hash = "#sites", after = null) {
 	pickedServer = name || "";
 	// While the other server is read, only that it is opened: none of the pages' empty states on the way
@@ -1056,20 +1057,22 @@ let managedElsewhere = new Set();
 const masterSettings = () => Boolean(currentUser?.master) && !serverContext && !pickedServer;
 // Such a panel, a section a member: its name over its own part, drawn by the panel for that member (open(name, into));
 // how many each has summed into the count beside the panel's title
-async function openOnMembers(list, count, open) {
-	const members = joinedMembers();
+async function openOnMembers(list, count, open, withSelf = false) {
+	// The master itself first, where it hosts sites of its own (withSelf: a panel that asks it as "")
+	const members = [...(withSelf && currentUser?.hosts_sites ? [""] : []), ...joinedMembers()];
+	const nameOf = (name) => name || $("meta[name=server-hostname]")?.content || "This server";
 	list.setAttribute("aria-busy", "true");
 	// The sections already there are kept when they are the same members, so reading again does not jump
 	const shown = [...list.querySelectorAll(":scope > .member-pane")];
 	const same = shown.length === members.length && shown.every((section, index) => section.dataset.harborServer === members[index]);
 	const parts = same ? shown.map((section) => section.querySelector(".member-pane-list")) : members.map(() => el("div", { className: list.className + " member-pane-list" }));
 	const sections = same ? shown : members.map((name, index) => el("section", { className: "member-pane", "data-harbor-server": name },
-		el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), name), el("strong", { textContent: name })), parts[index]));
+		el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), name), el("strong", { textContent: nameOf(name) })), parts[index]));
 	// Every member's section at once, each with its own ring, filled as that member answers: one restarting holds none of
 	// the others up, and is said to be waited for after a while (its own part comes when it answers; a measuring that takes
 	// long is not cut short)
 	if (!same) {
-		for (const [index, part] of parts.entries()) part.replaceChildren(loadingState(`Asking ${members[index]}…`));
+		for (const [index, part] of parts.entries()) part.replaceChildren(loadingState(`Asking ${nameOf(members[index])}…`));
 		list.replaceChildren(...sections);
 	}
 	try {
@@ -1077,7 +1080,7 @@ async function openOnMembers(list, count, open) {
 			const part = parts[index];
 			const slow = setTimeout(() => {
 				const ring = part.querySelector(":scope > .loading-state");
-				if (ring) ring.append(el("small", { className: "muted", textContent: `Still waiting for ${name}: it may be restarting.` }));
+				if (ring) ring.append(el("small", { className: "muted", textContent: `Still waiting for ${nameOf(name)}: it may be restarting.` }));
 			}, MEMBER_WAIT);
 			return open(name, part).catch((error) => part.replaceChildren(el("p", { className: "muted", textContent: error.message })))
 				.finally(() => {
@@ -4134,7 +4137,8 @@ function envPanel(site, env) {
 		addWork("Shell", () => openTask({ kind: "shell", site: site.name, path: env.path, scope: isTarget(env) ? "prod" : "main", ...(isTarget(env) ? targetFields(env) : {}) }), "desktop-only");
 		addWork("Files", () => openFiles(env.path), "desktop-only");
 		// What changed in its folder since a snapshot, whoever changed it, and each file back on its own (phase 19)
-		if (!isTarget(env) || env.path) {
+		// Not where an administrator turned it off (Settings, Changes)
+		if ((!isTarget(env) || env.path) && !site.changes_off && !(site.changes_off_envs || []).includes(changesKey(env))) {
 			addWork("Changes", () => openChanges(site, env), "group-start changes-button");
 			const changes = work.lastElementChild;
 			Object.assign(changes.dataset, { site: site.name, env: changesKey(env) });
@@ -11186,45 +11190,56 @@ async function openServerSettings() {
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the settings…"));
 	try {
-		const [server, keepAlive, fixAuto, history] = await Promise.all([loadServerAddress().catch(() => null),
+		const [server, keepAlive, fixAuto] = await Promise.all([loadServerAddress().catch(() => null),
 			api("/api/keep-alive").catch(() => ({ installed: false, enabled: false, interval_minutes: 5 })),
-			api("/api/fix-permissions/auto").catch(() => ({ unavailable: true })),
-			api("/api/history-settings").catch(() => null)]);
+			api("/api/fix-permissions/auto").catch(() => ({ unavailable: true }))]);
 		// A member's users sign in on the master (Forgot password and the addresses it took over are the master's): not its
 		const member = Boolean(pickedServer || currentUser?.member_of);
 		const [domains, signIn] = await Promise.all([api("/api/temp-domains").catch(() => ({ domains: [] })), member ? null : api("/api/sign-in").catch(() => null)]);
 		// The address and the temporary addresses, then keep-alive (its mail and the mail server are under Notifications),
 		// then the sign-in page
 		list.replaceChildren(publicAddressCard(server), tempDomainsCard(domains.domains, server), keepAliveCard(keepAlive),
-			...(fixAuto.unavailable ? [] : [fixPermissionsCard(fixAuto)]), ...(history ? [historyCard(history)] : []), ...(signIn ? [signInCard(signIn)] : []));
+			...(fixFound(fixAuto) ? [fixPermissionsCard(fixAuto)] : []), ...(signIn ? [signInCard(signIn)] : []));
 	} finally {
 		list.removeAttribute("aria-busy");
 	}
 }
 
 // The sites' Changes history: how many months of snapshots each keeps (the older go each night at 03:00, on every site
-// and environment here), what it takes, and the last cleanup, with one now
-function historyCard(history) {
-	const months = history.keep_months;
+// and environment there), what it takes, and the last cleanup, with one now. At the top of Changes, once: on a master
+// every server's at once (servers: "" this one, else a member; histories: what each said), set and cleaned up on each
+function historyCard(histories, servers = [""], redraw = () => openChangesSettings()) {
+	const each = servers.map((server, index) => ({ server, history: histories[index] })).filter((item) => item.history);
+	const all = each.map((item) => item.history);
+	// Kept alike everywhere: that one lit; set differently on some (before they were one setting): none, until one is chosen
+	const months = all.every((item) => item.keep_months === all[0].keep_months) ? all[0].keep_months : undefined;
+	const history = { choices: all[0].choices, size: all.reduce((sum, item) => sum + (item.size || 0), 0),
+		histories: all.reduce((sum, item) => sum + (item.histories || 0), 0),
+		last_cleanup: all.map((item) => item.last_cleanup).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null };
+	const where = each.length > 1 ? "on every server" : "here";
 	const label = (value) => value ? `${value} month${value === 1 ? "" : "s"}` : "All";
 	const save = (value) => run(async () => {
-		await api("/api/history-settings", { method: "PUT", json: { keep_months: value } });
+		await Promise.all(each.map(({ server }) => api(viaPath(server, "/api/history-settings"), { method: "PUT", json: { keep_months: value } })));
 		toast(value ? `The history keeps ${label(value).toLowerCase()}: older snapshots go tonight.` : "The history is kept in full.", "ok");
-		await openServerSettings();
+		await redraw();
 	});
 	const last = history.last_cleanup;
 	const cleanup = tonedButton("Clean up now…", "trash", "red", () => run(async () => {
-		if (!(await ask({ title: "Clean up the history now?", message: `Snapshots older than ${label(months).toLowerCase()} go on every site and environment here, as each night. The version a file had at the limit is kept, and nothing newer changes. What goes cannot be brought back.`,
+		if (!(await ask({ title: "Clean up the history now?", message: `Snapshots older than ${months === undefined ? "each server keeps" : label(months).toLowerCase()} go on every site and environment ${where}, as each night. The version a file had at the limit is kept, and nothing newer changes. What goes cannot be brought back.`,
 			input: false, ok: "Clean up", danger: true }))) return;
-		const done = await api("/api/history-settings/cleanup", { method: "POST", json: {} });
+		const done = (await Promise.all(each.map(({ server }) => api(viaPath(server, "/api/history-settings/cleanup"), { method: "POST", json: {} }))))
+			.reduce((sum, item) => ({ snapshots: sum.snapshots + (item.snapshots || 0), freed: sum.freed + (item.freed || 0) }), { snapshots: 0, freed: 0 });
 		toast(done.snapshots ? `${done.snapshots} snapshot${done.snapshots === 1 ? "" : "s"} gone, ${sizeText(done.freed)} freed.` : "Nothing was old enough to go.", "ok");
-		await openServerSettings();
+		await redraw();
 	}));
 	const card = toolCard({ icon: "history", tone: "blue", title: "Changes history",
-		detail: `${sizeText(history.size)} for ${history.histories} folder${history.histories === 1 ? "" : "s"}` + (last ? ` · cleaned up ${formatDate(last.at * 1000)}` + (last.snapshots ? `, ${last.snapshots} snapshots gone` : "") : ""),
-		state: months ? `Keeps ${label(months).toLowerCase()}` : "Keeps all", stateClass: "ok",
+		detail: (history.histories ? `${sizeText(history.size)} for ${history.histories} folder${history.histories === 1 ? "" : "s"}` : "No history kept yet") + (last ? ` · cleaned up ${formatDate(last.at * 1000)}` + (last.snapshots ? `, ${last.snapshots} snapshots gone` : "") : ""),
+		state: months === undefined ? "Set per server" : months ? `Keeps ${label(months).toLowerCase()}` : "Keeps all", stateClass: "ok",
 		text: "Each site's and environment's history of its files (Changes). Snapshots older than this go each night at 03:00; the version each file had then is kept as the first.",
-		actions: months ? [cleanup] : [] });
+		// Only with something to clean up
+		actions: months !== 0 && history.histories ? [cleanup] : [] });
+	// As wide as the list of sites under it
+	card.classList.add("tool-card-wide");
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
 	card.append(el("div", { className: "keep-alive-interval history-keep", role: "group", ariaLabel: "How long to keep" },
 		el("span", { className: "keep-alive-every", textContent: "Keep" }),
@@ -11410,10 +11425,10 @@ function openWindowsSettings() {
 const DATABASE_ENGINES = { sqlite: "SQLite", ...ENGINE_NAMES };
 // The environments whose kept databases are unfolded: they stay so when the list is drawn again
 const convertUnfolded = new Set();
-async function openConvertSettings(server = "", list = $("#server-convert-list")) {
-	// The master's own: every member's, a section each
-	if (!server && masterSettings()) {
-		const parts = await openOnMembers(list, "#convert-count", (name, into) => openConvertSettings(name, into));
+async function openConvertSettings(server = "", list = $("#server-convert-list"), section = false) {
+	// The master's own: every member's, a section each, and its own first where it hosts sites itself (asked as "")
+	if (!server && !section && masterSettings()) {
+		const parts = await openOnMembers(list, "#convert-count", (name, into) => openConvertSettings(name, into, true), true);
 		const many = parts.reduce((all, part) => all + (Number(part.dataset.count) || 0), 0) > 2;
 		$("#convert-filter-box").hidden = !many;
 		if (!many) $("#convert-filter").value = "";
@@ -11429,7 +11444,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		// A site without a database has nothing to convert: it is not shown. One on a server that did not answer is, with why
 		const withDatabase = data.sites.filter((item) => item.engine || item.unreached);
 		list.dataset.count = String(withDatabase.length);
-		if (!server) $("#convert-count").textContent = withDatabase.length ? String(withDatabase.length) : "";
+		if (!server && !section) $("#convert-count").textContent = withDatabase.length ? String(withDatabase.length) : "";
 		const engineBadge = (engine) => el("span", { className: "badge engine-badge engine-" + (engine || "none"), textContent: DATABASE_ENGINES[engine] || "No database" });
 		// What each environment ran on before a conversion, kept until it is deleted: folded under its row
 		// An environment by its server and service: one on another server may have the name of one here
@@ -11565,7 +11580,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		list.replaceChildren(...cards);
 		// The filter, once there are more than two sites: it keeps what was typed when the list is drawn again (the
 		// master's sections: when they are all drawn)
-		if (!server) {
+		if (!server && !section) {
 			$("#convert-filter-box").hidden = groups.size <= 2;
 			if (groups.size <= 2) $("#convert-filter").value = "";
 			applyConvertFilter();
@@ -11773,10 +11788,10 @@ function sideLines(sub, kind = "", where = "") {
 // zip to download or its link to send (deleted the time chosen after its first download), and Restore of a site deleted with one
 // The sites whose exports are unfolded: they stay so when the list is drawn again
 const exportUnfolded = new Set();
-async function openExportSettings(server = "", list = $("#server-export-list")) {
-	// The master's own: every member's, a section each
-	if (!server && masterSettings()) {
-		const parts = await openOnMembers(list, "#export-count", (name, into) => openExportSettings(name, into));
+async function openExportSettings(server = "", list = $("#server-export-list"), section = false) {
+	// The master's own: every member's, a section each, and its own first where it hosts sites itself (asked as "")
+	if (!server && !section && masterSettings()) {
+		const parts = await openOnMembers(list, "#export-count", (name, into) => openExportSettings(name, into, true), true);
 		const many = parts.reduce((all, part) => all + (Number(part.dataset.count) || 0), 0) > 2;
 		$("#export-filter-box").hidden = !many;
 		if (!many) $("#export-filter").value = "";
@@ -11790,7 +11805,7 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 		data.sites = data.sites.filter((item) => !managedElsewhere.has(`${server}|${item.site}`));
 		// What it shows: its sites and the exports kept of sites gone
 		list.dataset.count = String(data.sites.length + (data.exports || []).length);
-		if (!server) $("#export-count").textContent = data.sites.length ? String(data.sites.length) : "";
+		if (!server && !section) $("#export-count").textContent = data.sites.length ? String(data.sites.length) : "";
 		// The columns of Convert DB's rows: the folder and where it runs, the environment (a Python or HTML site has one,
 		// Live, as its card says), the database it runs on and what it is, from the site's page (the list of sites)
 		const envLabel = (site, env) => site.kind === "python" || site.kind === "html" ? "Live" : env.label;
@@ -11871,7 +11886,7 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 			el("ul", { className: "export-items" }, ...orphans.map(exportLine))));
 		list.replaceChildren(...cards);
 		// The filter, once there are more than two sites: it keeps what was typed when the list is drawn again
-		if (server) return;
+		if (server || section) return;
 		$("#export-filter-box").hidden = data.sites.length <= 2;
 		if (data.sites.length <= 2) $("#export-filter").value = "";
 		applyExportFilter();
@@ -11879,6 +11894,297 @@ async function openExportSettings(server = "", list = $("#server-export-list")) 
 		list.removeAttribute("aria-busy");
 	}
 }
+// Changes, a part of Settings' Sites: each site here, whether it keeps a history of its files (Changes on its card), and
+// what each of its folders' history takes. Off, no snapshot is taken; what its history holds is kept, and turned on
+// again it starts from what is there then. A master's: every member's, a section each
+// What each environment on another server said of its history last (Settings, Changes): drawn from at once on a redraw
+const remoteHistorySaid = new Map();
+// Turned on or off from here: kept so, so the redraw shows it at once, not what it was until it is asked again
+function remoteHistoryTurned(via, folder, on) {
+	const known = remoteHistorySaid.get(via + "|" + folder);
+	if (known) remoteHistorySaid.set(via + "|" + folder, { ...known, on, folders: known.folders.map((item) => ({ ...item, on })) });
+}
+async function openChangesSettings(server = "", list = $("#server-changes-list"), section = false) {
+	// The master's own sites too, a section first, where it hosts sites itself (asked as "", in a section)
+	if (!server && !section && masterSettings()) {
+		const parts = await openOnMembers(list, "#changes-count", (name, into) => openChangesSettings(name, into, true), true);
+		// How long histories are kept: one card for all of them, first
+		const servers = [...(currentUser?.hosts_sites ? [""] : []), ...joinedMembers()];
+		const histories = await Promise.all(servers.map((name) => api(viaPath(name, "/api/history-settings")).catch(() => null)));
+		list.querySelector(":scope > .history-all")?.remove();
+		if (histories.some(Boolean)) {
+			const card = historyCard(histories, servers);
+			card.classList.add("history-all");
+			list.prepend(card);
+		}
+		const many = parts.reduce((all, part) => all + (Number(part.dataset.count) || 0), 0) > 2;
+		$("#changes-filter-box").hidden = !many;
+		if (!many) $("#changes-filter").value = "";
+		applyChangesFilter();
+		return;
+	}
+	list.setAttribute("aria-busy", "true");
+	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the sites…"));
+	try {
+		const [data, history] = await Promise.all([api(viaPath(server, "/api/history-sites")), api(viaPath(server, "/api/history-settings")).catch(() => null)]);
+		const sites = data.sites.filter((item) => !managedElsewhere.has(`${server}|${item.site}`));
+		list.dataset.count = String(sites.length);
+		if (!server && !section) $("#changes-count").textContent = sites.length ? String(sites.length) : "";
+		const redraw = () => serverTabOpen("changes") ? openChangesSettings() : null;
+		// Turned on or off: the whole site, or one of its folders (env: "main" or an environment's key). Off asks first
+		// Turned off: asked first, its history kept (turned on again, it goes on from there) unless Also delete its history is
+		// chosen, as Delete database's Also delete…. off and clear: the calls, made in that order (a history cleared while it
+		// is off is not started again). Offered only where there is a history to delete (more than its start)
+		const askOff = (what, line, off, clear, kept = true) => {
+			const remove = !kept ? null : checkOption("delete_history", "Also delete its history", "Every snapshot goes, and what it takes on the disk. It cannot be undone", false, "trash", "red");
+			openFormDialog({ icon: "history", title: `Turn off Changes for ${what}?`, text: line, fields: remove ? [remove] : [], ok: "Turn off", danger: true, narrow: true,
+				submit: async (form) => {
+					const deleted = Boolean(form.querySelector('input[name="delete_history"]')?.checked);
+					await off();
+					if (deleted) await clear();
+					toast(deleted ? `Changes is off for ${what}, and its history is deleted.` : `Changes is off for ${what}.`, "ok");
+					run(loadSites);
+					run(redraw);
+				} });
+			// Turn off ready for Space or Enter, as the other confirmations' button is
+			focusOnceEnabled(formDialog, $("#form-dialog-ok"));
+		};
+		// A site's environments on another server where Harbor runs (this server's own sites, reached through them): the
+		// whole site's On | Off is theirs too. Those with a history there, as they were read
+		const remoteKept = new Set();
+		const remotesOf = (item) => {
+			const listed = !server ? listedSite(item.site, server) : null;
+			return (listed?.environments || []).filter((env) => env.mode === "remote" && env.harbor && env.folder)
+				.map((env) => ({ env, via: `${listed.name}@${env.target || "prod"}` }));
+		};
+		// Each asked; one that does not answer is left as it is, and said so
+		const onRemotes = async (item, call) => {
+			const failed = (await Promise.allSettled(remotesOf(item).map(call))).filter((result) => result.status === "rejected");
+			if (failed.length) toast(`${failed.length} environment${failed.length === 1 ? "" : "s"} on another server did not answer: set ${failed.length === 1 ? "it" : "them"} there.`, "error");
+		};
+		// Whether another of its folders here, or of its environments on other servers (as they said last), is still on:
+		// the last one turned off turns the whole site off, so it never stands On with all of them off
+		// A folder here is on while the site is and it is; one on another server as that server said last (turned on there,
+		// in its own Settings, the site here is On with it)
+		const othersOn = (item, env = null, via = null) => item.folders.some((folder) => item.on && folder.on && folder.env !== env)
+			|| remotesOf(item).some((remote) => remote.via !== via && remoteHistorySaid.get(remote.via + "|" + remote.env.folder)?.on === true);
+		const siteOff = (item) => api(viaPath(server, "/api/history-sites"), { method: "PUT", json: { site: item.site, on: false } });
+		const setOn = async (item, on, folder = null) => {
+			const what = folder ? `${item.site} · ${folder.name}` : item.site;
+			const put = async () => {
+				await api(viaPath(server, "/api/history-sites"), { method: "PUT", json: { site: item.site, on, ...(folder ? { env: folder.env } : {}) } });
+				if (folder && !on && !othersOn(item, folder.env)) await siteOff(item);
+				if (!folder) await onRemotes(item, async ({ env, via }) => {
+					await api(viaPath(via, `/api/history-sites?site=${encodeURIComponent(env.folder)}`), { method: "PUT", json: { site: env.folder, on } });
+					remoteHistoryTurned(via, env.folder, on);
+				});
+			};
+			if (!on) return askOff(what, `No snapshot is taken of ${folder ? "its folder" : "its files"} from now on${folder ? "" : ", here and on its environments' servers"}, and Changes goes from ${folder ? "it" : "its card"}.`, put,
+				async () => {
+					await api(viaPath(server, "/api/history-sites/clear"), { method: "POST", json: { site: item.site, ...(folder ? { env: folder.env } : {}) } });
+					if (!folder) await onRemotes(item, ({ env, via }) => api(viaPath(via, `/api/history-sites/clear?site=${encodeURIComponent(env.folder)}`), { method: "POST", json: { site: env.folder } }));
+				},
+				folder ? hasHistory(folder) : item.folders.some(hasHistory) || remoteKept.has(item.site));
+			await put();
+			toast(`Changes is on for ${what}: its history starts from the files as they are now.`, "ok");
+			run(loadSites);
+			await redraw();
+		};
+		// On | Off, as Settings' other choices are (Keep's months): the one it is lit, green on and red off
+		// A history with more than its start: a snapshot since, or files changed since that the next one takes (an older
+		// Harbor says neither: by its size then)
+		// Files changed while it is off are no history: nothing is taken of them
+		const hasHistory = (folder) => Boolean(folder?.size) && (folder.snapshots === undefined || folder.snapshots > 1 || (folder.on !== false && folder.changed > 0));
+		const historySize = (folder) => hasHistory(folder) ? sizeText(folder.size) : folder.started ? "Nothing changed yet" : "Nothing kept";
+		// Clear history…: a folder's snapshots go, and it starts again from its files as they are now (asked with its name)
+		const clearButton = (name, clear) => {
+			const button = tonedButton("Clear history…", "trash", "red", () => run(async () => {
+				if (!(await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history",
+					message: "Every snapshot of its files goes, and with them each file's versions and what Changes lists. While Changes is on, it starts again from its files as they are now. It cannot be undone." }))) return;
+				await clear();
+				toast(`The history of ${name} is cleared.`, "ok");
+				await redraw();
+			}));
+			button.classList.add("small");
+			return button;
+		};
+		// One control, as Grid | List is: the one it is lit, green on and red off
+		const onOff = (on, label, change, small = false) => el("div", { className: "layout-toggle changes-toggle" + (small ? " small" : ""), role: "group", ariaLabel: label },
+			...[[true, "On"], [false, "Off"]].map(([value, text]) => el("button", { type: "button", textContent: text,
+				className: value ? "is-on" : "is-off", ariaPressed: String(value === on), title: value === on ? `Changes is ${text.toLowerCase()}` : `Turn Changes ${text.toLowerCase()}`,
+				onclick: () => value !== on && run(() => change(value)) })));
+		const group = (item) => {
+			const listed = listedSite(item.site, server);
+			const kind = listed?.kind || "";
+			// Its environments as its card has them, in its order: each badge as the card's (Live for a Python or HTML site),
+			// each by its address, and where it runs. One here is its folder's history; one on another server is kept by
+			// Harbor there (set in that server's Settings), one on Windows has none
+			const envLabel = (env) => kind === "python" || !env?.environment ? "Live" : env.environment;
+			const keyOf = (env) => isTarget(env) ? env.target : "main";
+			const folderOf = new Map(item.folders.map((folder) => [folder.env, folder]));
+			const envs = listed ? sortedEnvironments(listed.environments) : [];
+			const known = new Set(envs.map(keyOf));
+			// A folder the list does not know of (read before the list): by its folder, as it is
+			const entries = [...envs.map((env) => ({ env, folder: folderOf.get(keyOf(env)) || null })),
+				...item.folders.filter((folder) => !known.has(folder.env)).map((folder) => ({ env: null, folder }))];
+			const nameOf = (entry) => entry.env?.binding || entry.folder?.folder || entry.env?.target || "";
+			// More than one folder here: each has its own On | Off beside the site's
+			// The site On only while one of them is (all turned off one by one before: Off)
+			const siteOn = othersOn(item);
+			const each = siteOn && item.folders.length + remotesOf(item).length > 1;
+			const row = (entry) => {
+				const { env, folder } = entry;
+				const remote = env?.mode === "remote", windows = env?.mode === "windows";
+				const where = remote ? serverNameOf(env.host) || env.host : "";
+				const on = Boolean(folder) && item.on && folder.on;
+				const named = folder ? { ...folder, name: nameOf(entry) } : null;
+				const state = folder ? [!on ? "off" : folder.started ? "on" : "new", !on ? "Off" : folder.started ? "Kept" : "Not started yet",
+					!on ? "No snapshot is taken" : folder.started ? "Its history is kept" : "Its history starts when its Changes is first opened, or tonight"]
+					: remote ? ["there", env.harbor && !server ? `Asking ${where}…` : "On its server", `Kept by Harbor on ${where}`]
+					: windows ? ["off", "None", "An environment on Windows has no history"] : ["off", "No folder here", ""];
+				const stateText = el("span", { className: "changes-state " + state[0], textContent: state[1], title: state[2] });
+				// What its history takes on the disk: every snapshot, the first with all its files as they were (not what changed).
+				// Its start alone (just started or cleared) is no history yet: said so, nothing to clear
+				const sizeCell = el("span", { className: "convert-detail", textContent: folder ? historySize(folder) : "",
+					title: folder?.size ? `It takes ${sizeText(folder.size)} on the disk: every snapshot, the first one with all its files as they were. What changed is under Changes` : "" });
+				const end = el("span", { className: "convert-end" }, ...[changesOpen(entry, on, remote)].filter(Boolean),
+					...(hasHistory(folder) ? [clearButton(named.name, () => api(viaPath(server, "/api/history-sites/clear"), { method: "POST", json: { site: item.site, env: folder.env } }))] : []),
+					...(each && folder ? [onOff(on, `Changes of ${named.name}`, (value) => setOn(item, value, named), true)] : []));
+				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : "") });
+				// On another server where Harbor runs (this server's own sites, reached through them): asked there, and turned
+				// on or off there, as its own site is in that server's Settings, Changes
+				if (remote && !server && env.harbor && env.folder) remoteChanges(env, where, li, stateText, sizeCell, end);
+				li.append(el("div", { className: "convert-row" },
+					el("span", { className: "convert-unit", title: folder?.folder || nameOf(entry) }, ...(env && !isTarget(env) || folder?.env === "main" ? [] : [svgIcon("corner")]),
+						el("span", { className: "convert-unit-text" }, el("span", { className: "convert-unit-name", textContent: nameOf(entry) }),
+							...(remote ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${where}` }, svgIcon("server"), `On ${where}`), where)]
+								: windows ? [el("span", { className: "convert-where", title: "On Windows" }, svgIcon("windows"), "Windows")] : []))),
+					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + envLabel(env).toLowerCase(), textContent: envLabel(env) }),
+						...(listed?.locked || !env ? [] : listedLockMarks(listed, env))),
+					// Said in words in its colour, as the detail beside it: not a badge
+					el("span", { className: "convert-engine" }, stateText), sizeCell, end));
+				return li;
+			};
+			// What it said last is drawn at once, and asked again: drawn anew only when that changed, so a redraw (another row
+			// turned on or off) does not blink it through Asking… and back
+			const remoteChanges = async (env, where, li, stateText, sizeCell, end) => {
+				const via = `${listed.name}@${env.target || "prod"}`;
+				const path = `/api/history-sites?site=${encodeURIComponent(env.folder)}`;
+				const draw = (there) => {
+					end.querySelectorAll("[data-remote]").forEach((node) => node.remove());
+					const on = there.on && there.folders.every((folder) => folder.on);
+					const kept = there.folders.some((folder) => folder.started);
+					const withHistory = there.folders.filter(hasHistory);
+					if (withHistory.length) remoteKept.add(item.site);
+					else remoteKept.delete(item.site);
+					const size = withHistory.reduce((all, folder) => all + (folder.size || 0), 0);
+					stateText.className = "changes-state " + (!on ? "off" : kept ? "on" : "new");
+					stateText.textContent = !on ? "Off" : kept ? "Kept" : "Not started yet";
+					stateText.title = `On ${where}: ` + (!on ? "no snapshot is taken" : kept ? "its history is kept" : "its history starts when its Changes is first opened, or tonight");
+					sizeCell.textContent = size ? sizeText(size) : kept ? "Nothing changed yet" : "Nothing kept";
+					li.classList.toggle("changes-off", !on);
+					if (!on) end.querySelector(".changes-button")?.remove();
+					const added = [];
+					if (size) added.push(clearButton(env.binding, () => api(viaPath(via, `/api/history-sites/clear?site=${encodeURIComponent(env.folder)}`), { method: "POST", json: { site: env.folder } })));
+					// The whole site off: it is too, with no On | Off of its own, as the folders here
+					if (siteOn) added.push(onOff(on, `Changes of ${env.binding} on ${where}`, async (value) => {
+						const put = async () => {
+							await api(viaPath(via, path), { method: "PUT", json: { site: env.folder, on: value } });
+							remoteHistoryTurned(via, env.folder, value);
+							if (!value && !othersOn(item, null, via)) await siteOff(item);
+						};
+						if (!value) return askOff(env.binding, `No snapshot is taken of its folder on ${where} from now on.`, put,
+							() => api(viaPath(via, `/api/history-sites/clear?site=${encodeURIComponent(env.folder)}`), { method: "POST", json: { site: env.folder } }), withHistory.length > 0);
+						await put();
+						toast(`Changes is on for ${env.binding} on ${where}.`, "ok");
+						await redraw();
+					}, true));
+					for (const node of added) node.dataset.remote = "";
+					end.append(...added);
+				};
+				const known = remoteHistorySaid.get(via + "|" + env.folder);
+				if (known) draw(known);
+				try {
+					const there = (await api(viaPath(via, path))).sites?.[0];
+					if (!there) throw new Error("not there");
+					remoteHistorySaid.set(via + "|" + env.folder, there);
+					if (!known || JSON.stringify(known) !== JSON.stringify(there)) {
+						// What it said turns the whole site On or Off: drawn again, from what is known now (no asking again)
+						if (othersOn(item) !== siteOn) run(redraw);
+						else draw(there);
+					}
+				} catch {
+					// An older Harbor there, or one that does not answer: it is set on that server
+					remoteHistorySaid.delete(via + "|" + env.folder);
+					end.querySelectorAll("[data-remote]").forEach((node) => node.remove());
+					stateText.className = "changes-state there";
+					stateText.textContent = "On its server";
+					stateText.title = `Kept by Harbor on ${where}: turned on or off in its Settings, Changes`;
+				}
+			};
+			// Changes… opens what changed there, as its card's Changes does, with how many: a folder here while it is kept, and
+			// an environment on another server where Harbor runs there (this server's own sites: it reaches it through them)
+			const changesOpen = (entry, on, remote) => {
+				const { env, folder } = entry;
+				if (!listed || !env) return null;
+				// Only where something changed, with how many (as its server said it with the list)
+				if (folder && on && folder.changed > 0) {
+					const button = tonedButton("Changes", "history", "blue", () => openChanges(listed, env));
+					button.classList.add("small", "changes-button");
+					button.title = "What changed in its folder, and a way back for each file";
+					button.append(el("span", { className: "count changes-count", textContent: String(folder.changed), title: `${folder.changed} changed` }));
+					return button;
+				}
+				if (remote && !server && env.harbor && env.folder && env.changes) {
+					const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
+					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, `${listed.name}@${env.target || "prod"}`));
+					button.classList.add("small", "changes-button");
+					button.title = "What changed in its folder on its server, and a way back for each file";
+					if (env.changes) button.append(el("span", { className: "count changes-count", textContent: String(env.changes), title: `${env.changes} changed` }));
+					return button;
+				}
+				return null;
+			};
+			const node = el("li", { className: "convert-group" + (siteOn ? "" : " changes-group-off") },
+				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
+					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
+					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []), ...listedLockMarks(listed),
+					// What its histories take together, beside the site's own On | Off
+					// Nothing to say with no history yet: not "0 B"
+					el("span", { className: "export-site-action" }, ...[item.folders.reduce((all, folder) => all + (hasHistory(folder) ? folder.size || 0 : 0), 0)].filter(Boolean)
+						.map((total) => el("span", { className: "changes-total", title: "What its histories here take on the disk together (not what changed)", textContent: sizeText(total) })),
+						onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
+				el("ul", { className: "convert-rows" }, ...entries.map(row)));
+			node.dataset.search = [item.site, kindLabel[kind], item.on ? "on" : "off", ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
+				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
+			return node;
+		};
+		// How long it is kept, and the cleanup, first: all of Changes in one place
+		// On a master the one card above every server's sections, not one in each
+		list.replaceChildren(...(history && !section ? [historyCard([history], [server], redraw)] : []), el("section", { className: "tool-card tool-card-wide tone-blue convert-card" },
+			el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("history")),
+				el("div", { className: "tool-title" }, el("strong", { textContent: "Sites" }),
+					el("small", { textContent: "Each site keeps a history of its files and its environments' here, unless it is turned off" }))),
+			sites.length ? el("ul", { className: "convert-groups" }, ...sites.map(group)) : el("p", { className: "tool-text", textContent: "No sites here." })));
+		if (server || section) return;
+		$("#changes-filter-box").hidden = sites.length <= 2;
+		if (sites.length <= 2) $("#changes-filter").value = "";
+		applyChangesFilter();
+	} finally {
+		list.removeAttribute("aria-busy");
+	}
+}
+function applyChangesFilter() {
+	const words = searchWords($("#changes-filter").value);
+	for (const group of document.querySelectorAll("#server-changes-list .convert-group")) {
+		group.classList.toggle("sql-filtered", words.length > 0 && !matchesWords(words, (word) => group.dataset.search.includes(word)));
+	}
+}
+$("#changes-filter").addEventListener("input", applyChangesFilter);
+$("#changes-filter").addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyChangesFilter(); }
+});
+$("#changes-filter-clear").onclick = () => { $("#changes-filter").value = ""; applyChangesFilter(); $("#changes-filter").focus(); };
 // As Convert DB's filter: every word typed is in the site's name, kind, environments or exports
 function applyExportFilter() {
 	const words = searchWords($("#export-filter").value);
@@ -14693,6 +14999,9 @@ function keepAliveTimes(keepAlive) {
 // Harbor's nightly Fix permissions: every site here checked as its Fix permissions button checks it, and fixed where it
 // needs it (harbor/sites/permissions_auto.py). One of Harbor's own jobs: shown, not turned off. The button on each site
 // stays, for what comes up between two nights.
+// Fix permissions' nightly run has nothing to set: its card is shown only when its last run fixed something or could not,
+// what there is to look at
+const fixFound = (auto) => Boolean(!auto.unavailable && auto.on && (auto.last?.failed?.length || auto.last?.fixed?.length));
 function fixPermissionsCard(auto) {
 	const last = auto.last;
 	const lastSaid = !last ? " · not run yet" : ` · last run ${formatDate(last.at * 1000)}: ` + (last.failed?.length ? `${last.failed.length} could not be fixed`
@@ -20397,7 +20706,7 @@ function userCard(user) {
 	// (not on a member: the master's users are changed there)
 	const required = user.require_two_factor || user.role === "admin";
 	rows.push(toolRow("Two-step", user.two_factor ? (required ? "On · required" : "On") : required ? "Required · set up at the next sign-in" : "Off", {
-		on: Boolean(user.two_factor), action: user.two_factor && !currentUser.member_of ? tonedButton("Reset", "unlock", "red", () => resetTwoFactor(user)) : null }));
+		on: Boolean(user.two_factor), action: user.two_factor && !usersOnMember() ? tonedButton("Reset", "unlock", "red", () => resetTwoFactor(user)) : null }));
 	// A dot as the rows above have, so their names stand in a line
 	if (user.linux) rows.push(toolRow("Linux user", user.linux, { code: true, on: true }));
 	const card = toolCard({ icon: "user", tone: admin ? "purple" : "blue", title: user.name || user.username, detail: user.name ? user.username : admin ? "Administrator" : "User",
@@ -20491,6 +20800,9 @@ function userLine(user) {
 		el("span", { className: "user-line-linux", title: user.linux ? `Linux user ${user.linux}` : "No Linux user" }, svgIcon("terminal"), el("code", { textContent: user.linux || "—" })),
 		tonedButton("Edit…", "pencil", "amber", () => openUserEditor(user)));
 }
+// Users is a member's own only on its own page: on the master's, with a member chosen at the top, they are still the
+// master's (/api/users is the master's), though what the page knows of the server (member_of) is that member's
+const usersOnMember = () => Boolean(currentUser.member_of) && !serverContext;
 // On a member, users are made on its master: who is here is shown, nothing to make or change, and where to go instead
 function memberUsersNote() {
 	const master = currentUser.member_of;
@@ -20501,7 +20813,7 @@ function memberUsersNote() {
 		el("a", { className: "button-link tool-open-admin", href: `${master.address}/#server/users`, target: "_blank", rel: "noopener noreferrer" }, svgIcon("external"), `Open ${master.name || "the master"}`));
 }
 function renderUsers() {
-	if (currentUser.member_of) {
+	if (usersOnMember()) {
 		const users = usersData.users.filter((user) => user.id !== currentUser.id);
 		$("#users-count").textContent = users.length ? String(users.length) : "";
 		$("#users-layout-toggle").hidden = $("#people-filter-box").hidden = true;
@@ -21616,7 +21928,7 @@ $("#audit-clear").onclick = () => run(async () => {
 // Each tool is a part of its own in the side menu; they share one pane, drawn from one look at the server
 // SSH and Samba are one part, Access: how the server itself is reached
 const TOOL_TABS = ["sql", "dotnet", "node", "access"];
-const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"];
+const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"];
 const TOOL_OF_CARD = { "Microsoft SQL Server": "sql", "Microsoft SQL Server tools": "sql", "sa password": "sql", PostgreSQL: "sql", "PostgreSQL tools": "sql", "postgres password": "sql", Backups: "sql", "Node.js": "node", SSH: "access", Samba: "access" };
 // Settings opens on General: what most often is looked for
 let serverTab = "settings";
@@ -21626,7 +21938,7 @@ let toolsDrawn = false;
 // What the master shows of every member at once, and what is the master's alone (its Cloudflare, top menu, users and
 // templates): not a member's tab, so a member chosen there opens on General
 // The network too: the master's is its members'
-const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "dns", "mail", "menu", "users", "templates", "network"];
+const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "dns", "mail", "menu", "users", "templates", "network"];
 // On a master: the software still installed from before it became one (.NET, Node.js, SQL Server), each a part of
 // Software until it is removed; null until read
 let masterLeftovers = null;
@@ -21667,7 +21979,7 @@ async function showServerTab(tab) {
 		$("#server-tab-" + name).setAttribute("aria-selected", String(name === tab));
 		$("#server-tab-" + name).classList.toggle("active", name === tab);
 	}
-	for (const pane of ["tools", "apache", "jobs", "convert", "export", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
+	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
 	// The admin site's page, when it was open here, is not
 	$("#server-pane-admin").hidden = true;
 	$("#server-tab-admin").classList.remove("active");
@@ -21681,10 +21993,10 @@ async function showServerTab(tab) {
 		// Another tool is shown from what was read already; Refresh, or coming from another part, reads again
 		if (toolsDrawn && before === "tools") return;
 	}
-	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
+	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
 	// Users, Convert and Export: the filter has the focus, where there is enough for one (opened from the menu only, never
 	// when a list is drawn again after a task)
-	const filterOf = { users: "people", convert: "convert", export: "export" }[tab];
+	const filterOf = { users: "people", convert: "convert", export: "export", changes: "changes" }[tab];
 	if (filterOf && !$(`#${filterOf}-filter-box`).hidden && !document.querySelector("dialog[open]")) $(`#${filterOf}-filter`).focus({ preventScroll: true });
 	// Health and Usage just read on every member: their badges read anew with them
 	if (MEMBER_PARTS.includes(tab)) membersAttentionAt = 0;
@@ -24132,13 +24444,15 @@ function serverCard(item, release) {
 	// On a member chosen at the top: another member there was made known to it by Harbor Master (so its sites publish to
 	// its environments there, and copy and move to it): the master updates, rolls back and removes it, not this one
 	const fellow = Boolean(pickedServer) && !item.this && joinedMembers().includes(item.name);
+	// The master itself: whether it hosts sites and SQL as its members are set, on its own card
+	const ownRoles = Boolean(item.this) && Boolean(currentUser.master) && !pickedServer;
 	const rows = item.reachable ? [
 		...(item.member ? [toolRow("Member", "Its sites are shown and administered here", { on: true })] : []),
 		...(fellow ? [toolRow("Member", "Of Harbor Master too, which made it known here and updates it", { on: true })] : []),
-		...(item.member ? [toolRow("Web Server", item.no_web ? "Hosts no sites: its SQL Server only" : item.closed ? "Keeps its sites: no new site or environment" : "Hosts sites",
+		...(item.member || ownRoles ? [toolRow("Web Server", item.no_web ? (ownRoles ? "Hosts no sites: no user has a Web Server here" : "Hosts no sites: its SQL Server only") : item.closed ? "Keeps its sites: no new site or environment" : "Hosts sites",
 			{ on: !item.no_web })] : []),
 		// Only where it has a SQL Server of its own (one told by an older Harbor, which does not say, too)
-		...(item.member && item.sql_server !== false ? [toolRow("SQL Server", item.sql_closed ? "Keeps its databases: none converted, moved or copied here" : "Takes new databases",
+		...((item.member && item.sql_server !== false) || ownRoles ? [toolRow("SQL Server", item.sql_closed ? "Keeps its databases: none converted, moved or copied here" : "Takes new databases",
 			{ on: !item.sql_closed })] : []),
 		// The system's own state too: lit where it can run Harbor (its Ubuntu and Python), as Member and Harbor are lit
 		toolRow("System", `${item.os || "—"} · Python ${item.python || "—"}`, { on: Boolean(item.compatible) }),
@@ -24154,6 +24468,7 @@ function serverCard(item, release) {
 		return toolCard({ icon: "server", tone: "purple", title: item.name, detail: item.host || "Installs and updates the others",
 			state: "This server", stateClass: "ok", rows,
 			actions: [...(proxmoxReached() && !pickedServer && item.host ? [proxmoxButton(item)] : []),
+				...(ownRoles ? [tonedButton("Web Server…", "globe", "green", () => askWebState(item)), tonedButton("SQL Server…", "database", "purple", () => askSqlState(item))] : []),
 				...(item.rollback ? [tonedButton("Roll back…", "undo", "gray", rollbackHarbor)] : [])] });
 	}
 	if (fellow) return toolCard({ icon: "server", tone: "blue", title: item.name, detail: `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`,
@@ -25704,7 +26019,7 @@ function askWebState(item) {
 	const choices = [
 		["on", "Hosts sites", "New sites and environments can be made here, from here and from the other members"],
 		["closed", "Keeps its sites", "Its sites stay listed and run as now; no new site, environment, copy or import lands here"],
-		["off", "Hosts no sites", "A SQL Server's: no site is made here, and no user has a Web Server here"],
+		["off", "Hosts no sites", item.this ? "No site is made here, and no user is given a Web Server here" : "A SQL Server's: no site is made here, and no user has a Web Server here"],
 	];
 	const cards = el("div", { className: "type-cards web-state-cards", role: "radiogroup", ariaLabel: "Web Server" }, ...choices.map(([value, title, text]) =>
 		el("label", { className: "type-card" }, el("input", { type: "radio", name: "web_state", value, checked: value === now, onchange: () => { state = value; } }),

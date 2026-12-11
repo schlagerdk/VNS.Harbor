@@ -75,6 +75,15 @@ class ServerToolCommandTests(unittest.TestCase):
             with self.assertRaises(BadRequest):
                 self.command(tool="samba_save", share={"name": name, "path": "/var/www"})
 
+    def test_the_masters_own_web_and_sql_server_are_set_here_as_a_members_are(self):
+        """Harbor Master could give a user a Web Server on itself: its own card had no Web Server… to turn that off"""
+        from types import SimpleNamespace
+        self.ns["socket"] = SimpleNamespace(gethostname=lambda: "harbor.example.com")
+        me = "harbor"
+        self.assertEqual(self.ns["servers_command"]({"action": "web", "name": me, "state": "off"})[1][2:], ["server", "web", "off"])
+        self.assertEqual(self.ns["servers_command"]({"action": "sql", "name": me, "state": "closed"})[1][2:], ["server", "sql", "closed"])
+        self.assertEqual(self.ns["servers_command"]({"action": "web", "name": "member-a", "state": "off"})[1][2:], ["servers", "web", "member-a", "off"])
+
     def test_servers(self):
         title, argv, env = self.ns["servers_command"]({"action": "add", "name": "linux-02", "host": "172.23.3.16", "password": "pw 1"})
         self.assertEqual(argv[2:], ["servers", "add", "linux-02", "172.23.3.16", "--user", "root", "--port", "22"])

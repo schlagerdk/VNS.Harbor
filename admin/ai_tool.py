@@ -182,7 +182,21 @@ def create_site(argv):
 		raise SystemExit("Give the name and the type: harbor-ai create-site NAME --type html|python|csharp|umbraco")
 	task = {"kind": "create_site", "site": name, **SITE_TYPES[kind], "binding": option(argv, "--binding") or name,
 			"certificate": "n" if "--no-https" in argv else "y"}
-	return run(json.dumps(task), option(argv, "--server") or creates_on(call("/api/me")))
+	server = option(argv, "--server") or creates_on(call("/api/me"))
+	code = run(json.dumps(task), server)
+	if code == 0 and server:
+		print(on_member(name, server))
+	return code
+
+
+def on_member(name, server):
+	"""Where a site made on a member is, and how its files are reached: it is not in the chat's folder, and this server's
+	own Files do not have it (they answered "Invalid site file root")"""
+	return (f"\n{name} is made on {server}, not on this server: it is not in your folder. Work on its files with harbor_api "
+			f"and server {server}: GET /api/site-fs/{name}/list?path=<folder in it>, GET /api/site-fs/{name}/read?path=<file>, "
+			f"POST /api/site-fs/{name}/save {{\"path\": \"<file>\", \"content\": \"...\"}} (a new file or folder: POST "
+			f"/api/site-fs/{name}/newfile or mkdir {{\"path\": \"<folder>\", \"name\": \"<name>\"}}). Its tasks (publish, restart) "
+			f"with server {server} too.")
 
 
 def main(argv):

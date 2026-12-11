@@ -2,6 +2,25 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.283] - 2026-12-11
+
+### Added
+- Settings has Changes under Sites: every site, on a master every member's in a section each, with On | Off for the whole site and for each of its environments here, what each folder's history takes and the site's together. Its environments are listed as its card has them: each badge and address, and one on another server where Harbor runs asked there, with its own On | Off and size (through its own SSH, its site there alone), one on Windows said so, and Changes on each where something changed opens it, with how many files, as its card's does. Clear history… on each takes its snapshots away and starts it again from its files as they are now. A history with its start alone (just started or cleared) is said to have nothing changed yet, counts nothing in the site's size, and has no Clear history…. Off, no snapshot is taken and Changes goes from its card; turning it off keeps its history (turned on again, it starts from the files as they are then) unless Also delete its history is chosen (offered only where there is one), all of it gone then. How long histories are kept, and Clean up now…, moved there from General, at the top: on a master one card for every server, set and cleaned up on each at once, with what they take together.
+- Harbor Master's own card in Servers has Web Server… and SQL Server…, as its members' have: a master that should host no sites (and give no user a Web Server on itself) is set so there. Settings' Changes, Convert DB and Export Site show the master's own sites first when it hosts sites itself.
+
+### Fixed
+- Delete user on Harbor Master hung for good: it told the members with the config's lock held, and their colours took it again. The user was deleted, but its window stayed open, the members were never told, and every page that read the config waited with it (the master seemed to forget it was one).
+- Solution AI is told where it made a site (the member, when it is made on one) and how to reach its files there (Harbor's Files through that server): it looked for the site on the master, whose Files said "Invalid site file root".
+- The Changes window scrolls: its list was cut off at the window's bottom.
+- Changes turned off and on again with nothing changed is no history: a second start made it look like one (39 KB and Clear history…). Nor are files changed while it is off: nothing is taken of them. Turned off with its start alone, its history goes (nothing to keep), and Changes history's total counts only histories with more than their start: with every site off and its history deleted it said 2.0 MB for 15 folders.
+- A site's Changes turned off or on in Settings is its environments' on other servers too, as its own folders': one stayed on, with its own On | Off. The whole site On turns each of them on (each turned off by itself stayed off), and the last of them turned off turns the site off: it stood On with all of them off. The site is On while any of them is, also one on another server turned on in that server's Settings, and one turned on while the site is off is on alone.
+- Users on Harbor Master with a member chosen at the top shows the master's users as its own, with Edit…: it said "Users are made on Harbor Master, this server is its member", with a link to itself.
+- Settings, General shows Fix permissions only when its last nightly run fixed something or could not: with nothing to set, it stood there to say nothing was fixed.
+- A site's history starts again when Harbor's list of what it leaves out changes (an update), so its earlier snapshots no longer keep, and take room for, files it leaves out now: an environment showed 16.7 MB with nothing changed in it.
+- Changes leaves out secrets (`*.key`, `*.pem`, `.env`), Python's bytecode (`__pycache__`) and virtual environments.
+- AI makes everything it builds for the web premium, however small: a finished, deliberate design that works on a phone, never plain default controls.
+- AI answers briefly: what was done or found in a few plain lines, without long explanations or lists of options, so a chat costs fewer tokens.
+
 ## [1.0.282] - 2026-12-11
 
 ### Fixed

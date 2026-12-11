@@ -5090,9 +5090,9 @@ def site_tools():
     """Settings' Sites group: Convert DB with sites here, Export Site with sites or exports kept here (one of a site deleted
     with its export is restored from there). A master's are its members': it has them while it has members"""
     if has_members():
-        return {"convert": True, "export": True}
+        return {"convert": True, "export": True, "changes": True}
     sites = has_sites()
-    return {"convert": sites, "export": sites or bool(glob.glob(os.path.join(EXPORTS_DIR, "*", "meta.json")))}
+    return {"convert": sites, "export": sites or bool(glob.glob(os.path.join(EXPORTS_DIR, "*", "meta.json"))), "changes": sites}
 
 
 @app.route("/api/site-tools")
@@ -6603,6 +6603,9 @@ def site_info(name, states):
         "display_name": display_dns_name(name),
         "kind": kind,
         "convertible": convertible,
+        # Changes turned off for it, or for some of its environments (Settings, Changes): no Changes there on its card
+        "changes_off": not site_history.tracked(name),
+        "changes_off_envs": [key for key in history_folders(name) if not site_history.tracked(name, key)],
         # Back to HTML: a Python or C# site whose folder's root holds HTML pages, and what its app left there
         "html_leftovers": site_html_convertible(name, [env for env in environments if env.get("key") != "main"]) if name != ADMIN_SITE and service_text and kind in ("python", "csharp") else None,
         # The static files in its folder's root, asked about as it is converted
@@ -7958,7 +7961,12 @@ def history_folder(name, env, action="changes"):
 
 
 def history_snapshot(site, folder, reason):
-    """A snapshot taken by Harbor itself (before AI, after a publish): never in the way of what it is taken for"""
+    """A snapshot taken by Harbor itself (before AI, after a publish): never in the way of what it is taken for. None of a
+    site whose Changes are turned off"""
+    real = os.path.realpath(folder)
+    env = next((key for key, found in history_folders(site).items() if os.path.realpath(found) == real), None)
+    if not site_history.tracked(site, env):
+        return
     try:
         if history_ready(site, folder):
             return
@@ -7990,6 +7998,8 @@ def api_site_changes(name):
     """What changed in an environment's folder since a snapshot (its start: the history's start, the last publish or
     Accept, or since=), and its snapshots; its history started here the first time"""
     site, key, folder = history_folder(name, request.args.get("env", ""))
+    if not site_history.tracked(site, key):
+        return error("Changes is turned off here (Settings, Changes).", 409)
     history_ready(site, folder)
     start = site_history.start(folder)
     since = site_history.known(folder, request.args.get("since", ""))
@@ -8001,6 +8011,8 @@ def api_site_changes(name):
 def api_site_changes_count(name):
     """How many files changed since the newest snapshot, for its card: 0 while it has no history (started then)"""
     site, key, folder = history_folder(name, request.args.get("env", ""))
+    if not site_history.tracked(site, key):
+        return jsonify(count=0, off=True)
     if not site_history.started(folder):
         threading.Thread(target=history_snapshot, args=(site, folder, "start"), daemon=True).start()
         return jsonify(count=0)
@@ -8053,13 +8065,90 @@ def api_site_changes_accept(name):
     return jsonify(ok=True)
 
 
+def history_tracked():
+    """(site, folder) of each folder whose history is kept: every site here but the admin site, without the sites and
+    environments turned off (Settings, Changes)"""
+    return [(site, folder) for site in site_dirs() if site != ADMIN_SITE
+            for key, folder in history_folders(site).items() if site_history.tracked(site, key)]
+
+
+@app.route("/api/history-sites", methods=["GET", "PUT"])
+def api_history_sites():
+    """Settings, Changes: each site here, whether its history is kept, and each of its folders' (the main site's and each
+    environment's here), and what each history takes. PUT {site, on} turns the site on or off, {site, env, on} one of its
+    folders (what a history holds is kept either way)"""
+    require_admin()
+    if request.method == "PUT":
+        data = request.get_json(silent=True) or {}
+        site = site_arg(data)
+        on = bool(data.get("on"))
+        env = data.get("env") or None
+        folders = history_folders(site)
+        if env is not None and env not in folders:
+            abort(400, "That environment has no folder here.")
+        # One folder turned on while the whole site is off: the site on with it alone, its others staying off
+        if on and env is not None and not site_history.tracked(site):
+            site_history.track(site, True)
+            for key in folders:
+                if key != env:
+                    site_history.track(site, False, key)
+        site_history.track(site, on, env)
+        # Turned off with its start alone and nothing changed since: nothing to keep, so it takes no room (a start is
+        # taken again when it is turned on)
+        if not on:
+            for key, folder in folders.items():
+                if (env is None or key == env) and site_history.count(folder) <= 1 and not site_history.changes(folder):
+                    site_history.remove(folder)
+        if on:
+            for key, folder in folders.items():
+                if env is None or key == env:
+                    threading.Thread(target=history_snapshot, args=(site, folder, "start"), daemon=True).start()
+        audit(f"Changes turned {'on' if on else 'off'} for {site}" + (f" · {env}" if env else ""))
+    off = set(site_history.settings()["off_sites"])
+    # ?site=: that site alone (an environment's own site here, asked by the server its main site is on)
+    only = request.args.get("site") or ""
+    listed = []
+    for site in site_dirs():
+        if site == ADMIN_SITE or (only and site != only):
+            continue
+        folders = history_folders(site)
+        listed.append({"site": site, "on": site not in off, "folders": [
+            {"env": key, "folder": folder, "on": f"{site}|{key}" not in off, "started": site_history.started(folder),
+             "snapshots": site_history.count(folder), "size": site_history.folder_size(folder),
+             # What changed since its start, taken as a snapshot yet or not (every ten minutes). Off, nothing is taken: what
+             # changes in its files then is no history (it said 39 KB and Clear history… for a start alone)
+             "changed": len(site_history.changes(folder)) if site_history.started(folder) and site not in off
+             and f"{site}|{key}" not in off else 0}
+            for key, folder in folders.items()]})
+    return jsonify(sites=listed)
+
+
+@app.route("/api/history-sites/clear", methods=["POST"])
+def api_history_clear():
+    """Settings, Changes: a folder's history cleared, {site, env} (env "main" for the main site's), or every folder of a
+    site, {site}: its snapshots go, and while it is kept it starts again from its files as they are now"""
+    require_admin()
+    data = request.get_json(silent=True) or {}
+    site = site_arg(data)
+    env = data.get("env") or None
+    folders = history_folders(site)
+    if env is not None and env not in folders:
+        abort(400, "That environment has no folder here.")
+    for key, folder in folders.items():
+        if env is None or key == env:
+            site_history.remove(folder)
+            history_snapshot(site, folder, "start")
+    audit(f"Cleared the Changes history of {site}" + (f" · {env}" if env else ""))
+    return jsonify(ok=True)
+
+
 def history_nightly():
     """Every ten minutes, a snapshot of each site's folders where something changed (each change a version of its
     own); each night, the histories of folders that are gone go and those not started yet start"""
     while True:
         time.sleep(600)
         try:
-            site_history.watch([folder for site in site_dirs() if site != ADMIN_SITE for folder in history_folders(site).values()])
+            site_history.watch([folder for site, folder in history_tracked()])
         except Exception:  # noqa: BLE001 - tried again in ten minutes
             app.logger.exception("History snapshots")
         now = time.localtime()
@@ -8068,7 +8157,7 @@ def history_nightly():
             continue
         history_nightly.done = stamp
         try:
-            folders = {folder: history_skip(site, folder) for site in site_dirs() if site != ADMIN_SITE for folder in history_folders(site).values()}
+            folders = {folder: history_skip(site, folder) for site, folder in history_tracked()}
             site_history.nightly(folders)
             site_history.forget_missing()
             # Snapshots older than Settings keeps go (General: Changes history)
@@ -8674,6 +8763,8 @@ def api_via(server, rest):
 ENV_VIA_CHANGES = re.compile(r"/api/sites/([^/?]+)/changes(?:/(?:count|file|versions|rollback|accept))?(?:\?.*)?")
 ENV_VIA_AI = re.compile(r"/api/ai/(chat|chats|image)(?:\?.*)?")
 ENV_VIA_FS = re.compile(r"/api/fs/(?:list|read)\?.*")
+ENV_VIA_HISTORY = re.compile(r"/api/history-sites\?site=([^&]+)")
+ENV_VIA_HISTORY_CLEAR = re.compile(r"/api/history-sites/clear\?site=([^&]+)")
 
 
 def env_via_allows(folder, method, path, sent):
@@ -8689,6 +8780,14 @@ def env_via_allows(folder, method, path, sent):
         if ai.group(1) == "image":
             return True
         return str(sent.get("site") or "") == folder and str(sent.get("top") or "") in ("", "0", "false", "False")
+    # Its Changes on or off there (Settings, Changes here): its own site alone, asked and set by its name
+    cleared = ENV_VIA_HISTORY_CLEAR.fullmatch(path)
+    if cleared:
+        return unquote(cleared.group(1)) == folder and method == "POST" and str(sent.get("site") or "") == folder and sent.get("env") in (None, "", "main")
+    history = ENV_VIA_HISTORY.fullmatch(path)
+    if history:
+        return unquote(history.group(1)) == folder and (method == "GET" or (method == "PUT" and str(sent.get("site") or "") == folder
+                                                                           and sent.get("env") in (None, "", "main")))
     if ENV_VIA_FS.fullmatch(path) and method == "GET":
         given = str(sent.get("path") or "")
         return (given == folder or given.startswith(folder + "/")) and ".." not in given.split("/")
@@ -9019,7 +9118,10 @@ def servers_command(data):
         state = data.get("state")
         if state not in ("on", "closed"):
             abort(400, "Choose whether its SQL Server takes new databases")
-        return (f"{name}'s SQL Server takes new databases" if state == "on" else f"{name}'s SQL Server keeps its databases"), harbor + ["sql", name, state], {}
+        title = f"{name}'s SQL Server takes new databases" if state == "on" else f"{name}'s SQL Server keeps its databases"
+        if name == socket.gethostname().split(".")[0]:
+            return title, ["/usr/bin/python3", HARBOR_COMMAND, "server", "sql", state], {}
+        return title, harbor + ["sql", name, state], {}
     if action == "windows_sites":
         # Its sites listed on Web Server, where they are (the folders in its share), with the folders left out
         exclude = data.get("exclude") or []
@@ -9056,6 +9158,9 @@ def servers_command(data):
         if state not in ("on", "closed", "off"):
             abort(400, "Choose whether it hosts sites")
         titles = {"on": f"{name} hosts sites", "closed": f"{name} keeps its sites", "off": f"{name} hosts no sites"}
+        # The master itself: set here, as a member sets its own (off, no user has a Web Server here)
+        if name == socket.gethostname().split(".")[0]:
+            return titles[state], ["/usr/bin/python3", HARBOR_COMMAND, "server", "web", state], {}
         return titles[state], harbor + ["web", name, state], {}
     if action == "edit":
         # Its name, and for a Linux server its address (harbor servers edit): what is left empty stays
@@ -11352,10 +11457,32 @@ def api_users():
     return jsonify(user=access.public(user), **mail_login(user, password, data.get("send_login") is True), **({"members_error": pushed} if pushed else {}))
 
 
+def delete_user(user_id):
+    """A user deleted: from the config under its lock, then its Linux user, the log and the members once the lock is let
+    go. The members were told with the lock held: their colours (server_tones) take it again, so the request hung for
+    good (the user deleted, its window never closed, the members never told, and every page that read the config
+    waiting with it)"""
+    with CONFIG_LOCK:
+        users = cfg.setdefault("users", [])
+        existing = next((user for user in users if user.get("id") == user_id), None)
+        if existing is None:
+            return error("Unknown user.", 404)
+        if user_id == me()["id"]:
+            return error("Change your own name and password under Profile. Another administrator can change your access.")
+        users.remove(existing)
+        save_config()
+    linux_users_changed()
+    audit("Deleted user " + existing["username"])
+    pushed = pushed_said(push_master_users())
+    return jsonify(ok=True, **({"members_error": pushed} if pushed else {}))
+
+
 @app.route("/api/users/<user_id>", methods=["PUT", "DELETE"])
 def api_user(user_id):
     require_admin()
     users_from_master()
+    if request.method == "DELETE":
+        return delete_user(user_id)
     with CONFIG_LOCK:
         users = cfg.setdefault("users", [])
         # Root is not among them: no one can change or remove it here, or learn that it exists
@@ -11364,13 +11491,6 @@ def api_user(user_id):
             return error("Unknown user.", 404)
         if user_id == me()["id"]:
             return error("Change your own name and password under Profile. Another administrator can change your access.")
-        if request.method == "DELETE":
-            users.remove(existing)
-            save_config()
-            linux_users_changed()
-            audit("Deleted user " + existing["username"])
-            pushed = pushed_said(push_master_users())
-            return jsonify(ok=True, **({"members_error": pushed} if pushed else {}))
         data = request.get_json(silent=True) or {}
         try:
             user = access.clean(data, existing, sites=site_environments(), connections=sql_connection_ids())
@@ -12254,7 +12374,7 @@ Over every site (Solution AI):
   Harbor's API with what each route does, and harbor_api calls it as the administrator chatting, with all they may
   do. Ask before what cannot be undone.
 
-Tell the user what each action said. Answer in the language the user writes in.
+Tell the user what each action said. Whatever you make for the web, however small (a page, a form, an admin, one button), is premium: it looks finished and deliberate, with a clear layout, good typography and spacing, a considered colour palette, subtle depth and motion, works on a phone, and never looks like plain default controls. Answer in the language the user writes in, and briefly: what was done or found in a few plain lines, no long explanations, lists of options or steps repeated; more only when asked.
 """
 
 
@@ -12394,7 +12514,7 @@ def ai_context(site, cwd, info, run_as=AI_RUN_AS):
               f"You run as {run_as} in a sandbox that holds only this site's folder. Publish, restart and clear logs with harbor-ai "
               "(see your memory, CLAUDE.md): for this site only, and only what the user may do in Harbor themselves. Ask before you "
               "publish to environments or touch its database.",
-              "Answer in the language the user writes in."]
+              "Whatever you make for the web, however small (a page, a form, an admin, one button), is premium: it looks finished and deliberate, with a clear layout, good typography and spacing, a considered colour palette, subtle depth and motion, works on a phone, and never looks like plain default controls. Answer in the language the user writes in, and briefly: what was done or found in a few plain lines, no long explanations, lists of options or steps repeated; more only when asked."]
     return "\n".join(lines)
 
 
@@ -12409,6 +12529,13 @@ def ai_user_env():
             "PATH": "/root/.local/bin:" + os.environ.get("PATH", DEFAULT_PATH)}
 
 
+# A site on a member (harbor-ai sites says which server each is on) is never in Solution AI's folder: its files are
+# reached through that member's Files, as the page's are
+AI_MEMBER_FILES = ("A site on a member server (harbor-ai sites names its server; harbor_create_site says where it made one) is not "
+                   "in your folder: read and write its files with harbor_api and that server, GET /api/site-fs/<site>/list?path=, "
+                   "GET /api/site-fs/<site>/read?path=, POST /api/site-fs/<site>/save {\"path\", \"content\"}, "
+                   "POST /api/site-fs/<site>/newfile or mkdir {\"path\", \"name\"}. This server's own answer to them is \"Invalid "
+                   "site file root\" for such a site.\n")
 AI_TOOL_HELP = """Harbor's own actions are run with the command harbor-ai (or the harbor_* tools), as the user chatting with you, and they show
 in Harbor (Processes) as theirs: never work around Harbor with their scripts or dotnet yourself.
 - harbor-ai sites: every site (on this server, and on a master its members'), with its kind, versions, environments and state.
@@ -12438,23 +12565,23 @@ def ai_env(data):
         context = (f"You are opened from VNS Harbor, the admin that runs the websites on {socket.gethostname().split('.')[0]}, for "
                    f"{user.get('name') or user.get('username')}, a user of it (not an administrator).\n"
                    f"The current folder {cwd} is yours to work in. The sites they have AI on are here, to read and change with your "
-                   f"own tools: {', '.join(mine) or 'none yet'}. Nothing else of the server is there.\n" + AI_TOOL_HELP
+                   f"own tools: {', '.join(mine) or 'none yet'}. Nothing else of the server is there.\n" + AI_MEMBER_FILES + AI_TOOL_HELP
                    + "\nFor what else they may do in Harbor: find the route with harbor_api_routes and call it with harbor_api, as them: "
                    "Harbor refuses what they may not do, so say so to them rather than look for another way. Never Claude Code's own "
                    "scheduled prompts (they are off)."
-                   + "\nAnswer in the language the user writes in.")
+                   + "\nWhatever you make for the web, however small (a page, a form, an admin, one button), is premium: it looks finished and deliberate, with a clear layout, good typography and spacing, a considered colour palette, subtle depth and motion, works on a phone, and never looks like plain default controls. Answer in the language the user writes in, and briefly: what was done or found in a few plain lines, no long explanations, lists of options or steps repeated; more only when asked.")
         return {**ai_user_env(), "HARBOR_AI_CONTEXT": context}
     if not site:
         context = (f"You are opened from VNS Harbor, the admin that runs the websites on {socket.gethostname().split('.')[0]}"
                    + (" and its members (a master Harbor over several servers)" if cfg.get("master") else "") + ", for its administrator.\n"
                    + f"The current folder {cwd} is yours to work in. Every site of this server is in {WEB_ROOT}/<its name>, to read and "
                    "change with your own tools as on a site (a site you make with harbor_create_site is there when it is made); a "
-                   "member's sites only through Harbor's tools. A static (html) site shows its files as they are; a C# or Umbraco "
+                   "member's sites only through Harbor's tools. " + AI_MEMBER_FILES + "A static (html) site shows its files as they are; a C# or Umbraco "
                    "site is published (harbor_site_task) after its code is changed.\n" + AI_TOOL_HELP
                    + "\nFor everything else Harbor does (scheduled jobs, users, DNS, mail, SQL Server, backups, settings): find the route "
                    "with the tool harbor_api_routes and call it with harbor_api, as the administrator. Never Claude Code's own scheduled "
                    "prompts (they are off): a schedule is a Scheduled job in Harbor."
-                   + "\nAnswer in the language the user writes in.")
+                   + "\nWhatever you make for the web, however small (a page, a form, an admin, one button), is premium: it looks finished and deliberate, with a clear layout, good typography and spacing, a considered colour palette, subtle depth and motion, works on a phone, and never looks like plain default controls. Answer in the language the user writes in, and briefly: what was done or found in a few plain lines, no long explanations, lists of options or steps repeated; more only when asked.")
         return {**ai_user_env(), "HARBOR_AI_CONTEXT": context}
     try:
         info = site_info(site, service_states(site_units(site)))

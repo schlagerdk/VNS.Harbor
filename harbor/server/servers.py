@@ -744,7 +744,9 @@ def here(system):
         found = {}
     addresses = system.output("hostname", "-I", check=False).split()
     return {"name": system.output("hostname", check=False) or "this server", "host": addresses[0] if addresses else "", "user": "", "port": 22,
-            "this": True, "reachable": True, **judged(found)}
+            "this": True, "reachable": True, **judged(found),
+            # Whether it hosts sites and takes new databases itself, as its card says it (Web Server… and SQL Server… on a master)
+            "no_web": web_state(system) == "off", "closed": web_state(system) == "closed", "sql_closed": sql_state(system) == "closed"}
 
 
 def status(system, name):

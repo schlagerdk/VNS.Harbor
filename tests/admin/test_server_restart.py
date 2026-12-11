@@ -118,7 +118,7 @@ memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
 		self.assertIn("does not answer: it may be restarting", render)
 		# Usage, Convert DB and Export Site: every member's section at once, each with its own ring
 		members = source[source.index("async function openOnMembers("):source.index("async function apiCall(")]
-		self.assertIn("loadingState(`Asking ${members[index]}…`)", members)
+		self.assertIn("loadingState(`Asking ${nameOf(members[index])}…`)", members)
 		self.assertIn("list.replaceChildren(...sections);", members[:members.index("await Promise.all")])
 
 

@@ -85,25 +85,107 @@ class SiteHistoryTests(unittest.TestCase):
 			["_publish/Views/Angular.cshtml", "_publish/wwwroot/scripts/site.js"])
 
 	def test_a_history_whose_exclude_list_changed_starts_again_from_what_it_takes_in_now(self):
-		"""After an update that keeps more (the main site's _publish), what it takes in is not listed as changed"""
-		site_history.ensure(self.site)
-		(self.site / "_publish").mkdir()
-		(self.site / "_publish" / "page.cshtml").write_text("x\n")
-		exclude = os.path.join(site_history.git_dir(self.site), "info", "exclude")
-		with open(exclude, "a", encoding="utf-8") as out:
-			out.write("_publish/\n")
-		self.assertFalse(site_history.ensure(self.site))
-		self.assertEqual(site_history.changes(self.site), [])
-		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start", "start"])
-		# One kept before that is left out now (uSync, 1.0.282) is no longer followed: changed, it is not listed
+		"""After an update that keeps more (the main site's _publish) or less (uSync), the history starts again: nothing is
+		listed as changed, and the earlier snapshots go with what they held that is left out now (mhs's staging took
+		16.7 MB of files left out since, with nothing changed in it)"""
 		(self.site / "uSync").mkdir()
 		(self.site / "uSync" / "a.config").write_text("one\n")
+		site_history.ensure(self.site)
+		exclude = os.path.join(site_history.git_dir(self.site), "info", "exclude")
+		with open(exclude, "w", encoding="utf-8") as out:
+			out.write("# older\n_publish/\n")
+		(self.site / "_publish").mkdir()
+		(self.site / "_publish" / "page.cshtml").write_text("x\n")
 		site_history.snapshot(self.site, "auto")
-		with open(exclude, "a", encoding="utf-8") as out:
-			out.write("# older\n")
-		self.assertFalse(site_history.ensure(self.site))
+		self.assertTrue(site_history.ensure(self.site))
+		self.assertEqual(site_history.changes(self.site), [])
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start"])
 		(self.site / "uSync" / "a.config").write_text("two\n")
 		self.assertEqual(site_history.changes(self.site), [])
+		self.assertNotIn("uSync/a.config", site_history.git(self.site, "ls-tree", "-r", "--name-only", "HEAD").stdout)
+		# An environment's folder skipped (one added): written, the history goes on
+		self.assertFalse(site_history.ensure(self.site, ["_production"]))
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start"])
+
+	def test_a_history_cleared_holds_its_start_alone(self):
+		"""Clear history… left 38 KB and its button: the start taken again is the files as they are, not a history yet"""
+		self.assertEqual(site_history.count(self.site), 0)
+		site_history.ensure(self.site)
+		(self.site / "Views" / "Home.cshtml").write_text("<h1>Changed</h1>\n")
+		site_history.snapshot(self.site, "auto")
+		self.assertEqual(site_history.count(self.site), 2)
+		site_history.remove(self.site)
+		site_history.ensure(self.site)
+		self.assertEqual(site_history.count(self.site), 1)
+
+	def test_the_whole_site_turned_on_turns_each_environment_on(self):
+		"""Each environment turned off one by one, then the site On: every one stayed off"""
+		old = site_history.SETTINGS
+		site_history.SETTINGS = os.path.join(self.tmp.name, "history.json")
+		self.addCleanup(setattr, site_history, "SETTINGS", old)
+		for env in ("main", "test"):
+			site_history.track("shop.example.com", False, env)
+		site_history.track("shop.example.com", False)
+		site_history.track("shop.example.com", True)
+		self.assertTrue(site_history.tracked("shop.example.com", "main"))
+		self.assertTrue(site_history.tracked("shop.example.com", "test"))
+		self.assertEqual(site_history.settings()["off_sites"], [])
+
+	def test_a_history_with_its_start_alone_takes_nothing_in_the_total(self):
+		"""Every site off and its history deleted, Settings said 2.0 MB for 15 folders: their starts"""
+		site_history.ensure(self.site)
+		self.assertEqual(site_history.size(), (0, 0))
+		(self.site / "Views" / "Home.cshtml").write_text("<h1>Changed</h1>\n")
+		site_history.snapshot(self.site, "auto")
+		used, count = site_history.size()
+		self.assertEqual(count, 1)
+		self.assertGreater(used, 0)
+
+	def test_turned_on_again_with_nothing_changed_is_no_history(self):
+		"""Off and on again: a second start with nothing changed made it look as if it had a history (39 KB, Clear history…)"""
+		site_history.ensure(self.site)
+		site_history.snapshot(self.site, "start", force=True)
+		self.assertEqual(site_history.count(self.site), 1)
+		# After a change, a start is still taken: the changes are listed from it
+		(self.site / "Views" / "Home.cshtml").write_text("<h1>Changed</h1>\n")
+		site_history.snapshot(self.site, "auto")
+		site_history.snapshot(self.site, "publish-after", force=True)
+		self.assertEqual(site_history.count(self.site), 3)
+
+	def test_a_site_turned_off_is_not_tracked_and_turned_on_again_is(self):
+		"""Settings, Changes: an administrator turns a site's history off and on; the others stay as they are"""
+		site_history.SETTINGS = os.path.join(self.tmp.name, "history.json")
+		self.addCleanup(setattr, site_history, "SETTINGS", "/var/lib/harbor/history.json")
+		self.assertTrue(site_history.tracked("shop.example.com"))
+		site_history.track("shop.example.com", False)
+		self.assertFalse(site_history.tracked("shop.example.com"))
+		self.assertTrue(site_history.tracked("other.example.com"))
+		self.assertEqual(site_history.settings()["keep_months"], site_history.KEEP_DEFAULT)
+		site_history.track("shop.example.com", True)
+		self.assertTrue(site_history.tracked("shop.example.com"))
+		self.assertEqual(site_history.settings()["off_sites"], [])
+		# One environment alone: the site and its other folders go on
+		site_history.track("shop.example.com", False, "staging")
+		self.assertFalse(site_history.tracked("shop.example.com", "staging"))
+		self.assertTrue(site_history.tracked("shop.example.com", "production"))
+		self.assertTrue(site_history.tracked("shop.example.com", "main"))
+		self.assertTrue(site_history.tracked("shop.example.com"))
+		# The whole site off holds every folder, and turned on again every one of them is on
+		site_history.track("shop.example.com", False)
+		self.assertFalse(site_history.tracked("shop.example.com", "production"))
+		site_history.track("shop.example.com", True)
+		self.assertTrue(site_history.tracked("shop.example.com", "staging"))
+
+	def test_secrets_bytecode_and_virtual_environments_are_left_out(self):
+		"""susanne.schlager.dk's Changes listed data/secret.key and __pycache__/app.cpython-314.pyc"""
+		for path in ("data/secret.key", "__pycache__/app.cpython-314.pyc", "venv/bin/python", ".env", "app/app.py"):
+			(self.site / path).parent.mkdir(parents=True, exist_ok=True)
+			(self.site / path).write_text("x\n")
+		site_history.ensure(self.site)
+		for path in ("data/secret.key", "__pycache__/app.cpython-314.pyc", "venv/bin/python", ".env"):
+			(self.site / path).write_text("y\n")
+		(self.site / "app" / "app.py").write_text("y\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["app/app.py"])
 
 	def test_each_change_is_a_version_of_its_own_and_the_list_starts_at_the_start(self):
 		"""Snapshots every few minutes make each change a version of the file; the list of changes stays since the start
