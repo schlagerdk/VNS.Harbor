@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.249] - Unreleased
+## [1.0.249] - 2026-12-11
 
 ### Added
 - Files and Terminal in the header: the server is chosen at the top of the window. Files open on this server, a
