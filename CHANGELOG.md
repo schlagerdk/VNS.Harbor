@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.269] - Unreleased
+## [1.0.269] - 2026-12-11
 
 ### Changed
 - Harbor Master shows its sites at once and each member's as it answers: a member's group spins while it is read, says
