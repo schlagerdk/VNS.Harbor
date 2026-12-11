@@ -15,6 +15,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 - The server page's side menu, beside a part more than 100 px longer than it (Usage, Health), stays in view under the
   top bar, never taller than what the window shows of it, and scrolls on its own only then: its last items are reached
   without scrolling to the end of the part. Beside a shorter part, the page scrolls as before
+- Servers: Shell is no longer in a server's More menu; Terminal's server picker opens a shell on any server
 
 ## [1.0.253] - 2026-12-11
 

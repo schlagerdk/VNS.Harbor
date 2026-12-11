@@ -22685,12 +22685,7 @@ function serverCard(item, release) {
 	}
 	// Its VM or container in Proxmox: its health, and Migrate to another node
 	if (proxmoxReached() && !pickedServer && item.host) actions.push(proxmoxButton(item));
-	// A shell on it, over SSH with Harbor's key: as on its own console, without a terminal of one's own
-	if (item.reachable) {
-		const shell = tonedButton("Shell", "terminal", "blue", () => openTask({ kind: "server_shell", name: item.name }));
-		shell.classList.add("desktop-only");
-		actions.push(shell);
-	}
+	// No Shell here: Terminal's server picker opens one on any server
 	actions.push(tonedButton("Edit…", "pencil", "amber", () => askEditServer(item)));
 	actions.push(Object.assign(tonedButton("Remove…", "trash", "red", () => askRemoveServer(item)), { className: "tool-danger" }));
 	// Its main actions as buttons (Open admin, Update, Set up, Trust new key), the rest in More
