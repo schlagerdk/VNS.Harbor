@@ -8076,17 +8076,22 @@ def api_proxmox_hardware():
     hotplug of both turned on (POST), in effect after its next restart"""
     require_admin()
     from harbor.server import proxmox
-    server = str((request.get_json(silent=True) or {}).get("server") or "") if request.method == "POST" else request.args.get("server", "")
+    data = (request.get_json(silent=True) or {}) if request.method == "POST" else {}
+    server = str(data.get("server") or "") if request.method == "POST" else request.args.get("server", "")
+    # The most CPUs it gets room for, as chosen (0: twice those in use)
+    max_cpus = data.get("max_cpus") or 0
+    if not isinstance(max_cpus, int) or isinstance(max_cpus, bool) or not 0 <= max_cpus <= 1024:
+        abort(400, "Give the most CPUs it may get")
     settings, guest, failed = proxmox_guest_of(server)
     if failed:
         return failed
     try:
         if request.method == "GET":
             return jsonify(proxmox.hardware(settings, guest))
-        found = proxmox.enable_hotplug(settings, guest)
+        found = proxmox.enable_hotplug(settings, guest, max_cpus=max_cpus)
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
-    audit(f"Turned on hotplug of CPUs and memory for VM {guest['vmid']} ({server or 'this server'})")
+    audit(f"Turned on hotplug of CPUs and memory for VM {guest['vmid']} ({server or 'this server'}), up to {found.get('max_cpus_then')} CPUs")
     return jsonify(found)
 
 

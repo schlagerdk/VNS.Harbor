@@ -709,11 +709,12 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 	step(f"Give {values['name']} its address, size and keys")
 	# Its network card as the clone has it (its model and its own MAC address), on the bridge and VLAN chosen
 	clone = vm_config(settings, node, vmid, connection)
-	# CPUs added while it runs, where its template has hotplug of them: as many cores as its node has, those chosen in use
+	# CPUs added while it runs, where its template has hotplug of them: room for twice those chosen (suggested_room), those
+	# chosen in use
 	cpus = {"cores": values["cores"]}
 	if "cpu" in hotplugged(source):
-		node_cpus = int(((call(settings, "GET", f"/nodes/{node}/status", connection=connection) or {}).get("cpuinfo") or {}).get("cpus") or 0)
-		cpus = cpu_room(values["sockets"], values["cores"], values["sockets"] * values["cores"], node_cpus)
+		in_use = values["sockets"] * values["cores"]
+		cpus = cpu_room(values["sockets"], values["cores"], in_use, suggested_room(in_use, node_cpus_of(settings, node, connection)))
 	call(settings, "PUT", f"/nodes/{node}/qemu/{vmid}/config", {
 		"sockets": values["sockets"], **cpus, "memory": values["memory"] * 1024,
 		"net0": network(clone.get("net0") or source.get("net0") or "virtio", values["bridge"], values["vlan"]),
@@ -1024,26 +1025,43 @@ def hardware(settings, guest, connection=None):
 	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
 	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
 	pending = call(settings, "GET", f"{path}/pending", connection=connection) or []
-	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
 	plugged = hotplugged(config)
 	waiting = {item["key"]: {"now": item.get("value"), "then": item.get("pending")} for item in pending
 		if isinstance(item, dict) and item.get("key") in HARDWARE_KEYS and "pending" in item}
+	# Its CPUs now and after its restart: those in use and the most it has room for (vcpus unset is all of them)
+	then = {**config, **{key: item["then"] for key, item in waiting.items()}}
+	cpus = lambda values: (int(values.get("vcpus") or 0) or int(values.get("sockets") or 1) * int(values.get("cores") or 1),
+		int(values.get("sockets") or 1) * int(values.get("cores") or 1))
+	(vcpus, max_cpus), (vcpus_then, max_then) = cpus(config), cpus(then)
 	return {"kind": "qemu", "vmid": guest["vmid"], "node": guest["node"], "name": guest.get("name", ""),
 		"cpu_hotplug": "cpu" in plugged, "memory_hotplug": "memory" in plugged,
-		"vcpus": int(config.get("vcpus") or sockets * cores), "max_cpus": sockets * cores,
+		"vcpus": vcpus, "max_cpus": max_cpus, "vcpus_then": vcpus_then, "max_cpus_then": max_then,
+		"node_cpus": node_cpus_of(settings, guest["node"], connection),
 		"memory_mb": int(config.get("memory") or 0), "waiting": waiting}
 
 
-def cpu_room(sockets, cores, vcpus, node_cpus):
-	"""Room for CPUs added while it runs: as many cores as its node has (never fewer than now), vcpus those in use"""
-	return {"cores": max(cores, node_cpus // max(1, sockets)), "vcpus": vcpus}
+def node_cpus_of(settings, node, connection=None):
+	"""The CPUs a node has (0: not known)"""
+	return int(((call(settings, "GET", f"/nodes/{node}/status", connection=connection) or {}).get("cpuinfo") or {}).get("cpus") or 0)
 
 
-def hotplug_config(config, node_cpus):
-	"""What a VM's config gets for CPUs and memory to be added while it runs: hotplug and NUMA, and room for more CPUs
-	(cpu_room, its CPUs in use as now). In effect after its next restart"""
+def suggested_room(in_use, node_cpus):
+	"""The most CPUs a VM gets room for, when none is chosen: twice those in use, no more than its node has"""
+	return max(in_use, min(in_use * 2, node_cpus or in_use * 2))
+
+
+def cpu_room(sockets, cores, vcpus, max_cpus):
+	"""Room for CPUs added while it runs: cores enough for max_cpus over its sockets (never fewer than now), vcpus those
+	in use"""
+	sockets = max(1, sockets)
+	return {"cores": max(cores, -(-max_cpus // sockets)), "vcpus": vcpus}
+
+
+def hotplug_config(config, max_cpus):
+	"""What a VM's config gets for CPUs and memory to be added while it runs: hotplug and NUMA, and room for up to max_cpus
+	CPUs (cpu_room, its CPUs in use as now). In effect after its next restart"""
 	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
-	return {"hotplug": HOTPLUG, "numa": 1, **cpu_room(sockets, cores, int(config.get("vcpus") or sockets * cores), node_cpus)}
+	return {"hotplug": HOTPLUG, "numa": 1, **cpu_room(sockets, cores, int(config.get("vcpus") or sockets * cores), max_cpus)}
 
 
 def hotplug_refused(error):
@@ -1054,17 +1072,23 @@ def hotplug_refused(error):
 	return f"Hotplug was not turned on: {error}"
 
 
-def enable_hotplug(settings, guest, connection=None):
+def enable_hotplug(settings, guest, connection=None, max_cpus=0):
 	"""Hotplug of CPUs and memory turned on for a VM (hotplug_config): its config changed, its restart left to whoever
 	chooses when. Its hardware as it is then"""
 	if guest["kind"] != "qemu":
 		raise ProxmoxError("A container takes more CPUs and memory while it runs already.")
 	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
 	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
-	node = call(settings, "GET", f"/nodes/{guest['node']}/status", connection=connection) or {}
-	node_cpus = int((node.get("cpuinfo") or {}).get("cpus") or 0) or int(config.get("sockets") or 1) * int(config.get("cores") or 1)
+	# The most it may get: as chosen (no more than its node has), else suggested_room
+	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
+	in_use = int(config.get("vcpus") or sockets * cores)
+	node_cpus = node_cpus_of(settings, guest["node"], connection)
+	if max_cpus and node_cpus and max_cpus > node_cpus:
+		raise ProxmoxError(f"Its node has {node_cpus} CPUs: room for more is not possible.")
+	if max_cpus and max_cpus < in_use:
+		raise ProxmoxError(f"It has {in_use} CPUs in use: room for fewer is not possible.")
 	try:
-		call(settings, "PUT", f"{path}/config", hotplug_config(config, node_cpus), connection)
+		call(settings, "PUT", f"{path}/config", hotplug_config(config, max_cpus or suggested_room(in_use, node_cpus)), connection)
 	except ProxmoxError as error:
 		raise ProxmoxError(hotplug_refused(error).removeprefix("Hotplug was not turned on: ")) from None
 	return hardware(settings, guest, connection)

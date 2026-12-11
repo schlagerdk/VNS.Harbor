@@ -12250,10 +12250,15 @@ function hardwareText(found) {
 	return [...found.disks.map((item) => `${item.mount} ${item.now_gb} → ${item.new_gb} GB`),
 		...(found.cpus ? [`${found.cpus} CPU${found.cpus === 1 ? "" : "s"}`] : []), ...(found.memory_gb ? [`${found.memory_gb} GB memory`] : [])].join(" · ");
 }
-function waitingText(waiting) {
-	const part = (key, label, unit = (value) => value) => waiting[key] ? [`${label} ${unit(waiting[key].now)} → ${unit(waiting[key].then)}`] : [];
+// What waits for a VM's restart in Proxmox: its memory, and its CPUs as those in use and the most it has room for (vcpus
+// and cores as Proxmox keeps them said so, never "vCPUs null")
+function waitingText(vm) {
+	const waiting = vm.waiting || {};
 	const gbOf = (value) => `${Math.round(Number(value) / 1024 * 10) / 10} GB`;
-	return [...part("memory", "memory", gbOf), ...part("vcpus", "vCPUs"), ...part("cores", "cores"), ...part("sockets", "sockets")].join(" · ");
+	const parts = waiting.memory ? [`memory ${gbOf(waiting.memory.now)} → ${gbOf(waiting.memory.then)}`] : [];
+	if (vm.vcpus_then !== vm.vcpus) parts.push(`CPUs ${vm.vcpus} → ${vm.vcpus_then}`);
+	if (vm.max_cpus_then !== vm.max_cpus) parts.push(`room for up to ${vm.max_cpus_then} CPUs (now ${vm.max_cpus})`);
+	return parts.join(" · ");
 }
 function healthHardware(server) {
 	const list = el("ul", { className: "health-hardware", hidden: true });
@@ -12272,23 +12277,42 @@ function healthHardware(server) {
 	if (currentUser?.member_of) return list;
 	api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" }).then((vm) => {
 		if (vm?.kind !== "qemu") return;
-		const waiting = waitingText(vm.waiting || {});
+		const waiting = waitingText(vm);
 		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
 		const off = !vm.cpu_hotplug || !vm.memory_hotplug;
 		if (waiting) show(row("restart", "Waits for a restart", `${waiting} in Proxmox: ${off ? "hotplug of CPUs and memory is off" : "Proxmox could not add it while it runs"}`));
-		if (pending) show(row("restart", "Hotplug after a restart", "CPUs and memory can be added while it runs once the VM has restarted in Proxmox"));
+		if (pending) show(row("restart", "Hotplug after a restart", "CPUs and memory can be added while it runs once the VM has restarted in Proxmox",
+			tonedButton("Change…", "pencil", "gray", () => run(() => askHotplug(server, vm)))));
 		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's restart",
 			tonedButton("Turn on hotplug…", "cpu", "green", () => run(() => askHotplug(server, vm)))));
 	}).catch(() => {});
 	return list;
 }
+// The most CPUs a VM gets room for, offered: twice those in use, no more than its node has
+function hotplugRoom(vm) {
+	return Math.max(vm.vcpus, Math.min(vm.vcpus * 2, vm.node_cpus || vm.vcpus * 2));
+}
+// Hotplug turned on for a VM, or its room for CPUs changed while it waits for its restart: how many CPUs it may get while
+// it runs, chosen here (Proxmox keeps room for them as cores; those in use stay as they are)
 async function askHotplug(server, vm) {
 	const name = server || PAGE_AS_LOADED.heading || "this server";
-	if (!(await ask({ title: `Turn on hotplug for ${name}?`, input: false, ok: "Turn on hotplug",
-		message: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs: hotplug of both, NUMA, and room for up to its node's CPUs, with the ${vm.vcpus} it has in use as now. It takes effect at the VM's next restart in Proxmox, which you choose.\nAfter that: give it more memory, or more vCPUs (Processors, VCPUs), in Proxmox, then Take in use here.` }))) return;
-	await api("/api/proxmox/hardware", { json: { server }, server: "" });
-	toast(`Hotplug is on for ${name} after its next restart.`);
-	if (typeof openHealth === "function") await openHealth();
+	const pending = vm.waiting?.hotplug || vm.waiting?.numa;
+	const most = vm.node_cpus || 1024;
+	const room = el("input", { name: "max_cpus", type: "number", min: vm.vcpus, max: most, step: 1, required: true,
+		value: pending ? vm.max_cpus_then : hotplugRoom(vm) });
+	openFormDialog({ icon: "cpu", title: pending ? `Room for CPUs on ${name}` : `Turn on hotplug for ${name}`, ok: pending ? "Save" : "Turn on hotplug",
+		text: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs. It takes effect at its next restart in Proxmox, which you choose.`,
+		fields: [el("div", { className: "ns-grid" },
+			el("label", {}, "CPUs in use", lockedValue(String(vm.vcpus))),
+			el("label", {}, "Up to", room)),
+		el("p", { className: "hint", textContent: `Its node has ${vm.node_cpus || "an unknown number of"} CPUs. Later: raise its vCPUs (Processors, VCPUs) in Proxmox up to this, then Take in use here.` })],
+		submit: async () => {
+			const value = Number(room.value);
+			if (!Number.isInteger(value) || value < vm.vcpus || value > most) throw new Error(`Give a number from ${vm.vcpus} to ${most}.`);
+			await api("/api/proxmox/hardware", { json: { server, max_cpus: value }, server: "" });
+			toast(`Hotplug is on for ${name} after its next restart, with room for up to ${value} CPUs.`);
+			if (typeof openHealth === "function") await openHealth();
+		} });
 }
 // One server's health: its Now and its charts (server: the member's, on the master's own Health)
 function healthCards(data, server = "") {

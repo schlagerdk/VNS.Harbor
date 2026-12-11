@@ -8,6 +8,13 @@ All notable changes to VNS Harbor are listed here, newest first.
 - Servers, Set up, New: chosen Internal or Public first. An internal server (a SQL Server, a backup) is asked only for
   the address its admin is reached by on the local network, over HTTP, with no public address or DNS check; a public
   one for its public address, and HTTPS once its address points to it
+- Health, Turn on hotplug: how many CPUs the VM may get while it runs is chosen there (twice those in use to start),
+  and changed with Change… until its restart. It was all its node's CPUs, so a VM with 4 got room for 128
+- New VM from a template with hotplug: room for twice the CPUs chosen, not all its node's
+
+### Fixed
+- Health, Waits for a restart: CPUs said as those in use and the room for more, not as Proxmox's "vCPUs null → 4 · cores
+  4 → 128"
 
 ## [1.0.251] - 2026-12-11
 
