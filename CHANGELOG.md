@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.273] - Unreleased
+## [1.0.273] - 2026-12-11
 
 ### Fixed
 - Each server has the same colour on every server's page: a member showed its own colours, itself first (test-01 blue on
