@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.254] - Unreleased
+## [1.0.254] - 2026-12-11
 
 ### Added
 - Health, on the master: a server's VM or container in Proxmox shown with its CPUs, memory and disks, and Change… to
