@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.253] - 2026-12-11
+
+### Fixes
+
+- Turn on hotplug says a wrong number of CPUs as it is typed, and its button is off until it is right (1.0.252)
+
 ## [1.0.252] - 2026-12-11
 
 ### Changed
