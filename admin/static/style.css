@@ -5275,6 +5275,15 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 @media (max-width: 560px) { .ns-grid.id-name { grid-template-columns: minmax(0, 1fr); } }
 /* New VM: room between the bridge's cards and the address under them */
 .new-vm-address { margin-top: 14px; }
+/* The address free or taken, said under it as it is typed: green, red, or gray while it is asked */
+.new-vm-address-state { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px;
+	color: var(--muted); font-size: 13px; line-height: 1.45; }
+.new-vm-address-state[hidden] { display: none; }
+.new-vm-address-state .ico { flex: none; width: 15px; height: 15px; margin: 2px 0 0; }
+.new-vm-address-state.ok { border-color: rgba(63, 185, 80, .4); background: rgba(63, 185, 80, .08); color: var(--text); }
+.new-vm-address-state.ok .ico { color: var(--green); }
+.new-vm-address-state.bad { border-color: rgba(248, 81, 73, .4); background: rgba(248, 81, 73, .08); color: var(--text); }
+.new-vm-address-state.bad .ico { color: var(--red); }
 /* New VM: an ID, name or address that is taken, marked where it was typed */
 input.taken, input.taken:focus { border-color: color-mix(in srgb, var(--red) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 16%, transparent); }
 /* A server in Proxmox: its facts in a row, and the hour as a line under each tile */

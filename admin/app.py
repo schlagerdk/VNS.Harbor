@@ -8106,11 +8106,74 @@ def api_proxmox_choices():
                  "storages": {node: proxmox.storages(settings, node) for node in nodes},
                  "bridges": proxmox.bridges(settings),
                  # The network each bridge is on, for the address and gateway New VM suggests
-                 "networks": proxmox.bridge_networks(settings),
+                 "networks": bridge_free(proxmox.bridge_networks(settings)),
                  # The IDs and names taken, for the dialog to say so as they are typed
                  "guests": [{key: guest[key] for key in ("vmid", "name", "node")} for guest in proxmox.guests(settings)]}
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
+    return jsonify(found)
+
+
+def bridge_free(networks):
+    """Each bridge's network with its first free address and VLAN as Network keeps them (next_free, vlan), where it does"""
+    try:
+        kept = _network.overview(_network.load(NETWORK), network_known())["networks"]
+    except (OSError, ValueError):
+        return networks
+    found = {}
+    for bridge, item in networks.items():
+        try:
+            cidr = str(ipaddress.ip_network(item["cidr"], strict=False))
+        except ValueError:
+            found[bridge] = item
+            continue
+        same = next((network for network in kept if network["cidr"] == cidr), None)
+        found[bridge] = {**item, **({"next_free": same["next_free"], "vlan": str(same.get("vlan") or "")} if same else {})}
+    return found
+
+
+def new_vm_address(settings, address):
+    """An address New VM is to give, as it is typed: its network (Settings, Network: name, VLAN, gateway), what uses it
+    (there, in Servers, a guest in Proxmox, or anything that answers at it), and the VLAN and gateway the other guests in
+    its network have where Network does not keep it. {network, vlan, gateway, taken, answers}"""
+    from harbor.server import proxmox
+    ip, _, prefix = address.partition("/")
+    try:
+        used = _network.address_use(_network.load(NETWORK), ip, network_known())
+    except ValueError as exc:
+        return {"error": str(exc)}
+    network = used["network"]
+    prefix = int(prefix) if prefix.isdigit() else int(network["cidr"].split("/")[1]) if network else 24
+    neighbours = proxmox.address_neighbours(settings, ip, prefix)
+    holder = neighbours["holder"]
+    taken = (f"{ip} is {used['used_by']}'s." if used["used_by"] and not used["used_by"].startswith(("the gateway", "set aside"))
+             else f"{ip} is {used['used_by']}." if used["used_by"]
+             else f"{ip} is {holder['name'] or 'unnamed'}'s in Proxmox: {'a container' if holder['kind'] == 'lxc' else 'a VM'} {holder['vmid']} on {holder['node']}." if holder
+             else "")
+    answered = not taken and _network.answers(ip)
+    if answered:
+        taken = f"Something answers at {ip}: a machine Harbor does not know uses it."
+    return {"network": network, "vlan": str(network.get("vlan") or "") if network and network.get("vlan") else neighbours["vlan"],
+            "gateway": (network or {}).get("gateway") or neighbours["gateway"], "taken": taken, "answers": answered}
+
+
+@app.route("/api/proxmox/address")
+def api_proxmox_address():
+    """New VM's address as it is typed: free or taken (and by what), its network's VLAN and gateway"""
+    require_admin()
+    from harbor.server import proxmox
+    settings = proxmox.load()
+    if not settings:
+        return error("No Proxmox cluster is connected.", 404)
+    address = request.args.get("address", "").strip()
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?", address):
+        return error("Type an IPv4 address, such as 192.0.2.15")
+    try:
+        found = new_vm_address(settings, address)
+    except proxmox.ProxmoxError as exc:
+        return error(f"Proxmox: {exc}", 502)
+    if "error" in found:
+        return error(found["error"])
     return jsonify(found)
 
 
@@ -8135,6 +8198,11 @@ def api_proxmox_check():
         listed = {}
     try:
         problems = proxmox.conflicts(settings, values, listed if isinstance(listed, dict) else {})
+        # Also what Network keeps, and anything that answers at it: a machine Harbor does not know
+        if values["address"] and "address" not in problems and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?", values["address"]):
+            taken = new_vm_address(settings, values["address"]).get("taken")
+            if taken:
+                problems["address"] = taken
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
     return jsonify({"problems": problems})

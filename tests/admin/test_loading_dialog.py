@@ -55,5 +55,31 @@ class LoadingDialogTests(unittest.TestCase):
 		self.assertLess(body.index("openLoadingDialog("), body.index('api("/api/proxmox/choices")'))
 
 
+	def test_new_vms_address_said_free_or_taken_and_its_vlan_filled_in(self):
+		"""New VM took 172.23.3.20 (prod-01's) and asked for its VLAN by hand: the address is asked as it is typed, and its
+		network's VLAN and gateway filled in, never over what was typed"""
+		source = APP_JS.read_text()
+		code = source[source.index("// A field Harbor fills in, while it is the one filled in"):source.index("async function askNewVm() {")]
+		harness = """
+const check = (got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(wanted)); };
+const vlan = { value: "", dataset: {} };
+fillSuggested(vlan, "3");
+check([vlan.value, vlan.dataset.filled], ["3", "3"]);
+fillSuggested(vlan, "10");
+check(vlan.value, "10");
+// Typed by hand: kept
+vlan.value = "7"; vlan.dataset = {};
+fillSuggested(vlan, "3");
+check(vlan.value, "7");
+check(addressState({ taken: "172.23.3.20 is prod-01's.", vlan: "3" }), { tone: "bad", icon: "alert", text: "172.23.3.20 is prod-01's." });
+check(addressState({ taken: "", vlan: "3", network: { name: "VLAN3", cidr: "172.23.3.0/24" } }).text,
+	"Free: nothing Harbor or Proxmox knows uses it, and nothing answers at it · VLAN3, VLAN 3");
+check(addressState({ taken: "", vlan: "", network: null }).tone, "ok");
+check(addressState(null), null);
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -884,6 +884,35 @@ def addresses_of(host):
 		return {host}
 
 
+def address_neighbours(settings, address, prefix=24, connection=None):
+	"""What Proxmox's guests say of an address's network: the guest that has the address ({kind, vmid, name, node} or
+	None), and the VLAN, bridge and gateway most of the others in its network have ("" where none says)"""
+	import ipaddress
+	from collections import Counter
+	network = ipaddress.ip_network(f"{address}/{prefix}", strict=False)
+	holder, vlans, bridges, gateways = None, Counter(), Counter(), Counter()
+	for item in resources(settings, connection):
+		kind = item.get("type")
+		if kind not in ("qemu", "lxc") or item.get("template"):
+			continue
+		config = call(settings, "GET", f"/nodes/{item['node']}/{kind}/{int(item['vmid'])}/config", connection=connection) or {}
+		found, gateway = guest_address(kind, config)
+		if not found or ipaddress.ip_address(found.split("/")[0]) not in network:
+			continue
+		if found.split("/")[0] == address:
+			holder = {"kind": kind, "vmid": int(item["vmid"]), "name": item.get("name", ""), "node": item["node"]}
+		net0 = str(config.get("net0") or "")
+		tag = re.search(r"(?:^|,)tag=(\d+)", net0)
+		bridge = re.search(r"(?:^|,)bridge=([\w.-]+)", net0)
+		vlans[tag.group(1) if tag else ""] += 1
+		if bridge:
+			bridges[bridge.group(1)] += 1
+		if gateway:
+			gateways[gateway] += 1
+	common = lambda counter: counter.most_common(1)[0][0] if counter else ""
+	return {"holder": holder, "vlan": common(vlans), "bridge": common(bridges), "gateway": common(gateways)}
+
+
 def find_guest(settings, host, connection=None):
 	"""The VM or container Proxmox gives the address host (or the address the name host has): {kind, node, vmid,
 	name, address, gateway}, or None"""

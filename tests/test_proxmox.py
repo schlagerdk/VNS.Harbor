@@ -163,6 +163,30 @@ class ProxmoxTests(unittest.TestCase):
 		with self.assertRaises(proxmox.ProxmoxError):
 			proxmox.enable_hotplug(SETTINGS, {"kind": "lxc", "node": "pve02", "vmid": 300}, FakeProxmox())
 
+	def test_an_addresss_vlan_from_the_guests_in_its_network(self):
+		"""New VM's address typed: the VLAN, bridge and gateway most guests in its network have, and the one that has it"""
+		configs = {"/nodes/pve03/qemu/201/config": {"ipconfig0": "ip=10.3.0.19/24,gw=10.3.0.1", "net0": "virtio=AA,bridge=vmbr0,tag=3"},
+			"/nodes/pve02/lxc/300/config": {"net0": "name=eth0,bridge=vmbr0,ip=10.3.0.17/24,gw=10.3.0.1,tag=3,type=veth"},
+			"/nodes/pve02/lxc/301/config": {"net0": "name=eth0,bridge=vmbr1,ip=10.10.10.100/24,gw=10.10.10.1,type=veth"}}
+
+		class Guests(FakeProxmox):
+			def request(self, method, path, body=None):
+				if path == "/cluster/resources?type=vm":
+					self.calls.append((method, path, body))
+					return 200, "OK", json.dumps({"data": [{"type": "qemu", "vmid": 9000, "node": "pve01", "template": 1},
+						{"type": "qemu", "vmid": 201, "name": "test-01", "node": "pve03"}, {"type": "lxc", "vmid": 300, "name": "linux-01", "node": "pve02"},
+						{"type": "lxc", "vmid": 301, "name": "mail", "node": "pve02"}]})
+				if path in configs:
+					return 200, "OK", json.dumps({"data": configs[path]})
+				return super().request(method, path, body)
+		found = proxmox.address_neighbours(SETTINGS, "10.3.0.40", connection=Guests())
+		self.assertEqual(found, {"holder": None, "vlan": "3", "bridge": "vmbr0", "gateway": "10.3.0.1"})
+		found = proxmox.address_neighbours(SETTINGS, "10.3.0.17", connection=Guests())
+		self.assertEqual(found["holder"], {"kind": "lxc", "vmid": 300, "name": "linux-01", "node": "pve02"})
+		# A network with no VLAN tag on its guests: none
+		self.assertEqual(proxmox.address_neighbours(SETTINGS, "10.10.10.5", connection=Guests())["vlan"], "")
+		self.assertEqual(proxmox.address_neighbours(SETTINGS, "172.16.0.5", connection=Guests()), {"holder": None, "vlan": "", "bridge": "", "gateway": ""})
+
 	def test_a_template_without_cloud_init_is_refused(self):
 		fake = FakeProxmox({**TEMPLATE, "ide2": "none,media=cdrom"})
 		with self.assertRaises(proxmox.ProxmoxError) as said:

@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("vns_network", ROOT / "lib/network.py")
@@ -506,6 +507,39 @@ class NetworkKnownTests(unittest.TestCase):
 		found = self.known({"public_address": "198.51.100.9"})
 		self.assertIn("198.51.100.9", found)
 		self.assertNotIn("192.0.2.42", found)
+
+
+class NewVmAddressTests(unittest.TestCase):
+	"""New VM's address as it is typed: its network's VLAN and gateway, and whether something uses it already"""
+
+	def test_its_network_and_what_uses_it(self):
+		found = store()
+		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
+		network.edit_address(found, {"ip": "10.3.0.100-10.3.0.150", "name": "DHCP"})
+		known = {"10.3.0.20": [{"name": "prod-01", "source": "servers"}]}
+		free = network.address_use(found, "10.3.0.21", known)
+		self.assertEqual(free["network"], {"name": "VLAN3", "cidr": "10.3.0.0/24", "vlan": 3, "gateway": "10.3.0.1", "next_free": "10.3.0.2"})
+		self.assertEqual(free["used_by"], "")
+		self.assertEqual(network.address_use(found, "10.3.0.20", known)["used_by"], "prod-01")
+		self.assertEqual(network.address_use(found, "10.3.0.12", known)["used_by"], "Old kikayo")
+		self.assertEqual(network.address_use(found, "10.3.0.1", known)["used_by"], "the gateway")
+		self.assertEqual(network.address_use(found, "10.3.0.120", known)["used_by"], "set aside (DHCP)")
+		# In none of the networks kept: nothing said of it here
+		self.assertEqual(network.address_use(found, "172.16.0.5", known), {"network": None, "used_by": ""})
+		with self.assertRaises(ValueError):
+			network.address_use(found, "nonsense")
+
+	def test_something_answers_at_it(self):
+		quiet = mock.Mock(returncode=1)
+		with mock.patch.object(network.subprocess, "run", return_value=mock.Mock(returncode=0)):
+			self.assertTrue(network.answers("192.0.2.15"))
+		# No ping back, but a port refuses: a machine is there
+		with mock.patch.object(network.subprocess, "run", return_value=quiet), \
+				mock.patch.object(network.socket, "create_connection", side_effect=ConnectionRefusedError()):
+			self.assertTrue(network.answers("192.0.2.15"))
+		with mock.patch.object(network.subprocess, "run", return_value=quiet), \
+				mock.patch.object(network.socket, "create_connection", side_effect=TimeoutError()):
+			self.assertFalse(network.answers("192.0.2.15"))
 
 
 if __name__ == "__main__":

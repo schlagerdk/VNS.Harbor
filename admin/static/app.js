@@ -23237,11 +23237,24 @@ function suggestOnBridge(choices, name, address, gateway) {
 	const gw = net.gateway ? toInt(...net.gateway.split(".")) : null;
 	let next = own + 1;
 	while (next === gw) next += 1;
-	address.placeholder = next < broadcast ? `${toText(next)}${bits === 24 ? "" : "/" + bits}` : `${toText(own & mask)}.…`;
-	if (net.gateway && (!gateway.value || gateway.dataset.filled === gateway.value)) {
-		gateway.value = net.gateway;
-		gateway.dataset.filled = net.gateway;
-	}
+	// The first free one as Settings, Network keeps the network, else the first after the node's own
+	address.placeholder = net.next_free ? `${net.next_free}${bits === 24 ? "" : "/" + bits}`
+		: next < broadcast ? `${toText(next)}${bits === 24 ? "" : "/" + bits}` : `${toText(own & mask)}.…`;
+	fillSuggested(gateway, net.gateway);
+	fillSuggested(address.form?.elements.vlan, net.vlan);
+}
+// A field Harbor fills in, while it is the one filled in: one typed is the one typed
+function fillSuggested(input, value) {
+	if (!input || !value || (input.value && input.dataset.filled !== input.value)) return;
+	input.value = String(value);
+	input.dataset.filled = input.value;
+}
+// What New VM's address is, said under it as it is typed: free, or taken and by what
+function addressState(found) {
+	if (!found) return null;
+	if (found.taken) return { tone: "bad", icon: "alert", text: found.taken };
+	const where = found.network ? `${found.network.name || found.network.cidr}${found.vlan ? ", VLAN " + found.vlan : ""}` : found.vlan ? `VLAN ${found.vlan}` : "";
+	return { tone: "ok", icon: "check", text: `Free: nothing Harbor or Proxmox knows uses it, and nothing answers at it${where ? " · " + where : ""}` };
 }
 async function askNewVm() {
 	// Proxmox is asked for its templates, nodes and bridges: the dialog is open while it answers
@@ -23302,7 +23315,8 @@ async function askNewVm() {
 				field("Address", { name: "address", placeholder: "192.0.2.15", pattern: "\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?" }),
 				field("Gateway", { name: "gateway", placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" }),
 				el("label", {}, "VLAN", el("input", { name: "vlan", type: "number", min: 1, max: 4094, placeholder: "None", autocomplete: "off" }))),
-			el("p", { className: "hint", textContent: "The address is a /24 unless another prefix is typed (10.0.0.15/16). Leave VLAN empty for none. The VM gets the template's SSH keys, with this Harbor's added." })],
+			el("p", { className: "new-vm-address-state", hidden: true, ariaLive: "polite" }),
+			el("p", { className: "hint", textContent: "The address is a /24 unless another prefix is typed (10.0.0.15/16). Its VLAN and gateway are filled in from its network (Settings, Network, or the VMs in it); leave VLAN empty for none. The VM gets the template's SSH keys, with this Harbor's added." })],
 		submit: async (form) => {
 			if (!template.value) throw new Error("Choose the template.");
 			if (!node.value) throw new Error("Choose the node it runs on.");
@@ -23345,7 +23359,34 @@ async function askNewVm() {
 		taken(event.target, serversListed.some((server) => server.name === value) ? `There is a server ${value} in Servers already.`
 			: guest ? `Proxmox has ${value} already: ${guest.vmid} on ${guest.node}.` : "");
 	});
-	form.elements.address.addEventListener("input", (event) => taken(event.target, ""));
+	// The address asked about as it is typed (a moment after the last key): free or taken, its network's VLAN and gateway
+	const state = form.querySelector(".new-vm-address-state");
+	let asked = 0, pause = null;
+	form.elements.address.addEventListener("input", (event) => {
+		const input = event.target, value = input.value.trim();
+		taken(input, "");
+		clearTimeout(pause);
+		state.hidden = true;
+		if (!/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(value) || value.split("/")[0].split(".").some((part) => Number(part) > 255)) return;
+		pause = setTimeout(async () => {
+			const mine = ++asked;
+			state.className = "new-vm-address-state checking";
+			state.replaceChildren(svgIcon("search"), el("span", { textContent: `Is ${value.split("/")[0]} free? Asking Network, Proxmox and the address itself…` }));
+			state.hidden = false;
+			let found = null;
+			try { found = await api("/api/proxmox/address?address=" + encodeURIComponent(value)); } catch (failure) { found = null; }
+			// Typed on meanwhile: the answer is about another address
+			if (mine !== asked || input.value.trim() !== value) return;
+			const said = addressState(found);
+			if (!said) { state.hidden = true; return; }
+			state.className = "new-vm-address-state " + said.tone;
+			state.replaceChildren(svgIcon(said.icon), el("span", { textContent: said.text }));
+			if (found.taken) taken(input, found.taken);
+			fillSuggested(form.elements.vlan, found.vlan);
+			fillSuggested(form.elements.gateway, found.gateway);
+		}, 450);
+	});
+	form.elements.vlan.addEventListener("input", (event) => { delete event.target.dataset.filled; });
 	// The only bridge, chosen already: its network's address and gateway suggested from the start
 	if (bridge.value) suggest(bridge.value);
 }

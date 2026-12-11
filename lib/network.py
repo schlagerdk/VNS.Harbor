@@ -18,6 +18,9 @@ import json
 import os
 import re
 import secrets
+import socket
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 NAME = re.compile(r"[^\x00-\x1f]{1,60}")
 PORTS = re.compile(r"\d{1,5}(?:-\d{1,5})?(?:\s*,\s*\d{1,5}(?:-\d{1,5})?)*")
@@ -458,3 +461,54 @@ def markdown(store, known=None, title="Network"):
 						 f"| {cell(written.get('ports'))} | {cell(note)} |")
 		lines += ["", f"{network['used_count']} used, {network['free_count']} free" + (f", {network['reserved_count']} set aside" if network["reserved_count"] else "") + (f": the first {network['next_free']}" if network["next_free"] else ""), ""]
 	return "\n".join(lines)
+
+
+def address_use(store, address, known=None):
+	"""An address as New VM is about to give it: the network it is in (its name, VLAN, gateway and first free address, as
+	kept here) and what uses it already (written in, set aside, a server Harbor knows, or its gateway)"""
+	ip = str(address_of(address))
+	network = containing(store, ip)
+	if not network:
+		return {"network": None, "used_by": ""}
+	found = next((item for item in overview(store, known)["networks"] if item["cidr"] == network["cidr"]), None) or {}
+	names = []
+	for item in found.get("used", []):
+		if item["ip"] != ip:
+			continue
+		if item["role"] == "gateway":
+			names.append("the gateway")
+		names += [server["name"] for server in item["servers"]]
+		if item.get("written") and item["written"].get("name"):
+			names.append(item["written"]["name"])
+	set_aside = next((span for span in found.get("reserved", [])
+		if int(ipaddress.ip_address(span["ip"])) <= int(ipaddress.ip_address(ip)) <= int(ipaddress.ip_address(span["last"]))), None)
+	if not names and set_aside:
+		names.append(f"set aside ({set_aside['written'].get('name') or 'a range'})")
+	return {"network": {key: network.get(key, "") for key in ("name", "cidr", "vlan", "gateway")} | {"next_free": found.get("next_free", "")},
+		"used_by": ", ".join(dict.fromkeys(name for name in names if name))}
+
+
+# Ports a machine is likely to listen on, or to refuse at: a refusal is an answer too (the machine is there)
+ANSWER_PORTS = (22, 80, 443, 445, 3389, 8006)
+
+
+def answers(address, timeout=1.0):
+	"""Whether anything answers at an address: a ping, or a port that is open or refuses. Not answering is no proof it
+	is free (a firewall may keep it quiet)"""
+	ip = str(address_of(address))
+	try:
+		if subprocess.run(["ping", "-c", "1", "-W", str(max(1, int(timeout))), ip], capture_output=True, timeout=timeout + 2).returncode == 0:
+			return True
+	except (OSError, subprocess.SubprocessError):
+		pass
+
+	def knock(port):
+		try:
+			with socket.create_connection((ip, port), timeout=timeout):
+				return True
+		except ConnectionRefusedError:
+			return True
+		except OSError:
+			return False
+	with ThreadPoolExecutor(max_workers=len(ANSWER_PORTS)) as executor:
+		return any(executor.map(knock, ANSWER_PORTS))

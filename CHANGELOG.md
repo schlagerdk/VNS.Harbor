@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.251] - Unreleased
+
+### Added
+- New VM: the address is asked about as it is typed, and said free or taken, and by what: Settings, Network (a server
+  Harbor knows, an address written in, a range set aside, the gateway), a VM or container in Proxmox, or anything that
+  answers at it (ping, or a port that is open or refuses). Make VM is refused on a taken address too
+- New VM: the VLAN and gateway are filled in from the address's network (as Settings, Network keeps it, else as the
+  other VMs and containers in it have them), never over what was typed; a bridge chosen suggests its network's first
+  free address
+
 ## [1.0.250] - 2026-12-11
 
 ### Added
