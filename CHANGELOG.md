@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.274] - Unreleased
+## [1.0.274] - 2026-12-11
 
 ### Fixed
 - Overview: a server whose sites are still read shows a small ring and Reading its sites… on the line of its name, after
