@@ -1420,6 +1420,7 @@ function userContext() {
 // member's chosen at the top have it, and the master's own settings are not shown as the member's
 function markServer() {
 	document.body.classList.toggle("is-master", Boolean(currentUser.master) && !serverContext && !currentUser.hosts_sites);
+	document.body.classList.toggle("master-no-sql", Boolean(currentUser.master) && !serverContext && currentUser.hosts_sql === false);
 	document.body.classList.toggle("on-member", Boolean(serverContext) && Boolean(currentUser.admin) && serverContext === pickedServer);
 }
 async function route() {
@@ -14644,6 +14645,9 @@ const onMasterItself = () => Boolean(currentUser?.master) && !serverContext && j
 // The master itself while it hosts no sites of its own (its Web Server off): no software, imports or tools there. One
 // that hosts sites itself is a server as any other there
 const masterHostsNothing = () => onMasterItself() && !currentUser?.hosts_sites;
+// A part of Software the master itself has no use for: .NET and Node.js while it hosts no sites, SQL Server while it
+// hosts no databases (SQL Server…: Hosts no databases). Each by itself: a master that is a SQL server only has SQL Server
+const masterLacks = (tab) => onMasterItself() && (tab === "sql" ? currentUser?.hosts_sql === false : !currentUser?.hosts_sites);
 // What is over on the master and each of its members, each said by its server
 async function usageOverEverywhere() {
 	const { over } = await api("/api/usage/over");
@@ -21425,11 +21429,14 @@ function fillUserAccess(access, owner, asTemplate = false) {
 	$("#dlg-user").classList.toggle("on-member-access", Boolean(userServer));
 	// A server with no SQL connections (no SQL Server on it, none added): no SQL Server part, unless they have it there
 	$("#dlg-user").classList.toggle("no-sql-access", Boolean(userServer || (usersData?.members || []).length) && !(data.connections || []).length && !access?.sql);
-	// A server that hosts no sites (a SQL Server's, a master that hosts none itself): its SQL Server alone
+	// A server that hosts no sites (a SQL Server's, a master that hosts none itself), or keeps its sites and has none: its
+	// SQL Server alone
 	$("#dlg-user").classList.toggle("no-web-access", userServer ? (currentUser.members_no_web || []).includes(userServer)
-		: Boolean((usersData?.members || []).length) && !currentUser.hosts_sites && !Object.keys(data.sites || {}).length && !access?.web);
-	// One that keeps its sites: theirs there stay theirs, and they make no new one there
-	$("#dlg-user").classList.toggle("closed-access", Boolean(userServer) && (currentUser.members_closed || []).includes(userServer));
+		: Boolean((usersData?.members || []).length) && (!currentUser.hosts_sites || currentUser.takes_sites === false) && !Object.keys(data.sites || {}).length && !access?.web);
+	// One that keeps its sites: theirs there stay theirs, and they make no new one there. This server too (a master set to
+	// Keeps its sites offered May create sites on itself)
+	$("#dlg-user").classList.toggle("closed-access", userServer ? (currentUser.members_closed || []).includes(userServer)
+		: Boolean(currentUser.hosts_sites) && currentUser.takes_sites === false);
 	// Once this server's sites are drawn: whether it may make environments for them
 	syncCreateEnvs();
 	// The servers above, their dots from what is filled in now (Cloudflare is set before this, the rest here)
@@ -21785,7 +21792,9 @@ function saveUserForm(close) {
 		// This server's access at the top, each member's (as chosen in the window, or as it was) under servers
 		const shown = userAccess();
 		userDrafts[userServer] = { ...(userDrafts[userServer] || {}), ...serverAccess(shown) };
-		const own = userServer ? { ...shown, ...serverAccess(userDrafts[""] || {}) } : shown;
+		const mine = userServer ? { ...shown, ...serverAccess(userDrafts[""] || {}) } : shown;
+		// This server keeping its sites: no new one made here, as on a member so set
+		const own = currentUser.hosts_sites && currentUser.takes_sites === false ? { ...mine, create_sites: false, create_envs: false } : mine;
 		// On a member that hosts no sites, no Web Server is kept (its part is not shown there)
 		const noWeb = (name, access) => (currentUser.members_no_web || []).includes(name) ? { ...access, web: false, create_sites: false, create_envs: false, sftp: false, sites: {} }
 			: (currentUser.members_closed || []).includes(name) ? { ...access, create_sites: false, create_envs: false } : access;
@@ -21987,11 +21996,11 @@ async function readLeftovers() {
 async function showServerTab(tab) {
 	// A master hosts nothing: its own Settings have no software (.NET, Node.js, SQL Server), its members' have; what was
 	// installed before it became one is shown until it is removed. Read once, in the background unless it is asked for.
-	if (!pickedServer && currentUser?.master && !currentUser.hosts_sites && !masterLeftovers) {
+	if (!pickedServer && MASTER_SOFTWARE.some(masterLacks) && !masterLeftovers) {
 		const reading = readLeftovers();
 		if (MASTER_SOFTWARE.includes(tab)) await reading;
 	}
-	const hostsNothing = !pickedServer && Boolean(currentUser?.master) && !currentUser.hosts_sites && joinedMembers().length > 0 && MASTER_SOFTWARE.includes(tab) && !masterLeftovers?.[tab];
+	const hostsNothing = !pickedServer && MASTER_SOFTWARE.includes(tab) && masterLacks(tab) && !masterLeftovers?.[tab];
 	if ((pickedServer && MASTER_WIDE_TABS.includes(tab)) || hostsNothing) {
 		tab = "settings";
 		history.replaceState(null, "", "#server/settings");
@@ -22251,14 +22260,14 @@ async function openServerTools() {
 	if (!list.childElementCount) list.replaceChildren(loadingState("Looking at the server…"));
 	try {
 		const status = await api("/api/server/tools");
-		const master = masterHostsNothing();
-		const what = master ? "left from before it became a master: its members host the sites" : "what this server has for its sites";
+		const master = MASTER_SOFTWARE.some(masterLacks);
+		const what = masterLacks(serverTab) ? "left from before it became a master: its members host the sites" : "what this server has for its sites";
 		$("#server-tools-os").textContent = status.os.name ? `${status.os.name} · ${what}` : what[0].toUpperCase() + what.slice(1);
 		// On the master: a part whose software is all removed leaves the menu, and General is shown in its place
 		if (master) {
 			masterLeftovers = leftoversOf(status);
 			markLeftovers();
-			if (MASTER_SOFTWARE.includes(serverTab) && !masterLeftovers[serverTab] && serverTabOpen("tools")) return go("#server/settings");
+			if (MASTER_SOFTWARE.includes(serverTab) && masterLacks(serverTab) && !masterLeftovers[serverTab] && serverTabOpen("tools")) return go("#server/settings");
 		}
 		list.replaceChildren(...serverToolCards(status));
 		toolsDrawn = true;
@@ -24475,8 +24484,8 @@ function serverCard(item, release) {
 		...(item.member || ownRoles ? [toolRow("Web Server", item.no_web ? (ownRoles ? "Hosts no sites: no user has a Web Server here" : "Hosts no sites: its SQL Server only") : item.closed ? "Keeps its sites: no new site or environment" : "Hosts sites",
 			{ on: !item.no_web })] : []),
 		// Only where it has a SQL Server of its own (one told by an older Harbor, which does not say, too)
-		...((item.member && item.sql_server !== false) || ownRoles ? [toolRow("SQL Server", item.sql_closed ? "Keeps its databases: none converted, moved or copied here" : "Takes new databases",
-			{ on: !item.sql_closed })] : []),
+		...((item.member && item.sql_server !== false) || ownRoles ? [toolRow("SQL Server", item.no_sql ? "Hosts no databases" : item.sql_closed ? "Keeps its databases: none converted, moved or copied here" : "Takes new databases",
+			{ on: !item.sql_closed && !item.no_sql })] : []),
 		// The system's own state too: lit where it can run Harbor (its Ubuntu and Python), as Member and Harbor are lit
 		toolRow("System", `${item.os || "—"} · Python ${item.python || "—"}`, { on: Boolean(item.compatible) }),
 		// Where it runs: without it, its state says so already (No Harbor, Mail server)
@@ -26080,11 +26089,13 @@ async function askWindowsSites(item) {
 // Whether a member's SQL Server takes new databases from Convert, Move and Copy, or keeps its own: a database never
 // ends up on a server it does not belong on. Cards, as Web Server…'s
 function askSqlState(item) {
-	const now = item.sql_closed ? "closed" : "on";
+	const now = item.no_sql ? "off" : item.sql_closed ? "closed" : "on";
 	let state = now;
-	const cards = el("div", { className: "type-cards", role: "radiogroup", ariaLabel: "SQL Server" }, ...[
+	// Three, as Web Server…'s: one that is no SQL server (a master whose members host the databases) hosts none
+	const cards = el("div", { className: "type-cards web-state-cards", role: "radiogroup", ariaLabel: "SQL Server" }, ...[
 		["on", "Takes new databases", "Convert, Move and Copy offer it as a server to put a database on"],
 		["closed", "Keeps its databases", "Its databases stay and are used as now; none is converted, moved or copied to it"],
+		["off", "Hosts no databases", item.this ? "None is put here, and SQL Server is not under its Software" : "None is converted, moved or copied to it: it is no SQL server"],
 	].map(([value, title, text]) => el("label", { className: "type-card" },
 		el("input", { type: "radio", name: "sql_state", value, checked: value === now, onchange: () => { state = value; } }),
 		el("span", { className: "tc-title", textContent: title }), el("span", { className: "tc-sub", textContent: text }))));

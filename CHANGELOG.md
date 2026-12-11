@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.287] - 2026-12-11
+
+### Added
+- SQL Server… has Hosts no databases, as Web Server… has Hosts no sites: none is converted, moved or copied there. On Harbor Master its Software follows each part by itself: .NET and Node.js while it hosts sites, SQL Server while it hosts databases. A master that keeps or takes databases, and hosts no sites, had no SQL Server to manage.
+
+### Fixed
+- A user on a master that keeps its sites has no May create sites there, as on a member so set, and no Web Server part where it has no site.
+
 ## [1.0.286] - 2026-12-11
 
 ### Fixed

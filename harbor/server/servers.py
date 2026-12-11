@@ -746,7 +746,8 @@ def here(system):
     return {"name": system.output("hostname", check=False) or "this server", "host": addresses[0] if addresses else "", "user": "", "port": 22,
             "this": True, "reachable": True, **judged(found),
             # Whether it hosts sites and takes new databases itself, as its card says it (Web Server… and SQL Server… on a master)
-            "no_web": web_state(system) == "off", "closed": web_state(system) == "closed", "sql_closed": sql_state(system) == "closed"}
+            "no_web": web_state(system) == "off", "closed": web_state(system) == "closed", "sql_closed": sql_state(system) != "on",
+            "no_sql": sql_state(system) == "off"}
 
 
 def status(system, name):
@@ -777,7 +778,7 @@ def status(system, name):
     result = remote(system, entry, "python3 -", input=STATUS, check=False)
     if not result.ok:
         # A mail server not answering: still one, as known from before (under Mail in Servers, not among Harbor's)
-        return {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": False,
+        return {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "no_sql": bool(entry.get("no_sql")), "reachable": False,
                 "mail": bool(entry.get("mail")), "mail_server": bool(entry.get("mailcow") or entry.get("mail")),
                 "error": (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no answer"], **move}
     try:
@@ -786,7 +787,7 @@ def status(system, name):
         found = {}
     remember_public(system, name, found.get("public", ""), found.get("fqdn"), found.get("admin_names"), bool(found.get("mailcow")))
     # Why Harbor must stay there, for Remove: sites of its own, or SQL connections here that reach it
-    found = {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": True, **judged(found),
+    found = {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "no_sql": bool(entry.get("no_sql")), "reachable": True, **judged(found),
              "keep_harbor": uninstall_blockers(system, name, entry, found), **move}
     # A mail server: mailcow there, and whether it is the one Mail uses
     found["mail"] = bool(entry.get("mail"))
@@ -957,36 +958,48 @@ def set_entry_web(system, name, state):
 # A server's SQL Server (Microsoft SQL Server and PostgreSQL) that keeps its databases and takes no new one from a
 # conversion, a move or a copy: a database never ends up on a server it does not belong on. On the server itself a
 # marker its admin reads; in each Servers that knows it, a flag on its entry (sql_closed). Create database on its SQL
-# Server page is still there: one made by hand is meant to be there
+# Server page is still there: one made by hand is meant to be there. One that hosts no databases (off, as a master that
+# is no SQL server) takes none either, and its SQL Server part is not shown on its own page (a master's Software)
 SQL_CLOSED = "/var/lib/harbor/no-new-databases"
-SQL_STATES = ("on", "closed")
+NO_SQL = "/var/lib/harbor/no-sql"
+SQL_STATES = ("on", "closed", "off")
 
 
 def sql_state(system):
-    """Whether this server's SQL Server takes new databases (on) or keeps its own only (closed)"""
-    return "closed" if system.path(SQL_CLOSED).exists() else "on"
+    """Whether this server's SQL Server takes new databases (on), keeps its own only (closed) or hosts none (off)"""
+    return "off" if system.path(NO_SQL).exists() else "closed" if system.path(SQL_CLOSED).exists() else "on"
 
 
 def set_sql_state(system, state):
     if state not in SQL_STATES:
         raise Stop(f"Choose {', '.join(SQL_STATES)}.")
-    marker = system.path(SQL_CLOSED)
-    if state == "closed":
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("This server's SQL Server takes no new database from Convert, Move or Copy (Harbor: harbor server sql on to change it).\n")
-        system.say("This server's SQL Server keeps its databases: none is converted, moved or copied here.")
-    else:
-        marker.unlink(missing_ok=True)
-        system.say("This server's SQL Server takes new databases.")
+    # Off takes no new database either: both markers, so what reads the older one alone (Convert) refuses it too
+    for path, wanted, text in ((SQL_CLOSED, state in ("closed", "off"), "This server's SQL Server takes no new database from Convert, Move or Copy"),
+                               (NO_SQL, state == "off", "This server hosts no databases")):
+        marker = system.path(path)
+        if wanted:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(f"{text} (Harbor: harbor server sql on to change it).\n")
+        else:
+            marker.unlink(missing_ok=True)
+    system.say({"on": "This server's SQL Server takes new databases.",
+                "closed": "This server's SQL Server keeps its databases: none is converted, moved or copied here.",
+                "off": "This server hosts no databases: none is converted, moved or copied here."}[state])
+
+
+def entry_sql_state(entry):
+    """A server in Servers: on, closed or off, as its entry is marked"""
+    return "off" if entry.get("no_sql") else "closed" if entry.get("sql_closed") else "on"
 
 
 def set_entry_sql(system, name, state):
-    """A server in Servers marked as taking new databases (on) or keeping its own (closed), here"""
+    """A server in Servers marked as taking new databases (on), keeping its own (closed) or hosting none (off: closed
+    too, so what reads sql_closed alone refuses it), here"""
     if state not in SQL_STATES:
         raise Stop(f"Choose {', '.join(SQL_STATES)}.")
     found = read_json(system.path(SERVERS)) or {}
     if name not in found:
         raise Stop(f"No server {name}.")
-    entry = {key: value for key, value in found[name].items() if key != "sql_closed"}
-    found[name] = {**entry, "sql_closed": True} if state == "closed" else entry
+    entry = {key: value for key, value in found[name].items() if key not in ("sql_closed", "no_sql")}
+    found[name] = {**entry, **({"sql_closed": True} if state in ("closed", "off") else {}), **({"no_sql": True} if state == "off" else {})}
     write_json(system.path(SERVERS), found)

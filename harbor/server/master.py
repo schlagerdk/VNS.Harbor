@@ -323,9 +323,10 @@ def introduce(system, only=None):
             elif item.get("no_web") or item.get("closed"):
                 # One that hosts no sites, or takes no new one, is no place for one there either
                 remote(system, entry, f"{REMOTE_HARBOR} servers web {shlex.quote(other)} {'off' if item.get('no_web') else 'closed'} --here", check=False)
-            if added.ok and item.get("sql_closed"):
-                # One whose SQL Server keeps its databases is no place to convert, move or copy one to there either
-                remote(system, entry, f"{REMOTE_HARBOR} servers sql {shlex.quote(other)} closed --here", check=False)
+            if added.ok and (item.get("sql_closed") or item.get("no_sql")):
+                # One whose SQL Server keeps its databases, or that hosts none, is no place to convert, move or copy one to
+                # there either
+                remote(system, entry, f"{REMOTE_HARBOR} servers sql {shlex.quote(other)} {'off' if item.get('no_sql') else 'closed'} --here", check=False)
     for line in said:
         system.warn(line)
     return said + share_windows(system, only=only)
@@ -441,8 +442,9 @@ def sql(system, name, state):
     set_entry_sql(system, name, state)
     for line in tell(system, name, f"server sql {state}", f"servers sql {shlex.quote(name)} {state} --here"):
         system.warn(line)
-    system.say(f"{name}'s SQL Server takes new databases." if state == "on"
-               else f"{name}'s SQL Server keeps its databases: none is converted, moved or copied there.")
+    system.say({"on": f"{name}'s SQL Server takes new databases.",
+                "closed": f"{name}'s SQL Server keeps its databases: none is converted, moved or copied there.",
+                "off": f"{name} hosts no databases: none is converted, moved or copied there."}[state])
 
 
 def web(system, name, state):

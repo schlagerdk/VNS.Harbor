@@ -303,6 +303,30 @@ class MasterTests(unittest.TestCase):
         main(["server", "sql", "on"], own)
         self.assertEqual(servers.sql_state(own), "on")
 
+    def test_a_server_that_hosts_no_databases(self):
+        """SQL Server… had no Hosts no databases, as Web Server… has: a master that is no SQL server could not say so. Off
+        is closed too, so Convert, Move and Copy refuse it as they refuse one that keeps its databases"""
+        self.servers({"sql": {"host": "10.0.0.5", "user": "root", "port": "22", "member": True},
+                      "web": {"host": "10.0.0.6", "user": "root", "port": "22", "member": True}})
+        system = self.system()
+        self.assertEqual(main(["servers", "sql", "sql", "off"], system), 0, system.said)
+        self.assertIn("root@10.0.0.6 python3 /opt/harbor/current/bin/harbor servers sql sql off --here", " ".join(system.commands))
+        entry = json.loads((self.root / "var/lib/harbor/servers.json").read_text())["sql"]
+        self.assertTrue(entry["no_sql"])
+        self.assertTrue(entry["sql_closed"])
+        main(["servers", "sql", "sql", "on"], self.system())
+        entry = json.loads((self.root / "var/lib/harbor/servers.json").read_text())["sql"]
+        self.assertNotIn("no_sql", entry)
+        self.assertNotIn("sql_closed", entry)
+        from harbor.server import servers
+        own = self.system()
+        main(["server", "sql", "off"], own)
+        self.assertEqual(servers.sql_state(own), "off")
+        self.assertTrue((self.root / "var/lib/harbor/no-new-databases").exists())
+        main(["server", "sql", "closed"], own)
+        self.assertEqual(servers.sql_state(own), "closed")
+        self.assertFalse((self.root / "var/lib/harbor/no-sql").exists())
+
     def test_a_server_keeps_its_sites_on_its_own(self):
         from harbor.server import servers
         system = self.system()

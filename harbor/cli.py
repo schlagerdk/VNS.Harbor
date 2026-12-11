@@ -591,7 +591,7 @@ def _servers(args, system):
             master.sql(system, args.name, args.state)
         else:
             servers.set_entry_sql(system, args.name, args.state)
-            system.say(f"{args.name}'s SQL Server {'takes new databases' if args.state == 'on' else 'keeps its databases'} here.")
+            system.say(f"{args.name} {({'on': 'takes new databases', 'closed': 'keeps its databases', 'off': 'hosts no databases'})[args.state]} here.")
     elif args.command == "set-host":
         servers.set_host(system, args.name, args.host)
     elif args.command == "rename":
@@ -1074,8 +1074,8 @@ def parser():
     command = server.add_parser("web", help="whether this server hosts sites (on), keeps its own and takes no new one (closed), or hosts none (off: a SQL Server's, say)")
     command.add_argument("state", choices=("on", "closed", "off"))
     command.set_defaults(handler=_server_web)
-    command = server.add_parser("sql", help="whether this server's SQL Server takes new databases from Convert, Move and Copy (on) or keeps its own (closed)")
-    command.add_argument("state", choices=("on", "closed"))
+    command = server.add_parser("sql", help="whether this server's SQL Server takes new databases from Convert, Move and Copy (on), keeps its own (closed), or hosts none (off: a master that is no SQL server, say)")
+    command.add_argument("state", choices=("on", "closed", "off"))
     command.set_defaults(handler=_server_sql)
     command = server.add_parser("fix-permissions", help="every site's permissions fixed each night, one of Harbor's own jobs: install it, run: the nightly run, status: as JSON")
     command.add_argument("state", choices=("install", "run", "status"))
@@ -1471,9 +1471,9 @@ def parser():
     command.add_argument("--user", required=True)
     command.add_argument("--domain", default="")
     command.set_defaults(handler=_servers)
-    command = other.add_parser("sql", help="whether a server's SQL Server takes new databases (on) or keeps its own (closed): on a master, told to it and the other members too")
+    command = other.add_parser("sql", help="whether a server's SQL Server takes new databases (on), keeps its own (closed) or hosts none (off): on a master, told to it and the other members too")
     command.add_argument("name")
-    command.add_argument("state", choices=("on", "closed"))
+    command.add_argument("state", choices=("on", "closed", "off"))
     command.add_argument("--here", action="store_true", help="only in this server's own Servers (as the master tells a member)")
     command.set_defaults(handler=_servers)
     command = other.add_parser("windows-sites", help="a Windows server's sites listed here (on), with folders left out, or not (off)")

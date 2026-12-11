@@ -9125,9 +9125,10 @@ def servers_command(data):
     if action == "sql":
         # Its SQL Server takes new databases from Convert, Move and Copy, or keeps its own
         state = data.get("state")
-        if state not in ("on", "closed"):
+        if state not in ("on", "closed", "off"):
             abort(400, "Choose whether its SQL Server takes new databases")
-        title = f"{name}'s SQL Server takes new databases" if state == "on" else f"{name}'s SQL Server keeps its databases"
+        title = {"on": f"{name}'s SQL Server takes new databases", "closed": f"{name}'s SQL Server keeps its databases",
+                 "off": f"{name} hosts no databases"}[state]
         if name == socket.gethostname().split(".")[0]:
             return title, ["/usr/bin/python3", HARBOR_COMMAND, "server", "sql", state], {}
         return title, harbor + ["sql", name, state], {}
@@ -11108,6 +11109,8 @@ def api_me():
                    members_closed=members_marked("closed"),
                    # This server itself: whether it hosts sites (harbor server web), and takes new ones
                    hosts_sites=web_state() != "off", takes_sites=web_state() == "on",
+                   # And whether it hosts databases (harbor server sql): off, a master shows no SQL Server under Software
+                   hosts_sql=not os.path.exists(NO_SQL),
                    # A master's user on a member: whether their environments may be made here, and on which others
                    create_envs=bool(user.get("create_envs")), envs_on=user.get("envs_on") or [],
                    # A member: its users are made on its master
@@ -15517,6 +15520,8 @@ def borrowed_connection(engine, host, port, identifier=""):
 
 # This server's SQL Server keeps its databases and takes no new one from Convert, Move or Copy (harbor server sql)
 SQL_CLOSED = "/var/lib/harbor/no-new-databases"
+# Hosts no databases (harbor server sql off): SQL_CLOSED is there with it, so Convert, Move and Copy refuse it too
+NO_SQL = "/var/lib/harbor/no-sql"
 
 
 def keeps_its_databases(connection):
