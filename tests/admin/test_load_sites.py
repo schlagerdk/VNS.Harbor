@@ -74,6 +74,35 @@ if (said([site(1)]) !== "1 site & 1 environment") throw new Error(said([site(1)]
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
+	def test_environments_of_a_server_that_does_not_answer_are_shown_where_they_are(self):
+		"""test-01 down hid its sites' environments on prod-01 everywhere: they were under its main sites, as last read"""
+		source = (APP / "static/app.js").read_text()
+		start = source.index("// Each member's sites as last read, shown as they come:")
+		compose = source[start:source.index("async function loadSites()")]
+		harness = compose + r"""
+let currentUser = {admin: true}, managedElsewhere = new Set();
+const serverNameOf = (host) => host.split(".")[0];
+const main = {name: "shop.example.com", environments: []};
+const env = {name: "shop.example.com", managed_by: {site: "shop.example.com", host: "test-01.example.com"}, environments: []};
+const shown = () => composeSites([], ["test-01", "prod-01"]).map((site) => site.harbor_server).sort().join(",");
+// Both answer: the environment is its main site's
+memberSitesRead["test-01"] = {state: "done", sites: [main], answered: true};
+memberSitesRead["prod-01"] = {state: "done", sites: [env], answered: true};
+if (shown() !== "test-01") throw new Error("both: " + shown());
+// test-01 does not answer: prod-01's environment is a site of its own, its main site still as last read
+memberSitesRead["test-01"] = {state: "quiet", sites: [main], answered: false};
+if (shown() !== "prod-01,test-01") throw new Error("quiet: " + shown());
+if (managedElsewhere.size) throw new Error("still hidden elsewhere");
+// Asked again, not answered yet: still shown
+memberSitesRead["test-01"] = {state: "loading", sites: [main], answered: false};
+if (shown() !== "prod-01,test-01") throw new Error("asked again: " + shown());
+// Read for the first time: it waits for it, not shown on its own a moment
+memberSitesRead["test-01"] = {state: "loading", sites: []};
+if (shown() !== "") throw new Error("first read: " + shown());
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
 	unittest.main()

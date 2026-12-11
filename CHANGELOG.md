@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.275] - Unreleased
+
+### Fixed
+- When a server does not answer (test-01 restarting), its sites' environments on other servers (prod-01) are shown
+  where they are, as sites of their own, in the list, Usage and everywhere else, instead of hidden under main sites that
+  only show what they last said. They go back under them when it answers again
+
 ## [1.0.274] - 2026-12-11
 
 ### Fixed

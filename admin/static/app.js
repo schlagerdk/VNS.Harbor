@@ -1650,14 +1650,20 @@ const memberProblems = {};
 let sitesFirstShown = null;
 // The list as it is: this server's sites and each member's read so far. An environment managed from a main site in the
 // list is that site's (shown under it there), not a site of its own; what it uses, measured on its own server, is put on
-// it where its main site lists it
+// it where its main site lists it. One whose main site's server does not answer now is a site of its own, where it is,
+// as if it had none: its main site there shows only what it last said, and the environment is up for itself
 function composeSites(local, userMembers) {
 	let loaded = [...local];
 	// A member's own admin site too (never listed with the sites): Settings' Admin site shows it on that member
 	for (const name of userMembers) loaded.push(...(memberSitesRead[name]?.sites || []).filter((site) => !site.admin || currentUser.admin).map((site) => ({ ...site, harbor_server: name })));
 	if (!userMembers.length) return loaded;
-	const named = new Set(loaded.map((site) => site.name));
-	const managed = loaded.filter((site) => site.harbor_server && site.managed_by?.site && named.has(site.managed_by.site));
+	const answers = (site) => !site.harbor_server || memberSitesRead[site.harbor_server]?.answered !== false;
+	// A main site is one not managed from elsewhere itself: the environment may have its name
+	const named = new Set(loaded.filter((site) => answers(site) && !site.managed_by).map((site) => site.name));
+	// Its main site's server read for the first time yet: it waits for it there, not shown on its own a moment
+	const firstRead = (site) => memberSitesRead[serverNameOf(site.managed_by.host)]?.answered === undefined
+		&& memberSitesRead[serverNameOf(site.managed_by.host)]?.state === "loading";
+	const managed = loaded.filter((site) => site.harbor_server && site.managed_by?.site && (named.has(site.managed_by.site) || firstRead(site)));
 	// By its server and name: the environment may have the name of its main site
 	managedElsewhere = new Set(managed.map((site) => `${site.harbor_server}|${site.name}`));
 	loaded = loaded.filter((site) => !managedElsewhere.has(`${site.harbor_server || ""}|${site.name}`));
@@ -1682,7 +1688,8 @@ async function loadSites() {
 	const siteMembers = userMembers.filter((name) => !(currentUser.members_no_web || []).includes(name));
 	for (const name of Object.keys(memberSitesRead)) if (!siteMembers.includes(name)) delete memberSitesRead[name];
 	// Each member asked at once, beside this server: one not shown yet spins in its group meanwhile
-	for (const name of siteMembers) if (!memberSitesRead[name] || memberSitesRead[name].state === "quiet") memberSitesRead[name] = { state: "loading", sites: memberSitesRead[name]?.sites || [] };
+	// One that did not answer last is still one that does not until it does: what it manages is shown where it is meanwhile
+	for (const name of siteMembers) if (!memberSitesRead[name] || memberSitesRead[name].state === "quiet") memberSitesRead[name] = { state: "loading", sites: memberSitesRead[name]?.sites || [], answered: memberSitesRead[name] ? false : undefined };
 	let local = null;
 	// What reads the list meanwhile (Export Site's databases, Usage) finds each member's sites as they were until its
 	// new ones come
@@ -1694,8 +1701,8 @@ async function loadSites() {
 		if (currentView === "site") renderSite(decodeURIComponent(location.hash.slice(6)));
 	};
 	const reads = siteMembers.map((name) => memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)
-		.then((there) => { memberSitesRead[name] = { state: "done", sites: there.sites || [] }; },
-			() => { memberSitesRead[name] = { state: "quiet", sites: memberSitesRead[name]?.sites || [] }; })
+		.then((there) => { memberSitesRead[name] = { state: "done", sites: there.sites || [], answered: true }; },
+			() => { memberSitesRead[name] = { state: "quiet", sites: memberSitesRead[name]?.sites || [], answered: false }; })
 		.then(show));
 	// Whose each domain is (an administrator's, the master's register): a site in one of them shows it
 	const [data] = await Promise.all([api("/api/sites"), readDomainOwners()]);
