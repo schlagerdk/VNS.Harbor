@@ -9,13 +9,24 @@ All notable changes to VNS Harbor are listed here, newest first.
   give it others from Harbor. Hotplug takes CPUs and memory while it runs (within the room chosen), else they wait for
   its restart; disks only grow, at once. A VM then takes them in use (Take in use); what Proxmox would refuse is said
   by its field as it is typed
+- Servers, Proxmox…: Change… there too, for every server Proxmox has, members or not (Health has it for this server and
+  the members only)
 
 ### Changed
-- Health, Now: load (CPU) first, then memory, then the disks with /boot before / and the rest
+- Turn on hotplug and New VM lay a VM's room for CPUs out as its node's: in one socket while it fits in one of the
+  node's, else over the node's sockets (room for 128 on a node of 2 × 64: 2 sockets of 64), so NUMA keeps its memory
+  by the CPUs that use it. It was the VM's sockets as they were
+- Health, Now: CPU first (Load renamed CPU, in % of what its CPUs can do as the other tiles, the load itself under it),
+  then memory, then the disks with
+  /boot before / and the rest; each tile with the icon of what it measures (CPU, memory, disk)
 - The server page's side menu, beside a part more than 100 px longer than it (Usage, Health), stays in view under the
   top bar, never taller than what the window shows of it, and scrolls on its own only then: its last items are reached
   without scrolling to the end of the part. Beside a shorter part, the page scrolls as before
 - Servers: Shell is no longer in a server's More menu; Terminal's server picker opens a shell on any server
+
+### Fixed
+- Number fields for whole numbers (CPUs, memory and disks in GB, ports, counts) take only digits: , . e + - were let in
+  and refused only after. Fields that take decimals (a size limit) are as before
 
 ## [1.0.253] - 2026-12-11
 

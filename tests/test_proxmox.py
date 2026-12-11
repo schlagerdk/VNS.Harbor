@@ -124,7 +124,7 @@ class ProxmoxTests(unittest.TestCase):
 		fake = FakeProxmox({**TEMPLATE, "hotplug": "network,disk,usb,cpu,memory", "numa": 1})
 		proxmox.create(SETTINGS, VALUES, [], connection=fake, sleep=lambda seconds: None)
 		config = next(body for method, path, body in fake.calls if method == "PUT" and path == "/nodes/pve02/qemu/205/config")
-		self.assertEqual((config["cores"], config["vcpus"]), (16, 16))
+		self.assertEqual((config["sockets"], config["cores"], config["vcpus"]), (1, 32, 16))
 		self.assertNotIn("hotplug", config)
 		# Turned off on the template (or on without NUMA, which adds nothing): its clones none
 		for template in ({**TEMPLATE, "hotplug": "network,disk,usb", "numa": 1}, {**TEMPLATE, "hotplug": "cpu,memory"}):
@@ -153,15 +153,22 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(found["waiting"], {"memory": {"now": "32768", "then": "49152"}})
 		fake = FakeProxmox()
 		proxmox.enable_hotplug(SETTINGS, guest, fake)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "cores": 16, "vcpus": 20}), fake.calls)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "sockets": 1, "cores": 32, "vcpus": 20}), fake.calls)
 		# Its room for CPUs as chosen: a VM with 4 got room for its node's 128 (cores 128), not chosen and not wanted
 		fake = FakeProxmox()
 		proxmox.enable_hotplug(SETTINGS, guest, fake, max_cpus=24)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "cores": 12, "vcpus": 20}), fake.calls)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "sockets": 1, "cores": 24, "vcpus": 20}), fake.calls)
 		for wrong in (33, 19):
 			with self.assertRaises(proxmox.ProxmoxError):
 				proxmox.enable_hotplug(SETTINGS, guest, FakeProxmox(), max_cpus=wrong)
 		self.assertEqual((proxmox.suggested_room(4, 128), proxmox.suggested_room(20, 32), proxmox.suggested_room(4, 0)), (8, 32, 8))
+		# Laid out as its node's CPUs: in one socket while they fit in one of its, else over its sockets (2 × 64 for 128)
+		node = {"cpus": 128, "sockets": 2}
+		self.assertEqual(proxmox.cpu_room(4, 128, node), {"sockets": 2, "cores": 64, "vcpus": 4})
+		self.assertEqual(proxmox.cpu_room(4, 8, node), {"sockets": 1, "cores": 8, "vcpus": 4})
+		self.assertEqual(proxmox.cpu_room(4, 64, node), {"sockets": 1, "cores": 64, "vcpus": 4})
+		self.assertEqual(proxmox.cpu_room(4, 96, node), {"sockets": 2, "cores": 48, "vcpus": 4})
+		self.assertEqual(proxmox.cpu_room(4, 96, {"cpus": 0, "sockets": 0}), {"sockets": 1, "cores": 96, "vcpus": 4})
 		self.assertEqual((found["node_cpus"], found["vcpus_then"], found["max_cpus_then"]), (32, 20, 20))
 		# Hotplug without NUMA adds nothing while it runs; "1" is Proxmox's default, "0" none
 		self.assertEqual(proxmox.hotplugged({"hotplug": "cpu,memory"}), set())

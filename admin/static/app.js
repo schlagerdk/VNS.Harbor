@@ -2042,6 +2042,20 @@ function toneServer(node, name) {
 	node.style.setProperty("--server-tone", serverTone(name));
 	return node;
 }
+// A number field for whole numbers (type=number with no step that takes decimals, and min not below 0): only digits
+// typed or pasted into it. The browser lets , . e + - in, and said "Give whole GB." only after
+function wholeNumberField(input) {
+	if (!(input instanceof HTMLInputElement) || input.type !== "number") return false;
+	const step = input.getAttribute("step");
+	return step !== "any" && !(step || "").includes(".") && Number(input.getAttribute("min") || 0) >= 0;
+}
+document.addEventListener("beforeinput", (event) => {
+	if (event.data && wholeNumberField(event.target) && /[^0-9]/.test(event.data)) event.preventDefault();
+});
+document.addEventListener("keydown", (event) => {
+	// Firefox has no beforeinput's data for a number field's , and .: its keys held back too
+	if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && /[^0-9]/.test(event.key) && wholeNumberField(event.target)) event.preventDefault();
+});
 // The top bar's height, for what stays in view under it (the server page's side menu): kept as it wraps or changes
 (() => {
 	const header = document.querySelector(".page-header");
@@ -12256,29 +12270,42 @@ function healthDiskOrder(mounts) {
 	const rank = (mount) => mount === "/boot" || mount.startsWith("/boot/") ? 0 : mount === "/" ? 1 : 2;
 	return [...mounts].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
+// How busy its CPUs are, in % as the other tiles: its load (the work running or waiting, a number with no unit) over its
+// CPUs; 100 % all of them busy, more work waiting past it
+function cpuPercent(load, cpus) {
+	const value = load / Math.max(1, cpus) * 100;
+	return value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+}
 function healthTiles(now, limits = {}, past = new Set()) {
-	// Coloured by how it is, not by what it measures: 10 % and 90 % memory do not look alike
-	const tile = (key, title, value, detail, limit) => {
+	// Each with the icon of what it measures (CPU, memory, a disk), coloured by how it is: 10 % and 90 % memory do not
+	// look alike. Its dot says the same at the title's end
+	const head = (icon, title, tone) => el("span", { className: "health-tile-title" },
+		el("span", { className: "health-tile-icon", ariaHidden: "true" }, svgIcon(icon)), el("span", { className: "health-tile-name", textContent: title }),
+		el("span", { className: "health-dot", style: `background:${tone}` }));
+	const bar = (percent, tone, limit) => el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, percent || 0))}%;background:${tone}` }),
+		...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : []));
+	const tile = (key, icon, title, value, detail, limit) => {
 		const level = healthLevel(value, limit, past.has(key)), tone = HEALTH_LEVELS[level];
 		return el("div", { className: `health-tile level-${level}` + (past.has(key) ? " past" : "") },
-			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${tone}` }), title),
+			head(icon, title, tone),
 			el("strong", { className: "health-tile-value", textContent: value }),
-			el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, parseFloat(value) || 0))}%;background:${tone}` }),
-				...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : [])),
+			bar(parseFloat(value), tone, limit),
 			el("small", { textContent: detail }));
 	};
 	const load = loadLevel(now.load, now.cpus);
-	// CPU, memory, then the disks: boot first, then the system's and the data's
+	// CPU, memory, then the disks: boot first, then the system's and the data's. The CPU's by its load (the work waiting
+	// for its CPUs): its bar full at as much as they all can do
 	return [
 		el("div", { className: `health-tile level-${load}` },
-			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${HEALTH_LEVELS[load]}` }), "Load"),
-			el("strong", { className: "health-tile-value", textContent: now.load.toFixed(2) }),
-			el("small", { textContent: `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
-		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
-		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
+			head("cpu", "CPU", HEALTH_LEVELS[load]),
+			el("strong", { className: "health-tile-value", textContent: `${cpuPercent(now.load, now.cpus)} %` }),
+			bar(cpuPercent(now.load, now.cpus), HEALTH_LEVELS[load]),
+			el("small", { textContent: `Load ${now.load.toFixed(2)} on ${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
+		tile("memory", "memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
+		...(now.swap === null ? [] : [tile("swap", "memory", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
 		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
 			const disk = now.disks[mount];
-			return tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk);
+			return tile("disk:" + mount, "hard-drive", `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk);
 		}),
 	];
 }
@@ -12395,8 +12422,8 @@ async function askResize(server, vm) {
 		: "Disks grow at once and the server takes them in use; CPUs and memory wait for its restart in Proxmox, as hotplug is off.";
 	openFormDialog({ icon: "server", title: `Change ${name}`, ok: "Save",
 		text: `${qemu ? "VM" : "Container"} ${vm.vmid} in Proxmox: ${proxmoxSizeText(vm)}.`,
-		fields: [el("div", { className: "ns-grid" }, labelled("cpus", "CPUs", fields.cpus), labelled("memory", "Memory (GB)", fields.memory)),
-			...(disks.length ? [el("div", { className: "ns-grid" }, ...disks)] : []),
+		// All in one row, side by side: CPUs, memory, then each disk (wrapped on a phone)
+		fields: [el("div", { className: "resize-grid" }, labelled("cpus", "CPUs", fields.cpus), labelled("memory", "Memory (GB)", fields.memory), ...disks),
 			el("p", { className: "hint", textContent: live })],
 		submit: async () => {
 			const problems = resizeProblems(values(), vm);
@@ -12408,9 +12435,11 @@ async function askResize(server, vm) {
 			const body = { server, ...(cpus !== now.cpus ? { cpus } : {}), ...(memory !== now.memory ? { memory_gb: memory } : {}), ...(Object.keys(grown).length ? { disks: grown } : {}) };
 			if (Object.keys(body).length === 1) return;
 			await api("/api/proxmox/resize", { json: body, server: "" });
-			// A VM's new disk, CPUs and memory taken in use on it (a container has them already)
-			if (qemu) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
-			else toast(`${name} has its new size.`);
+			// A VM's new disk, CPUs and memory taken in use on it (a container has them already): here when it is this server or
+			// a member, else on its own Health, where New hardware shows it
+			const reached = !server || joinedMembers().includes(server);
+			if (qemu && reached) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
+			else toast(qemu ? `${name} has its new size in Proxmox: take it in use on its own Health (Take in use).` : `${name} has its new size.`);
 			if (typeof openHealth === "function") await openHealth();
 		} });
 	for (const input of Object.values(fields)) input.addEventListener("input", judge);
@@ -12490,7 +12519,7 @@ function healthCards(data, server = "") {
 			: el("div", { className: "health-chart-grid" },
 				healthChart("Memory", samples, (item) => item.memory, { max: 100, unit: " %", limit: limits.memory, tone: HEALTH_TONES.memory }),
 				...(now.swap === null ? [] : [healthChart("Swap", samples, (item) => item.swap, { max: 100, unit: " %", limit: limits.swap, tone: HEALTH_TONES.swap })]),
-				healthChart(`Load (${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.load, { max: Math.max(1, ...samples.map((item) => item.load)) * 1.25, unit: "", digits: 2, tone: HEALTH_TONES.load }),
+				healthChart(`CPU (load on ${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.load, { max: Math.max(1, ...samples.map((item) => item.load)) * 1.25, unit: "", digits: 2, tone: HEALTH_TONES.load }),
 				...disks.map(([mount]) => healthChart(`Disk ${mount}`, samples, (item) => item.disks?.[mount]?.used, { max: 100, unit: " %", limit: limits.disk, tone: HEALTH_TONES.disk }))));
 	return [overview, charts, healthSites([{ data, server }])];
 }
@@ -23690,6 +23719,13 @@ async function askProxmoxGuest(item) {
 	openFormDialog({ icon: "cloud", title: `${item.name} in Proxmox`,
 		text: `${kind} ${guest.vmid} on ${node.name} · ${state} · ${guest.address}`,
 		fields: [el("div", { className: "ns-section proxmox-rows-head" }, "Health", el("span", { textContent: "Now, and the last hour as a line" })), rows, ...migrate],
+		// Its CPUs, memory and disks changed from here too, also on a server that is no member (Health has it only for members)
+		extra: [tonedButton("Change…", "pencil", "gray", () => run(async () => {
+			const server = item.this ? "" : item.name;
+			const vm = await api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" });
+			formDialog.close();
+			await askResize(server, vm);
+		}))],
 		ok: found.nodes.length ? "Migrate" : "", submit: async () => {
 			if (!target.value) throw new Error("Choose the node it moves to, or close the window.");
 			formDialog.close();

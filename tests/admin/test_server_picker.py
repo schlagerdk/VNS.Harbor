@@ -138,6 +138,10 @@ check(hotplugRoomProblem("8.5", vm), "Give a whole number of CPUs.");
 check(hotplugRoomProblem("8", vm), "");
 // CPU, memory, boot, data: the disks boot first, then /, then the rest
 check(healthDiskOrder(["/srv", "/", "/boot/efi", "/boot"]).join(" "), "/boot /boot/efi / /srv");
+// The CPU in % as the other tiles, not a load of 0.74 with no unit
+check(cpuPercent(0.74, 128), 0.6);
+check(cpuPercent(6, 8), 75);
+check(cpuPercent(12, 8), 150);
 // Change… on Health: its size said, and what Proxmox would refuse said by its field as it is typed
 const sized = { kind: "qemu", vcpus: 4, max_cpus: 8, cpu_hotplug: true, memory_hotplug: true, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
 check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · scsi0 40 GB");

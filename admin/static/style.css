@@ -3752,6 +3752,12 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-tile { display: grid; gap: 6px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .14); }
 .health-tile-title { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .health-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+/* What a tile measures, by its icon; how it is, by the dot at the title's end */
+.health-tile-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px;
+	background: rgba(88, 166, 255, .12); color: var(--blue); }
+.health-tile-icon .ico { width: 14px; height: 14px; margin: 0; }
+.health-tile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.health-tile-title .health-tile-name + .health-dot { margin-left: auto; }
 .health-tile-value { font-size: 22px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .health-tile small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .health-bar { position: relative; height: 6px; border-radius: 999px; background: var(--hover); }
@@ -3916,10 +3922,10 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .health-hardware { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .health-hardware[hidden] { display: none; }
 .health-hardware li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 12px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 9px; background: rgba(88, 166, 255, .07); font-size: 13px; }
-.health-hardware .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #79c0ff; }
+/* The row's own icon only: a button's keeps its own size and its space before the label */
+.health-hardware li > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #79c0ff; }
 .health-hardware li > span { color: var(--text); opacity: .85; }
 .health-hardware li > button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
-.health-hardware li > button .ico { color: inherit; }
 /* Needs attention, above the cards: what is wrong now, each with a way straight to it */
 .site-attention { margin: 0 0 14px; border: 1px solid rgba(248, 81, 73, .35); border-radius: 12px; overflow: hidden;
 	background: linear-gradient(110deg, rgba(248, 81, 73, .07), transparent 60%), var(--panel); }
@@ -5502,6 +5508,9 @@ dialog textarea.site-blocking-list { height: 58px; resize: none; }
 .site-blocking-response.missing .access-region { border-color: color-mix(in srgb, var(--red) 60%, var(--line)); }
 .site-blocking-response .field-error[hidden] { display: none; }
 label .field-error[hidden] { display: none; }
+/* Change… on Health: CPUs, memory and each disk side by side in one row, wrapped where there is no room */
+.resize-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 14px; align-items: start; }
+.resize-grid label { min-width: 0; }
 #form-dialog-fields:has(.site-blocking-response) .access-regions { margin-bottom: 10px; }
 .site-blocking-part[hidden] { display: none; }
 /* A choice as tiles (Reached from, what those kept out get): as the regions, but blue when chosen */
