@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.275] - Unreleased
+## [1.0.275] - 2026-12-11
 
 ### Fixed
 - When a server does not answer (test-01 restarting), its sites' environments on other servers (prod-01) are shown
