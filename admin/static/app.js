@@ -2042,6 +2042,37 @@ function toneServer(node, name) {
 	node.style.setProperty("--server-tone", serverTone(name));
 	return node;
 }
+// The top bar's height, for what stays in view under it (the server page's side menu): kept as it wraps or changes
+(() => {
+	const header = document.querySelector(".page-header");
+	if (!header || typeof ResizeObserver === "undefined") return;
+	new ResizeObserver(() => document.documentElement.style.setProperty("--page-header-height", `${header.offsetHeight}px`)).observe(header);
+})();
+// The server page's side menu, beside a part longer than it, as high as the window shows of it, from where it starts down
+// to the window's bottom: all of it in view whether the page is scrolled or not, and scrolled on its own only when even
+// that is too little. Beside a part shorter, or less than 100 px longer, it is as long as it is, and the page scrolls
+(() => {
+	let queued = false;
+	const fit = () => {
+		queued = false;
+		const nav = document.querySelector(".server-nav");
+		if (!nav || !nav.offsetParent) return;
+		if (getComputedStyle(nav).position !== "sticky") { nav.style.maxHeight = ""; return; }
+		// The part beside it not more than 100 px longer than the menu: the menu as long as it is, the page scrolled as one,
+		// no scroll of its own for so little
+		const beside = Math.max(0, ...[...nav.parentElement.children].filter((part) => part !== nav).map((part) => part.offsetHeight));
+		if (beside <= nav.scrollHeight + 100) { nav.style.maxHeight = "none"; return; }
+		nav.style.maxHeight = `${Math.max(160, window.innerHeight - Math.max(0, nav.getBoundingClientRect().top) - 16)}px`;
+	};
+	const queue = () => { if (!queued) { queued = true; requestAnimationFrame(fit); } };
+	window.addEventListener("scroll", queue, { passive: true });
+	window.addEventListener("resize", queue);
+	if (typeof ResizeObserver !== "undefined") document.addEventListener("DOMContentLoaded", () => {
+		const page = document.querySelector("#view-server");
+		if (page) new ResizeObserver(queue).observe(page);
+	});
+	queue();
+})();
 function svgIcon(name) {
 	const ns = "http://www.w3.org/2000/svg";
 	const svg = document.createElementNS(ns, "svg");
@@ -12220,6 +12251,11 @@ function drawHealth() {
 
 // What each measure is now, a tile each (the disks one each), the bar filled as far as it is used and the limit marked;
 // past: the keys past their limit. Health's Now, and Mail's Status for the mail server
+// The disks in the order they are read: /boot (and /boot/efi), then /, then the rest by name
+function healthDiskOrder(mounts) {
+	const rank = (mount) => mount === "/boot" || mount.startsWith("/boot/") ? 0 : mount === "/" ? 1 : 2;
+	return [...mounts].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
 function healthTiles(now, limits = {}, past = new Set()) {
 	// Coloured by how it is, not by what it measures: 10 % and 90 % memory do not look alike
 	const tile = (key, title, value, detail, limit) => {
@@ -12232,14 +12268,18 @@ function healthTiles(now, limits = {}, past = new Set()) {
 			el("small", { textContent: detail }));
 	};
 	const load = loadLevel(now.load, now.cpus);
+	// CPU, memory, then the disks: boot first, then the system's and the data's
 	return [
-		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
-		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
-		...Object.entries(now.disks || {}).map(([mount, disk]) => tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk)),
 		el("div", { className: `health-tile level-${load}` },
 			el("span", { className: "health-tile-title" }, el("span", { className: "health-dot", style: `background:${HEALTH_LEVELS[load]}` }), "Load"),
 			el("strong", { className: "health-tile-value", textContent: now.load.toFixed(2) }),
 			el("small", { textContent: `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
+		tile("memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
+		...(now.swap === null ? [] : [tile("swap", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
+		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
+			const disk = now.disks[mount];
+			return tile("disk:" + mount, `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk);
+		}),
 	];
 }
 // Hardware given in Proxmox while the server runs: a bigger disk, more CPUs or memory, taken in use with a button and no
@@ -12276,7 +12316,11 @@ function healthHardware(server) {
 	// Proxmox is the master's: asked of it, about this server or the member
 	if (currentUser?.member_of) return list;
 	api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" }).then((vm) => {
-		if (vm?.kind !== "qemu") return;
+		if (!vm?.kind) return;
+		// Its size in Proxmox, changed from here
+		show(row("server", `${vm.kind === "qemu" ? "VM" : "Container"} ${vm.vmid} in Proxmox`, proxmoxSizeText(vm),
+			tonedButton("Change…", "pencil", "gray", () => run(() => askResize(server, vm)))));
+		if (vm.kind !== "qemu") return;
 		const waiting = waitingText(vm);
 		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
 		const off = !vm.cpu_hotplug || !vm.memory_hotplug;
@@ -12291,6 +12335,86 @@ function healthHardware(server) {
 // The most CPUs a VM gets room for, offered: twice those in use, no more than its node has
 function hotplugRoom(vm) {
 	return Math.max(vm.vcpus, Math.min(vm.vcpus * 2, vm.node_cpus || vm.vcpus * 2));
+}
+// A VM's or container's size as Proxmox has it: its CPUs (a container's 0: all its node's), memory and disks
+function proxmoxSizeText(vm) {
+	const cpus = vm.kind === "qemu" ? vm.vcpus : vm.cores;
+	const gb = (value) => `${Math.round(value * 10) / 10} GB`;
+	return [cpus ? `${cpus} CPU${cpus === 1 ? "" : "s"}` : "all CPUs", `${gb(vm.memory_mb / 1024)} memory`,
+		...(vm.disks || []).map((disk) => `${disk.key} ${gb(disk.size_gb)}`)].join(" · ");
+}
+// What is wrong with a size typed for a VM or container, by field ("cpus", "memory", a disk's key): said as it is typed.
+// As Proxmox takes it: CPUs within a VM's room while hotplug is on, memory not lowered while it runs, disks only grown
+function resizeProblems(values, vm) {
+	const problems = {};
+	const whole = (value) => String(value).trim() !== "" && Number.isInteger(Number(value));
+	const cpus = Number(values.cpus), memory = Number(values.memory);
+	const most = vm.kind === "qemu" && vm.cpu_hotplug ? vm.max_cpus : vm.node_cpus;
+	if (!whole(values.cpus) || cpus < 1) problems.cpus = "Give a whole number of CPUs.";
+	else if (most && cpus > most) problems.cpus = vm.kind === "qemu" && vm.cpu_hotplug ? `Room for up to ${most} while it runs.` : `Its node has ${most}.`;
+	const memoryNow = vm.memory_mb / 1024;
+	if (!whole(values.memory) || memory < 1) problems.memory = "Give whole GB.";
+	else if (vm.kind === "qemu" && vm.memory_hotplug && memory < memoryNow) problems.memory = `Not below ${memoryNow} GB while it runs.`;
+	for (const disk of vm.disks || []) {
+		const value = values.disks?.[disk.key];
+		if (!whole(value)) problems[disk.key] = "Give whole GB.";
+		else if (Number(value) < disk.size_gb) problems[disk.key] = `Only grows: ${disk.size_gb} GB now.`;
+	}
+	return problems;
+}
+// A VM's or container's CPUs, memory and disks changed in Proxmox from here; then the server takes them in use. Hotplug
+// takes CPUs and memory while it runs, else they wait for its restart; disks grow at once
+async function askResize(server, vm) {
+	const name = server || PAGE_AS_LOADED.heading || "this server";
+	const qemu = vm.kind === "qemu";
+	const now = { cpus: qemu ? vm.vcpus : vm.cores || vm.node_cpus || 1, memory: Math.ceil(vm.memory_mb / 1024) };
+	const number = (key, value, min) => el("input", { name: key, type: "number", min, step: 1, required: true, value });
+	const fields = { cpus: number("cpus", now.cpus, 1), memory: number("memory", now.memory, 1) };
+	const errors = {};
+	const labelled = (key, title, input) => {
+		errors[key] = el("small", { className: "field-error", role: "alert", hidden: true });
+		return el("label", {}, title, input, errors[key]);
+	};
+	const disks = (vm.disks || []).map((disk) => {
+		fields[disk.key] = number(disk.key, Math.ceil(disk.size_gb), Math.ceil(disk.size_gb));
+		return labelled(disk.key, `Disk ${disk.key} (GB)`, fields[disk.key]);
+	});
+	const values = () => ({ cpus: fields.cpus.value, memory: fields.memory.value,
+		disks: Object.fromEntries((vm.disks || []).map((disk) => [disk.key, fields[disk.key].value])) });
+	const judge = () => {
+		const problems = resizeProblems(values(), vm);
+		for (const [key, small] of Object.entries(errors)) {
+			small.textContent = problems[key] || "";
+			small.hidden = !problems[key];
+			fields[key].setAttribute("aria-invalid", String(Boolean(problems[key])));
+		}
+		$("#form-dialog-ok").disabled = Object.keys(problems).length > 0;
+	};
+	const live = !qemu ? "All of it is taken while it runs."
+		: vm.cpu_hotplug && vm.memory_hotplug ? "CPUs and memory are added while it runs, and disks grow at once; the server then takes them in use."
+		: "Disks grow at once and the server takes them in use; CPUs and memory wait for its restart in Proxmox, as hotplug is off.";
+	openFormDialog({ icon: "server", title: `Change ${name}`, ok: "Save",
+		text: `${qemu ? "VM" : "Container"} ${vm.vmid} in Proxmox: ${proxmoxSizeText(vm)}.`,
+		fields: [el("div", { className: "ns-grid" }, labelled("cpus", "CPUs", fields.cpus), labelled("memory", "Memory (GB)", fields.memory)),
+			...(disks.length ? [el("div", { className: "ns-grid" }, ...disks)] : []),
+			el("p", { className: "hint", textContent: live })],
+		submit: async () => {
+			const problems = resizeProblems(values(), vm);
+			if (Object.keys(problems).length) throw new Error(Object.values(problems)[0]);
+			const typed = values();
+			const grown = Object.fromEntries(Object.entries(typed.disks).map(([key, value]) => [key, Number(value)])
+				.filter(([key, value]) => value > Math.ceil(vm.disks.find((disk) => disk.key === key).size_gb)));
+			const cpus = Number(typed.cpus), memory = Number(typed.memory);
+			const body = { server, ...(cpus !== now.cpus ? { cpus } : {}), ...(memory !== now.memory ? { memory_gb: memory } : {}), ...(Object.keys(grown).length ? { disks: grown } : {}) };
+			if (Object.keys(body).length === 1) return;
+			await api("/api/proxmox/resize", { json: body, server: "" });
+			// A VM's new disk, CPUs and memory taken in use on it (a container has them already)
+			if (qemu) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
+			else toast(`${name} has its new size.`);
+			if (typeof openHealth === "function") await openHealth();
+		} });
+	for (const input of Object.values(fields)) input.addEventListener("input", judge);
+	judge();
 }
 // What is wrong with the most CPUs typed for a VM, said as it is typed ("": nothing)
 function hotplugRoomProblem(typed, vm) {

@@ -196,6 +196,42 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(proxmox.address_neighbours(SETTINGS, "10.10.10.5", connection=Guests())["vlan"], "")
 		self.assertEqual(proxmox.address_neighbours(SETTINGS, "172.16.0.5", connection=Guests()), {"holder": None, "vlan": "", "bridge": "", "gateway": ""})
 
+	def test_a_vms_size_changed_from_harbor(self):
+		"""CPUs, memory and disks changed from Harbor, not in Proxmox: within its room while hotplug is on, disks only grown"""
+		class Sized(FakeProxmox):
+			def __init__(self, config):
+				super().__init__()
+				self.config = config
+
+			def request(self, method, path, body=None):
+				if method == "GET" and path == "/nodes/pve03/qemu/201/config":
+					self.calls.append((method, path, body))
+					return 200, "OK", json.dumps({"data": self.config})
+				if path == "/nodes/pve03/qemu/201/pending":
+					self.calls.append((method, path, body))
+					return 200, "OK", json.dumps({"data": []})
+				return super().request(method, path, body)
+		guest = {"kind": "qemu", "node": "pve03", "vmid": 201}
+		plugged = {"sockets": 1, "cores": 8, "vcpus": 4, "memory": "8192", "numa": 1, "hotplug": "network,disk,usb,cpu,memory",
+			"boot": "order=scsi0", "scsi0": "ceph-vm:vm-201-disk-0,size=40G", "ide2": "ceph-vm:vm-201-cloudinit,media=cdrom"}
+		fake = Sized(plugged)
+		proxmox.resize(SETTINGS, guest, cpus=6, memory_mb=12288, disks={"scsi0": 60}, connection=fake)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"vcpus": 6, "memory": 12288}), fake.calls)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/resize", {"disk": "scsi0", "size": "60G"}), fake.calls)
+		self.assertEqual(proxmox.guest_disks(plugged), [{"key": "scsi0", "size_gb": 40.0}])
+		# Past its room, memory lowered while it runs, a disk shrunk or unknown: refused, nothing changed
+		for wrong in ({"cpus": 9}, {"memory_mb": 4096}, {"disks": {"scsi0": 30}}, {"disks": {"scsi1": 30}}):
+			fake = Sized(plugged)
+			with self.assertRaises(proxmox.ProxmoxError):
+				proxmox.resize(SETTINGS, guest, connection=fake, **wrong)
+			self.assertFalse([call for call in fake.calls if call[0] == "PUT"])
+		# Without hotplug: cores, at its restart; shared evenly over its sockets
+		fake = Sized({"sockets": 2, "cores": 2, "memory": "8192", "scsi0": "ceph-vm:vm-201-disk-0,size=40G"})
+		proxmox.resize(SETTINGS, guest, cpus=8, memory_mb=4096, connection=fake)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"cores": 4, "memory": 4096}), fake.calls)
+		with self.assertRaises(proxmox.ProxmoxError):
+			proxmox.resize(SETTINGS, guest, cpus=5, connection=Sized({"sockets": 2, "cores": 2, "memory": "8192"}))
+
 	def test_a_template_without_cloud_init_is_refused(self):
 		fake = FakeProxmox({**TEMPLATE, "ide2": "none,media=cdrom"})
 		with self.assertRaises(proxmox.ProxmoxError) as said:

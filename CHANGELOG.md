@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.254] - Unreleased
+
+### Added
+- Health, on the master: a server's VM or container in Proxmox shown with its CPUs, memory and disks, and Change… to
+  give it others from Harbor. Hotplug takes CPUs and memory while it runs (within the room chosen), else they wait for
+  its restart; disks only grow, at once. A VM then takes them in use (Take in use); what Proxmox would refuse is said
+  by its field as it is typed
+
+### Changed
+- Health, Now: load (CPU) first, then memory, then the disks with /boot before / and the rest
+- The server page's side menu, beside a part more than 100 px longer than it (Usage, Health), stays in view under the
+  top bar, never taller than what the window shows of it, and scrolls on its own only then: its last items are reached
+  without scrolling to the end of the part. Beside a shorter part, the page scrolls as before
+
 ## [1.0.253] - 2026-12-11
 
 ### Fixes

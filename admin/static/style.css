@@ -2769,7 +2769,11 @@ dialog label.env-choice:has(input:checked) { border-color: var(--env-tone); back
 .server-page-title p { margin: 0; color: var(--muted); font-size: 13.5px; }
 /* A side menu of its parts, the part to its right; on a phone the menu is a row above it */
 .server-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; }
-.server-nav { position: sticky; top: 16px; display: grid; gap: 2px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+/* Kept in view under the top bar as the part beside it scrolls, never taller than what the window shows of it, scrolled
+   on its own only then: its last items reached without going to the end of a long part (Usage, Health) */
+.server-nav { position: sticky; top: calc(var(--page-header-height, 64px) + 16px); max-height: calc(100vh - var(--page-header-height, 64px) - 32px); /* made to fit what the window shows of it (app.js) */
+	overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: grid; align-content: start; gap: 2px; padding: 10px;
+	border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .server-nav-group { margin: 12px 10px 4px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .server-nav-group:first-child { margin-top: 4px; }
 .server-nav button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent;
@@ -2981,7 +2985,7 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 @media (max-width: 1000px) { #server-pane-tools .server-tools, #server-pane-users .users-list, #server-pane-templates .users-list, #servers-list, #server-settings-list, #server-updates-list { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
 	.server-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-	.server-nav { position: static; display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; }
+	.server-nav { position: static; display: flex; gap: 4px; max-height: none; padding: 6px; overflow-x: auto; overflow-y: visible; scrollbar-width: none; }
 	.server-nav::-webkit-scrollbar { display: none; }
 	.server-nav-group { display: none; }
 	.server-nav button { flex: none; width: auto; padding: 7px 11px; font-size: 13.5px; }

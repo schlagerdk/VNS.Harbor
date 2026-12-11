@@ -1021,7 +1021,10 @@ def hardware(settings, guest, connection=None):
 	restart: {kind, vmid, node, name, cpu_hotplug, memory_hotplug, vcpus, max_cpus, memory_mb, waiting: {key: {now, then}}}.
 	A container takes all of it while it runs: {kind: "lxc"}"""
 	if guest["kind"] != "qemu":
-		return {"kind": guest["kind"], "vmid": guest["vmid"], "node": guest["node"], "name": guest.get("name", "")}
+		config = call(settings, "GET", f"/nodes/{guest['node']}/lxc/{guest['vmid']}/config", connection=connection) or {}
+		return {"kind": guest["kind"], "vmid": guest["vmid"], "node": guest["node"], "name": guest.get("name", ""),
+			"cores": int(config.get("cores") or 0), "memory_mb": int(config.get("memory") or 0), "disks": guest_disks(config),
+			"node_cpus": node_cpus_of(settings, guest["node"], connection)}
 	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
 	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
 	pending = call(settings, "GET", f"{path}/pending", connection=connection) or []
@@ -1037,7 +1040,71 @@ def hardware(settings, guest, connection=None):
 		"cpu_hotplug": "cpu" in plugged, "memory_hotplug": "memory" in plugged,
 		"vcpus": vcpus, "max_cpus": max_cpus, "vcpus_then": vcpus_then, "max_cpus_then": max_then,
 		"node_cpus": node_cpus_of(settings, guest["node"], connection),
-		"memory_mb": int(config.get("memory") or 0), "waiting": waiting}
+		"memory_mb": int(config.get("memory") or 0), "disks": guest_disks(config), "waiting": waiting}
+
+
+def guest_disks(config):
+	"""A VM's or container's disks, by their key and size in GB: [{key, size_gb}] (no CD drive, cloud-init drive or disk
+	left unused)"""
+	found = []
+	for key in sorted(config):
+		value = str(config[key])
+		if re.fullmatch(r"(scsi|virtio|sata|ide)\d+|rootfs|mp\d+", key) and "media=cdrom" not in value and "cloudinit" not in value:
+			size = disk_size(value)
+			if size:
+				found.append({"key": key, "size_gb": round(size, 1)})
+	return found
+
+
+def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None):
+	"""A VM's or container's CPUs, memory and disks changed from Harbor (harbor's Change… on Health): what hotplug takes
+	while it runs at once, the rest at its restart. Disks only grow, and memory taken while it runs is not given back
+	while it runs. Its hardware as it is then"""
+	found = hardware(settings, guest, connection)
+	kind, path = guest["kind"], f"/nodes/{guest['node']}/{guest['kind']}/{guest['vmid']}"
+	body = {}
+	if kind == "qemu":
+		config = call(settings, "GET", f"{path}/config", connection=connection) or {}
+		sockets = int(config.get("sockets") or 1)
+		if cpus and cpus != found["vcpus"]:
+			if found["cpu_hotplug"]:
+				if cpus > found["max_cpus"]:
+					raise ProxmoxError(f"It has room for up to {found['max_cpus']} CPUs: more takes more room (Change… on Hotplug), and a restart.")
+				body["vcpus"] = cpus
+			else:
+				if cpus % sockets:
+					raise ProxmoxError(f"It has {sockets} sockets: give a number of CPUs they share evenly.")
+				body["cores"] = cpus // sockets
+				if config.get("vcpus"):
+					body["vcpus"] = cpus
+		if memory_mb and memory_mb != found["memory_mb"]:
+			if found["memory_hotplug"] and memory_mb < found["memory_mb"]:
+				raise ProxmoxError("Memory added while it runs is not given back while it runs: lower it in Proxmox, then restart it.")
+			body["memory"] = memory_mb
+	else:
+		if cpus and cpus != found["cores"]:
+			body["cores"] = cpus
+		if memory_mb and memory_mb != found["memory_mb"]:
+			body["memory"] = memory_mb
+	if found.get("node_cpus") and cpus > found["node_cpus"]:
+		raise ProxmoxError(f"Its node has {found['node_cpus']} CPUs: no more.")
+	sizes = {item["key"]: item["size_gb"] for item in found["disks"]}
+	grown = {}
+	for key, size in (disks or {}).items():
+		if key not in sizes:
+			raise ProxmoxError(f"It has no disk {key}.")
+		if size < sizes[key]:
+			raise ProxmoxError(f"A disk only grows: {key} has {sizes[key]:g} GB.")
+		if size > sizes[key]:
+			grown[key] = size
+	if body:
+		call(settings, "PUT", f"{path}/config", body, connection)
+	for key, size in grown.items():
+		upid = call(settings, "PUT", f"{path}/resize", {"disk": key, "size": f"{int(size)}G"}, connection)
+		# A container's resize is a task of its own: waited for, as its filesystem grows in it
+		if isinstance(upid, str) and upid.startswith("UPID:"):
+			wait(settings, guest["node"], upid, connection=connection)
+	return hardware(settings, guest, connection)
 
 
 def node_cpus_of(settings, node, connection=None):

@@ -8095,6 +8095,33 @@ def api_proxmox_hardware():
     return jsonify(found)
 
 
+@app.route("/api/proxmox/resize", methods=["POST"])
+def api_proxmox_resize():
+    """A server's VM or container given other CPUs, memory or disks in Proxmox from Harbor: hotplug takes what it can
+    while it runs, the rest waits for its restart; the server then takes it in use (Take in use)"""
+    require_admin()
+    from harbor.server import proxmox
+    data = request.get_json(silent=True) or {}
+    server = str(data.get("server") or "")
+    number = lambda value: isinstance(value, int) and not isinstance(value, bool)
+    cpus, memory_gb, disks = data.get("cpus") or 0, data.get("memory_gb") or 0, data.get("disks") or {}
+    if not number(cpus) or not 0 <= cpus <= 1024:
+        abort(400, "Give its CPUs")
+    if not number(memory_gb) or not 0 <= memory_gb <= 16384:
+        abort(400, "Give its memory in GB")
+    if not isinstance(disks, dict) or not all(re.fullmatch(r"[a-z]{2,6}\d{0,2}", str(key)) and number(size) and 0 < size <= 1048576 for key, size in disks.items()):
+        abort(400, "Give its disks in GB")
+    settings, guest, failed = proxmox_guest_of(server)
+    if failed:
+        return failed
+    try:
+        found = proxmox.resize(settings, guest, cpus=cpus, memory_mb=memory_gb * 1024, disks=disks)
+    except proxmox.ProxmoxError as exc:
+        return error(f"Proxmox: {exc}", 502)
+    audit(f"Changed VM {guest['vmid']} ({server or 'this server'}) in Proxmox: {cpus or '-'} CPUs, {memory_gb or '-'} GB memory, disks {disks or '-'}")
+    return jsonify(found)
+
+
 @app.route("/api/proxmox/choices")
 def api_proxmox_choices():
     """What New VM chooses among: the templates, the nodes online, the bridges and the next free ID (nothing is chosen for

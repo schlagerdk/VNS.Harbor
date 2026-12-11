@@ -116,7 +116,7 @@ check(shellTabOf("", found).id, 1);
 
     def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
         source = APP.read_text()
-        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("// Hotplug turned on for a VM, or its room")]
+        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("// Hotplug turned on for a VM, or its room")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxSizeText("):source.index("async function askResize(")]
         harness = """
 const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
 check(hardwareText({ disks: [{ mount: "/", now_gb: 39, new_gb: 59.9 }], cpus: 2, memory_gb: 16 }), "/ 39 → 59.9 GB · 2 CPUs · 16 GB memory");
@@ -136,6 +136,16 @@ check(hotplugRoomProblem("2", vm), "It has 4 in use: no fewer.");
 check(hotplugRoomProblem("", vm), "Give a whole number of CPUs.");
 check(hotplugRoomProblem("8.5", vm), "Give a whole number of CPUs.");
 check(hotplugRoomProblem("8", vm), "");
+// CPU, memory, boot, data: the disks boot first, then /, then the rest
+check(healthDiskOrder(["/srv", "/", "/boot/efi", "/boot"]).join(" "), "/boot /boot/efi / /srv");
+// Change… on Health: its size said, and what Proxmox would refuse said by its field as it is typed
+const sized = { kind: "qemu", vcpus: 4, max_cpus: 8, cpu_hotplug: true, memory_hotplug: true, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
+check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · scsi0 40 GB");
+check(proxmoxSizeText({ kind: "lxc", cores: 0, memory_mb: 2048, disks: [] }), "all CPUs · 2 GB memory");
+check(JSON.stringify(resizeProblems({ cpus: "6", memory: "12", disks: { scsi0: "60" } }, sized)), "{}");
+check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "30" } }, sized)),
+	JSON.stringify({ cpus: "Room for up to 8 while it runs.", memory: "Not below 8 GB while it runs.", scsi0: "Only grows: 40 GB now." }));
+check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, cpu_hotplug: false, memory_hotplug: false, disks: [] }).cpus, "Its node has 128.");
 """
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
