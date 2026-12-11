@@ -12210,6 +12210,8 @@ const HEALTH_WAIT = 15000;
 // A server's health read, neither reading still nor failed
 const healthReady = (server) => Boolean(healthOf?.[server]) && !healthOf[server].error && !healthOf[server].loading;
 async function openHealth() {
+	// Its hardware read anew: Health opened again, or after a change there (Change…, hotplug, a reboot)
+	healthHardwareRead.clear();
 	const list = $("#server-health-list");
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the server's health…"));
@@ -12357,8 +12359,23 @@ function waitingText(vm) {
 	if (vm.max_cpus_then !== vm.max_cpus) parts.push(`room for up to ${vm.max_cpus_then} CPUs (now ${vm.max_cpus})`);
 	return parts.join(" · ");
 }
+// What each server's hardware rows were read as, kept while Health is open: it is drawn again as each server answers,
+// and read anew each time its rows came in a moment after the rest, out of nowhere. Read anew when Health is opened
+const healthHardwareRead = new Map();
+function healthHardwareOf(server) {
+	if (!healthHardwareRead.has(server)) {
+		const asked = {
+			found: api("/api/health/hardware", { server }).catch(() => null),
+			// Proxmox is the master's: asked of it, about this server or the member
+			vm: currentUser?.member_of ? Promise.resolve(null) : api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" }).catch(() => null),
+		};
+		asked.both = Promise.all([asked.found, asked.vm]).then(([found, vm]) => Object.assign(asked, { done: true, found, vm }));
+		healthHardwareRead.set(server, asked);
+	}
+	return healthHardwareRead.get(server);
+}
 function healthHardware(server) {
-	const list = el("ul", { className: "health-hardware", hidden: true });
+	const list = el("ul", { className: "health-hardware" });
 	const show = (...rows) => {
 		list.append(...rows);
 		list.hidden = !list.childElementCount;
@@ -12366,15 +12383,12 @@ function healthHardware(server) {
 	// Its buttons together at the row's end, side by side (each pushed right on its own, two stood apart on two lines)
 	const row = (icon, title, text, ...buttons) => el("li", {}, svgIcon(icon), el("strong", { textContent: title }), el("span", { textContent: text }),
 		...(buttons.length ? [el("span", { className: "health-hardware-actions" }, ...buttons)] : []));
-	api("/api/health/hardware", { server }).then((found) => {
-		if (!found?.any) return;
-		show(row("plus", "New hardware", hardwareText(found), tonedButton("Take in use", "play", "green", () => run(async () => {
+	const draw = ({ found, vm }) => {
+		list.replaceChildren();
+		list.hidden = true;
+		if (found?.any) show(row("plus", "New hardware", hardwareText(found), tonedButton("Take in use", "play", "green", () => run(async () => {
 			await openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true });
 		}))));
-	}).catch(() => {});
-	// Proxmox is the master's: asked of it, about this server or the member
-	if (currentUser?.member_of) return list;
-	api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" }).then((vm) => {
 		if (!vm?.kind) return;
 		// Its size in Proxmox, changed from here
 		show(row("server", `${vm.kind === "qemu" ? "VM" : "Container"} ${vm.vmid} in Proxmox`, proxmoxSizeText(vm),
@@ -12384,14 +12398,21 @@ function healthHardware(server) {
 		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
 		const off = !vm.cpu_hotplug || !vm.memory_hotplug;
 		// Rebooted from here when something waits for it (through Proxmox, which takes it in), not only from Servers
-		const reboot = () => tonedButton("Reboot…", "restart", "orange", () => run(() => server ? restartListedServer({ name: server }) : restartServer()));
+		const reboot = () => tonedButton("Reboot…", "restart", "orange", () => run(() => server && server !== serverContext ? restartListedServer({ name: server }) : restartServer()));
 		if (waiting) show(row("restart", "Waits for a reboot", `${waiting} in Proxmox: ${off ? "hotplug of CPUs and memory is off" : "Proxmox could not add it while it runs"}`,
 			...(pending ? [] : [reboot()])));
 		if (pending) show(row("restart", "Hotplug after a reboot", "CPUs and memory can be added while it runs once the VM has rebooted in Proxmox", reboot(),
 			tonedButton("Change…", "pencil", "gray", () => run(() => askHotplug(server, vm)))));
 		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's reboot",
 			tonedButton("Turn on hotplug…", "cpu", "green", () => run(() => askHotplug(server, vm)))));
-	}).catch(() => {});
+	};
+	// Read already: drawn at once. Else a row saying it is asked, in their place until they come
+	const asked = healthHardwareOf(server);
+	if (asked.done) draw(asked);
+	else {
+		list.append(el("li", { className: "health-hardware-loading" }, loadingState("Asking about its hardware…", "span")));
+		asked.both.then(() => draw(asked));
+	}
 	return list;
 }
 // The most CPUs a VM gets room for, offered: twice those in use, no more than its node has
@@ -12841,7 +12862,9 @@ function askOsUpdate(updates, start = null, serves = "the sites") {
 async function restartListedServer(item) {
 	if (!await ask({ title: `Reboot ${item.name}?`, message: `${item.name} reboots: its sites, SQL Server and admin are away for the minute or two it takes, and start again by themselves. Type ${item.name} to confirm.`,
 		match: item.name, ok: "Reboot" })) return;
-	await runServers({ action: "reboot", name: item.name });
+	// Run by the server whose page this is, which knows it: not by the member whose section on Health the button sits
+	// in, which does not know itself as a server
+	await runServers({ action: "reboot", name: item.name }, { server: serverContext, fixed: true });
 }
 async function restartServer() {
 	const name = pickedServer || PAGE_AS_LOADED.heading || "the server";
@@ -24159,8 +24182,8 @@ function askServerOrder() {
 			if (serverTabOpen("servers")) await openServers();
 		} });
 }
-async function runServers(payload) {
-	const t = await openTask({ kind: "servers", ...payload });
+async function runServers(payload, where = {}) {
+	const t = await openTask({ kind: "servers", ...payload }, where);
 	if (t) t.afterTask = async () => {
 		// A Windows server's sites listed or left out: Web Server's list as it is now
 		if (payload.action === "windows_sites") refreshWindowsSites(true);

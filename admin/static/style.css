@@ -3921,6 +3921,10 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 /* Hardware given in Proxmox and not in use yet, or waiting for a restart: as what is past its limit, in blue */
 .health-hardware { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .health-hardware[hidden] { display: none; }
+/* While it is asked: a quiet row with a small spinner, not the blue of a row that says something */
+.health-hardware li.health-hardware-loading { border-style: dashed; border-color: var(--line); background: transparent; color: var(--muted); }
+.health-hardware-loading .loading-state { display: flex; align-items: center; gap: 10px; padding: 0; font-size: 13px; }
+.health-hardware-loading .loading-ring { width: 16px; height: 16px; filter: none; }
 .health-hardware li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 12px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 9px; background: rgba(88, 166, 255, .07); font-size: 13px; }
 /* The row's own icon only: a button's keeps its own size and its space before the label */
 .health-hardware li > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #79c0ff; }

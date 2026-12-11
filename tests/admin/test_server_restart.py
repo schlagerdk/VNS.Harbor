@@ -57,6 +57,16 @@ class ServerRestartTests(unittest.TestCase):
 		self.assertRegex(card, re.escape('...(updates.reboot ? [tonedButton("Reboot…", "restart", "orange", restartServer)] : [])'))
 		self.assertIn('api("/api/health/reboot", { json: {} })', source)
 
+	def test_a_member_rebooted_from_its_section_is_rebooted_by_the_server_whose_page_it_is(self):
+		"""Reboot… on a member's hardware row on the master's Health ran on the member (its section's server), which knows
+		no server by its own name: No server min-test"""
+		source = JS.read_text()
+		listed = source[source.index("async function restartListedServer("):source.index("async function restartServer(")]
+		self.assertIn('runServers({ action: "reboot", name: item.name }, { server: serverContext, fixed: true })', listed)
+		self.assertIn("async function runServers(payload, where = {}) {\n\tconst t = await openTask({ kind: \"servers\", ...payload }, where);", source)
+		# The server picked at the top reboots itself
+		self.assertIn("server && server !== serverContext ? restartListedServer({ name: server }) : restartServer()", source)
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.259] - Unreleased
+
+### Fixed
+- Health: a server's hardware rows (its VM in Proxmox, hotplug, new hardware) show a small spinner while they are asked,
+  and are read once while Health is open. They came in a moment after the rest, out of nowhere, and were asked again
+  each time a server answered
+- Reboot… on a member's hardware row on the master's Health failed with "No server …": it ran on the member itself,
+  not on the server whose page it is
+
 ## [1.0.258] - 2026-12-11
 
 ### Fixed
