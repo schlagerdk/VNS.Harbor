@@ -88,7 +88,7 @@ class PublishApiTests(unittest.TestCase):
                        HARBOR_COMMAND=str(self.harbor), me=lambda: access.find(config, "u1"), PUBLISH_UPLOADS=str(self.root / "incoming"),
                        # The rest of protect(): a logged-in session, its CSRF token "t"
                        hmac=__import__("hmac"), session={"csrf": "t"}, urlparse=__import__("urllib.parse").parse.urlparse,
-                       redirect=lambda path: ("", 302), session_user=lambda: access.find(config, "u1"), harbor_token_site=lambda header: None)
+                       redirect=lambda path: ("", 302), session_user=lambda: access.find(config, "u1"), harbor_token_site=lambda header: None, AI_CLAUDE_PREFIX="/api/ai/claude/")
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "publish api", "exec"), self.ns)
         self.client = app.test_client()
 
@@ -144,7 +144,7 @@ class LoginCsrfTests(unittest.TestCase):
         self.ns = dict(login_locked=lambda ip: False, client_ip=lambda: "192.0.2.1", never_blocked=lambda ip: True, app=app, request=request, jsonify=jsonify, g=g, hmac=__import__("hmac"), secrets=__import__("secrets"),
                        session=session, urlparse=__import__("urllib.parse").parse.urlparse, access=access, cfg={},
                        redirect=lambda path: ("redirect " + path, 302), session_user=lambda: None, harbor_token_site=lambda header: None,
-                       render_template=lambda name, **values: f"{name}: {values['error']}", sign_in_page=lambda: {"forgot": False})
+                       render_template=lambda name, **values: f"{name}: {values['error']}", sign_in_page=lambda: {"forgot": False}, AI_CLAUDE_PREFIX="/api/ai/claude/")
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "protect", "exec"), self.ns)
         app.add_url_rule("/login", "login", lambda: "signed in", methods=["GET", "POST"])
         app.add_url_rule("/logout", "logout", lambda: "signed out", methods=["POST"])

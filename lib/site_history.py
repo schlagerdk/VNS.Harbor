@@ -1,0 +1,502 @@
+"""A site's history (phase 19): what changed in a site's folder, whoever changed it, and a way back for each file.
+
+Each folder (a site's main folder, an environment's here) has a git repository of its own outside it, in
+/var/lib/harbor/history, so the site has no .git, nothing of it is published, and the site cannot change it. Harbor
+takes snapshots by itself (no commits, no messages to write): when the history starts, every few minutes when
+something changed, before each AI message, after a publish, before a rollback and when the user accepts what is there.
+Changes are what differs from the start (the history's start, the last publish or the last Accept): made in Umbraco,
+over SFTP, in Files, by AI or by a publish alike. Each file has its versions, one for each snapshot it changed in, and
+is rolled back to the one chosen, keeping the owner and mode it had.
+
+Logs, builds, caches, media and databases are left out (EXCLUDE): they are not the site's work, and some are large.
+Snapshots older than the months chosen under Settings (KEEP_CHOICES) go each night: the one at the limit becomes the
+history's first, so nothing after it changes (prune).
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+
+HISTORY = "/var/lib/harbor/history"
+# What a site's history leaves out: written by Harbor into the repository (info/exclude), never into the site
+EXCLUDE = """# Written by Harbor: logs, builds, caches, media, databases and Harbor's own files are not a site's history
+*.log
+logs/
+Logs/
+log/
+bin/
+obj/
+_publish/
+node_modules/
+.git/
+.vs/
+.idea/
+.vscode/
+.vns-publish/
+scripts/
+umbraco/Data/
+umbraco/Logs/
+umbraco/mediacache/
+umbraco/Data/TEMP/
+wwwroot/umbraco/
+App_Data/
+wwwroot/media/
+/media/
+TEMP/
+temp/
+cache/
+*.dll
+*.pdb
+*.exe
+*.so
+*.nupkg
+*.zip
+*.gz
+*.tar
+*.7z
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-journal
+*.mdf
+*.ldf
+*.bak
+.harbor*
+vns-harbor.json
+*.deps.json
+*.runtimeconfig.json
+*.runtimeconfig.*.json
+*.staticwebassets*.json
+"""
+# A file larger than this is not kept (git would hold every version of it)
+MAX_FILE = 5 * 1024 * 1024
+# Snapshots listed to compare with
+SNAPSHOTS_SHOWN = 60
+REASONS = {"start": "History started", "ai": "Before an AI message", "publish-before": "Before a publish",
+           "publish-after": "After a publish", "nightly": "Nightly", "accept": "Accepted", "rollback": "Before a rollback",
+           "auto": "Changed"}
+# The snapshots the list of changes starts from: the others are versions between them
+STARTS = ("start", "accept", "publish-after")
+# A file's versions listed
+VERSIONS_SHOWN = 100
+# How long snapshots are kept (Settings): months, 0 for all of them
+SETTINGS = "/var/lib/harbor/history.json"
+KEEP_CHOICES = (0, 1, 3, 6, 9, 12)
+KEEP_DEFAULT = 12
+MONTH = 30.44 * 86400
+
+
+def git_dir(folder):
+	"""The repository of a folder: by its path under /var/www, readable as a name"""
+	real = os.path.realpath(folder)
+	name = real.strip("/").replace("/", "%")
+	if len(name) > 180:
+		name = name[:150] + "-" + hashlib.sha256(real.encode()).hexdigest()[:16]
+	return os.path.join(HISTORY, name + ".git")
+
+
+def git(folder, *args, check=True, text=True, timeout=300):
+	gitdir = git_dir(folder)
+	return subprocess.run(["git", f"--git-dir={gitdir}", f"--work-tree={os.path.realpath(folder)}",
+                           "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                           "-c", "core.quotepath=off", "-c", "user.name=Harbor", "-c", "user.email=harbor@localhost",
+                           "-c", "core.autocrlf=false", "-c", "gc.auto=0", *args],
+                          cwd=os.path.realpath(folder), capture_output=True, text=text, check=check, timeout=timeout)
+
+
+def started(folder):
+	return os.path.isfile(os.path.join(git_dir(folder), "HEAD")) and head(folder) != ""
+
+
+def head(folder):
+	found = git(folder, "rev-parse", "--verify", "-q", "HEAD", check=False)
+	return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def ensure(folder, skip=()):
+	"""The folder's history, started with a first snapshot when it has none. True when it was started now. skip: folders
+	in it that are not its own (an environment's in the main site's folder, which has a history of its own)"""
+	gitdir = git_dir(folder)
+	if started(folder):
+		write_exclude(gitdir, skip)
+		return False
+	os.makedirs(HISTORY, mode=0o700, exist_ok=True)
+	os.chmod(HISTORY, 0o700)
+	if not os.path.isfile(os.path.join(gitdir, "HEAD")):
+		subprocess.run(["git", "init", "-q", "--bare", gitdir], capture_output=True, text=True, check=True, timeout=60)
+		git(folder, "config", "core.bare", "false")
+	write_exclude(gitdir, skip)
+	with open(os.path.join(gitdir, "harbor-folder"), "w", encoding="utf-8") as out:
+		out.write(os.path.realpath(folder) + "\n")
+	snapshot(folder, "start", force=True)
+	return True
+
+
+def write_exclude(gitdir, skip=()):
+	path = os.path.join(gitdir, "info", "exclude")
+	os.makedirs(os.path.dirname(path), exist_ok=True)
+	wanted = EXCLUDE + "".join(f"/{name.strip('/')}/\n" for name in sorted(skip) if name.strip("/"))
+	try:
+		with open(path, encoding="utf-8") as kept:
+			if kept.read() == wanted:
+				return
+	except OSError:
+		pass
+	with open(path, "w", encoding="utf-8") as out:
+		out.write(wanted)
+
+
+def large_files(folder):
+	"""Files git would take that are too large to keep (MAX_FILE), by their path in the folder"""
+	found = git(folder, "ls-files", "-z", "--others", "--modified", "--exclude-standard", check=False)
+	large = []
+	for path in filter(None, found.stdout.split("\0")):
+		try:
+			if os.path.getsize(os.path.join(folder, path)) > MAX_FILE:
+				large.append(path)
+		except OSError:
+			pass
+	return large
+
+
+def snapshot(folder, reason, force=False):
+	"""What is in the folder now, kept as a snapshot (when something changed, or force for the first). Its id, or "" """
+	if not os.path.isdir(folder):
+		return ""
+	# Found before they are taken: once taken, git no longer lists them as new or changed
+	large = large_files(folder)
+	git(folder, "add", "-A", "--ignore-errors", check=False)
+	for path in large:
+		git(folder, "rm", "-q", "--cached", "--ignore-unmatch", "--", path, check=False)
+	if not force and head(folder) and git(folder, "diff", "--cached", "--quiet", check=False).returncode == 0:
+		return ""
+	made = git(folder, "commit", "-q", *(["--allow-empty"] if force else []), "-m", reason, check=False)
+	return head(folder) if made.returncode == 0 else ""
+
+
+def snapshots(folder):
+	"""The snapshots, the newest first: id, when (epoch seconds) and why"""
+	found = git(folder, "log", f"-{SNAPSHOTS_SHOWN}", "--format=%H%x09%ct%x09%s", check=False)
+	listed = []
+	for line in found.stdout.splitlines():
+		parts = line.split("\t", 2)
+		if len(parts) == 3:
+			listed.append({"id": parts[0], "at": int(parts[1]), "reason": parts[2], "said": REASONS.get(parts[2], parts[2])})
+	return listed
+
+
+def start(folder):
+	"""The snapshot the changes are listed from: the newest start, publish or Accept (the first kept when none is left
+	after a cleanup)"""
+	found = git(folder, "log", "-1", "--format=%H", "-E", "--grep=^(" + "|".join(STARTS) + ")$", check=False)
+	if found.stdout.strip():
+		return found.stdout.strip()
+	first = git(folder, "rev-list", "--max-parents=0", "HEAD", check=False).stdout.split()
+	return first[-1] if first else head(folder)
+
+
+def about(folder, snapshot):
+	"""A snapshot as snapshots() lists it, or None"""
+	found = git(folder, "log", "-1", "--format=%H%x09%ct%x09%s", snapshot, check=False)
+	parts = found.stdout.strip().split("\t", 2)
+	return {"id": parts[0], "at": int(parts[1]), "reason": parts[2], "said": REASONS.get(parts[2], parts[2])} if len(parts) == 3 else None
+
+
+def known(folder, since):
+	"""A snapshot of this folder's history by its id (the start when none is given), or "" """
+	if not since:
+		return start(folder)
+	if not all(ch in "0123456789abcdef" for ch in since) or not 7 <= len(since) <= 40:
+		return ""
+	found = git(folder, "rev-parse", "--verify", "-q", since + "^{commit}", check=False)
+	return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def changes(folder, since=""):
+	"""The files that differ from a snapshot now: path, state (modified, added, deleted) and when each was last changed
+	(its time on the disk; none for one deleted)"""
+	base = known(folder, since)
+	if not base:
+		return []
+	# What is new is seen as git would take it (its ignore list, large files left out)
+	git(folder, "add", "-A", "--intent-to-add", "--ignore-errors", check=False)
+	found = git(folder, "diff", "--name-status", "-z", "--no-renames", base, check=False)
+	git(folder, "reset", "-q", check=False)
+	large = set(large_files(folder))
+	words = found.stdout.split("\0")
+	listed = []
+	for index in range(0, len(words) - 1, 2):
+		code, path = words[index], words[index + 1]
+		if not path or path in large:
+			continue
+		state = {"M": "modified", "A": "added", "D": "deleted", "T": "modified"}.get(code[:1], "modified")
+		try:
+			changed = int(os.lstat(os.path.join(folder, path)).st_mtime) if state != "deleted" else None
+		except OSError:
+			changed = None
+		listed.append({"path": path, "state": state, "changed": changed})
+	listed.sort(key=lambda item: item["path"].lower())
+	return listed
+
+
+def versions(folder, path):
+	"""A file's versions, the newest first: one for each snapshot it changed in (id, when, why, its state and the lines
+	added and removed), and now first when it differs from the newest"""
+	if not inside(folder, path):
+		raise ValueError("Unknown file")
+	found = git(folder, "log", f"-{VERSIONS_SHOWN}", "--format=%x1e%H%x09%ct%x09%s", "--raw", "--numstat", "--no-renames", "--", path, check=False)
+	listed = []
+	for block in found.stdout.split("\x1e")[1:]:
+		lines = block.strip("\n").split("\n")
+		parts = lines[0].split("\t", 2)
+		if len(parts) != 3:
+			continue
+		item = {"id": parts[0], "at": int(parts[1]), "reason": parts[2], "said": REASONS.get(parts[2], parts[2]),
+				"state": "modified", "added": None, "removed": None}
+		for line in lines[1:]:
+			if line.startswith(":"):
+				code = line.split("\t", 1)[0].split()[-1][:1]
+				item["state"] = {"A": "added", "D": "deleted"}.get(code, "modified")
+			elif line.count("\t") >= 2:
+				plus, minus = line.split("\t")[:2]
+				if plus.isdigit() and minus.isdigit():
+					item["added"], item["removed"] = int(plus), int(minus)
+		listed.append(item)
+	full = inside(folder, path)
+	changed = git(folder, "status", "--porcelain", "-z", "--untracked-files=all", "--", path, check=False).stdout.strip("\0")
+	if changed and path not in set(large_files(folder)):
+		exists = os.path.lexists(full)
+		listed.insert(0, {"id": "", "at": int(os.lstat(full).st_mtime) if exists else None, "reason": "now", "said": "Now",
+						  "state": "deleted" if not exists else "modified" if listed and listed[0]["state"] != "deleted" else "added",
+						  "added": None, "removed": None})
+	return listed
+
+
+def inside(folder, path):
+	"""The full path of a file of the folder, or "" when the path leads out of it"""
+	root = os.path.realpath(folder)
+	full = os.path.normpath(os.path.join(root, path))
+	return full if full.startswith(root + os.sep) and ".." not in path.split("/") else ""
+
+
+def text_of(data):
+	if b"\0" in data[:8000]:
+		return None
+	try:
+		return data.decode("utf-8")
+	except UnicodeDecodeError:
+		return data.decode("latin-1")
+
+
+def compare(folder, path, since=""):
+	"""A file then (at the snapshot) and now, as text; None for a side where it is not (or is not text)"""
+	base = known(folder, since)
+	full = inside(folder, path)
+	if not base or not full:
+		raise ValueError("Unknown file or snapshot")
+	then = git(folder, "show", f"{base}:{path}", check=False, text=False)
+	before = text_of(then.stdout) if then.returncode == 0 else None
+	now = None
+	if os.path.isfile(full) and not os.path.islink(full):
+		with open(full, "rb") as handle:
+			now = text_of(handle.read(MAX_FILE + 1)[:MAX_FILE])
+	return {"before": before, "after": now, "existed": then.returncode == 0, "exists": os.path.isfile(full),
+			"binary": (then.returncode == 0 and before is None) or (os.path.isfile(full) and now is None)}
+
+
+def rollback(folder, path, since=""):
+	"""A file as it was at the snapshot: changed back, made again, or (new since) removed. It keeps the owner and mode
+	it had; one made again gets its folder's owner. What it was is kept first as a snapshot (Before a rollback), so a
+	rollback can be undone from the file's versions"""
+	base = known(folder, since)
+	full = inside(folder, path)
+	if not base or not full:
+		raise ValueError("Unknown file or snapshot")
+	snapshot(folder, "rollback")
+	existed = git(folder, "cat-file", "-e", f"{base}:{path}", check=False).returncode == 0
+	if not existed:
+		if os.path.isfile(full) or os.path.islink(full):
+			os.remove(full)
+		return "removed"
+	before = os.lstat(full) if os.path.lexists(full) else None
+	parent = os.path.dirname(full)
+	made = []
+	while not os.path.isdir(parent):
+		made.append(parent)
+		parent = os.path.dirname(parent)
+	owner = os.stat(parent)
+	git(folder, "checkout", base, "--", path)
+	git(folder, "reset", "-q", check=False)
+	for created in reversed(made):
+		try:
+			os.chown(created, owner.st_uid, owner.st_gid)
+		except OSError:
+			pass
+	try:
+		if before is not None:
+			os.chown(full, before.st_uid, before.st_gid)
+			os.chmod(full, before.st_mode & 0o7777)
+		else:
+			os.chown(full, owner.st_uid, owner.st_gid)
+	except OSError:
+		pass
+	return "restored" if before is not None else "made"
+
+
+def watch(folders):
+	"""Every few minutes: a snapshot of each folder with a history where something changed, so each change is a
+	version of its own. folders: the folders"""
+	taken = []
+	for folder in folders:
+		try:
+			if started(folder) and snapshot(folder, "auto"):
+				taken.append(folder)
+		except (OSError, subprocess.SubprocessError):
+			continue
+	return taken
+
+
+def nightly(folders):
+	"""Each folder's snapshot for the night, when something changed; histories not started yet are started. folders:
+	{folder: the folders in it to skip}"""
+	taken = []
+	for folder, skip in folders.items():
+		try:
+			if ensure(folder, skip):
+				continue
+			if snapshot(folder, "nightly"):
+				taken.append(folder)
+		except (OSError, subprocess.SubprocessError):
+			continue
+	return taken
+
+
+def settings():
+	"""How long snapshots are kept, and how the last cleanup went"""
+	try:
+		with open(SETTINGS, encoding="utf-8") as kept:
+			saved = json.load(kept)
+	except (OSError, ValueError):
+		saved = {}
+	months = saved.get("keep_months", KEEP_DEFAULT)
+	return {"keep_months": months if months in KEEP_CHOICES else KEEP_DEFAULT, "last_cleanup": saved.get("last_cleanup")}
+
+
+def save_settings(**changes):
+	saved = {**settings(), **changes}
+	if saved["keep_months"] not in KEEP_CHOICES:
+		raise ValueError("Keep the history 1, 3, 6, 9 or 12 months, or all of it.")
+	os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+	tmp = SETTINGS + ".tmp"
+	with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+		json.dump(saved, out)
+	os.replace(tmp, SETTINGS)
+	return saved
+
+
+def prune(folder, months, now=None):
+	"""Snapshots older than months gone: the newest one before the limit (the folder as it was then) becomes the first,
+	its older ones cut off (git's shallow boundary) and their files packed away. Nothing after it changes: no snapshot is
+	rewritten. How many went"""
+	if not months or not started(folder):
+		return 0
+	cutoff = (now or time.time()) - months * MONTH
+	found = git(folder, "log", "--format=%H %ct", check=False).stdout.split("\n")
+	listed = [line.split() for line in found if len(line.split()) == 2]
+	older = [index for index, (_, at) in enumerate(listed) if int(at) < cutoff]
+	# The newest before the limit stays (what the folder was at the limit); only those before it go
+	if not older or older[0] == len(listed) - 1:
+		return 0
+	keep = listed[older[0]][0]
+	gone = len(listed) - 1 - older[0]
+	gitdir = git_dir(folder)
+	with open(os.path.join(gitdir, "shallow"), "w", encoding="utf-8") as out:
+		out.write(keep + "\n")
+	for ref in ("refs/harbor/kept",):
+		git(folder, "update-ref", "-d", ref, check=False)
+	git(folder, "reflog", "expire", "--expire=now", "--all", check=False)
+	git(folder, "gc", "--prune=now", "--quiet", check=False, timeout=1800)
+	return gone
+
+
+def size():
+	"""What the histories take on the disk, in bytes, and how many there are"""
+	total, count = 0, 0
+	try:
+		names = os.listdir(HISTORY)
+	except OSError:
+		return 0, 0
+	for name in names:
+		if not name.endswith(".git"):
+			continue
+		count += 1
+		for current, _, files in os.walk(os.path.join(HISTORY, name)):
+			for file in files:
+				try:
+					total += os.lstat(os.path.join(current, file)).st_size
+				except OSError:
+					pass
+	return total, count
+
+
+def cleanup(months=None):
+	"""Each history's snapshots older than the months kept (Settings) gone; how it went is kept for Settings to show"""
+	months = settings()["keep_months"] if months is None else months
+	before, _ = size()
+	gone = 0
+	for folder in known_folders():
+		try:
+			gone += prune(folder, months)
+		except (OSError, subprocess.SubprocessError):
+			continue
+	after, count = size()
+	done = {"at": int(time.time()), "snapshots": gone, "freed": max(0, before - after), "histories": count}
+	save_settings(last_cleanup=done)
+	return done
+
+
+def known_folders():
+	"""The folders with a history here, as each history names its own"""
+	found = []
+	try:
+		names = os.listdir(HISTORY)
+	except OSError:
+		return found
+	for name in names:
+		try:
+			with open(os.path.join(HISTORY, name, "harbor-folder"), encoding="utf-8") as kept:
+				folder = kept.read().strip()
+		except OSError:
+			continue
+		if folder and os.path.isdir(folder):
+			found.append(folder)
+	return found
+
+
+def remove(folder):
+	"""A folder's history gone (its site deleted)"""
+	shutil.rmtree(git_dir(folder), ignore_errors=True)
+
+
+def forget_missing():
+	"""The histories of folders that are gone (a site deleted or renamed): removed, so they take no room, and a new
+	site in the same place starts its own"""
+	gone = []
+	try:
+		names = os.listdir(HISTORY)
+	except OSError:
+		return gone
+	for name in names:
+		gitdir = os.path.join(HISTORY, name)
+		try:
+			with open(os.path.join(gitdir, "harbor-folder"), encoding="utf-8") as kept:
+				folder = kept.read().strip()
+		except OSError:
+			continue
+		if folder and not os.path.isdir(folder):
+			shutil.rmtree(gitdir, ignore_errors=True)
+			gone.append(folder)
+	return gone

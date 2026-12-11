@@ -94,8 +94,24 @@ try:
             usage = health.sites_disk().get(site.lower())
 except Exception as exc:
     print("Could not read what it uses: %s" % exc, file=__import__("sys").stderr)
+# How many files changed in its folder since the start of its history there (Harbor's Changes, 1.0.278): its button's count
+changed = None
+try:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("site_history", "/opt/harbor/current/lib/site_history.py")
+    if spec and Path(spec.origin).is_file():
+        history = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(history)
+        folder = str(Path("/var/www", site))
+        if history.started(folder):
+            changed = len(history.changes(folder))
+except Exception as exc:
+    print("Could not read its changes: %s" % exc, file=__import__("sys").stderr)
 print(json.dumps({
+    "changes": changed,
     "usage": usage,
+    # A Harbor there with Changes and AI (1.0.278): the admin here opens them on it, through its SSH (ask)
+    "harbor": Path("/opt/harbor/current/lib/site_history.py").is_file(),
     "unit": site if service.is_file() else "",
     "state": state.stdout.strip() if service.is_file() else "",
     "exists": Path("/var/www", site).is_dir(),

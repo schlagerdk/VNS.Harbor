@@ -46,6 +46,7 @@ class MasterImportTests(unittest.TestCase):
 		self.ns = lifted(MASTER, {"app": self.app, "request": request, "jsonify": jsonify, "re": re, "access": access, "_two_factor": two_factor,
 								  "cfg": self.cfg, "CONFIG_LOCK": threading.Lock(), "save_config": lambda: None, "linux_users_changed": lambda: None,
 								  "audit": lambda text: None, "require_admin": lambda: None, "me": lambda: {"id": "root"}, "has_members": lambda: True,
+								  "web_state": lambda: "off", "site_environments": lambda: {}, "sql_connection_ids": lambda: [],
 								  "member_names": lambda: ["two"], "push_master_users": lambda: {}, "OWN_USER_EACH": ("import", "merge", "admin", "lock", "delete", "leave"),
 								  "member_own_users": lambda name, member=False: ([dict(MEMBER_ANNA), dict(MEMBER_BO)], None, {}),
 								  "error": lambda text, code=400: (jsonify(error=text), code)})
@@ -144,6 +145,19 @@ class MasterImportTests(unittest.TestCase):
 	def test_an_unknown_choice_for_one(self):
 		self.assertEqual(self.post("import", {"u_aaaaaa": "keep"})[1], 400)
 		self.assertEqual(self.member_asked, [])
+
+	def test_a_master_keeps_what_it_hosts_itself(self):
+		# A master that hosts sites and SQL of its own: a user keeps Web Server and SQL Server there
+		given = lambda: {"web": True, "create_sites": True, "sftp": True, "sites": {"a.dk": {}}, "sql": True, "manage_connections": True, "connections": {"c1": {}}}
+		hosts_nothing = self.ns["hosts_nothing"]
+		self.ns.update(web_state=lambda: "on", site_environments=lambda: {"a.dk": ["main"]}, sql_connection_ids=lambda: ["c1"])
+		self.assertEqual(hosts_nothing(given()), given())
+		# Closed: the sites stay, no new one
+		self.ns["web_state"] = lambda: "closed"
+		self.assertEqual(hosts_nothing(given()), {**given(), "create_sites": False})
+		# Web Server off and no site, no connection: nothing of it here
+		self.ns.update(web_state=lambda: "off", site_environments=lambda: {}, sql_connection_ids=lambda: [])
+		self.assertEqual(hosts_nothing(given()), {"web": False, "create_sites": False, "sftp": False, "sites": {}, "sql": False, "manage_connections": False, "connections": {}})
 
 	def test_only_a_member_and_a_known_action(self):
 		self.assertEqual(self.post("keep")[1], 400)

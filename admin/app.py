@@ -5,6 +5,8 @@ Runs as root behind Apache (HTTPS). Everything except /login and /static require
 import codecs
 import base64
 import glob
+import collections
+import pwd
 import hashlib
 import hmac
 import io
@@ -68,6 +70,9 @@ _files_spec.loader.exec_module(_files_module)
 editable_file = _files_module.editable_file
 contains_editable_files = _files_module.contains_editable_files
 file_metadata = _files_module.file_metadata
+_history_spec = importlib.util.spec_from_file_location("vns_site_history", os.path.join(LIB_DIR, "site_history.py"))
+site_history = importlib.util.module_from_spec(_history_spec)
+_history_spec.loader.exec_module(site_history)
 _domains_spec = importlib.util.spec_from_file_location("vns_domain_names", os.path.join(LIB_DIR, "domain_names.py"))
 _domains_module = importlib.util.module_from_spec(_domains_spec)
 _domains_spec.loader.exec_module(_domains_module)
@@ -4226,6 +4231,30 @@ def master_call():
 
 @app.before_request
 def protect():
+    # An AI chat's Harbor tools (its MCP server, harbor-ai): as the user who started it, with its key, from this server
+    # only. A site's AI to its own site's tasks (ai_token_allows); Solution AI, an administrator's, to all of Harbor's API
+    # they may use, but its own chats and keys (ai_key_reaches)
+    if request.path.startswith(AI_CLAUDE_PREFIX):
+        # Claude Code of a chat on Harbor's Claude (ANTHROPIC_BASE_URL here): its chat's key, as Claude sends a token
+        sent = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.headers.get("X-Api-Key", "")
+        key = AI_TOKENS.get(sent) or {}
+        user = access.find(cfg, key.get("user")) if key.get("user") else None
+        if (not key.get("claude") or user is None or not access.ai_harbor(user) or request.remote_addr not in ("127.0.0.1", "::1")
+                or request.headers.get("X-Forwarded-For")):
+            return jsonify(type="error", error={"type": "authentication_error", "message": "Not a key Harbor gave its AI"}), 401
+        g.user = user
+        g.ai_claude = True
+        return None
+    if request.headers.get("X-Harbor-AI") is not None:
+        # As that user, so Harbor's own checks decide what it may (what they may not do, it may not either)
+        key = AI_TOKENS.get(request.headers.get("X-Harbor-AI", "")) or {}
+        user = access.find(cfg, key.get("user")) if key.get("user") else None
+        if (user is None or request.remote_addr not in ("127.0.0.1", "::1")
+                or request.headers.get("X-Forwarded-For") or not ai_key_reaches(key, user)):
+            return jsonify(error="Not a key Harbor gave its AI, or not for this"), 401
+        g.user = user
+        g.from_ai = True
+        return None
     # The master asking a member (phase 13): as root here, no session or CSRF token, its token instead
     if request.headers.get("X-Harbor-Master") is not None:
         if not master_call():
@@ -5053,6 +5082,7 @@ def index():
         start = "sql" if not shown["web"] else "sites" if not shown["sql"] else start
     return render_template("index.html", csrf=csrf_token(), admin_site=ADMIN_SITE, hostname=socket.gethostname(), user=user.get("name") or user["username"],
                            start_view=start, role="admin" if access.is_admin(user) else "user", header=header_shown(user), site_tools=site_tools(),
+                           ai_solution=access.ai_solution(user),
                            menu=top_menu(user))
 
 
@@ -5350,7 +5380,7 @@ def api_temp_domains():
     removed by an administrator"""
     user = me()
     if request.method == "GET":
-        if not (access.is_admin(user) or user.get("create_sites")):
+        if not access.creates_sites(user):
             abort(403, "You do not have access to do this.")
         return jsonify(domains=temp_domains_shown())
     require_admin()
@@ -6391,6 +6421,21 @@ def setup_kind(root):
 
 # A C# project's own scripts: building, its packages, environments made from it, its environment
 PROJECT_SCRIPTS = {"publish.sh", "publish_local.sh", "outdated.sh", "create_prod.sh", "change_env.sh"}
+# What a C# site made on a migrated server is given (harbor/state/migrate.py SITE_SCRIPTS "csharp"), all run by Harbor
+MIGRATED_PROJECT_SCRIPTS = {"publish.sh", "outdated.sh", "create_prod.sh", "change_env.sh"}
+
+
+def project_scripts(scripts, has_project, migrated, kind):
+    """A site's scripts as its project decides them. A build with no project here (published from a machine, or put
+    here by hand) is run as it is: a project's tools do nothing for it, also where they were recorded for it before. A
+    migrated site with a project but none of a project's tools recorded (a copy of a site that was a build from a
+    machine, which has its project now) gets what a C# site made here gets, so it can be published as any other
+    (cp-444 on linux-01 had no Publish)"""
+    if not has_project:
+        return [script for script in scripts if script not in PROJECT_SCRIPTS]
+    if migrated and not {"publish.sh", "publish_local.sh"} & set(scripts):
+        return sorted(set(scripts) | MIGRATED_PROJECT_SCRIPTS | ({"clear_logs.sh"} if kind == "umbraco" else set()))
+    return scripts
 
 
 def read_local_publish(name):
@@ -6454,10 +6499,7 @@ def site_info(name, states):
     owned = os.path.join(HARBOR_SITES, name, "scripts")
     if os.path.isdir(owned):
         scripts = sorted(set(scripts) | {f for f in os.listdir(owned) if SCRIPT_RE.match(f) and os.path.isfile(os.path.join(owned, f))})
-    if not projects:
-        # A build with no project here (published from a machine, or put here by hand) is run as it is: a project's
-        # tools do nothing for it, also where they were recorded for it before
-        scripts = [script for script in scripts if script not in PROJECT_SCRIPTS]
+    scripts = project_scripts(scripts, bool(projects), site_migrated(name), kind)
 
     first_label = "Test" if not aspnet or aspnet.group(1) != "Production" else "Production"
     if name == ADMIN_SITE:
@@ -7575,7 +7617,7 @@ def parse_dotnet_templates(output):
 
 @app.route("/api/dotnet/templates")
 def api_dotnet_templates():
-    if not (is_admin() or me().get("create_sites")):
+    if not access.creates_sites(me()):
         abort(403, "You cannot create sites.")
     try:
         templates = installed_dotnet_templates()
@@ -7660,6 +7702,11 @@ def api_sites():
     with ThreadPoolExecutor(max_workers=8) as executor:
         sites = list(executor.map(lambda name: site_info(name, states), names))
     adoption_candidates(sites)
+    # AI working on a site now (a chat busy, whoever's): its main folder ("main") or an environment's ("env")
+    working = ai_busy_sites()
+    for site in sites:
+        if site["name"] in working:
+            site["ai_busy"] = sorted(working[site["name"]])
     with UPDATE_CHECK_LOCK:
         update_check = dict(UPDATE_CHECK, pending=list(UPDATE_CHECK["pending"]),
                             results=dict(UPDATE_CHECK["results"]), errors=list(UPDATE_CHECK["errors"]))
@@ -7697,7 +7744,10 @@ def api_sites():
     site_usage(sites)
     if not access.is_admin(user):
         sites = [{**site, "environments": [user_usage_of(env) for env in site.get("environments") or []]} for site in sites]
-    return jsonify(sites=sites, defaults={"umbraco_version": default_umbraco_version()}, update_check=update_check)
+    # The user's own chats at work (the header's AI shows Solution AI's; the page tells when each is done)
+    ai_mine = ai_busy_of(ai_uid())
+    return jsonify(sites=sites, defaults={"umbraco_version": default_umbraco_version()}, update_check=update_check,
+                   ai_top_busy=any(chat["top"] for chat in ai_mine), ai_mine=ai_mine)
 
 
 def user_usage_of(env):
@@ -7783,7 +7833,7 @@ def lock_handed_over(sites, why):
 def api_site_name_check():
     """Why a new site cannot have the folder name typed in New site, or "" when it can: its Create site is off until it
     can (a name a site or an environment here has, by its folder, service or config). Nothing is changed."""
-    if not (is_admin() or (me() or {}).get("create_sites")):
+    if not access.creates_sites(me()):
         abort(403, "You cannot create sites.")
     name = request.args.get("name", "").strip()
     if not name:
@@ -7870,6 +7920,251 @@ def api_site_lock(name):
             pass
     audit(f"{'Locked' if locked else 'Unlocked'} {what}")
     return jsonify(locked=site_lock(site) if env is None else env_lock(site, env))
+
+
+# A site's history (phase 19, lib/site_history.py): Changes on each environment here, for those with Files on it
+def history_folders(site):
+    """{environment: folder} whose history is kept: the main site's folder and each environment's here"""
+    root = os.path.join(WEB_ROOT, site)
+    found = {"main": root} if os.path.isdir(root) else {}
+    try:
+        found.update(local_environment_folders(root))
+    except Exception:  # noqa: BLE001 - an environment that cannot be read has no history yet
+        pass
+    return found
+
+
+def history_skip(site, folder):
+    """The folders in one that have a history of their own: an environment's in the main site's folder"""
+    real = os.path.realpath(folder)
+    return [os.path.relpath(os.path.realpath(other), real) for other in history_folders(site).values()
+            if os.path.realpath(other).startswith(real + os.sep)]
+
+
+def history_ready(site, folder):
+    """Its history, started when it has none. True when it was started now"""
+    return site_history.ensure(folder, history_skip(site, folder))
+
+
+def history_folder(name, env, action="changes"):
+    """A site's environment folder whose history is read (Changes) or changed (Roll back: Files)"""
+    site = site_arg({"site": name})
+    key = env or "main"
+    folder = history_folders(site).get(key)
+    if not folder:
+        abort(404, "That environment has no folder here.")
+    require_site(site, key, action)
+    return site, key, folder
+
+
+def history_snapshot(site, folder, reason):
+    """A snapshot taken by Harbor itself (before AI, after a publish): never in the way of what it is taken for"""
+    try:
+        if history_ready(site, folder):
+            return
+        # A publish is a start the changes are listed from: taken also when the files are as they were
+        site_history.snapshot(folder, reason, force=reason in site_history.STARTS)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        app.logger.warning("History of %s: %s", folder, exc)
+
+
+def history_after_task(payload):
+    """The sites a task publishes (or updates the packages of), whose folders get a snapshot when it is done"""
+    kind, action = payload.get("kind"), payload.get("action")
+    if kind == "bulk" and action in ("local", "prod", "both", "outdated"):
+        return [site for site in payload.get("sites") or [] if isinstance(site, str)]
+    if kind == "publish_both" or (kind == "script" and payload.get("script") in ("publish.sh", "publish_local.sh", "publish_prod.sh", "outdated.sh")):
+        return [payload["site"]] if isinstance(payload.get("site"), str) else []
+    return []
+
+
+def history_take_after(sites):
+    for site in sites:
+        if NAME_RE.fullmatch(site or ""):
+            for folder in history_folders(site).values():
+                history_snapshot(site, folder, "publish-after")
+
+
+@app.route("/api/sites/<name>/changes")
+def api_site_changes(name):
+    """What changed in an environment's folder since a snapshot (its start: the history's start, the last publish or
+    Accept, or since=), and its snapshots; its history started here the first time"""
+    site, key, folder = history_folder(name, request.args.get("env", ""))
+    history_ready(site, folder)
+    start = site_history.start(folder)
+    since = site_history.known(folder, request.args.get("since", ""))
+    return jsonify(env=key, since=since, start=start, base=site_history.about(folder, since), folder=folder,
+                   snapshots=site_history.snapshots(folder), files=site_history.changes(folder, since))
+
+
+@app.route("/api/sites/<name>/changes/count")
+def api_site_changes_count(name):
+    """How many files changed since the newest snapshot, for its card: 0 while it has no history (started then)"""
+    site, key, folder = history_folder(name, request.args.get("env", ""))
+    if not site_history.started(folder):
+        threading.Thread(target=history_snapshot, args=(site, folder, "start"), daemon=True).start()
+        return jsonify(count=0)
+    return jsonify(count=len(site_history.changes(folder)))
+
+
+@app.route("/api/sites/<name>/changes/file")
+def api_site_changes_file(name):
+    site, key, folder = history_folder(name, request.args.get("env", ""))
+    try:
+        return jsonify(site_history.compare(folder, request.args.get("path", ""), request.args.get("since", "")))
+    except ValueError as exc:
+        return error(str(exc), 404)
+
+
+@app.route("/api/sites/<name>/changes/versions")
+def api_site_changes_versions(name):
+    """A file's versions, the newest first: each snapshot it changed in, and now when it differs"""
+    site, key, folder = history_folder(name, request.args.get("env", ""))
+    try:
+        return jsonify(versions=site_history.versions(folder, request.args.get("path", "")))
+    except ValueError as exc:
+        return error(str(exc), 404)
+
+
+@app.route("/api/sites/<name>/changes/rollback", methods=["POST"])
+def api_site_changes_rollback(name):
+    """A file back as it was at a snapshot, one of its versions (what it is now is kept as a snapshot first)"""
+    data = request.get_json(silent=True) or {}
+    site, key, folder = history_folder(name, data.get("env", ""), "files")
+    path = str(data.get("path") or "")
+    try:
+        done = site_history.rollback(folder, path, str(data.get("since") or ""))
+    except (ValueError, subprocess.CalledProcessError) as exc:
+        return error(str(exc) or "The file could not be rolled back.", 400)
+    audit(f"Rolled back {path} on {site}" + (f" · {key}" if key != "main" else ""))
+    return jsonify(ok=True, done=done)
+
+
+@app.route("/api/sites/<name>/changes/accept", methods=["POST"])
+def api_site_changes_accept(name):
+    """What is there now becomes the new start: the changes listed go (they stay in the history)"""
+    data = request.get_json(silent=True) or {}
+    site, key, folder = history_folder(name, data.get("env", ""))
+    history_ready(site, folder)
+    site_history.snapshot(folder, "accept", force=True)
+    audit(f"Accepted the changes on {site}" + (f" · {key}" if key != "main" else ""))
+    return jsonify(ok=True)
+
+
+def history_nightly():
+    """Every ten minutes, a snapshot of each site's folders where something changed (each change a version of its
+    own); each night, the histories of folders that are gone go and those not started yet start"""
+    while True:
+        time.sleep(600)
+        try:
+            site_history.watch([folder for site in site_dirs() if site != ADMIN_SITE for folder in history_folders(site).values()])
+        except Exception:  # noqa: BLE001 - tried again in ten minutes
+            app.logger.exception("History snapshots")
+        now = time.localtime()
+        stamp = time.strftime("%Y-%m-%d", now)
+        if now.tm_hour != 3 or getattr(history_nightly, "done", "") == stamp:
+            continue
+        history_nightly.done = stamp
+        try:
+            folders = {folder: history_skip(site, folder) for site in site_dirs() if site != ADMIN_SITE for folder in history_folders(site).values()}
+            site_history.nightly(folders)
+            site_history.forget_missing()
+            # Snapshots older than Settings keeps go (General: Changes history)
+            site_history.cleanup()
+        except Exception:  # noqa: BLE001 - tried again the next night
+            app.logger.exception("Nightly history")
+
+
+# Harbor's tasks as Solution AI finds them (GET /api/tasks): what each button starts, the form /api/term takes it in.
+# "scope" is "test" for the main site and "prod" for an environment, named by "target" (its id: "prod" when left out).
+# An administrator's alone (ADMIN_TASKS) are left out for a user; each task still checks what the one who asks may
+TASK_FORMS = [
+    {"kind": "publish_both", "does": "Publish all: the main site, then every environment (environments_only: the environments alone)",
+     "form": {"kind": "publish_both", "site": "a.example.com", "environments_only": False}},
+    {"kind": "bulk", "does": "Publish, packages or logs on one site or more (action: local = main site, prod = environments, both, "
+     "check = list package updates, outdated = update packages, clear_logs_all)", "form": {"kind": "bulk", "action": "local", "sites": ["a.example.com"]}},
+    {"kind": "prod_action", "does": "Issue certificate (Let's Encrypt for the binding and aliases) of the main site or an environment",
+     "form": {"kind": "prod_action", "site": "a.example.com", "action": "issue_certificate", "scope": "test"}},
+    {"kind": "prod_action", "does": "Change environment (ASPNETCORE_ENVIRONMENT: Development, Test, Staging or Production)",
+     "form": {"kind": "prod_action", "site": "a.example.com", "action": "change_env", "scope": "prod", "target": "prod", "environment": "Production"}},
+    {"kind": "change_binding", "does": "Change bindings: the main name, and the aliases (space or comma between them; all of them, as they are to be)",
+     "form": {"kind": "change_binding", "site": "a.example.com", "binding": "www.a.example.com", "aliases": "a.example.com", "scope": "test"}},
+    {"kind": "sync_env", "does": "Sync settings (uSync, Umbraco) from one environment to another, or to all (destination all)",
+     "form": {"kind": "sync_env", "site": "a.example.com", "source": "main", "destination": "prod"}},
+    {"kind": "data_sync", "does": "Sync data: content and media (Umbraco) from one to others; settings_first syncs the settings before",
+     "form": {"kind": "data_sync", "site": "a.example.com", "source": "main", "destination": "prod", "settings_first": False}},
+    {"kind": "fix_permissions", "does": "Fix permissions: www-data's ownership and access in the main site's or an environment's folder",
+     "form": {"kind": "fix_permissions", "site": "a.example.com", "scope": "test"}},
+    {"kind": "update_package", "does": "Update one NuGet package of a C# or Umbraco site (left out: all of them); the bulk check task first",
+     "form": {"kind": "update_package", "site": "a.example.com", "package": "Umbraco.Cms"}},
+    {"kind": "copy_site", "does": "Copy site: a new site with its files (and database, when it has one) under a new name and binding",
+     "form": {"kind": "copy_site", "site": "a.example.com", "target": "b.example.com", "binding": "b.example.com"}},
+    {"kind": "create_site", "does": "New site (use the harbor_create_site tool, which knows its form)", "form": None},
+    {"kind": "rename_site", "does": "Rename a site: its folder, service, config and binding",
+     "form": {"kind": "rename_site", "site": "a.example.com", "new_name": "b.example.com", "binding": "b.example.com"}},
+    {"kind": "delete_site", "does": "Delete site: scope all = the site and every environment; prod with target = an environment alone; "
+     "certificates: its Let's Encrypt certificates too. Cannot be undone: ask first",
+     "form": {"kind": "delete_site", "site": "a.example.com", "scope": "all", "certificates": False}},
+]
+NOT_TASKS = ("Start, stop and restart are POST /api/sites/<name>/service {\"action\": \"restart\"} (an environment: \"scope\": \"prod\", "
+             "\"target\": its id), or the harbor_service tool. Blocking, locks, limits and the rest are routes: harbor_api_routes.")
+
+
+@app.route("/api/tasks")
+def api_tasks():
+    """Harbor's tasks and their forms, for Solution AI (harbor_run_task): what each button starts. A user's leaves out
+    an administrator's alone"""
+    if not (is_admin() or access.ai_solution(me())):
+        abort(403, "Solution AI is not given to you.")
+    return jsonify(tasks=[item for item in TASK_FORMS if is_admin() or item["kind"] not in ADMIN_TASKS], also=NOT_TASKS)
+
+
+@app.route("/api/routes")
+def api_routes():
+    """Harbor's API as Solution AI's tools find it: each route's path, methods and what it does (its own description),
+    ?q= for those whose path or words hold it. /api/ai is left out: its chats and keys are not its to change. To whom
+    Solution AI is given (a user too: the list says what Harbor has, each route itself what they may)"""
+    if not (is_admin() or access.ai_solution(me())):
+        abort(403, "Solution AI is not given to you.")
+    wanted = (request.args.get("q") or "").lower()
+    found = []
+    for rule in app.url_map.iter_rules():
+        if not rule.rule.startswith("/api/") or rule.rule.startswith(("/api/ai/", "/api/via/")) or rule.rule == "/api/ai":
+            continue
+        doc = " ".join((app.view_functions[rule.endpoint].__doc__ or "").split())
+        if wanted and wanted not in rule.rule.lower() and wanted not in doc.lower():
+            continue
+        found.append({"path": rule.rule, "methods": sorted(rule.methods - {"HEAD", "OPTIONS"}), "does": doc[:400]})
+    found.sort(key=lambda item: item["path"])
+    return jsonify(routes=found, via="A member's: /api/via/<server>/<the rest of the path>")
+
+
+@app.route("/api/history-settings", methods=["GET", "PUT"])
+def api_history_settings():
+    """How long the sites' Changes history keeps its snapshots (months, 0 for all), what it takes, and the last cleanup"""
+    require_admin()
+    if request.method == "PUT":
+        data = request.get_json(silent=True) or {}
+        try:
+            months = int(data.get("keep_months"))
+            site_history.save_settings(keep_months=months)
+        except (TypeError, ValueError) as exc:
+            return error(str(exc) if isinstance(exc, ValueError) and "Keep" in str(exc) else "Choose how long to keep the history.")
+        audit("Changes history kept " + (f"{months} month{'s' if months != 1 else ''}" if months else "in full"))
+    used, count = site_history.size()
+    return jsonify(**site_history.settings(), choices=list(site_history.KEEP_CHOICES), size=used, histories=count)
+
+
+@app.route("/api/history-settings/cleanup", methods=["POST"])
+def api_history_cleanup():
+    """The cleanup now, as the night's: snapshots older than the months kept go on every site"""
+    require_admin()
+    if not site_history.settings()["keep_months"]:
+        return error("The history is kept in full: choose how many months to keep first.", 409)
+    done = site_history.cleanup()
+    audit(f"Cleaned up the Changes history: {done['snapshots']} snapshots")
+    used, count = site_history.size()
+    return jsonify(ok=True, **done, size=used)
 
 
 @app.route("/api/sites/<name>/service", methods=["POST"])
@@ -8350,7 +8645,9 @@ def api_via(server, rest):
     """A member's admin, from the master's page: the call sent on over SSH (harbor master call there) as it came, an
     upload with its files too, and its answer given back as it is, a download with its name. So the master's page works
     on a member as that member's own page does. An administrator is root there; a user is themselves there, as the
-    master sent them, so what they may there decides"""
+    master sent them, so what they may there decides. An environment on another server (site@target): env_via"""
+    if "@" in server:
+        return env_via(server, rest)
     user = me()
     if not access.is_admin(user) and not (user.get("servers") or {}).get(server):
         abort(403, "You have nothing on that server.")
@@ -8367,6 +8664,62 @@ def api_via(server, rest):
                             client=client_ip())
     except Stop as exc:
         return error(str(exc), 502)
+    return via_response(answer)
+
+
+# What of Harbor's admin where a remote environment is the admin here opens on it (env_via): its site's Changes, AI on
+# it (its chats and images), and the files of its folder the AI window's Add a file… reads
+ENV_VIA_CHANGES = re.compile(r"/api/sites/([^/?]+)/changes(?:/(?:count|file|versions|rollback|accept))?(?:\?.*)?")
+ENV_VIA_AI = re.compile(r"/api/ai/(chat|chats|image)(?:\?.*)?")
+ENV_VIA_FS = re.compile(r"/api/fs/(?:list|read)\?.*")
+
+
+def env_via_allows(folder, method, path, sent):
+    """Whether env_via sends this call on: the environment's own site's Changes, AI and files alone, never Solution AI
+    or another site there. sent: the query (GET) or the JSON body"""
+    from urllib.parse import unquote
+    changes = ENV_VIA_CHANGES.fullmatch(path)
+    if changes:
+        return unquote(changes.group(1)) == folder
+    ai = ENV_VIA_AI.fullmatch(path)
+    if ai:
+        # An image is the administrator's own there, by its content's hash: no site in it
+        if ai.group(1) == "image":
+            return True
+        return str(sent.get("site") or "") == folder and str(sent.get("top") or "") in ("", "0", "false", "False")
+    if ENV_VIA_FS.fullmatch(path) and method == "GET":
+        given = str(sent.get("path") or "")
+        return (given == folder or given.startswith(folder + "/")) and ".." not in given.split("/")
+    return False
+
+
+def env_via(ref, rest):
+    """An environment on another Linux server where Harbor runs too (its status says so): the call sent to that Harbor
+    as root there (harbor master call), over the environment's own SSH, as its Shell is, so an administrator's alone.
+    The page opens Changes and AI on it as on a member (/api/via/<site>@<target>/...)"""
+    require_admin()
+    from harbor.core.system import Stop, System
+    from harbor.environments import remote
+    name, _, target = ref.partition("@")
+    prod = remote_site(name, target or "prod")
+    folder = prod["PROD_FOLDER"]
+    path = "/api/" + rest + ("?" + request.query_string.decode() if request.query_string else "")
+    sent = request.args if request.method == "GET" else request.get_json(silent=True)
+    if not env_via_allows(folder, request.method, path, sent if hasattr(sent, "get") else {}):
+        abort(403, "Only the environment's Changes and AI are opened on its server.")
+    raw = None if request.method == "GET" else {"type": request.content_type or "", "data": base64.b64encode(request.get_data()).decode()}
+    try:
+        answer = remote.ask(System(), name, target or "prod", request.method, path, raw=raw, client=client_ip())
+    except Stop as exc:
+        return error(str(exc) or "Its server did not answer.", 502)
+    # Accept or Roll back there: its status (with the count on its Changes) read anew, not the one kept a while
+    if request.method != "GET" and ENV_VIA_CHANGES.fullmatch(path):
+        REMOTE_STATUS.pop(remote_key(name, target or "prod"), None)
+    return via_response(answer)
+
+
+def via_response(answer):
+    """What a member (or an environment's server) answered, given back as it is"""
     # A member on an older Harbor (1.0.101) answers with its JSON only, not the bytes as they were
     content = base64.b64decode(answer["data"]) if "data" in answer else json.dumps(answer.get("body")).encode()
     response = Response(content, status=answer.get("status") or 502, content_type=answer.get("type") or "application/json")
@@ -9277,14 +9630,14 @@ def api_server_tools():
         return error("The server's tools could not be read.", 502)
 
 
-# What installs something to host on: a master hosts nothing itself (its members do), so none of it is done there
+# What installs something to host on: a master that hosts no sites itself (its members do) gets none of it
 HOSTING_INSTALLS = ("sql_install", "pg_install", "pg_tools_install", "tools_install", "dotnet_install", "node_install")
 
 
 def server_tool_command(data):
     """A Server tools action as a harbor command, and the variables it gets (the sa password never on the command line)"""
     tool = data.get("tool")
-    if tool in HOSTING_INSTALLS and has_members():
+    if tool in HOSTING_INSTALLS and master_hosts_nothing():
         abort(400, "This server is a master: it hosts nothing itself. Install it on the member that is to host it.")
     harbor = ["/usr/bin/python3", HARBOR_COMMAND]
     tools_flag = "--with-tools" if data.get("with_tools") is True else "--without-tools"
@@ -9344,8 +9697,8 @@ def server_tool_command(data):
         if not isinstance(channel, str) or not re.fullmatch(r"[0-9]{1,2}\.0", channel) or int(channel.split(".")[0]) < 8:
             abort(400, "Choose a .NET version")
         action = tool.split("_")[1]
-        # A master hosts nothing: its last .NET can go too
-        return f"{action.capitalize()} .NET {channel}", harbor + ["server", "dotnet", action, channel, *(["--last"] if action == "remove" and has_members() else [])], env
+        # A master that hosts nothing: its last .NET can go too
+        return f"{action.capitalize()} .NET {channel}", harbor + ["server", "dotnet", action, channel, *(["--last"] if action == "remove" and master_hosts_nothing() else [])], env
     if tool == "node_install":
         major = str(data.get("major", ""))
         if not re.fullmatch(r"[0-9]{2}", major) or int(major) < 18:
@@ -10537,6 +10890,12 @@ def web_state():
     return "off" if os.path.exists(NO_WEB) else "closed" if os.path.exists(CLOSED) else "on"
 
 
+def master_hosts_nothing():
+    """A master with its Web Server off: its members host the sites, it installs and imports nothing itself. A master
+    that hosts sites of its own is a server as any other here"""
+    return has_members() and web_state() == "off"
+
+
 def takes_no_sites(why):
     """Refused where a site, an environment, a copy or an import would land on this server and it takes none"""
     state = web_state()
@@ -10640,13 +10999,18 @@ def api_me():
                    # On with nothing in it (no site, no connection, nothing they may make) is no access: not shown
                    web=access.has_web(user), sql=access.has_sql(user),
                    # Made as many as they may: the buttons that make one more are not shown (the server refuses it too)
-                   # None on a server that takes no new site; on a master, none when no member takes one
-                   create_sites=(admin or bool(user.get("create_sites")) and not access.may_make(user, "sites", lambda made: os.path.isdir(os.path.join(WEB_ROOT, made))))
-                   and (bool(set(member_names()) - set(members_no_web()) - set(members_marked("closed"))) if admin and has_members() else web_state() == "on"),
+                   # None on a server that takes no new site; on a master, none when neither it nor any member takes one
+                   create_sites=(admin or access.creates_sites(user) and not access.may_make(user, "sites", lambda made: os.path.isdir(os.path.join(WEB_ROOT, made))))
+                   and (web_state() == "on" or (bool(set(member_names()) - set(members_no_web()) - set(members_marked("closed"))) if admin and has_members() else False)),
                    manage_connections=admin or bool(user.get("manage_connections")),
+                   # AI (phase 18): an administrator's always; a user's on the sites given AI; Solution AI an administrator's it is given to
+                   ai_site=admin or any("ai" in (access.site_access(user, name) or {}).get("actions", []) for name in (user.get("sites") or {})),
+                   ai_solution=access.ai_solution(user),
+                   # Their AI on Harbor's Claude: no login of their own to sign in or out of, no terminal for it
+                   ai_harbor=access.ai_harbor(user),
                    connection_engines=access.connection_engines(user),
                    # Where a new site can have a temporary address, for those who may create sites
-                   temp_domains=temp_domains_shown() if admin or user.get("create_sites") else [],
+                   temp_domains=temp_domains_shown() if access.creates_sites(user) else [],
                    usage=_usage.shows_usage(user), usage_over=usage_over(user),
                    # A user's header: the site search, never the server's addresses, files or terminal
                    header=header_shown(user) if admin else {part: part == "search" for part in HEADER_PARTS},
@@ -10717,22 +11081,25 @@ def local_environment_folders(root):
     return found
 
 
-def shell_folders(user):
+def shell_folders(user, action="terminal", only=""):
     """The folders a user's shell holds, and those it hides: the main site's folder of each site they have Terminal on
     there, and each environment's folder here they have it on. In a main site's folder an environment they do not have
     is hidden, so they see neither its files nor (with only an environment) the main site's: the folders above an
-    environment's are empty in the shell, but for the way to it."""
+    environment's are empty in the shell, but for the way to it. Their AI's by its own action (ai), of one site (only)
+    or all of theirs"""
     folders, hidden = [], []
     for site in sorted(user.get("sites") or {}):
+        if only and site != only:
+            continue
         root = os.path.realpath(os.path.join(WEB_ROOT, site))
         if not os.path.isdir(root) or os.path.dirname(root) != os.path.realpath(WEB_ROOT):
             continue
         environments = local_environment_folders(root)
-        main = access.can(user, site, "main", "terminal")
+        main = access.can(user, site, "main", action)
         if main:
             folders.append(root)
         for target, folder in environments.items():
-            if access.can(user, site, target, "terminal"):
+            if access.can(user, site, target, action):
                 if not (main and folder.startswith(root + os.sep)):
                     folders.append(folder)
             elif main and folder.startswith(root + os.sep):
@@ -10891,10 +11258,17 @@ def pushed_said(result):
 
 
 def hosts_nothing(user):
-    """On a master: a user's access here is Cloudflare's alone, as it hosts nothing (their sites and SQL are on the
-    members, under servers)"""
+    """On a master: what it does not host itself is not given here (their sites and SQL there are on the members, under
+    servers). A master may host sites and SQL of its own: Web Server goes when it hosts no sites (none kept either),
+    new sites when it takes none, SQL Server when it has no connection"""
     if has_members():
-        user.update(web=False, create_sites=False, sftp=False, sites={}, sql=False, manage_connections=False, connections={})
+        state = web_state()
+        if state == "off" and not site_environments():
+            user.update(web=False, create_sites=False, sftp=False, sites={})
+        elif state != "on":
+            user.update(create_sites=False)
+        if not sql_connection_ids():
+            user.update(sql=False, manage_connections=False, connections={})
     return user
 
 
@@ -11047,7 +11421,7 @@ DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 def terminal_activity_sites(payload):
     kind = payload.get("kind")
-    if kind == "shell" or (kind == "remote_tool" and payload.get("tool") == "shell"):
+    if kind in ("shell", "ai", "ai_login") or (kind == "remote_tool" and payload.get("tool") == "shell"):
         return []
     if kind in ("bulk", "delete_user_made"):
         return payload.get("sites", [])
@@ -11076,7 +11450,7 @@ def terminal_targets(payload):
 
 def terminal_process(payload):
     """An action, shown in a window of its own and listed under Processes, or a terminal to type in (a shell)"""
-    return terminal_auto_close(payload) and payload.get("kind") not in ("shell", "remote_tool", "server_shell")
+    return terminal_auto_close(payload) and payload.get("kind") not in ("shell", "remote_tool", "server_shell", "ai", "ai_login")
 
 
 def terminal_scope(payload):
@@ -11102,7 +11476,7 @@ def terminal_scope(payload):
 
 def terminal_auto_close(payload):
     kind = payload.get("kind")
-    if kind in ("shell", "server_shell", "create_site", "setup_site", "copy_site", "register_env", "create_prod", "sync_env", "data_sync", "data_sync_settings", "move_env", "move_site", "adopt_site", "release_site", "delete_site", "delete_user_made", "change_binding", "prod_action", "dotnet_package", "fix_permissions", "publish_both", "bulk", "update_package", "sql_action", "install_sql_tools", "server_tool", "servers",
+    if kind in ("shell", "server_shell", "ai", "ai_login", "create_site", "setup_site", "copy_site", "register_env", "create_prod", "sync_env", "data_sync", "data_sync_settings", "move_env", "move_site", "adopt_site", "release_site", "delete_site", "delete_user_made", "change_binding", "prod_action", "dotnet_package", "fix_permissions", "publish_both", "bulk", "update_package", "sql_action", "install_sql_tools", "server_tool", "servers",
                 # Moving sites and environments from Windows: an action with its steps, not a terminal
                 "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
@@ -11210,6 +11584,8 @@ class TermSession:
                 self.output_problem = True
         REMOTE_STATUS.clear()
         keep_harbor_state()
+        if getattr(self, "history_sites", None):
+            threading.Thread(target=history_take_after, args=(self.history_sites,), daemon=True).start()
         if getattr(self, "after", None):
             try:
                 with app.app_context():
@@ -11701,6 +12077,1380 @@ def newest_package_version(package):
     return max(stable, key=lambda item: [int(part) if part.isdigit() else 0 for part in item.split("+")[0].split(".")])
 
 
+# AI on a site: Claude Code in the site's folder, in a terminal of Harbor's own. Each administrator signs in to Claude once
+# (/login there); their login is kept in a folder of their own here, so it is not asked again, and no one else uses it
+AI_DIR = "/var/lib/harbor/ai"
+AI_INSTALL = "https://claude.ai/install.sh"
+AI_SCRIPT = r"""
+claude_bin=$(command -v claude || true)
+[ -z "$claude_bin" ] && [ -x /root/.local/bin/claude ] && claude_bin=/root/.local/bin/claude
+if [ -z "$claude_bin" ]; then
+    printf '\033[1mClaude Code is not on this server yet: installing it (%s)\033[0m\n' "$HARBOR_AI_INSTALL"
+    curl -fsSL "$HARBOR_AI_INSTALL" | bash || { printf 'Claude Code could not be installed.\n'; exit 1; }
+    claude_bin=/root/.local/bin/claude
+    [ -x "$claude_bin" ] || { printf 'Claude Code was not found after it was installed.\n'; exit 1; }
+fi
+mkdir -p "$CLAUDE_CONFIG_DIR" && chmod 700 "$CLAUDE_CONFIG_DIR"
+# Profile's Sign in…: Claude's own sign-in, and nothing more
+if [ "${HARBOR_AI_RUN:-chat}" = login ]; then
+    # A user's: in their sandbox (its arguments), as their own Linux user
+    if [ "$#" -gt 0 ]; then
+        exec "$@" /usr/bin/env "$HARBOR_AI_BIN/$(basename "$(readlink -f "$claude_bin")")" auth login
+    fi
+    cd "$CLAUDE_CONFIG_DIR" && exec "$claude_bin" auth login
+fi
+# Use on every server…: a token that lasts a year, for the servers in Servers (Harbor asks for it when this is done)
+if [ "${HARBOR_AI_RUN:-chat}" = token ]; then
+    printf '\033[1mSign in to Claude (press c to copy its link). When it shows the token, Harbor takes it and sends it to every server: Profile, AI says when it is done.\033[0m\n\n'
+    cd "$CLAUDE_CONFIG_DIR" && "$claude_bin" setup-token || exit $?
+    printf '\n\033[1mHarbor sends the token to every server now (Claude Code is installed where it is not yet): Profile, AI says when it is done. This window can be closed.\033[0m\n'
+    exit 0
+fi
+if [ ! -s "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then
+    printf '\033[1mSign in to Claude once: choose your account, open the link it shows, and paste the code here. Your login is kept for the next time.\033[0m\n\n'
+fi
+# Never as root: in the sandbox given as the arguments (ai_sandbox), its own copy of the program by its version
+version=$(basename "$(readlink -f "$claude_bin")")
+exec "$@" /usr/bin/env "$HARBOR_AI_BIN/$version" --append-system-prompt "$HARBOR_AI_CONTEXT"
+"""
+# Claude runs as www-data (whose the sites' files are, so what it writes stays the sites'), in a systemd sandbox as a
+# user's shell is: /var/www holds only the site it is opened on (Solution AI: none, it acts through harbor-ai), /etc
+# only what a shell needs, the rest read-only, /root and Harbor's own folders unseen, other processes invisible, and no
+# way to become root. Its login folder is bound in as its home; AI_DIR itself stays root's (0700), so the sites, as
+# www-data too, cannot reach it from outside
+AI_RUN_AS = "www-data"
+AI_HOME = "/home/harbor-ai"
+AI_BIN = "/home/.harbor-ai-bin"
+AI_VERSIONS = "/root/.local/share/claude/versions"
+AI_TOOL_IN = "/home/.harbor-ai-tool/ai_tool.py"
+# Harbor's tools as an MCP server Claude starts itself (ai_mcp.py, beside ai_tool.py whose calls it shares)
+AI_MCP_IN = "/home/.harbor-ai-tool/ai_mcp.py"
+# Claude Code's own tools for what Harbor does: its scheduled prompts live only in its session (gone when the chat ends)
+# and its cloud triggers outside Harbor, so Harbor's Scheduled jobs are used instead
+AI_TOOLS_OFF = ("CronCreate", "CronDelete", "CronList", "RemoteTrigger", "ScheduleWakeup")
+# Images pasted or dropped into a chat: root's (each user's in a folder of its own, under its content's hash), bound in
+# read-only, so Claude sees them and nothing it runs can change them or point Harbor elsewhere through them
+AI_IMAGES = os.path.join(AI_DIR, ".images")
+AI_IMAGES_IN = "/home/.harbor-ai-images"
+AI_IMAGE_MAX = 10 * 1024 * 1024
+# An image no chat holds (added, then not sent): kept this long, for a message still being written
+AI_IMAGE_UNSENT_KEPT = 86400
+AI_IMAGE_RE = re.compile(r"[0-9a-f]{64}\.(?:png|jpg|gif|webp)")
+AI_IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+
+
+def ai_folder(data):
+    """The site and the folder AI works in: the main site's, or a local environment's (by its path). The top AI (no
+    site, over every site they may): "" and a folder of the user's own to work in"""
+    if str(data.get("top") or "") in ("1", "true", "True"):
+        # Solution AI: an administrator's or a user's it is given to
+        if not access.ai_solution(me()):
+            abort(403, "Solution AI is not given to you.")
+        folder = os.path.join(AI_DIR, ai_uid(), "workspace")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        return "", folder
+    site = site_arg(data)
+    cwd = os.path.join(WEB_ROOT, site)
+    if data.get("path"):
+        cwd = safe_path(data["path"])
+        if not os.path.isdir(cwd):
+            abort(400, "Unknown folder")
+    # A user: only a folder of the site they have AI on there (the main site's or an environment's), as their Terminal
+    if not access.is_admin(me()):
+        folders, hidden = shell_folders(me(), "ai", site)
+        real = os.path.realpath(cwd)
+        within = lambda folder: real == folder or real.startswith(folder + os.sep)
+        if not any(within(folder) for folder in folders) or any(within(folder) for folder in hidden):
+            abort(403, "AI is not given to you here.")
+    return site, cwd
+
+
+def require_ai():
+    """AI is theirs: an administrator's, Solution AI given them, or AI on a site of theirs"""
+    user = me()
+    if not (access.is_admin(user) or access.ai_solution(user)
+            or any("ai" in (access.site_access(user, name) or {}).get("actions", []) for name in (user.get("sites") or {}))):
+        abort(403, "AI is not given to you.")
+
+
+def ai_owner(uid):
+    """Who Claude runs as for a user's folder: an administrator's as www-data; a user's as their own Linux user, as their
+    Terminal is (Harbor makes it), so it can do no more than they can there"""
+    user = next((item for item in cfg.get("users", []) if re.sub(r"[^A-Za-z0-9_-]", "", str(item.get("id") or "")) == uid), None)
+    if user is None or access.is_admin(user):
+        return AI_RUN_AS
+    name = linux_names().get(user["id"], "")
+    if not name:
+        # Made by the sync that runs after every change to the users; it may still be running
+        linux_users_changed()
+        abort(409, "Your Linux user is being made. Try again in a moment.")
+    return name
+
+
+def ai_command(data):
+    # Claude's own terminal is their own login's: on Harbor's Claude there is none to sign in or out of
+    if access.ai_harbor(me()):
+        abort(403, "Your AI uses Harbor's Claude: it is used in the chat, not in a terminal.")
+    site, cwd = ai_folder(data)
+    env = ai_env(data)
+    sandbox = ai_sandbox(ai_uid(), site, cwd, {"TERM": "xterm-256color", **ai_inside_env(env, "", run_as=ai_owner(ai_uid()))}, pty=True, user=me())
+    return "AI: " + (site or socket.gethostname().split(".")[0]), ["/bin/bash", "-c", AI_SCRIPT, "harbor-ai", *sandbox], cwd
+
+
+# Claude's memory (its CLAUDE.md, read at every start): how Harbor works and what it may do, written when the login
+# folder is made or used, between these marks; what Claude or the user add outside them is kept
+AI_MEMORY_START = "<!-- harbor:start (written by Harbor: changes here are replaced) -->"
+AI_MEMORY_END = "<!-- harbor:end -->"
+AI_MEMORY = """# VNS Harbor
+
+You are opened from VNS Harbor, the admin that runs websites on Linux servers (Apache in front, a systemd service per
+.NET/Umbraco site, static sites served by Apache). Each chat tells you where you are: one site (Site AI) or every
+site (Solution AI).
+
+## Where you run
+- As www-data in a sandbox: Site AI sees only its site's folder in /var/www (not its scripts or publish settings);
+  Solution AI its own folder and every site's folder on this server (not the admin site, scripts or publish
+  settings). No sudo, no server settings.
+- Files you write belong to www-data, as the site's own files do.
+
+## How Harbor works
+- A site's main folder is where it is developed. Its environments (test, production; on this server or another)
+  get it by Publish in Harbor: never copy files into an environment's folder yourself.
+- A publish builds the site and restarts its service. Umbraco keeps logs Harbor can clear.
+- Everything Harbor does runs as a task, shown in Harbor's Processes, with its output.
+
+## Harbor's actions: the harbor tools (mcp__harbor__*), or the command harbor-ai
+Use Harbor's own tools for what Harbor does: mcp__harbor__harbor_site_task (publish, clear logs, packages),
+mcp__harbor__harbor_service (restart, stop, start) and, in Solution AI, harbor_sites, harbor_create_site,
+harbor_run_task, harbor_api_routes and harbor_api. The command harbor-ai below does the same from a shell.
+They are Harbor's way: never systemctl, dotnet publish, a crontab or Harbor's scripts, and never your own scheduled
+prompts (CronCreate and the like are off): they live only in this chat. Solution AI makes a scheduled job with
+Harbor's API (harbor_api_routes finds its route, e.g. with q "scheduled").
+They act as the user chatting with you, with their rights: what they may not do in Harbor is refused to you too. Say what you will do, and ask before you publish to environments or change many sites.
+
+On a site (Site AI), for that site alone:
+- harbor-ai publish [both|main|environments]  Publish all (default both), the main site only, or the environments
+- harbor-ai clear-logs                          Umbraco's logs cleared everywhere
+- harbor-ai restart|stop|start [--unit UNIT | --target TARGET]  the main site, or an environment (the chat says which)
+- harbor-ai check-packages / harbor-ai update-packages  package updates listed / installed and built
+
+Over every site (Solution AI):
+- harbor-ai sites  every site (on a master its members' too), with versions, environments and state
+- harbor-ai create-site NAME --type html|python|csharp|umbraco [--binding NAME] [--no-https] [--server NAME]
+  a new site, as New site makes it (the binding is its name when none is given; HTTPS unless --no-https)
+- harbor-ai run '<task as JSON>' [--server NAME]  a task, waited for; NAME is a member's for its sites. Tasks:
+  {"kind":"bulk","action":"check","sites":[...]}           package updates listed
+  {"kind":"bulk","action":"outdated","sites":[...]}        packages updated, then built
+  {"kind":"bulk","action":"both","sites":[...]}            Publish all
+  {"kind":"bulk","action":"local","sites":[...]}           main sites published only
+  {"kind":"bulk","action":"prod","sites":[...]}            environments published only
+  {"kind":"bulk","action":"clear_logs_all","sites":[...]}  logs cleared everywhere
+- harbor-ai restart|stop|start --site NAME [--unit UNIT | --target TARGET] [--server NAME]
+- All else Harbor does (scheduled jobs, users, DNS, mail, SQL Server, backups, settings): harbor_api_routes lists
+  Harbor's API with what each route does, and harbor_api calls it as the administrator chatting, with all they may
+  do. Ask before what cannot be undone.
+
+Tell the user what each action said. Answer in the language the user writes in.
+"""
+
+
+def ai_write_memory(folder):
+    """Harbor's part of Claude's CLAUDE.md in the login folder, new or brought up to date; the rest of it kept"""
+    path = os.path.join(folder, "CLAUDE.md")
+    try:
+        with open(path, encoding="utf-8") as kept:
+            text = kept.read()
+    except OSError:
+        text = ""
+    block = f"{AI_MEMORY_START}\n{AI_MEMORY.strip()}\n{AI_MEMORY_END}"
+    if AI_MEMORY_START in text and AI_MEMORY_END in text:
+        before, rest = text.split(AI_MEMORY_START, 1)
+        updated = before + block + rest.split(AI_MEMORY_END, 1)[1]
+    else:
+        updated = block + "\n" + (("\n" + text) if text.strip() else "")
+    if updated != text:
+        try:
+            with open(path, "w", encoding="utf-8") as out:
+                out.write(updated)
+        except OSError:
+            pass
+
+
+def ai_hand_over(uid):
+    """The administrator's login folder made www-data's, as Claude runs as it: their sign-in and Profile's status run as
+    root and leave root's files there. Harbor's own chats stay root's"""
+    os.makedirs(AI_DIR, exist_ok=True)
+    os.chmod(AI_DIR, 0o700)
+    folder = os.path.join(AI_DIR, uid)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)
+    ai_write_memory(folder)
+    if os.geteuid() != 0:
+        return
+    owner = pwd.getpwnam(ai_owner(uid))
+    for current, folders, files in os.walk(folder):
+        if current == folder:
+            folders[:] = [name for name in folders if name != "harbor-chats"]
+        for path in [current, *(os.path.join(current, name) for name in files)]:
+            try:
+                os.lchown(path, owner.pw_uid, owner.pw_gid)
+            except OSError:
+                pass
+
+
+def ai_inside_env(env, token, harbor=False, run_as=AI_RUN_AS):
+    """What Claude is given in its sandbox: its home (the login folder), the PATH with harbor-ai for Solution AI, and
+    for Solution AI alone its key to Harbor. On Harbor's Claude (harbor): Anthropic's API is Harbor's proxy, its key the
+    chat's own; the token itself stays outside"""
+    inside = {"HOME": AI_HOME, "USER": run_as, "LOGNAME": run_as, "LANG": "C.UTF-8", "CLAUDE_CONFIG_DIR": AI_HOME,
+              "PATH": AI_HOME + "/bin:/usr/local/bin:/usr/bin:/bin", "DISABLE_AUTOUPDATER": "1", "SHELL": "/bin/bash",
+              "DOTNET_ROOT": "/usr/lib/dotnet", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    if token:
+        inside |= {"HARBOR_AI_TOKEN": token, "HARBOR_AI_URL": env.get("HARBOR_AI_URL", ""), "HARBOR_AI_SITE": env.get("HARBOR_AI_SITE", "")}
+    if harbor and token:
+        inside |= {"ANTHROPIC_BASE_URL": env.get("HARBOR_AI_URL", "") + AI_CLAUDE_PREFIX.rstrip("/"), "ANTHROPIC_AUTH_TOKEN": token,
+                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    return inside
+
+
+def ai_sandbox(uid, site, cwd, inside, pty=False, unit="", user=None):
+    """systemd-run's arguments for Claude in its sandbox (see AI_RUN_AS): the site's folder (and the environment's it is
+    opened in, when that is apart) read and written, its scripts and publish settings (Harbor's passwords) unseen. A
+    user's (not an administrator's): as their own Linux user, with the folders they have AI on alone (of the site, or
+    with Solution AI all of them), as their Terminal; with no cwd (signing in), none but its own"""
+    folders, hidden = [], []
+    run_as = AI_RUN_AS
+    if user is not None and not access.is_admin(user):
+        run_as = ai_owner(uid)
+        if cwd:
+            folders, hidden = shell_folders(user, "ai", site)
+            if not site:
+                folders = [cwd, *folders]
+            for folder in list(folders):
+                hidden += [path for path in (os.path.join(folder, part) for part in ("scripts", ".vns-publish")) if os.path.lexists(path)]
+    elif site:
+        root = os.path.realpath(os.path.join(WEB_ROOT, site))
+        real = os.path.realpath(cwd)
+        folders = [root] + ([real] if real != root and not real.startswith(root + os.sep) else [])
+        hidden = [os.path.join(root, name) for name in ("scripts", ".vns-publish")]
+    else:
+        # Solution AI (an administrator's it is given to, as all they may): its own folder, and every site's here to work
+        # in with its own tools, as Files has them; the admin site and each site's scripts and publish settings
+        # (Harbor's passwords) unseen
+        folders = [cwd, WEB_ROOT]
+        try:
+            names = sorted(os.listdir(WEB_ROOT))
+        except OSError:
+            names = []
+        # Only what is there in a site's folder: systemd stops on a path through a file (/var/www/.editorconfig/scripts)
+        hidden = [path for name in names if name != ADMIN_SITE and os.path.isdir(os.path.join(WEB_ROOT, name))
+                  for path in (os.path.join(WEB_ROOT, name, part) for part in ("scripts", ".vns-publish")) if os.path.lexists(path)]
+        if ADMIN_SITE:
+            hidden.append(os.path.join(WEB_ROOT, ADMIN_SITE))
+    # Its versions' folder, where the installer puts it (the terminal installs it first, when it is not there yet)
+    versions = os.path.dirname(os.path.realpath(ai_claude())) if ai_claude() else AI_VERSIONS
+    properties = ["NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes", "PrivateDevices=yes",
+                  "ProtectProc=invisible", "ProtectKernelTunables=yes", "ProtectKernelLogs=yes", "ProtectKernelModules=yes",
+                  "ProtectControlGroups=yes", "ProtectHostname=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+                  "TemporaryFileSystem=/etc:ro", "TemporaryFileSystem=/var:ro",
+                  *("BindReadOnlyPaths=-/etc/" + item for item in SHELL_ETC),
+                  f"BindPaths={os.path.join(AI_DIR, uid)}:{AI_HOME}",
+                  f"BindReadOnlyPaths={versions}:{AI_BIN}",
+                  f"BindReadOnlyPaths={AI_TOOL}:{AI_TOOL_IN}",
+                  f"BindReadOnlyPaths={AI_MCP}:{AI_MCP_IN}",
+                  f"BindReadOnlyPaths=-{os.path.join(AI_IMAGES, uid)}:{AI_IMAGES_IN}",
+                  *("BindPaths=" + folder for folder in folders),
+                  f"InaccessiblePaths=-{os.path.join(AI_HOME, 'harbor-chats')}",
+                  *("InaccessiblePaths=-" + item for item in (*SHELL_HIDDEN, *hidden)), "WorkingDirectory=" + (cwd or AI_HOME)]
+    argv = ["/usr/bin/systemd-run", "--quiet", "--wait", "--collect", "--pty" if pty else "--pipe", "--uid=" + run_as, "--gid=" + run_as,
+            *(["--unit=" + unit] if unit else [])]
+    for item in properties:
+        argv += ["-p", item]
+    for key, value in inside.items():
+        argv += ["-E", f"{key}={value}"]
+    return argv
+
+
+def ai_context(site, cwd, info, run_as=AI_RUN_AS):
+    """What Claude is told of the site it is opened on, beside its own instructions: what it is, where it runs, and
+    how Harbor works with it, so it helps with that site and does not work around Harbor"""
+    lines = [f"You are opened from VNS Harbor, the admin that runs this server's websites, on the site {site}.",
+             f"The current folder is {cwd}: work on this site, and only on it.",
+             f"Its kind: {info.get('kind') or 'unknown'}" + (f", Umbraco {info['umbraco_version']}" if info.get("umbraco_version") else "") + "."]
+    for env in info.get("environments") or []:
+        where = env.get("host") or ("this server" if env.get("mode") not in ("remote", "windows") else env.get("mode"))
+        name = "Main site" if env.get("key") == "main" else env.get("environment") or env.get("label") or env.get("target") or "Environment"
+        restart = (f"--target {env['target']}" if env.get("mode") == "remote" and env.get("target")
+                   else f"--unit {env['unit']}" if env.get("unit") else "")
+        lines.append(f"- {name}: https://{env.get('binding')}/ on {where}" + (f", folder {env['path']}" if env.get("path") else "")
+                     + (f", service {service_name(env['unit'])}.service ({env.get('state') or 'unknown'})" if env.get("unit") else "")
+                     + (f"; harbor-ai restart {restart}" if restart else ""))
+    lines += ["Harbor publishes the main site to its environments (Publish in Harbor): change the main site's code here, and do not copy "
+              "files into an environment's folder yourself. Say when the user should publish, restart the site or clear its logs in Harbor.",
+              f"You run as {run_as} in a sandbox that holds only this site's folder. Publish, restart and clear logs with harbor-ai "
+              "(see your memory, CLAUDE.md): for this site only, and only what the user may do in Harbor themselves. Ask before you "
+              "publish to environments or touch its database.",
+              "Answer in the language the user writes in."]
+    return "\n".join(lines)
+
+
+def ai_uid():
+    """The administrator's own folder name: their id, never shared with another"""
+    return re.sub(r"[^A-Za-z0-9_-]", "", str((me() or {}).get("id") or "")) or "admin"
+
+
+def ai_user_env():
+    """Claude Code as the administrator: their own login folder, and where it is installed"""
+    return {"CLAUDE_CONFIG_DIR": os.path.join(AI_DIR, ai_uid()), "HARBOR_AI_INSTALL": AI_INSTALL,
+            "PATH": "/root/.local/bin:" + os.environ.get("PATH", DEFAULT_PATH)}
+
+
+AI_TOOL_HELP = """Harbor's own actions are run with the command harbor-ai (or the harbor_* tools), as the user chatting with you, and they show
+in Harbor (Processes) as theirs: never work around Harbor with their scripts or dotnet yourself.
+- harbor-ai sites: every site (on this server, and on a master its members'), with its kind, versions, environments and state.
+- harbor-ai run '<task as JSON>' [--server NAME]: a Harbor task, waited for; its output and exit are printed. NAME is a
+  member's for its sites (harbor-ai sites says where each is). Tasks:
+  {"kind":"bulk","action":"check","sites":[...]}  package updates listed, nothing changed (C# and Umbraco sites)
+  {"kind":"bulk","action":"outdated","sites":[...]}  packages updated in the main site's project, then built
+  {"kind":"bulk","action":"both","sites":[...]}  Publish all: the main site, then every environment
+  {"kind":"bulk","action":"local","sites":[...]}  the main site published only
+  {"kind":"bulk","action":"prod","sites":[...]}  the environments published only
+  {"kind":"bulk","action":"clear_logs_all","sites":[...]}  Umbraco's logs cleared everywhere
+  {"kind":"delete_site","site":"<name>","scope":"all","certificates":false}  Delete site: the site and every environment
+    (scope "prod" with "target":"<its target>" an environment alone; "certificates":true its Let's Encrypt certificates
+    too). Ask first, naming the site: it cannot be undone
+  Every other task (Issue certificate, Change bindings, Change environment, Sync, Copy, Rename, Fix permissions, ...):
+  GET /api/tasks lists each with its form (harbor_api). Tasks all go to /api/term, so harbor_api_routes does not name them.
+- Say what you will do, and ask before you publish to environments, update packages on many sites, or anything that
+  cannot be undone. Do one server's sites at a time, and tell the user what each task said."""
+
+
+def ai_env(data):
+    site, cwd = ai_folder(data)
+    user = me()
+    if not site and not access.is_admin(user):
+        # A user's Solution AI: their sites alone, as them
+        mine, _ = shell_folders(user, "ai")
+        context = (f"You are opened from VNS Harbor, the admin that runs the websites on {socket.gethostname().split('.')[0]}, for "
+                   f"{user.get('name') or user.get('username')}, a user of it (not an administrator).\n"
+                   f"The current folder {cwd} is yours to work in. The sites they have AI on are here, to read and change with your "
+                   f"own tools: {', '.join(mine) or 'none yet'}. Nothing else of the server is there.\n" + AI_TOOL_HELP
+                   + "\nFor what else they may do in Harbor: find the route with harbor_api_routes and call it with harbor_api, as them: "
+                   "Harbor refuses what they may not do, so say so to them rather than look for another way. Never Claude Code's own "
+                   "scheduled prompts (they are off)."
+                   + "\nAnswer in the language the user writes in.")
+        return {**ai_user_env(), "HARBOR_AI_CONTEXT": context}
+    if not site:
+        context = (f"You are opened from VNS Harbor, the admin that runs the websites on {socket.gethostname().split('.')[0]}"
+                   + (" and its members (a master Harbor over several servers)" if cfg.get("master") else "") + ", for its administrator.\n"
+                   + f"The current folder {cwd} is yours to work in. Every site of this server is in {WEB_ROOT}/<its name>, to read and "
+                   "change with your own tools as on a site (a site you make with harbor_create_site is there when it is made); a "
+                   "member's sites only through Harbor's tools. A static (html) site shows its files as they are; a C# or Umbraco "
+                   "site is published (harbor_site_task) after its code is changed.\n" + AI_TOOL_HELP
+                   + "\nFor everything else Harbor does (scheduled jobs, users, DNS, mail, SQL Server, backups, settings): find the route "
+                   "with the tool harbor_api_routes and call it with harbor_api, as the administrator. Never Claude Code's own scheduled "
+                   "prompts (they are off): a schedule is a Scheduled job in Harbor."
+                   + "\nAnswer in the language the user writes in.")
+        return {**ai_user_env(), "HARBOR_AI_CONTEXT": context}
+    try:
+        info = site_info(site, service_states(site_units(site)))
+    except Exception:  # noqa: BLE001 - the context is a help, the session runs without it
+        info = {}
+    return {**ai_user_env(), "HARBOR_AI_CONTEXT": ai_context(site, cwd, info, ai_owner(ai_uid()))}
+
+
+# AI on a site as a chat in Harbor's own window: Claude Code run without its terminal (stream-json in and out), in the
+# site's folder, with the administrator's own login. One chat a site and folder an administrator; it goes on with the
+# same conversation until New chat, and its process ends after AI_CHAT_IDLE without a word
+AI_CHATS = {}
+AI_CHATS_LOCK = threading.Lock()
+# harbor-ai's keys: one a chat process, for the administrator who started it, known only while this admin runs
+AI_TOKENS = {}
+AI_TOOL = os.path.join(BASE, "ai_tool.py")
+AI_MCP = os.path.join(BASE, "ai_mcp.py")
+# What harbor-ai may call with its key: the sites, members, tasks and their output, nothing else
+AI_TOKEN_PATHS = re.compile(r"^/api/(?:via/[a-z0-9][a-z0-9-]{0,62}/)?(?:sites|me|term|term/[A-Za-z0-9_-]+/(?:output|close)|sites/[A-Za-z0-9._-]+/service)$")
+# What a site's AI may run as a task: its own site's publish, logs and packages
+AI_SITE_ACTIONS = ("local", "prod", "both", "clear_logs", "clear_logs_prod", "clear_logs_all", "check", "outdated")
+
+
+def ai_key_reaches(key, user):
+    """Whether an AI key may make this request: a site's, its site's tasks alone; Solution AI's (an administrator's),
+    any of Harbor's API but /api/ai (its own chats, images and keys), while it is given to them"""
+    path = request.path
+    if key.get("site"):
+        return bool(AI_TOKEN_PATHS.match(path)) and ai_token_allows(key["site"])
+    if access.ai_solution(user):
+        return path.startswith("/api/") and not re.match(r"/api/(?:via/[^/]+/)?ai(?:/|$)", path)
+    return bool(AI_TOKEN_PATHS.match(path))
+
+
+def ai_token_allows(site):
+    """Whether a site's AI key may make this request: its own site's service, its own site's publish, logs and packages
+    as a task, and those tasks' output; never the list of sites, another site, or another server"""
+    path = request.path
+    if re.fullmatch(r"/api/term/[A-Za-z0-9_-]+/(?:output|close)", path):
+        return True
+    if path == f"/api/sites/{site}/service":
+        return request.method == "POST"
+    if path == "/api/term" and request.method == "POST":
+        task = request.get_json(silent=True) or {}
+        return task.get("kind") == "bulk" and task.get("sites") == [site] and task.get("action") in AI_SITE_ACTIONS
+    return False
+AI_CHAT_IDLE = 30 * 60
+AI_CHAT_WAIT = 20
+
+
+def ai_claude():
+    """Claude Code's program on this server: "" where it is not installed (AI in the terminal installs it)"""
+    return shutil.which("claude", path="/root/.local/bin:" + os.environ.get("PATH", DEFAULT_PATH)) or ""
+
+
+def ai_tool_detail(name, given):
+    """What a tool was used on, in a few words: its command, its file, its pattern"""
+    given = given if isinstance(given, dict) else {}
+    for key in ("command", "file_path", "path", "pattern", "url", "description", "prompt"):
+        if isinstance(given.get(key), str) and given[key].strip():
+            return given[key].strip().splitlines()[0][:240]
+    return ""
+
+
+def ai_events(message):
+    """A line of Claude Code's stream-json as what the chat shows: its words, the tools it uses, and when it is done"""
+    kind = message.get("type")
+    if kind == "assistant":
+        found = []
+        for part in (message.get("message") or {}).get("content") or []:
+            if part.get("type") == "text" and part.get("text", "").strip():
+                found.append({"kind": "text", "text": part["text"]})
+            elif part.get("type") == "tool_use":
+                found.append({"kind": "tool", "name": part.get("name", ""), "detail": ai_tool_detail(part.get("name"), part.get("input"))})
+        return found
+    if kind == "user":
+        found = []
+        for part in (message.get("message") or {}).get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "tool_result" and part.get("is_error"):
+                content = part.get("content")
+                text = content if isinstance(content, str) else " ".join(item.get("text", "") for item in content or [] if isinstance(item, dict))
+                found.append({"kind": "tool_error", "text": text.strip()[:400]})
+        return found
+    if kind == "result":
+        return [{"kind": "done", "error": message.get("result") if message.get("is_error") else ""}]
+    return []
+
+
+AI_CHAT_KEPT = 400
+
+
+def ai_chat_file(uid, site, cwd):
+    """Where a chat is kept between windows and restarts: beside the administrator's login, by its site and folder"""
+    return os.path.join(AI_DIR, uid, "harbor-chats", hashlib.sha256(f"{site}|{cwd}".encode()).hexdigest()[:24] + ".json")
+
+
+AI_EARLIER_KEPT = 20
+
+
+def ai_earlier_dir(uid, site, cwd):
+    """The site's earlier chats (New chat puts the one before here): a folder beside its file, one file each"""
+    return ai_chat_file(uid, site, cwd)[:-len(".json")]
+
+
+def ai_chat_title(events):
+    """What a kept chat is called: what was first asked in it"""
+    first = next((event.get("text") or "" for event in events if event.get("kind") == "user"), "")
+    first = " ".join(str(first).split())
+    return first[:80] + ("…" if len(first) > 80 else "")
+
+
+def ai_earlier(uid, site, cwd):
+    """The earlier chats of a site, the newest first: id (when it was put away), its title and how much was said"""
+    folder = ai_earlier_dir(uid, site, cwd)
+    found = []
+    try:
+        names = [name for name in os.listdir(folder) if re.fullmatch(r"\d{1,16}\.json", name)]
+    except OSError:
+        return []
+    for name in sorted(names, key=lambda name: -int(name[:-5])):
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as kept:
+                events = [event for event in json.load(kept).get("events") or [] if isinstance(event, dict)]
+        except (OSError, ValueError, AttributeError):
+            continue
+        found.append({"id": name[:-5], "title": ai_chat_title(events) or "A chat",
+                      "asked": sum(1 for event in events if event.get("kind") == "user"),
+                      "at": int(os.path.getmtime(os.path.join(folder, name)))})
+    return found
+
+
+class AiChat:
+    def __init__(self, uid, site, cwd):
+        self.uid, self.site, self.cwd = uid, site, cwd
+        self.events = []
+        self.session = ""
+        self.process = None
+        self.busy = False
+        self.used = time.time()
+        self.cond = threading.Condition()
+        self.user_id = None
+        self.url = "http://127.0.0.1:5000"
+        # Opened again (the window closed, the admin restarted): the conversation goes on where it was, by its session
+        try:
+            with open(ai_chat_file(uid, site, cwd), encoding="utf-8") as kept:
+                saved = json.load(kept)
+            self.session = str(saved.get("session") or "")
+            self.events = [event for event in saved.get("events") or [] if isinstance(event, dict)]
+        except (OSError, ValueError, AttributeError):
+            pass
+        # Left in the middle of an answer (Harbor restarted, an update): said, so it is not waited on
+        if self.events and self.events[-1].get("kind") not in ("done", "ended"):
+            self.add({"kind": "ended", "error": "Harbor restarted while Claude was answering, so the answer was cut off. Ask again: it goes on from here."})
+
+    def save(self):
+        # Deleted: what Claude still had on its way out is not written back
+        if getattr(self, "gone", False):
+            return
+        path = ai_chat_file(self.uid, self.site, self.cwd)
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+                json.dump({"site": self.site, "folder": self.cwd, "session": self.session, "events": self.events[-AI_CHAT_KEPT:]}, out)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+    def put_away(self):
+        """New chat: this one goes among the earlier chats (when something was asked in it), to be opened again;
+        the oldest past AI_EARLIER_KEPT go"""
+        path = ai_chat_file(self.uid, self.site, self.cwd)
+        if not any(event.get("kind") == "user" for event in self.events):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            return
+        folder = ai_earlier_dir(self.uid, self.site, self.cwd)
+        try:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            os.replace(path, os.path.join(folder, f"{int(time.time() * 1000)}.json"))
+            # The oldest past those kept: gone as a deleted one is, with Claude's copy and its images
+            for old in ai_earlier(self.uid, self.site, self.cwd)[AI_EARLIER_KEPT:]:
+                ai_forget_earlier(self.uid, self.site, self.cwd, old["id"])
+        except OSError:
+            pass
+
+    def forget(self):
+        """Delete chat: gone, with Claude Code's own copy of it, not kept among the earlier chats"""
+        self.gone = True
+        ai_forget_session(self.uid, self.session)
+        try:
+            os.remove(ai_chat_file(self.uid, self.site, self.cwd))
+        except OSError:
+            pass
+        ai_images_prune(self.uid, ai_chat_images(self.events))
+
+    def add(self, *events):
+        with self.cond:
+            for event in events:
+                self.events.append({**event, "seq": (self.events[-1]["seq"] if self.events else 0) + 1})
+            self.save()
+            self.cond.notify_all()
+
+    def running(self):
+        return self.process is not None and self.process.poll() is None
+
+    def start(self, env):
+        # Its key to Harbor (harbor-ai): new with each process, gone when it ends
+        # Its key to Harbor (harbor-ai): new with each process, gone when it ends. It acts as the user who started the
+        # chat, with their rights; a site's is for that site alone (ai_token_allows)
+        AI_TOKENS.pop(getattr(self, "token", ""), None)
+        self.token = secrets.token_urlsafe(32)
+        harbor = access.ai_harbor(access.find(cfg, self.user_id) if self.user_id else None)
+        AI_TOKENS[self.token] = {"user": self.user_id, "site": self.site, **({"claude": True} if harbor else {})}
+        tool_dir = os.path.join(AI_DIR, self.uid, "bin")
+        os.makedirs(tool_dir, mode=0o755, exist_ok=True)
+        tool = os.path.join(tool_dir, "harbor-ai")
+        with open(tool, "w", encoding="utf-8") as out:
+            out.write(f"#!/bin/sh\nexec /usr/bin/python3 {shlex.quote(AI_TOOL_IN)} \"$@\"\n")
+        os.chmod(tool, 0o755)
+        ai_hand_over(self.uid)
+        # There before it starts: a folder made later would not be bound in
+        ai_images_dir(self.uid)
+        self.unit = "harbor-ai-" + secrets.token_hex(6)
+        mcp = self.write_mcp()
+        claude = os.path.join(AI_BIN, os.path.basename(os.path.realpath(ai_claude())))
+        user = access.find(cfg, self.user_id) if self.user_id else None
+        inside = ai_inside_env({"HARBOR_AI_URL": self.url, "HARBOR_AI_SITE": self.site}, self.token, harbor, ai_owner(self.uid))
+        argv = [*ai_sandbox(self.uid, self.site, self.cwd, {"TERM": "dumb", **inside}, unit=self.unit, user=user),
+                # By env: systemd-run looks for the program outside the sandbox, where it is not at that path
+                "/usr/bin/env", claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                # As Claude Code's own auto mode: it acts, and what is risky is stopped by its own check
+                "--permission-mode", "auto", "--append-system-prompt", env["HARBOR_AI_CONTEXT"],
+                # Harbor's tools (ai_mcp.py) and no other MCP server; Claude's own scheduling off (AI_TOOLS_OFF)
+                "--mcp-config", mcp, "--strict-mcp-config", "--allowedTools", "mcp__harbor", "--disallowedTools", ",".join(AI_TOOLS_OFF),
+                *(["--resume", self.session] if self.session else [])]
+        self.process = subprocess.Popen(argv, cwd="/", env={"PATH": DEFAULT_PATH, "LANG": "C.UTF-8"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        text=True, bufsize=1, start_new_session=True)
+        threading.Thread(target=self.read, args=(self.process,), daemon=True).start()
+        # What it says on stderr read as it comes (a full pipe would stop it), its last lines kept for a failure
+        self.errors = collections.deque(maxlen=20)
+        threading.Thread(target=lambda process=self.process: [self.errors.append(line.rstrip()) for line in process.stderr], daemon=True).start()
+
+    def write_mcp(self):
+        """Its MCP config, with its key: a file in its home (root's AI_DIR around it, so no site reaches it), not on its
+        command line, where the sites (www-data too) could read it; gone with the process. Its path inside the sandbox"""
+        self.drop_mcp()
+        name = f".harbor-mcp-{self.unit}.json"
+        path = os.path.join(AI_DIR, self.uid, name)
+        config = {"mcpServers": {"harbor": {"type": "stdio", "command": "/usr/bin/python3", "args": [AI_MCP_IN],
+                                            "env": {"HARBOR_AI_TOKEN": self.token, "HARBOR_AI_URL": self.url, "HARBOR_AI_SITE": self.site}}}}
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+            json.dump(config, out)
+        owner = pwd.getpwnam(ai_owner(self.uid))
+        os.chown(path, owner.pw_uid, owner.pw_gid)
+        self.mcp_file = path
+        return os.path.join(AI_HOME, name)
+
+    def drop_mcp(self):
+        path, self.mcp_file = getattr(self, "mcp_file", ""), ""
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def read(self, process):
+        for line in process.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if message.get("session_id"):
+                self.session = message["session_id"]
+            events = ai_events(message)
+            if any(event["kind"] == "done" for event in events):
+                self.busy = False
+            if events:
+                self.add(*events)
+        code = process.wait()
+        AI_TOKENS.pop(getattr(self, "token", ""), None)
+        if self.process is process or self.process is None:
+            self.drop_mcp()
+        if self.process is process:
+            problem = [line for line in self.errors if line][-3:] if code else []
+            self.busy = False
+            self.add({"kind": "ended", "error": " ".join(problem) or (f"Claude Code stopped ({code})." if code not in (0, -15, -9) else "")})
+
+    def send(self, text, env, refs=()):
+        # What the site was before Claude's turn: its Changes then show what Claude did (a site's chat only)
+        if self.site:
+            history_snapshot(self.site, self.cwd, "ai")
+        if not self.running():
+            self.start(env)
+        self.busy = True
+        self.used = time.time()
+        self.add({"kind": "user", "text": text, **({"refs": [{key: ref[key] for key in ("path", "from", "to", "image", "label") if key in ref} for ref in refs]} if refs else {})})
+        prompt = text + ai_refs_text(refs)
+        self.process.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n")
+        self.process.stdin.flush()
+
+    def stop(self):
+        AI_TOKENS.pop(getattr(self, "token", ""), None)
+        self.drop_mcp()
+        process, self.process = self.process, None
+        if process is not None and process.poll() is None:
+            # Its unit is what runs it: stopped, the sandbox goes with all it started
+            try:
+                subprocess.run(["systemctl", "stop", getattr(self, "unit", "")], capture_output=True, timeout=20)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except OSError:
+                pass
+        self.busy = False
+
+
+def ai_busy_of(uid):
+    """An administrator's chats working now: Solution AI's, and each site's by its folder (path as the chat asks it:
+    "" for the main site's)"""
+    with AI_CHATS_LOCK:
+        chats = list(AI_CHATS.values())
+    found = []
+    for chat in chats:
+        if chat.uid == uid and chat.busy and chat.running():
+            main = os.path.join(WEB_ROOT, chat.site) if chat.site else ""
+            found.append({"top": not chat.site, "site": chat.site,
+                          "path": "" if not chat.site or chat.cwd == main else os.path.relpath(chat.cwd, WEB_ROOT)})
+    return found
+
+
+def ai_busy_sites():
+    """{site: {"main" | "env"}} where a chat is working now"""
+    found = {}
+    with AI_CHATS_LOCK:
+        chats = list(AI_CHATS.values())
+    for chat in chats:
+        if chat.busy and chat.running():
+            found.setdefault(chat.site, set()).add("main" if chat.cwd == os.path.join(WEB_ROOT, chat.site) else "env")
+    return found
+
+
+AI_REFS_MAX = 8
+AI_REF_LINES = 400
+
+
+def ai_refs(given):
+    """The files a message points at (Add a file… in the chat): each by its path under the web root, the whole file
+    (from and to 0) or its lines from..to, with the text marked; checked as Files checks a path"""
+    refs = []
+    for item in (given if isinstance(given, list) else [])[:AI_REFS_MAX]:
+        if not isinstance(item, dict):
+            continue
+        # An image pasted or dropped in: by its name in the user's images (ai_image_save), never a path
+        if item.get("image"):
+            image = str(item["image"])
+            if not AI_IMAGE_RE.fullmatch(image) or not os.path.isfile(os.path.join(AI_IMAGES, ai_uid(), image)):
+                abort(400, "An image is gone: add it again.")
+            refs.append({"image": image, "label": str(item.get("label") or "image")[:120], "full": f"{AI_IMAGES_IN}/{image}"})
+            continue
+        path = str(item.get("path") or "").strip().lstrip("/")
+        full = fs_path(path)
+        if not path or not os.path.isfile(full):
+            abort(400, f"{path or 'A file'} is not a file Harbor can show.")
+        try:
+            first, last = int(item.get("from") or 0), int(item.get("to") or 0)
+        except (TypeError, ValueError):
+            first = last = 0
+        first, last = (0, 0) if first < 1 or last < first else (first, min(last, first + AI_REF_LINES - 1))
+        excerpt = str(item.get("excerpt") or "")[:40000] if first else ""
+        refs.append({"path": fs_relative(full), "full": full, "from": first, "to": last, "excerpt": excerpt})
+    return refs
+
+
+def ai_refs_text(refs):
+    """What Claude is told of the files a message points at: each file's full path, and the lines marked with their text"""
+    if not refs:
+        return ""
+    parts = ["", "", "The user points at these files:"]
+    for ref in refs:
+        if ref.get("image"):
+            parts.append(f"- {ref['full']} (an image the user added, {ref['label']}: look at it with Read)")
+        elif ref["from"]:
+            fence = "````" if "```" in ref["excerpt"] else "```"
+            parts.append(f"- {ref['full']}, lines {ref['from']}-{ref['to']}:\n{fence}\n{ref['excerpt']}\n{fence}")
+        else:
+            parts.append(f"- {ref['full']} (the whole file: read it)")
+    return "\n".join(parts)
+
+
+def ai_chat_of(data, create=False):
+    site, cwd = ai_folder(data)
+    uid = ai_uid()
+    key = (uid, site, cwd)
+    with AI_CHATS_LOCK:
+        # Chats left without a word for long: their processes end (the conversation itself is kept to go on with)
+        for chat in AI_CHATS.values():
+            if chat.running() and not chat.busy and time.time() - chat.used > AI_CHAT_IDLE:
+                chat.stop()
+        if key not in AI_CHATS and create:
+            AI_CHATS[key] = AiChat(uid, site, cwd)
+        chat = AI_CHATS.get(key)
+    if chat is not None:
+        # Who it acts as in Harbor (harbor-ai), and where this admin answers it: as the request that opened it
+        chat.user_id = (me() or {}).get("id")
+        chat.url = f"http://127.0.0.1:{request.environ.get('SERVER_PORT') or os.environ.get('PORT', '5000')}"
+    return chat
+
+
+@app.route("/api/ai/chat", methods=["GET", "POST", "DELETE"])
+def api_ai_chat():
+    """A site's AI chat: GET what it said after seq (waiting a while for more), POST a message, DELETE ends it (new chat
+    with stop: only what it does now is stopped; with forget: deleted, not kept among the earlier chats)"""
+    require_ai()
+    data = request.args if request.method == "GET" else (request.get_json(silent=True) or {})
+    env = ai_env(data)
+    signed_in = ai_signed_in(env)
+    if request.method == "POST":
+        text = str(data.get("text") or "").strip()
+        if not text:
+            return error("Write what Claude should do.")
+        if len(text) > 20000:
+            return error("That is too long for one message.")
+        if not ai_claude() or not signed_in:
+            if access.ai_harbor(me()):
+                return error("Harbor's Claude is not set up on this server: an administrator sends it with Use on every server… in Profile, AI.", 409)
+            return error("Sign in to Claude first: Sign in… opens it in the terminal, once.", 409)
+        chat = ai_chat_of(data, create=True)
+        if chat.busy and chat.running():
+            return error("Claude is still answering: wait for it, or stop it.", 409)
+        chat.send(text, env, ai_refs(data.get("refs")))
+        return jsonify(ok=True)
+    if request.method == "DELETE":
+        chat = ai_chat_of(data)
+        if chat:
+            chat.stop()
+            if data.get("forget"):
+                chat.forget()
+                with AI_CHATS_LOCK:
+                    AI_CHATS.pop((chat.uid, chat.site, chat.cwd), None)
+            elif not data.get("stop"):
+                chat.put_away()
+                with AI_CHATS_LOCK:
+                    AI_CHATS.pop((chat.uid, chat.site, chat.cwd), None)
+            else:
+                chat.add({"kind": "ended", "error": "", "stopped": True})
+        return jsonify(ok=True)
+    try:
+        after = int(data.get("after") or 0)
+    except ValueError:
+        after = 0
+    # Kept from before (the window closed, the admin restarted): read again from its file
+    chat = ai_chat_of(data, create=os.path.isfile(ai_chat_file(ai_uid(), *ai_folder(data))))
+    events = []
+    if chat:
+        with chat.cond:
+            last = lambda: chat.events[-1]["seq"] if chat.events else 0
+            if last() <= after and chat.busy:
+                chat.cond.wait_for(lambda: last() > after or not chat.busy, timeout=AI_CHAT_WAIT)
+            events = [event for event in chat.events if event["seq"] > after]
+    return jsonify(events=events, busy=bool(chat and chat.busy), installed=bool(ai_claude()), signed_in=signed_in)
+
+
+def ai_forget_earlier(uid, site, cwd, chosen=""):
+    """Earlier chats deleted (one by its id, or all): Harbor's copy and Claude Code's own conversation of each, so they
+    take no room. How many"""
+    folder = ai_earlier_dir(uid, site, cwd)
+    gone = 0
+    images = set()
+    for kept in ai_earlier(uid, site, cwd):
+        if chosen and kept["id"] != chosen:
+            continue
+        path = os.path.join(folder, kept["id"] + ".json")
+        try:
+            with open(path, encoding="utf-8") as saved:
+                session = str(json.load(saved).get("session") or "")
+        except (OSError, ValueError, AttributeError):
+            session = ""
+        ai_forget_session(uid, session)
+        images |= ai_chat_file_images(path)
+        try:
+            os.remove(path)
+            gone += 1
+        except OSError:
+            pass
+    # Their images too, those no other chat holds
+    ai_images_prune(uid, images)
+    return gone
+
+
+def ai_forget_session(uid, session):
+    """Claude Code's own copy of a conversation (its transcript and the files it kept to undo with): gone with the chat"""
+    session = str(session or "")
+    if not re.fullmatch(r"[0-9a-f-]{8,64}", session):
+        return
+    for found in glob.glob(os.path.join(AI_DIR, uid, "projects", "*", session + ".jsonl")):
+        try:
+            os.remove(found)
+        except OSError:
+            pass
+    shutil.rmtree(os.path.join(AI_DIR, uid, "file-history", session), ignore_errors=True)
+
+
+def ai_images_dir(uid):
+    """The user's images folder, root's and readable (it is bound into the sandbox read-only)"""
+    folder = os.path.join(AI_IMAGES, uid)
+    os.makedirs(AI_DIR, mode=0o700, exist_ok=True)
+    os.makedirs(folder, mode=0o755, exist_ok=True)
+    os.chmod(AI_IMAGES, 0o755)
+    os.chmod(folder, 0o755)
+    return folder
+
+
+def ai_image_kind(data):
+    """An image's kind by its first bytes (never by its name), or "" """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return ""
+
+
+def ai_image_save(uid, data):
+    """An image kept for the chats: by its content's hash (the same image once), the old ones gone. Its name"""
+    kind = ai_image_kind(data)
+    if not kind:
+        raise ValueError("Only PNG, JPEG, GIF and WebP images can be added.")
+    if len(data) > AI_IMAGE_MAX:
+        raise ValueError(f"The image is larger than {AI_IMAGE_MAX // (1024 * 1024)} MB.")
+    folder = ai_images_dir(uid)
+    name = f"{hashlib.sha256(data).hexdigest()}.{kind}"
+    path = os.path.join(folder, name)
+    if os.path.isfile(path):
+        os.utime(path)
+    else:
+        tmp = os.path.join(folder, f".{secrets.token_hex(8)}.tmp")
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "wb") as out:
+            out.write(data)
+        os.replace(tmp, path)
+    ai_images_prune(uid)
+    return name
+
+
+def ai_chat_images(events):
+    """The images a chat's messages hold, by name"""
+    return {str(ref.get("image")) for event in events if event.get("kind") == "user" for ref in event.get("refs") or []
+            if isinstance(ref, dict) and AI_IMAGE_RE.fullmatch(str(ref.get("image") or ""))}
+
+
+def ai_chat_file_images(path):
+    try:
+        with open(path, encoding="utf-8") as saved:
+            return ai_chat_images(json.load(saved).get("events") or [])
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def ai_images_prune(uid, gone=()):
+    """The user's images no chat holds any longer (each site's chat and its earlier ones): those of a chat just deleted
+    (gone) at once, any other once it is a day old (added to a message never sent). How many went"""
+    folder = os.path.join(AI_IMAGES, uid)
+    try:
+        names = [name for name in os.listdir(folder) if AI_IMAGE_RE.fullmatch(name)]
+    except OSError:
+        return 0
+    used = set()
+    for path in glob.glob(os.path.join(AI_DIR, uid, "harbor-chats", "**", "*.json"), recursive=True):
+        used |= ai_chat_file_images(path)
+    with AI_CHATS_LOCK:
+        for chat in AI_CHATS.values():
+            if chat.uid == uid and not getattr(chat, "gone", False):
+                used |= ai_chat_images(chat.events)
+    removed = 0
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            if name not in used and (name in gone or time.time() - os.path.getmtime(path) > AI_IMAGE_UNSENT_KEPT):
+                os.remove(path)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+@app.route("/api/ai/image", methods=["GET", "POST"])
+def api_ai_image():
+    """Images for a chat: POST {data: base64 or a data: URL} keeps one (the chat holds only its name, never the image),
+    GET ?image= shows one of the user's own"""
+    require_ai()
+    uid = ai_uid()
+    if request.method == "GET":
+        image = request.args.get("image", "")
+        if not AI_IMAGE_RE.fullmatch(image):
+            abort(404)
+        path = os.path.join(AI_IMAGES, uid, image)
+        if not os.path.isfile(path):
+            abort(404)
+        response = send_file(path, mimetype=AI_IMAGE_TYPES[image.rsplit(".", 1)[1]], max_age=86400 * 30)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'none'"
+        return response
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("data") or "")
+    text = text.split(",", 1)[1] if text.startswith("data:") and "," in text else text
+    if len(text) > AI_IMAGE_MAX * 4 // 3 + 16:
+        return error(f"The image is larger than {AI_IMAGE_MAX // (1024 * 1024)} MB.", 413)
+    try:
+        raw = base64.b64decode(text, validate=True)
+        name = ai_image_save(uid, raw)
+    except ValueError as exc:  # binascii.Error is one too
+        return error(str(exc) if str(exc).startswith(("Only", "The image")) else "That is not an image.")
+    return jsonify(ok=True, image=name, size=len(raw))
+
+
+@app.route("/api/ai/chats", methods=["GET", "POST", "DELETE"])
+def api_ai_chats():
+    """A site's earlier chats (New chat keeps the one before): GET lists them, POST {id} opens one again in the
+    window's place, and the one there goes among the earlier; DELETE removes one ({id}) or all of them"""
+    require_ai()
+    data = request.args if request.method == "GET" else (request.get_json(silent=True) or {})
+    site, cwd = ai_folder(data)
+    uid = ai_uid()
+    if request.method == "GET":
+        return jsonify(chats=ai_earlier(uid, site, cwd))
+    if request.method == "DELETE":
+        chosen = str(data.get("id") or "")
+        if chosen and not re.fullmatch(r"\d{1,16}", chosen):
+            return error("Unknown chat.", 404)
+        return jsonify(ok=True, deleted=ai_forget_earlier(uid, site, cwd, chosen))
+    chosen = str(data.get("id") or "")
+    earlier = os.path.join(ai_earlier_dir(uid, site, cwd), chosen + ".json")
+    if not re.fullmatch(r"\d{1,16}", chosen) or not os.path.isfile(earlier):
+        return error("That chat is not kept any longer.", 404)
+    with AI_CHATS_LOCK:
+        chat = AI_CHATS.get((uid, site, cwd))
+    if chat and chat.busy and chat.running():
+        return error("Claude is still answering: wait for it, or stop it.", 409)
+    if chat:
+        chat.stop()
+    # The one shown now is put away first (it is read from its file, as it was left)
+    AiChat(uid, site, cwd).put_away()
+    try:
+        os.replace(earlier, ai_chat_file(uid, site, cwd))
+    except OSError:
+        return error("The chat could not be opened again.", 500)
+    with AI_CHATS_LOCK:
+        AI_CHATS.pop((uid, site, cwd), None)
+    return jsonify(ok=True)
+
+
+def ai_account():
+    """The administrator's Claude login, as Claude Code says it (claude auth status): for Profile's AI. On Harbor's
+    Claude: that it is used, and whether this server has it, nothing of the token"""
+    claude = ai_claude()
+    found = {"id": "claude", "name": "Claude", "installed": bool(claude), "signed_in": False}
+    if access.ai_harbor(me()):
+        return {**found, "harbor": True, "signed_in": bool(claude) and bool(ai_harbor_token())}
+    if not claude:
+        return found
+    env = ai_user_env()
+    if not os.path.isdir(env["CLAUDE_CONFIG_DIR"]):
+        return found
+    try:
+        result = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True, timeout=20, cwd=env["CLAUDE_CONFIG_DIR"],
+                                env={"HOME": "/root", "PATH": env["PATH"], "CLAUDE_CONFIG_DIR": env["CLAUDE_CONFIG_DIR"], "LANG": "C.UTF-8"})
+        said = json.loads(result.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {**found, "error": "Claude Code did not say whether you are signed in."}
+    finally:
+        # Run as root, it may have written there: www-data's again, for the chats
+        ai_hand_over(ai_uid())
+    signed_in = bool(said.get("loggedIn"))
+    try:
+        with open(os.path.join(env["CLAUDE_CONFIG_DIR"], ".harbor-from"), encoding="utf-8") as stream:
+            sent_from = stream.read().strip()[:63]
+    except OSError:
+        sent_from = ""
+    found["from"] = sent_from
+    found["spread"] = os.path.isfile(ai_spread_file(ai_uid()))
+    found["sent"] = ai_spread_state(ai_uid())
+    return {**found, "signed_in": signed_in, "email": said.get("email") or "", "plan": said.get("subscriptionType") or "",
+            "method": said.get("authMethod") or "", "expires": said.get("loginExpiresAt") or "",
+            "usage": ai_usage(env["CLAUDE_CONFIG_DIR"]) if signed_in else []}
+
+
+# Harbor's Claude (an administrator given it in the user window): Claude Code in their chat sends Anthropic's API to
+# Harbor (ANTHROPIC_BASE_URL), with its chat's key; Harbor sends it on with the token sent with Use on every server,
+# which never enters the sandbox, so it cannot be read, signed out of or used elsewhere
+AI_CLAUDE_PREFIX = "/api/ai/claude/"
+AI_CLAUDE_HOST = "api.anthropic.com"
+AI_CLAUDE_BETA = "oauth-2025-04-20"
+# What of Claude's request goes on: none of its own key, nor what says where it came from
+AI_CLAUDE_DROP = {"host", "authorization", "x-api-key", "content-length", "cookie", "connection", "accept-encoding", "transfer-encoding",
+                  "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "x-harbor-ai"}
+AI_CLAUDE_BACK = ("content-type", "request-id", "retry-after", "x-should-retry")
+
+
+def ai_harbor_token():
+    """The token sent with Use on every server: kept here (the server it was made on; the newest when more than one
+    administrator made one), or its copy as a login on the others. "" when there is none"""
+    def newest(paths):
+        return sorted(paths, key=lambda path: os.path.getmtime(path) if os.path.exists(path) else 0, reverse=True)
+    for path in newest(glob.glob(os.path.join(AI_SPREAD_DIR, "*.token"))):
+        try:
+            with open(path, encoding="utf-8") as stream:
+                token = stream.read().strip()
+        except OSError:
+            continue
+        if AI_TOKEN_RE.fullmatch(token):
+            return token
+    for path in newest(glob.glob(os.path.join(AI_DIR, "*", ".harbor-from"))):
+        try:
+            with open(os.path.join(os.path.dirname(path), ".credentials.json"), encoding="utf-8") as stream:
+                token = str((json.load(stream).get("claudeAiOauth") or {}).get("accessToken") or "")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if AI_TOKEN_RE.fullmatch(token):
+            return token
+    return ""
+
+
+def ai_signed_in(env):
+    """Whether a chat can start: Harbor's Claude here for one given it, else their own login"""
+    if access.ai_harbor(me()):
+        return bool(ai_harbor_token())
+    return os.path.isfile(os.path.join(env["CLAUDE_CONFIG_DIR"], ".credentials.json"))
+
+
+@app.route(AI_CLAUDE_PREFIX + "<path:rest>", methods=["GET", "POST"])
+def api_ai_claude(rest):
+    """Anthropic's API for a chat on Harbor's Claude (its key checked in protect): its request sent on with Harbor's
+    token, its answer streamed back as it comes. Only the API itself (v1/), nothing of the account"""
+    import http.client
+    if not g.get("ai_claude"):
+        abort(401)
+    if not re.fullmatch(r"v1/[A-Za-z0-9_/.-]{1,120}", rest) or ".." in rest:
+        return jsonify(type="error", error={"type": "not_found_error", "message": "Not part of the API Harbor passes on"}), 404
+    token = ai_harbor_token()
+    if not token:
+        return jsonify(type="error", error={"type": "authentication_error", "message": "Harbor's Claude is not set up on this server"}), 401
+    headers = {name: value for name, value in request.headers.items() if name.lower() not in AI_CLAUDE_DROP and name.lower() != "anthropic-beta"}
+    beta = [item.strip() for item in request.headers.get("Anthropic-Beta", "").split(",") if item.strip()]
+    headers |= {"Authorization": f"Bearer {token}", "anthropic-beta": ",".join([*beta, *([] if AI_CLAUDE_BETA in beta else [AI_CLAUDE_BETA])]),
+                "Accept-Encoding": "identity"}
+    path = "/" + rest + (("?" + request.query_string.decode("latin-1")) if request.query_string else "")
+    connection = http.client.HTTPSConnection(AI_CLAUDE_HOST, timeout=600, context=ssl.create_default_context())
+    try:
+        connection.request(request.method, path, body=request.get_data() if request.method == "POST" else None, headers=headers)
+        answer = connection.getresponse()
+    except (OSError, http.client.HTTPException) as exc:
+        connection.close()
+        return jsonify(type="error", error={"type": "api_error", "message": f"Anthropic did not answer: {exc}"}), 502
+
+    def stream():
+        try:
+            while True:
+                chunk = answer.read1(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            connection.close()
+    back = {name: value for name, value in answer.getheaders() if name.lower() in AI_CLAUDE_BACK or name.lower().startswith("anthropic-ratelimit-")}
+    return Response(stream(), status=answer.status, headers=back, direct_passthrough=True)
+
+
+# How much of the plan's limits the login has used (Claude Code's /usage), asked of Anthropic with its own token; kept a
+# minute, so Profile opened again does not ask each time
+AI_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+AI_USAGE_KEPT = 60
+AI_USAGE = {}
+AI_USAGE_LIMITS = (("five_hour", "Session (5 hours)"), ("seven_day", "Week (7 days)"), ("seven_day_opus", "Week, Opus"),
+                   ("seven_day_sonnet", "Week, Sonnet"))
+
+
+def ai_usage(folder):
+    """The plan's limits as used now: [{label, percent, resets}], or [] when it cannot be told. The token is used as it
+    is, never renewed here (Claude Code renews it, and a renewal here could leave its own copy behind)"""
+    kept = AI_USAGE.get(folder)
+    if kept and time.time() - kept[0] < (kept[2] if len(kept) > 2 else AI_USAGE_KEPT):
+        return kept[1]
+    # A token sent from another server (Use on every server…) is not let to read it: Anthropic says 429 for an hour
+    # at a time. The account is the same, so its use is seen there (ai_account says where)
+    if os.path.isfile(os.path.join(folder, ".harbor-from")):
+        return []
+    try:
+        with open(os.path.join(folder, ".credentials.json"), encoding="utf-8") as stream:
+            login = json.load(stream).get("claudeAiOauth") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    token = login.get("accessToken")
+    if not token or (login.get("expiresAt") or 0) / 1000 < time.time():
+        return []
+    request_ = urllib.request.Request(AI_USAGE_URL, headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
+                                                             "User-Agent": "harbor", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request_, timeout=8) as answer:
+            said = json.loads(answer.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        # Asked too often: not again until Anthropic says (an hour at most), as it was until then
+        if exc.code == 429:
+            wait = exc.headers.get("retry-after") or ""
+            AI_USAGE[folder] = (time.time(), kept[1] if kept else [], min(int(wait) if wait.isdigit() else 600, 3600))
+        return kept[1] if kept else []
+    except (OSError, ValueError):
+        return kept[1] if kept else []
+    found = []
+    for key, label in AI_USAGE_LIMITS:
+        limit = said.get(key) if isinstance(said, dict) else None
+        if isinstance(limit, dict) and isinstance(limit.get("utilization"), (int, float)):
+            found.append({"label": label, "percent": max(0, min(100, round(limit["utilization"]))), "resets": limit.get("resets_at") or ""})
+    AI_USAGE[folder] = (time.time(), found)
+    return found
+
+
+# Use on every server…: a token of Claude's that lasts a year (claude setup-token), kept here (root's) and written as the
+# login of the same administrator on every Linux server in Servers, so AI there needs no sign-in of its own. Each copy
+# says where it came from (.harbor-from), and Sign out here takes them off again
+AI_SPREAD_DIR = "/etc/harbor/secrets/ai"
+AI_TOKEN_RE = re.compile(r"sk-ant-oat01-[A-Za-z0-9_-]{20,400}")
+AI_TOKEN_DAYS = 365
+
+
+def ai_spread_file(uid):
+    return os.path.join(AI_SPREAD_DIR, uid + ".token")
+
+
+def ai_spread_command(uid, put):
+    """What runs as root on a server: the login written (its JSON on stdin), or taken off where it came from here"""
+    folder = shlex.quote(os.path.join(AI_DIR, uid))
+    if not put:
+        return f"sh -c {shlex.quote(f'd={folder}; if [ -f $d/.harbor-from ]; then rm -f $d/.credentials.json $d/.harbor-from; fi')}"
+    here = shlex.quote(socket.gethostname().split(".")[0])
+    # Claude Code itself where it is not yet, as the first sign-in installs it here (before umask: www-data runs it)
+    install = (f"if [ ! -x /root/.local/bin/claude ]; then curl -fsSL {shlex.quote(AI_INSTALL)} | bash >/dev/null 2>&1"
+               " || { echo 'Claude Code could not be installed there' >&2; exit 1; }; fi")
+    script = (f"{install} && umask 077 && mkdir -p {shlex.quote(AI_DIR)} && chmod 700 {shlex.quote(AI_DIR)} && d={folder} && mkdir -p $d"
+              f" && cat > $d/.credentials.json.new && mv -f $d/.credentials.json.new $d/.credentials.json && printf '%s\\n' {here} > $d/.harbor-from"
+              " && if id www-data >/dev/null 2>&1; then chown www-data:www-data $d $d/.credentials.json $d/.harbor-from; fi")
+    return f"sh -c {shlex.quote(script)}"
+
+
+def ai_spread(uid, token, plan=""):
+    """The token written on every Linux server in Servers (token None: taken off them): [{server, ok, error}]"""
+    from concurrent.futures import ThreadPoolExecutor
+    from harbor.core.system import System
+    from harbor.server import master, servers
+    targets = {name: entry for name, entry in servers.servers(System(), "linux").items() if isinstance(entry, dict) and entry.get("host")}
+    login = None
+    if token:
+        login = json.dumps({"claudeAiOauth": {"accessToken": token, "refreshToken": None, "expiresAt": int((time.time() + AI_TOKEN_DAYS * 86400) * 1000),
+                                              "scopes": ["user:inference"], "subscriptionType": plan or None}})
+
+    def one(name):
+        entry = targets[name]
+        entry = {**entry, "port": entry.get("port") or 22, "user": entry.get("user") or "root"}
+        try:
+            result = subprocess.run([*servers.ssh(entry), *master.on(entry, ai_spread_command(uid, token is not None))], input=login,
+                                    capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"server": name, "ok": False, "error": str(exc)[:200]}
+        said = (result.stderr or result.stdout or "").strip().splitlines()
+        return {"server": name, "ok": result.returncode == 0, "error": "" if result.returncode == 0 else (said[-1] if said else "it did not answer")[:200]}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(one, sorted(targets)))
+
+
+def ai_spread_state(uid):
+    """The last sending of the token: {at, running, servers: [{server, ok, error}]}, or None"""
+    try:
+        with open(os.path.join(AI_SPREAD_DIR, uid + ".sent.json"), encoding="utf-8") as stream:
+            found = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def ai_spread_save(uid, state):
+    os.makedirs(AI_SPREAD_DIR, mode=0o700, exist_ok=True)
+    descriptor = os.open(os.path.join(AI_SPREAD_DIR, uid + ".sent.json"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+        json.dump(state, out)
+
+
+def ai_spread_keep(uid, token):
+    os.makedirs(AI_SPREAD_DIR, mode=0o700, exist_ok=True)
+    descriptor = os.open(ai_spread_file(uid), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+        out.write(token + "\n")
+
+
+def ai_plan(uid):
+    """The plan of the administrator's own login here (Max, Pro), for the copies"""
+    try:
+        with open(os.path.join(AI_DIR, uid, ".credentials.json"), encoding="utf-8") as stream:
+            return str((json.load(stream).get("claudeAiOauth") or {}).get("subscriptionType") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def ai_spread_run(uid, token):
+    """The token sent to every server in the background, what each said kept for Profile (ai_spread_state)"""
+    ai_spread_save(uid, {"at": int(time.time()), "running": True, "servers": []})
+    try:
+        results = ai_spread(uid, token, ai_plan(uid))
+    except Exception as exc:  # noqa: BLE001 - said in Profile, not lost in a thread
+        results = [{"server": "", "ok": False, "error": str(exc)[:200]}]
+    ai_spread_save(uid, {"at": int(time.time()), "running": False, "servers": results})
+    app.logger.info("Claude's token sent: %s", ", ".join(f"{item['server']} ({'done' if item['ok'] else item['error']})" for item in results))
+
+
+def ai_token_in(text):
+    """The token claude setup-token showed, from its output without colours: whole also where a narrow terminal broke it
+    over lines (up to its next words, Store this token), or ""."""
+    start = text.rfind("sk-ant-oat01-")
+    if start < 0:
+        return ""
+    rest = text[start:]
+    end = rest.find("Store this token")
+    token = re.sub(r"\s+", "", rest[:end] if end > 0 else rest.split("\n\n", 1)[0])
+    return token if AI_TOKEN_RE.fullmatch(token) else ""
+
+
+def ai_token_taken(session, uid):
+    """claude setup-token done (Use on every server…): the token it showed taken from its output, kept and sent"""
+    with session.lock:
+        text = bytes(session.buffer).decode("utf-8", "replace")
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r", "", text)
+    found = ai_token_in(text)
+    if not found:
+        ai_spread_save(uid, {"at": int(time.time()), "running": False, "servers": [],
+                             "error": "Harbor did not find the token in what Claude showed. Try Use on every server… again."})
+        return
+    ai_spread_keep(uid, found)
+    threading.Thread(target=ai_spread_run, args=(uid, found), daemon=True).start()
+
+
+@app.route("/api/ai/spread", methods=["POST"])
+def api_ai_spread():
+    """Use on every server…: the token given (or the one kept from before) sent to every Linux server in Servers"""
+    require_admin()
+    uid = ai_uid()
+    # As copied from the terminal: a long token comes broken over lines there, and spaces with it
+    token = re.sub(r"\s+", "", str((request.get_json(silent=True) or {}).get("token") or ""))
+    if token:
+        if not AI_TOKEN_RE.fullmatch(token):
+            return error("That is not a token of Claude's: it starts with sk-ant-oat01-. Copy all of it from the terminal.")
+        ai_spread_keep(uid, token)
+    else:
+        try:
+            with open(ai_spread_file(uid), encoding="utf-8") as stream:
+                token = stream.read().strip()
+        except OSError:
+            return error("Make the token first: Use on every server… signs in to Claude for it.", 409)
+    state = ai_spread_state(uid)
+    if state and state.get("running") and time.time() - (state.get("at") or 0) < 900:
+        return error("It is being sent now: Profile says when it is done.", 409)
+    audit("Sending Claude's token to the servers")
+    threading.Thread(target=ai_spread_run, args=(uid, token), daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.route("/api/ai/account", methods=["GET", "DELETE"])
+def api_ai_account():
+    """Profile's AI: the ways the user uses AI with (Claude now), signed in or not; DELETE signs out"""
+    require_ai()
+    if request.method == "DELETE":
+        if access.ai_harbor(me()):
+            return error("Your AI uses Harbor's Claude: there is nothing of your own to sign out of.", 403)
+        claude = ai_claude()
+        env = ai_user_env()
+        if claude and os.path.isdir(env["CLAUDE_CONFIG_DIR"]):
+            # Its chats end with the login: they cannot go on without it
+            with AI_CHATS_LOCK:
+                for chat in AI_CHATS.values():
+                    if chat.uid == ai_uid():
+                        chat.stop()
+            subprocess.run([claude, "auth", "logout"], capture_output=True, text=True, timeout=30, cwd=env["CLAUDE_CONFIG_DIR"],
+                           env={"HOME": "/root", "PATH": env["PATH"], "CLAUDE_CONFIG_DIR": env["CLAUDE_CONFIG_DIR"], "LANG": "C.UTF-8"})
+        # The token sent from here to the servers goes with it, there too
+        if os.path.isfile(ai_spread_file(ai_uid())):
+            gone = ai_spread(ai_uid(), None)
+            os.remove(ai_spread_file(ai_uid()))
+            try:
+                os.remove(os.path.join(AI_SPREAD_DIR, ai_uid() + ".sent.json"))
+            except OSError:
+                pass
+            audit("Took Claude's token off the servers: " + ", ".join(item["server"] for item in gone if item["ok"]))
+        audit("Signed out of Claude (AI)")
+    return jsonify(providers=[ai_account()])
+
+
 def build_command(data):
     """Validate a terminal request and return (title, argv, cwd). User input is never shell code."""
     kind = data.get("kind")
@@ -11733,7 +13483,7 @@ def build_command(data):
         # Sites moved from a live Windows server (harbor/sites/windows_import.py): an administrator's alone
         harbor = ["/usr/bin/python3", HARBOR_COMMAND, "windows"]
         if kind == "windows_import":
-            if has_members():
+            if master_hosts_nothing():
                 abort(400, "This server is a master: it hosts nothing. Import the sites on a member.")
             takes_no_sites("import the sites")
             server = windows_server(data)
@@ -11772,7 +13522,7 @@ def build_command(data):
             abort(500, "Harbor is missing. Update VNS first.")
         title, argv, _ = server_tool_command(data)
         return title, argv, "/"
-    if kind == "install_sql_tools" and has_members():
+    if kind == "install_sql_tools" and master_hosts_nothing():
         abort(400, "This server is a master: it hosts nothing itself. Install the tools on a member.")
     if kind == "install_sql_tools":
         if not os.path.isfile(HARBOR_COMMAND):
@@ -11954,6 +13704,23 @@ def build_command(data):
             abort(400, "Unknown remote tool")
         REMOTE_STATUS.pop(remote_key(site, target), None)
         return "Remote %s: %s" % (tool.replace("_", " "), site), with_target([*harbor_argv("remote_site.sh"), site, tool], target), WEB_ROOT
+    if kind == "ai":
+        return ai_command(data)
+    if kind == "ai_login":
+        if access.ai_harbor(me()):
+            abort(403, "Your AI uses Harbor's Claude: there is no login of your own to sign in to.")
+        require_ai()
+        if data.get("token") is True:
+            require_admin()
+        folder = os.path.join(AI_DIR, ai_uid())
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        ai_write_memory(folder)
+        # A user signs in as their own Linux user, in a sandbox that holds their login folder alone
+        if not is_admin():
+            ai_hand_over(ai_uid())
+            sandbox = ai_sandbox(ai_uid(), "", "", {"TERM": "xterm-256color", **ai_inside_env({}, "", run_as=ai_owner(ai_uid()))}, pty=True, user=me())
+            return "Sign in to Claude", ["/bin/bash", "-c", AI_SCRIPT, "harbor-ai", *sandbox], folder
+        return "Claude for every server" if data.get("token") is True else "Sign in to Claude", ["/bin/bash", "-c", AI_SCRIPT], folder
     if kind == "shell":
         site = data.get("site") or ""
         if site:
@@ -12837,7 +14604,7 @@ def authorize_task(data):
             for env in str(data.get("destination", "")).split(","):
                 need(env.strip(), "sync_settings")
     elif kind in ("create_site", "copy_site"):
-        user.get("create_sites") or deny()
+        access.creates_sites(user) or deny()
         if kind == "copy_site":
             need("main", "files")
             if data.get("remove_here"):
@@ -12875,7 +14642,8 @@ def authorize_task(data):
         else:
             need("main" if scope == "test" else data.get("target") or "prod", "delete")
     else:
-        deny()
+        # No task a user may start (or none of Harbor's): said so, so its AI does not take it for a want of access
+        abort(403, "That is no task you may start here: GET /api/tasks lists Harbor's tasks and their forms.")
     return None
 
 
@@ -12917,6 +14685,11 @@ def api_term():
     extra_env = production_setup_env(payload, payload.get("site", "")) if payload.get("kind") == "create_prod" else None
     if payload.get("kind") == "server_tool":
         extra_env = server_tool_command(payload)[2]
+    if payload.get("kind") == "ai":
+        ai_hand_over(ai_uid())
+        extra_env = {**ai_env(payload), "HARBOR_AI_BIN": AI_BIN}
+    if payload.get("kind") == "ai_login":
+        extra_env = {**ai_user_env(), "HARBOR_AI_RUN": "token" if payload.get("token") is True else "login", "HARBOR_AI_CONTEXT": "", "HARBOR_AI_BIN": AI_BIN}
     if payload.get("kind") == "servers":
         extra_env = servers_command(payload)[2]
     if payload.get("kind") in ("convert_site", "convert_delete", "convert_rollback", "convert_move"):
@@ -13029,11 +14802,29 @@ def api_term():
                                   # A user's tasks take no keys; their shell in a site does (it runs as their Linux user)
                                   owner=me()["id"], locked=not is_admin() and payload.get("kind") != "shell", after=after)
         session_obj.process = terminal_process(payload)
+        # Use on every server…: the token Claude shows is taken from its output when it is done, and sent (ai_token_taken)
+        if payload.get("kind") == "ai_login" and payload.get("token") is True:
+            session_obj.after = lambda status, s=session_obj, uid=ai_uid(): ai_token_taken(s, uid) if status == 0 else None
+        # A publish (or a package update): its sites' folders get a snapshot when it is done (their history)
+        session_obj.history_sites = history_after_task(payload)
         # A custom script: its exit 10 is done, with its output kept open to read (KEEP_OPEN_EXIT in the page)
         session_obj.keep_output = payload.get("kind") in ("script", "env_script") and payload.get("keep_output") is True
         SESSIONS[session_obj.id] = session_obj
     audit("Started: " + title)
     return jsonify(describe(session_obj))
+
+
+@app.route("/api/term/<sid>/output")
+def api_term_output(sid):
+    """A task's output as text (its colours and cursor moves taken out), its last 12000 characters: for harbor-ai"""
+    with SESSIONS_LOCK:
+        s = SESSIONS.get(sid)
+    if s is None or not sees_session(s):
+        abort(404)
+    with s.lock:
+        text = bytes(s.buffer).decode("utf-8", "replace")
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r", "", text)
+    return jsonify(running=s.running, exit=s.exit, title=s.title, output=text[-12000:])
 
 
 @app.route("/api/term/<sid>/close", methods=["POST"])
@@ -15164,6 +16955,9 @@ def configure_sql_startup_on_admin_start():
 
 
 threading.Thread(target=configure_sql_startup_on_admin_start, daemon=True).start()
+# Each site's history: a snapshot every night where something changed (phase 19)
+if os.geteuid() == 0:
+    threading.Thread(target=history_nightly, daemon=True).start()
 threading.Thread(target=sync_linux_users, daemon=True).start()
 
 

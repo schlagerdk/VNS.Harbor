@@ -157,9 +157,8 @@ def on(entry, command):
     return f"{entry['user']}@{entry['host']}", ("" if entry["user"] == "root" else "sudo -n ") + command
 
 
-def ask(system, name, entry, method, path, body=None, raw=None, as_user=None, client=None):
-    """A member's admin asked over SSH (harbor master call there): {status, body, …}, or Stop with why it did not answer.
-    as_user: one of the master's users, as whom the member answers"""
+def call_command(method, path, body=None, raw=None, as_user=None, client=None):
+    """harbor master call as run on another server, and what it is given on stdin: (command, input)"""
     flag = " --raw" if raw is not None else " --body" if body is not None else ""
     if as_user:
         if not USER_ID.fullmatch(as_user):
@@ -168,8 +167,11 @@ def ask(system, name, entry, method, path, body=None, raw=None, as_user=None, cl
     if client_address(client):
         flag += f" --client {client_address(client)}"
     command = f"{REMOTE_HARBOR} master call {shlex.quote(method)} {shlex.quote(path)}{flag}"
-    sent = json.dumps(raw) if raw is not None else json.dumps(body) if body is not None else None
-    result = system.run(*ssh(system, entry), *on(entry, command), input=sent, check=False, capture=True)
+    return command, json.dumps(raw) if raw is not None else json.dumps(body) if body is not None else None
+
+
+def answered(name, result):
+    """What harbor master call there said: {status, body, …}, or Stop with why it did not answer"""
     if not result.ok:
         said = (result.stderr or result.stdout).strip().splitlines()
         if any("invalid choice: 'master'" in line or "argument <group>" in line or "unrecognized arguments" in line or "invalid choice: 'ws'" in line for line in said):
@@ -179,6 +181,14 @@ def ask(system, name, entry, method, path, body=None, raw=None, as_user=None, cl
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         raise Stop(f"{name} answered something Harbor does not understand.") from None
+
+
+def ask(system, name, entry, method, path, body=None, raw=None, as_user=None, client=None):
+    """A member's admin asked over SSH (harbor master call there): {status, body, …}, or Stop with why it did not answer.
+    as_user: one of the master's users, as whom the member answers"""
+    command, sent = call_command(method, path, body=body, raw=raw, as_user=as_user, client=client)
+    result = system.run(*ssh(system, entry), *on(entry, command), input=sent, check=False, capture=True)
+    return answered(name, result)
 
 
 MEMBERSHIP = "/var/lib/harbor/master.json"
@@ -386,7 +396,8 @@ def leave(system, name):
 
 # What of a user goes to a member: who they are, and what they may there (an administrator everywhere, with the
 # master's password, so they can log in there should the master be down)
-USER_SENT = ("id", "username", "name", "email", "role", "disabled", "version")
+# With an administrator's AI: Solution AI given them, and whether it runs on Harbor's Claude, on every server alike
+USER_SENT = ("id", "username", "name", "email", "role", "disabled", "version", "ai_solution", "ai_harbor")
 
 
 def adds_environments(user):

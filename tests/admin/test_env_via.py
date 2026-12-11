@@ -1,0 +1,94 @@
+"""Changes and AI on an environment on another server: Harbor there opens them, asked through this one over the
+environment's own SSH (/api/via/<site>@<target>/...), and only the environment's own site's"""
+import ast
+import json
+from pathlib import Path
+import re
+import sys
+import types
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "admin/app.py"
+sys.path.insert(0, str(ROOT))
+
+
+def lifted(*names, **namespace):
+	tree = ast.parse(APP.read_text())
+	nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names
+			 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in names]
+	exec(compile(ast.Module(body=nodes, type_ignores=[]), "app", "exec"), namespace)
+	return namespace
+
+
+class EnvViaTests(unittest.TestCase):
+	def setUp(self):
+		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", re=re)["env_via_allows"]
+
+	def test_its_own_sites_changes_ai_and_files_go_on(self):
+		folder = "shop.example.com"
+		self.assertTrue(self.allows(folder, "GET", "/api/sites/shop.example.com/changes?env=main", {}))
+		self.assertTrue(self.allows(folder, "GET", "/api/sites/shop.example.com/changes/versions?env=main&path=a.css", {}))
+		self.assertTrue(self.allows(folder, "POST", "/api/sites/shop.example.com/changes/rollback", {}))
+		self.assertTrue(self.allows(folder, "POST", "/api/ai/chat", {"site": folder, "path": ""}))
+		self.assertTrue(self.allows(folder, "GET", "/api/ai/chat?site=shop.example.com&after=3", {"site": folder}))
+		self.assertTrue(self.allows(folder, "GET", "/api/ai/image?image=x", {}))
+		self.assertTrue(self.allows(folder, "GET", "/api/fs/read?path=shop.example.com/Views/a.cshtml", {"path": "shop.example.com/Views/a.cshtml"}))
+
+	def test_nothing_else_on_its_server(self):
+		folder = "shop.example.com"
+		# Another site there, Solution AI, the rest of its API, files outside its folder
+		self.assertFalse(self.allows(folder, "GET", "/api/sites/other.example.com/changes?env=main", {}))
+		self.assertFalse(self.allows(folder, "POST", "/api/ai/chat", {"site": "other.example.com"}))
+		self.assertFalse(self.allows(folder, "POST", "/api/ai/chat", {"site": folder, "top": True}))
+		self.assertFalse(self.allows(folder, "GET", "/api/ai/chat?top=1", {"top": "1"}))
+		self.assertFalse(self.allows(folder, "GET", "/api/users", {}))
+		self.assertFalse(self.allows(folder, "POST", "/api/term", {"kind": "server_shell"}))
+		self.assertFalse(self.allows(folder, "DELETE", "/api/sites/shop.example.com", {}))
+		self.assertFalse(self.allows(folder, "GET", "/api/fs/read?path=shop.example.com/../other", {"path": "shop.example.com/../other"}))
+		self.assertFalse(self.allows(folder, "GET", "/api/fs/read?path=shop.example.community/a", {"path": "shop.example.community/a"}))
+		self.assertFalse(self.allows(folder, "POST", "/api/fs/write?path=shop.example.com/a", {"path": "shop.example.com/a"}))
+
+	def test_api_via_sends_an_environment_to_env_via_as_an_administrators(self):
+		source = APP.read_text()
+		self.assertIn('    if "@" in server:\n        return env_via(server, rest)', source)
+		body = source[source.index("def env_via(ref, rest):"):source.index("def via_response(answer):")]
+		self.assertIn("require_admin()", body)
+		self.assertIn("env_via_allows(", body)
+		# Accept or Roll back there: the count kept with its status is read anew (it said 1 after the file was accepted)
+		self.assertIn("REMOTE_STATUS.pop(remote_key(name, target or \"prod\"), None)", body)
+		js = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn("if (view.env.button && !view.since) {", js)
+
+	def test_its_server_is_asked_over_the_environments_ssh(self):
+		from harbor.environments import remote
+		ran = []
+		environment = types.SimpleNamespace(IP="10.0.0.9")
+
+		def remote_exec(system, env, command, input=None, check=True, capture=False):
+			ran.append((command, input))
+			return types.SimpleNamespace(ok=True, stdout=json.dumps({"status": 200, "body": {"files": []}}), stderr="")
+		with mock.patch.object(remote, "remote_environment", return_value=(None, environment)), \
+				mock.patch.object(remote.settings, "remote_exec", side_effect=remote_exec):
+			answer = remote.ask(object(), "shop.example.com", "prod", "POST", "/api/ai/chat", raw={"type": "application/json", "data": "e30="})
+		self.assertEqual(answer["status"], 200)
+		self.assertEqual(ran[0][0], "python3 /opt/harbor/current/bin/harbor master call POST /api/ai/chat --raw")
+		self.assertEqual(json.loads(ran[0][1])["data"], "e30=")
+		self.assertIn('"harbor": Path("/opt/harbor/current/lib/site_history.py").is_file()', remote.STATUS)
+		# Its count comes with its status, asked in the background: no call of its own for each card drawn
+		self.assertIn('"changes": changed,', remote.STATUS)
+		self.assertIn("changed = len(history.changes(folder))", remote.STATUS)
+
+	def test_a_remote_environment_has_changes_and_ask_ai_where_harbor_runs_there(self):
+		js = (ROOT / "admin/static/app.js").read_text()
+		block = js[js.index('	} else if (env.mode === "remote") {'):js.index('	} else if (env.mode !== "windows") {')]
+		self.assertIn("currentUser.admin && env.harbor && env.folder", block)
+		self.assertIn("const server = `${site.name}@${env.target || \"prod\"}`;", block)
+		self.assertIn('addWork("Changes", () => openChanges(there, its, server)', block)
+		self.assertIn('addWork("Ask AI", () => openAi(there, its, server)', block)
+		self.assertIn("if (env.changes) queueMicrotask(() => changes.append(", block)
+
+
+if __name__ == "__main__":
+	unittest.main()

@@ -195,6 +195,9 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); grid-auto-rows: 1fr; align-items: stretch; gap: 16px; }
 .cards > .site { min-width: 0; }
 .site-activity { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; color: var(--blue); background: rgba(88, 166, 255, .12); font-size: 11px; }
+/* AI working on the site: as Working, in AI's violet */
+.site-activity.ai { color: #c4b5fd; background: rgba(139, 92, 246, .16); }
+.site-activity.ai .activity-spinner { border-color: rgba(167, 139, 250, .25); border-top-color: #a78bfa; }
 .activity-spinner { width: 12px; height: 12px; border: 2px solid rgba(88, 166, 255, .25); border-top-color: var(--blue); border-radius: 50%; animation: activity-spin .8s linear infinite; }
 @keyframes activity-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .activity-spinner { animation: none; } }
@@ -821,6 +824,9 @@ dialog.files-dialog { padding: 18px; }
 	.env .desktop-only, .env .actions:not(:has(> button:not(.desktop-only))) { display: none; }
 	/* The buttons of a row share its width, so a row lines up at both edges however few buttons it has */
 	.env .actions > button { flex: 1 1 auto; justify-content: center; }
+	/* No thin lines between groups in a row there: what is left of a row is one group, not a line and a gap at its start */
+	.env .actions > .group-start, .env .actions > .push-right + button.group-start { margin-left: 0; }
+	.env .actions > .group-start::before { content: none; }
 	/* With two syncs, Sync setup on a line of its own and the syncs below it; with one, side by side. As wide as each other. */
 	.env .actions > button.sync-setup, .env .actions > button.sync-setup ~ button { flex: 1 1 0; }
 	.env .actions > button.sync-setup:nth-last-child(n+3) { flex-basis: 100%; }
@@ -1239,6 +1245,8 @@ a.btn-link .ico { width: 13px; height: 13px; flex: none; }
 /* The table designer: a line a column, the SQL shown before it runs */
 dialog#dlg-form.wide { width: min(1180px, 96vw); }
 dialog#dlg-form.narrow { width: min(520px, 92vw); }
+/* Its own content scrolls down, never sideways (a field a little wider than a phone gave it a bar at the foot) */
+dialog#dlg-form { overflow-x: hidden; }
 .design-names { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .design-names.single { grid-template-columns: minmax(0, 1fr); }
 .design-schema { display: grid; gap: 4px; align-content: start; margin-bottom: 12px; }
@@ -1480,8 +1488,9 @@ dialog .sync-settings-first input { flex: none; width: 16px; height: 16px; min-h
 dialog.newsite .sync-options ~ .hint { margin-top: 12px; }
 dialog.newsite .data-sync-options ~ .hint { margin-top: 22px; }
 /* With a Manage row, the Site row above it starts the bottom block of the card */
-.env > .actions:not(.quick):has(+ .actions:last-child:not(.quick)) { margin-top: auto; padding-top: 10px; }
-.env > .actions:not(.quick) + .actions:last-child:not(.quick) { margin-top: 10px; padding-top: 10px; }
+/* (its first row only: Work and Manage under it keep their gap, also when the card is no taller than its content) */
+.env > .actions:not(.quick):where(:has(~ .actions:last-child:not(.quick))) { margin-top: auto; padding-top: 10px; }
+.env > .actions:not(.quick) ~ .actions:not(.quick) { margin-top: 10px; padding-top: 10px; }
 .remote-icon { gap: 5px; }
 .remote-icon .os-logo { display: inline-flex; }
 .remote-icon .os-logo svg { width: 16px; height: 16px; }
@@ -1547,6 +1556,8 @@ button[data-tone="pink"] { --tone: #db61a2; }
 /* Phones zoom in on a field with text below 16px when it gets the focus: fields are 16px there */
 @media (max-width: 700px) {
 	input, select, textarea { font-size: 16px !important; }
+	/* What it says before anything is written is smaller (the zoom goes by what is typed, not by it) */
+	.ai-compose textarea::placeholder { font-size: 14px; }
 }
 .badge.not-set-up { background: rgba(210, 153, 34, .18); color: #d29922; }
 
@@ -2005,6 +2016,15 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-meter.over .usage-bar span { background: var(--red); }
 .usage-meter.over .usage-meter-head > span { color: var(--red); }
 .usage-none { margin: 0; font-size: 13px; }
+/* Profile's AI: the plan's limits as used, the session's and the week's side by side */
+.ai-usage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin-top: 14px; }
+.ai-usage-resets { color: var(--muted); font-size: 12px; }
+/* Where Use on every server… sent the token, and how it went */
+.ai-spread-state { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.ai-spread-state > .ico { flex: none; width: 15px; height: 15px; color: var(--green); }
+.ai-spread-state.bad > .ico { color: var(--red); }
+.ai-spread-state.note > .ico { color: var(--muted); }
+@media (max-width: 640px) { .ai-usage { grid-template-columns: minmax(0, 1fr); } }
 .usage-overview { display: grid; gap: 4px; }
 .usage-overview > .usage-section-head { margin-bottom: 6px; }
 .confirm-field { display: grid; gap: 6px; margin-bottom: 12px; }
@@ -2218,7 +2238,8 @@ dialog .unit-toggle label { position: relative; display: grid; place-items: cent
 .unit-toggle input { position: absolute; opacity: 0; pointer-events: none; }
 dialog .unit-toggle label:has(input:checked) { background: rgba(88, 166, 255, .18); color: #cfe3ff; box-shadow: inset 0 0 0 1px rgba(88, 166, 255, .6); }
 dialog .unit-toggle label:has(input:focus-visible) { outline: 2px solid rgba(88, 166, 255, .55); }
-@media (max-width: 560px) { .user-limits { grid-template-columns: 1fr; } }
+/* One column on a phone, never wider than the dialog (1fr alone grows to its widest field) */
+@media (max-width: 560px) { .user-limits { grid-template-columns: minmax(0, 1fr); } }
 /* Size limit in New site and Add environment: a card with an icon, its line, and the size with its unit at the right */
 .create-limit { display: grid; grid-template-columns: 34px minmax(0, 1fr) 210px; align-items: center; gap: 14px; margin: 8px 0 14px; padding: 12px 14px;
 	border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .02); transition: border-color .15s, background .15s; }
@@ -2394,6 +2415,8 @@ dialog .switch:focus-visible { outline: 2px solid rgba(88, 166, 255, .6); outlin
 #dlg-user .grant-area > .option-row.sftp-row::before { content: none; }
 #dlg-user .option-row:has(.switch:checked) { border-color: rgba(88, 166, 255, .45); background: rgba(88, 166, 255, .07); }
 #dlg-user .user-flags { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 2px; }
+/* The owner's: Solution AI alone, the row's whole width */
+#dlg-user .user-ai:has(> .user-ai-harbor[hidden]) > .user-solution-ai { grid-column: 1 / -1; }
 /* An administrator's: always on, shown as on and not to be clicked */
 /* The option cards of Harbor's other dialogs, a tick in the corner when chosen; one that cannot be changed (two-step
    sign-in, always an administrator's) toned down as theirs are */
@@ -2528,9 +2551,21 @@ button.primary.danger-primary:disabled { opacity: .5; }
 	.site { padding: 14px; gap: 14px; }
 	/* The name on a line of its own, so every site's badges and Publish all stand on the line below it, however long the name */
 	.detail-title h2 { font-size: 21px; flex-basis: 100%; }
-	/* No files or shell on a phone: the header's group shows only while something runs */
+	/* No files or shell on a phone: the header's group shows only while something runs, or with Solution AI */
 	#header-files, #btn-dock { display: none !important; }
-	.page-header .header-tools:not(:has(#btn-processes:not([hidden]))) { display: none; }
+	.page-header .header-tools:not(:has(#btn-processes:not([hidden]), #btn-ai-top:not([hidden]))) { display: none; }
+	/* A server's head: its name and count on one line each, its states below them when there is no room */
+	.site-server-head { flex-wrap: wrap; row-gap: 6px; }
+	/* Solution AI: a button of the header's own size, not a small one in a frame */
+	.page-header .header-tools:not(:has(#btn-processes:not([hidden]))) { padding: 0; border: 0; background: none; }
+	.page-header .header-tools button.header-ai { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 10px; }
+	.page-header .header-tools button.header-ai .ico { width: 17px; height: 17px; }
+	.site-server-head strong, .site-server-count { white-space: nowrap; }
+	/* Its states a line of their own under its name, lined up with it (past the fold and the icon: 22 + 10 + 28 + 10),
+	   on every server alike rather than under the fold where they do not fit */
+	.site-server-head > .site-server-states { flex: 1 1 calc(100% - 70px); margin: -2px 0 0 70px; }
+	/* While searching there is no fold: past the icon alone */
+	.site-server-head:not(.foldable) > .site-server-states { flex-basis: calc(100% - 38px); margin-left: 38px; }
 	/* A table is read on a phone, not opened in a query */
 	.sql-tables li.sql-table-line button.sql-table-open { pointer-events: none; }
 	/* The tables in one column inside their card, without the desk's indent: name left, rows and size right */
@@ -3591,7 +3626,9 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 	background: repeating-conic-gradient(rgba(255, 255, 255, .035) 0 25%, transparent 0 50%) 0 0 / 20px 20px, rgba(0, 0, 0, .25); }
 .preview-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
 .preview-pdf { width: 100%; height: 100%; border: 0; background: #fff; }
-#preview-download .ico { width: 14px; height: 14px; margin: 0; }
+#preview-download .ico, #preview-full .ico { width: 14px; height: 14px; margin: 0; }
+/* Full screen: the picture on black, as large as the screen allows */
+.preview-image:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; background: #000; cursor: zoom-out; }
 
 /* Settings, Convert: a site with its environments under it, each with its database, what it kept, and Convert… */
 #server-convert-list, #server-export-list { grid-template-columns: minmax(0, 1fr); }
@@ -3896,7 +3933,12 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 /* Uses beside its chips' middle, not their top */
 .meta dt.meta-apart:has(+ dd.usage-gauges) { display: flex; align-items: center; }
 .usage-gauges > .usage-chip { flex: 1 1 auto; min-width: 0; max-width: 250px; }
-@media (max-width: 600px) { .meta dd.usage-gauges { flex-direction: column; } .usage-gauges > .usage-chip { max-width: none; } }
+/* On a phone: Uses a line of its own over its chips, and they the card's whole width under each other, close */
+@media (max-width: 600px) {
+	.meta dt.meta-apart:has(+ dd.usage-gauges) { grid-column: 1 / -1; margin-right: 0; padding-right: 0; }
+	.meta dd.usage-gauges { grid-column: 1 / -1; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 0; border-top: 0; }
+	.usage-gauges > .usage-chip { max-width: none; }
+}
 .usage-gauges > .usage-chip .usage-chip-text { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .usage-gauges > .usage-chip .usage-bar { flex: 1 1 20px; width: auto; min-width: 16px; }
 .usage-chip { --gauge: var(--green); display: inline-flex; flex: none; align-items: center; gap: 8px; max-width: 100%; padding: 5px 10px;
@@ -4770,10 +4812,7 @@ body.not-admin .server-card.add { display: none; }
 #dlg-prod.one-place .prod-where, #dlg-prod.one-place #prod-target-row, #dlg-prod.one-place #prod-remote-pick { display: none !important; }
 /* Add environment with one other Linux server: it is the card itself, no list of one under it */
 #dlg-prod.one-remote #prod-remote-pick { display: none !important; }
-/* A user's access on a master itself: Cloudflare's alone (it hosts no sites or databases) */
-#dlg-user.on-master-access #user-scope .user-part.tone-web, #dlg-user.on-master-access #user-scope .user-part.tone-sql,
-#dlg-user.on-master-access #user-sftp-part { display: none; }
-/* A member that hosts no sites: no Web Server, nor SFTP to a site's folder there */
+/* A server that hosts no sites (a member's or a master's own): no Web Server, nor SFTP to a site's folder there */
 #dlg-user.no-web-access #user-scope .user-part.tone-web, #dlg-user.no-web-access #user-sftp-part { display: none; }
 #dlg-user.no-sql-access #user-scope .user-part.tone-sql { display: none; }
 /* A member that keeps its sites and takes no new one: no site or environment is made there */
@@ -5798,4 +5837,218 @@ dialog .access-search + .grant-no-match { margin: -4px 0 12px; }
 	.network-ip.network-again::before, .network-branch, .network-branch-head { display: none; }
 	.network-ip.network-again > .visually-hidden { position: static; width: auto; height: auto; overflow: visible; clip: auto; color: var(--muted); opacity: .5; }
 }
+
+/* AI on a site (phase 18): a chat in Harbor's own window, Claude's words left, yours right, its tools as quiet lines */
+dialog.newsite.ai-dialog { width: min(760px, 94vw); height: min(780px, 88vh); height: min(780px, 88dvh); overflow: hidden; }
+dialog.ai-dialog[open] { display: flex; flex-direction: column; }
+dialog.ai-dialog form { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-bottom: 18px; }
+dialog.ai-dialog .ns-head { margin-bottom: 0; }
+.ai-messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin: 0 -24px; padding: 18px 24px; }
+.ai-empty { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 420px; text-align: center; color: var(--muted); font-size: 13px; }
+.ai-empty strong { color: var(--text); font-size: 15px; }
+.ai-empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: rgba(139, 92, 246, .16); color: #a78bfa; }
+.ai-empty-icon .ico { width: 22px; height: 22px; }
+.ai-msg { display: flex; min-width: 0; }
+.ai-user { justify-content: flex-end; }
+.ai-bubble { max-width: 82%; padding: 9px 13px; border-radius: 12px 12px 4px 12px; background: rgba(88, 166, 255, .16); border: 1px solid rgba(88, 166, 255, .3); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.ai-text { max-width: 100%; min-width: 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.ai-text > :first-child { margin-top: 0; }
+.ai-text > :last-child { margin-bottom: 0; }
+.ai-text p, .ai-text ul, .ai-text ol { margin: 0 0 8px; }
+.ai-text ul, .ai-text ol { padding-left: 20px; }
+.ai-text h4 { margin: 10px 0 6px; font-size: 14px; }
+.ai-text code { padding: 1px 5px; border-radius: 5px; background: var(--hover); font-size: 12.5px; }
+.ai-text pre { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, .25); overflow-x: auto; }
+.ai-text pre code { padding: 0; background: none; white-space: pre; }
+.ai-tool { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; }
+.ai-tool .ico { flex: none; width: 13px; height: 13px; margin: 0; color: #a78bfa; }
+.ai-tool strong { flex: none; color: var(--text); font-weight: 600; }
+.ai-tool span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ai-tool.error { border-color: rgba(248, 81, 73, .4); color: var(--red); }
+.ai-tool.error .ico { color: var(--red); }
+.ai-note { color: var(--muted); font-size: 12.5px; }
+.ai-note.error { padding: 8px 12px; border: 1px solid rgba(248, 81, 73, .4); border-radius: 8px; background: rgba(248, 81, 73, .06); color: var(--red); }
+.ai-working { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+.ai-compose { margin: 0 -24px; padding: 12px 24px 0; border-top: 1px solid var(--line); }
+.ai-compose textarea { display: block; width: 100%; height: 76px; resize: none; font: inherit; font-size: 13.5px; }
+dialog.ai-dialog menu { margin-top: 12px; padding-top: 0; border-top: 0; }
+.ai-account-loading { padding: 10px 2px; }
+/* AI beside an environment's tools: set apart, and lit (a violet gradient, white words) so it is seen at once */
+button.ai-button { border-color: transparent; background: linear-gradient(135deg, #6c7bff, #8b5cf6 55%, #c084fc); color: #fff; font-weight: 600;
+	box-shadow: 0 2px 10px rgba(139, 92, 246, .35); }
+button.ai-button .ico { color: #fff; }
+button.ai-button:hover:not(:where(:disabled, .disabled, .off)) { border-color: transparent; background: linear-gradient(135deg, #7d8aff, #9b6cff 55%, #cf9bff); color: #fff;
+	box-shadow: 0 3px 14px rgba(139, 92, 246, .5); }
+/* Solution AI in the header's tools: lit as AI is everywhere */
+.header-tools button.header-ai { background: linear-gradient(135deg, #6c7bff, #8b5cf6 55%, #c084fc); color: #fff; font-weight: 600; }
+.header-tools button.header-ai:hover:not(:where(:disabled, .disabled, .off)) { background: linear-gradient(135deg, #7d8aff, #9b6cff 55%, #cf9bff); color: #fff; }
+/* Its button at the card's right, under its state */
+.two-factor-actions.ai-account-actions { justify-content: flex-end; }
+.ai-account-loading .loading-state { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; min-height: 0; padding: 0; font-size: 13px; }
+.ai-account-loading .loading-ring { width: 16px; height: 16px; filter: none; }
+/* The chat's top: Earlier chats and Terminal, small and at the right, out of the way */
+.ai-head-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+.ai-head-tools .script-menu-panel { width: min(380px, 80vw); max-height: 320px; overflow-y: auto; }
+.ai-head-tools .script-menu-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An earlier chat: its words cut to the row, its time below, the bin beside it always in view */
+.ai-head-tools .script-menu-panel { overflow-x: hidden; }
+.ai-head-tools .script-menu-row { min-width: 0; }
+.ai-head-tools .script-menu-row .script-menu-item { min-width: 0; }
+.ai-earlier-text { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.ai-earlier-text small { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* Files the message points at: chips over what is written, and in the message they went with */
+.ai-refs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ai-ref { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 4px 3px 9px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 999px;
+	background: rgba(88, 166, 255, .1); color: var(--text); font-size: 12px; white-space: nowrap; }
+.ai-ref:not(:has(.ai-ref-remove)) { padding-right: 9px; }
+.ai-ref > .ico { flex: none; width: 13px; height: 13px; margin: 0; color: var(--blue); }
+.ai-ref > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* An image added to a message: its picture in the chip, opened full size by a click */
+.ai-ref-image { padding-left: 3px; }
+.ai-ref-image:not(:has(.ai-ref-remove)) { padding-right: 10px; }
+a.ai-ref-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: inherit; text-decoration: none; }
+.ai-ref-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-ref-image:has(a.ai-ref-open:hover:not(:where(:disabled, .disabled, .off))) { border-color: rgba(88, 166, 255, .65); background: rgba(88, 166, 255, .16); }
+a.ai-ref-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 999px; }
+.ai-ref-thumb { display: block; flex: none; width: 26px; height: 26px; overflow: hidden; border-radius: 50%; background: rgba(255, 255, 255, .06); }
+.ai-ref-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ai-ref-thumb .ico { width: 14px; height: 14px; margin: 6px; color: var(--blue); }
+/* Images dragged over the window: a dashed edge says they can be let go there */
+dialog.ai-dialog.drop-over { outline: 2px dashed rgba(139, 92, 246, .8); outline-offset: -8px; }
+button.ai-ref-remove { display: grid; place-items: center; width: 18px; height: 18px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); }
+button.ai-ref-remove:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); color: var(--red); }
+button.ai-ref-remove .ico { width: 11px; height: 11px; margin: 0; }
+.ai-bubble-refs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 8px; white-space: normal; }
+/* Add a file…: the folders, then the file by its lines, in the place of the conversation */
+.ai-picker { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; margin: 0 -24px; padding: 14px 24px; }
+.ai-picker[hidden] { display: none; }
+.ai-picker > .loading-state { flex: 1; }
+.ai-picker-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ai-picker-path { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+.ai-picker-path > .ico { width: 15px; height: 15px; margin: 0 4px 0 0; color: var(--blue); }
+button.ai-crumb { min-height: 0; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 13px; }
+button.ai-crumb:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+.ai-picker-sep { color: var(--muted); }
+.ai-picker-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ai-pick-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+button.ai-pick { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 0; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+	background: none; color: var(--text); font-size: 13px; text-align: left; }
+button.ai-pick:last-child { border-bottom: 0; }
+button.ai-pick:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+button.ai-pick .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
+button.ai-pick.dir .ico { color: var(--blue); }
+button.ai-pick > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.ai-pick small { flex: none; color: var(--muted); font-size: 11.5px; }
+.ai-pick-none { margin: 0; padding: 14px; }
+.ai-file-hint { margin: 0; color: var(--muted); font-size: 12.5px; }
+.ai-file { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .25);
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; user-select: none; cursor: pointer; }
+.ai-line { display: flex; min-width: max-content; }
+.ai-line:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+.ai-line.marked { background: rgba(139, 92, 246, .22); }
+.ai-line-no { position: sticky; left: 0; flex: none; width: 42px; padding: 0 8px 0 0; background: var(--panel); color: var(--muted); text-align: right; }
+.ai-line.marked .ai-line-no { background: #3a2c5e; color: var(--text); }
+.ai-line code { padding: 0 12px 0 8px; white-space: pre; background: none; font-size: inherit; }
+/* On a phone: AI and Changes take the whole screen; AI's tools a row of their own under the title, sharing it */
+@media (max-width: 640px) {
+	/* As big as the screen it is fixed to: pinned to its four edges with no size of its own (a width of 100vw counts a
+	   scrollbar too, and went past the right edge), with no ring of the focus the window itself has as it opens. [open]
+	   so it wins over Changes' own sizes, which stand further down */
+	dialog.newsite.ai-dialog[open], dialog.newsite.changes-dialog[open], dialog.newsite.changes-dialog.comparing[open] { position: fixed; inset: 0; box-sizing: border-box;
+		width: auto; max-width: none; height: auto; max-height: none; min-width: 0; margin: 0; border: 0; border-radius: 0; outline: none; }
+	dialog.ai-dialog form, dialog.changes-dialog form { padding: 0 14px 14px; }
+	dialog.ai-dialog .ns-head, dialog.changes-dialog .ns-head { flex-wrap: wrap; gap: 10px 12px; margin: 0 -14px; padding: 14px; }
+	/* Its parts reach the edges by the form's own padding there (14px, not the desktop's 24px, which went past them) */
+	.ai-messages, .ai-picker, .changes-body { margin: 0 -14px; padding: 12px 14px; }
+	.ai-compose { margin: 0 -14px; padding: 12px 14px 0; }
+	dialog.ai-dialog .ns-head > div:not(.ai-head-tools) { flex: 1; }
+	.ai-head-tools { flex: 1 1 100%; margin-left: 0; }
+	.ai-head-tools > button, .ai-head-tools > .script-menu, .ai-head-tools .script-menu-trigger { flex: 1; justify-content: center; }
+}
+/* In the head's gradient: low, quiet pills (a light glass, the blue on the icon), not buttons set on it */
+.ai-head-tools > button, .ai-head-tools .script-menu-trigger { display: inline-flex; align-items: center; min-height: 0; height: 30px; padding: 0 12px; gap: 7px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px;
+	background: rgba(255, 255, 255, .07); color: var(--text); font-size: 12.5px; font-weight: 500; }
+.ai-head-tools > button .ico, .ai-head-tools .script-menu-trigger .ico { width: 14px; height: 14px; margin: 0; color: var(--blue); }
+.ai-head-tools > button[data-tone="green"] .ico { color: var(--green); }
+.ai-head-tools > button:hover:not(:where(:disabled, .disabled, .off)), .ai-head-tools .script-menu-trigger:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(88, 166, 255, .5); background: rgba(88, 166, 255, .14); color: var(--text); }
+/* Solution AI at work: a spinner in its sparkle's place, white on its violet */
+.header-tools button.header-ai.working > .ico { display: none; }
+.header-tools button.header-ai .activity-spinner { flex: none; border-color: rgba(255, 255, 255, .3); border-top-color: #fff; }
+/* A site's Ask AI likewise while Claude works on it */
+button.ai-button.working > .ico { display: none; }
+/* In the icon's place, its size: the button is not a flex box, so it is a block of its own in the line */
+button.ai-button .activity-spinner { display: inline-block; flex: none; box-sizing: border-box; width: 1.1em; height: 1.1em; margin: 0 6px 0 -2px; vertical-align: -0.2em;
+	border-color: rgba(255, 255, 255, .3); border-top-color: #fff; }
+/* Claude is done: a notice of its own among the toasts, larger, kept until it is opened or closed */
+.toast.ai-done { position: relative; width: min(380px, calc(100vw - 36px)); max-width: none; gap: 12px; padding: 14px 40px 14px 14px; border-left-color: #8b5cf6; }
+.toast.ai-done.error { border-left-color: var(--red); }
+.ai-done-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #6c7bff, #8b5cf6 55%, #c084fc); color: #fff; }
+.ai-done.error .ai-done-icon { background: rgba(248, 81, 73, .18); color: var(--red); }
+.ai-done-icon .ico { width: 17px; height: 17px; margin: 0; }
+.ai-done-body { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.ai-done-body strong { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-done-body p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ai-done-actions { display: flex; gap: 8px; margin-top: 6px; }
+.toast.ai-done button.ai-done-close { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.toast.ai-done button.ai-done-close:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); color: var(--text); }
+.ai-done-close .ico { width: 13px; height: 13px; margin: 0; }
+/* Changes (a site's history, phase 19): its files, each with what happened to it, compared and rolled back */
+dialog.newsite.changes-dialog { width: min(760px, 94vw); height: min(720px, 86vh); height: min(720px, 86dvh); overflow: hidden; }
+dialog.changes-dialog[open] { display: flex; flex-direction: column; }
+/* Comparing a file: as large as Files' editor, the list as it was */
+dialog.newsite.changes-dialog.comparing { width: min(1100px, 94vw); height: min(740px, 86vh); height: min(740px, 86dvh); }
+dialog.changes-dialog form { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-bottom: 18px; }
+dialog.changes-dialog .ns-head { margin-bottom: 0; }
+dialog.changes-dialog menu { margin-top: 12px; }
+.changes-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; margin: 0 -24px; padding: 16px 24px; overflow-y: auto; }
+.changes-body > .loading-state { flex: 1; }
+.changes-list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.changes-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 4px; border-bottom: 1px solid var(--line); }
+/* The whole row lit under the pointer, its state and Roll back… too: one file, one row */
+.changes-row:has(button.changes-file:hover:not(:where(:disabled, .disabled, .off))) { background: var(--hover); }
+.changes-row:last-child { border-bottom: 0; }
+button.changes-file { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 0; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; }
+button.changes-file:hover:not(:where(:disabled, .disabled, .off)) { background: none; }
+button.changes-file > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
+.changes-path { display: grid; flex: 1; min-width: 0; }
+.changes-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.changes-path small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+.changes-path small:empty { display: none; }
+.changes-when { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.changes-state { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.changes-state.tone-amber { color: #d29922; background: rgba(210, 153, 34, .14); }
+.changes-state.tone-green { color: var(--green); background: rgba(63, 185, 80, .14); }
+.changes-state.tone-red { color: var(--red); background: rgba(248, 81, 73, .14); }
+.changes-empty-icon { background: rgba(88, 166, 255, .14); color: var(--blue); }
+.changes-compare-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.changes-compare-path { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.changes-compare-path .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--blue); }
+.changes-compare-path code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.changes-diff { flex: 1; min-height: 320px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.changes-plain { margin: 0; padding: 12px; height: 100%; overflow: auto; font-size: 12px; }
+.changes-note { padding: 14px; margin: 0; }
+/* A file's versions down the left, a line through their dots, the one compared with now lit; the diff beside them */
+.changes-compare { display: flex; flex: 1; gap: 12px; min-height: 0; }
+.changes-versions { flex: none; width: 230px; margin: 0; padding: 4px; overflow-x: hidden; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; list-style: none; }
+.changes-versions li { position: relative; }
+.changes-versions li + li::before { content: ""; position: absolute; left: 15px; top: -6px; height: 12px; border-left: 1px solid var(--line); }
+.changes-version { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 0; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); text-align: left; }
+button.changes-version:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(88, 166, 255, .25); background: rgba(88, 166, 255, .08); }
+button.changes-version:disabled { opacity: 1; cursor: default; }
+.changes-version.chosen { border-color: rgba(88, 166, 255, .45); background: rgba(88, 166, 255, .12); }
+.changes-version-dot { flex: none; width: 9px; height: 9px; margin: 5px 0 0 3px; border: 2px solid var(--muted); border-radius: 50%; background: var(--panel); }
+.changes-version.chosen .changes-version-dot { border-color: var(--blue); background: var(--blue); }
+.changes-version.is-now .changes-version-dot { border-color: var(--green); background: var(--green); }
+.changes-version-text { display: grid; gap: 1px; min-width: 0; }
+.changes-version-text strong { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Wraps within the list's width (a button's text keeps to one line otherwise): Now says when and why, the longest */
+.changes-version-text small { overflow-wrap: anywhere; white-space: normal; color: var(--muted); font-size: 11.5px; }
+.changes-compare .changes-diff { min-height: 0; }
+button.changes-button .changes-count { margin-left: 2px; background: rgba(88, 166, 255, .2); color: var(--text); }
+@media (max-width: 640px) {
+	.changes-row { flex-wrap: wrap; }
+	.changes-compare { flex-direction: column; }
+	/* The versions and the file share the screen, the file the most of it, so the window itself does not scroll */
+	.changes-versions { width: auto; max-height: 130px; }
+	.changes-compare .changes-diff { flex: 1; min-height: 200px; }
 }

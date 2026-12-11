@@ -376,6 +376,67 @@ Steps:
 3. [ ] Later: from the master, a member's card offers Migrate to an empty server too; the address and name changed by
    Harbor (Proxmox's API, phase 16) instead of by hand; progress of a long first copy (bytes).
 
+## Phase 18: AI for a site, in Harbor (asked 2026-12-11, started 2026-12-11)
+- Done first (1.0.278): AI beside Shell opens a chat in a Harbor window: Claude Code run headless (`-p`, stream-json in
+  and out, `--permission-mode auto`) in the site's folder, told the site (`--append-system-prompt`), kept per site and
+  folder in `/var/lib/harbor/ai/<user id>/harbor-chats/` and resumed (`--resume`). Each administrator's login in
+  `/var/lib/harbor/ai/<user id>` (CLAUDE_CONFIG_DIR), one per server; Profile's AI signs in (`claude auth login` in the
+  terminal) and out. Claude Code installed from claude.ai/install.sh the first time. Next: users (as their own Linux
+  user), environments on other servers, and more AI providers in Profile.
+- Done (1.0.278): Claude runs as www-data in a systemd sandbox (`ai_sandbox`, as `user_shell`): /var/www holds only
+  the site, its scripts/.vns-publish unseen, no sudo, the login folder bound in as its home, `/var/lib/harbor/ai` root's
+  (0700). Solution AI (header): its own folder, no site files, Harbor's actions by `harbor-ai` with a key per process
+  (`X-Harbor-AI`, localhost, a few paths). Users' Site AI / Solution AI flags; file references (Add a file…) and
+  Earlier chats in the window.
+- Done (1.0.278): keys act as the chatting user with their rights; a site's key is for that site alone
+  (`ai_token_allows`). AI granted site by site (gives Terminal and Files); Solution AI on the user. CLAUDE.md memory
+  (`ai_write_memory`). Chats deleted one by one, the shown one, or all earlier; `harbor-ai create-site` for Solution AI.
+- Done (1.0.278): Solution AI is an administrator's right (`ai_solution`, kept only with role admin; root always:
+  `access.ai_solution`), checked in `ai_folder` (top), the header button and `ai_key_reaches`: its key reaches all of
+  `/api/` but `/api/ai`. Harbor's tools as an MCP server (`admin/ai_mcp.py`, stdio JSON-RPC, no packages), started by
+  Claude from a per-process config file in its home (0600, its key not on the command line): `--mcp-config
+  --strict-mcp-config --allowedTools mcp__harbor --disallowedTools CronCreate,…` (`AI_TOOLS_OFF`). `/api/routes`
+  (admin) lists the API with each route's docstring for `harbor_api_routes`. Solution AI's sandbox binds WEB_ROOT
+  read-write (ADMIN_SITE and each site's scripts/.vns-publish inaccessible), so it builds sites with its own tools.
+  Next: servers in Servers that are not members (prod-01 from test-01) for Solution AI, as env_via does.
+- Done (1.0.278): Changes and AI on remote environments: `/api/via/<site>@<target>/…` (`env_via`, admin only) sends
+  the call to Harbor on the environment's server with `harbor master call` over the environment's own SSH
+  (`remote.ask`, `master.call_command`/`answered`), only that site's Changes, AI chat/chats/image and fs list/read in
+  its folder (`env_via_allows`). The remote status says `harbor` (lib/site_history.py there) to show the buttons, and
+  `changes` (the count, read there with site_history). No Claude terminal or sign-in through it.
+- Done (1.0.278): Use on every server… (Profile, AI): `claude setup-token` in the login terminal (`HARBOR_AI_RUN=token`),
+  the token taken from its output when it ends well (`ai_token_taken`, `ai_token_in`; a terminal is a dock tab, so no
+  afterTask), sent in the background (`ai_spread_run`, state in `<uid>.sent.json` for Profile), Claude Code installed
+  where missing, kept at `/etc/harbor/secrets/ai/<uid>.token` (0600) and written by `ai_spread` over Harbor's
+  key as `/var/lib/harbor/ai/<uid>/.credentials.json` (accessToken, no refresh, a year) with `.harbor-from` on every
+  Linux server in Servers. Sign out on the master takes off the copies that came from it. Not yet tried with a real
+  token: whether Claude Code takes a setup-token as accessToken in that file (else CLAUDE_CODE_OAUTH_TOKEN).
+- Next: Claude keeps running when Harbor restarts (its unit not tied to the admin, a FIFO inbox and its output appended
+  to a file the admin tails from a saved offset, re-attached on start).
+- Done (1.0.278): users with AI on a site run it as their own Linux user, in their shell's sandbox, with a login of their
+  own or Harbor's Claude; Solution AI can be given to a user too, over the sites they have AI on, as them.
+- Next: the sandbox's network: a user's AI (and Terminal) can still reach other sites' local ports; an nftables rule by
+  cgroup could keep them to Harbor and the internet.
+- After New site (and on any site opened), an AI button opens a chat about that site: develop the site with AI directly
+  through Harbor, or have it help with the site's other setup. It helps with everything within the site it was opened on.
+- Signing in to Claude the first time the button is used, when not signed in; the login is kept, so it is not asked again.
+- Open questions when it is started: how the login is kept (per admin user, never in the page), what the chat may do on
+  the site and what it asks first, and how its changes are published (the site's own Publish, its environments).
+
+## Phase 19: Changes, a history of every site's files (asked 2026-12-11, started 2026-12-11)
+- Done (1.0.278): a git repository per folder (each site's main folder and each local environment's) in
+  `/var/lib/harbor/history/`, its work tree the folder, never in it (`lib/site_history.py`). Snapshots without commit
+  messages: every ten minutes when something changed (`watch`), before Claude works, after a publish or a package
+  update. `info/exclude` written by Harbor (logs, builds, media, caches, databases, binaries, Umbraco's backoffice
+  assets, nested environment folders), files over 5 MB left out. Changes lists what changed since the start (`start`:
+  the newest start, publish-after or accept snapshot); a file's versions (`versions`) each compared with now, Roll
+  back… to the one chosen (name typed; a "rollback" snapshot first), Accept changes. About 74 MB for linux-01's test
+  sites.
+- Done (1.0.278): Settings > General keeps 1-12 months of snapshots (`/var/lib/harbor/history.json`); the night's
+  cleanup cuts each history at the limit with git's shallow boundary (`.git/shallow`) and `gc --prune=now`, so no
+  snapshot after it is rewritten.
+- Next: Changes for environments on other servers and IIS.
+
 ## Phase 8 steps (users on the server)
 Harbor only ever touches the Linux users in its group `harbor-users`; other users of the server are left alone. Which
 admin user has which Linux user is kept in /var/lib/harbor/users.json. Passwords stay locked until SFTP (8d).

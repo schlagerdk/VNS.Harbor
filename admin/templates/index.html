@@ -64,6 +64,7 @@
     </div>
     <button id="header-files" type="button" class="admin-only"{% if role != "admin" or not header.files %} hidden{% endif %} title="This server's files, from /"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="btn-label">Files</span></button>
     <button id="btn-dock" type="button"{% if role != "admin" or not header.terminal %} hidden{% endif %} title="A shell on this server; with terminals open, them (Ctrl+`)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg><span class="btn-label">Terminal</span><span id="term-count" class="count" hidden></span></button>
+    <button id="btn-ai-top" type="button" class="header-ai"{% if not ai_solution %} hidden{% endif %} title="Solution AI: Claude over every site, with Harbor's own actions"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6zM18 13l.8 2.2L21 16l-2.2.8L18 19l-.8-2.2L15 16l2.2-.8zM18 3l.6 1.4L20 5l-1.4.6L18 7l-.6-1.4L16 5l1.4-.6z"/></svg><span class="btn-label">AI</span></button>
   </div>
   <div class="user">
     <button id="btn-settings" class="ghost" hidden aria-hidden="true" tabindex="-1"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg></button>
@@ -1129,6 +1130,15 @@
       <label class="type-card"><input type="radio" name="role" value="user" checked><span class="tc-title">User</span><span class="tc-sub">Only what you choose below. A terminal only in the sites you give it, never the server's.</span></label>
       <label class="type-card"><input type="radio" name="role" value="admin"><span class="tc-title">Administrator</span><span class="tc-sub">Everything, also users. Can do what you can.</span></label>
     </div>
+    <!-- Their AI: Solution AI given or not (an administrator's alone), and whose Claude it runs on, side by side -->
+    <div class="user-flags user-ai" hidden>
+    <label class="sync-option action-option tone-blue user-solution-ai"><input name="ai_solution" type="checkbox">
+      <span class="sync-option-icon" data-header-icon="sparkle" aria-hidden="true"></span>
+      <span class="sync-option-text"><span class="sync-option-title">Solution AI</span><span class="sync-option-sub">Claude over every site, and all of Harbor they may use as administrator</span></span></label>
+    <label class="sync-option action-option tone-purple user-ai-harbor"><input name="ai_harbor" type="checkbox">
+      <span class="sync-option-icon" data-header-icon="key" aria-hidden="true"></span>
+      <span class="sync-option-text"><span class="sync-option-title">Harbor's Claude</span><span class="sync-option-sub">Their AI runs on the login sent with Use on every server: no sign-in of their own, and the token is never theirs to see</span></span></label>
+    </div>
     <!-- How they sign in: locked out, and whether two-step sign-in is required of them, side by side -->
     <div class="user-flags">
     <label class="sync-option action-option tone-green user-two-step"><input name="require_two_factor" type="checkbox">
@@ -1149,7 +1159,7 @@
         <input name="web" type="checkbox" class="switch" aria-label="Web Server"></label>
       <div id="user-web" class="grant-area">
         <label class="option-row"><span class="option-icon" data-header-icon="globe" aria-hidden="true"></span>
-          <span class="option-text"><strong>May create sites</strong><small>A site they create is theirs, with everything on it</small></span>
+          <span class="option-text"><strong>May create sites</strong><small>A site they create is theirs, with everything on it, AI too</small></span>
           <input name="create_sites" type="checkbox" class="switch small" aria-label="May create sites"></label>
         <!-- On a member: whether their sites' environments may be made here, whichever server the site itself is on -->
         <label class="option-row" id="user-create-envs" hidden><span class="option-icon" data-header-icon="server" aria-hidden="true"></span>
@@ -1354,6 +1364,7 @@
     <nav class="login-ways profile-tabs" role="tablist" aria-label="Profile">
       <button type="button" class="login-way" role="tab" data-profile-tab="account" data-icon="user"><span>Account</span></button>
       <button type="button" class="login-way" role="tab" data-profile-tab="signin" data-icon="shield"><span>Sign-in</span></button>
+      <button type="button" class="login-way" role="tab" data-profile-tab="ai" data-icon="sparkle" hidden><span>AI</span></button>
     </nav>
     <div id="profile-account" role="tabpanel">
       <div class="ns-section">Account</div>
@@ -1372,10 +1383,42 @@
       <div class="ns-section">Two-step sign-in <span class="ns-section-note" id="profile-two-factor-note"></span></div>
       <div id="profile-two-factor" class="two-factor-methods"></div>
     </div>
+    <div id="profile-ai" role="tabpanel" hidden>
+      <div class="ns-section">AI <span class="ns-section-note">used by AI on a site</span></div>
+      <div id="profile-ai-providers" class="two-factor-methods"></div>
+    </div>
     <div class="profile-confirm">
       <label>Current password <input name="current_password" type="password" autocomplete="current-password" required placeholder="Needed to save any change"></label>
     </div>
     <menu><li class="cancel-action"><button type="button" id="profile-cancel" class="cancel-link">Cancel</button></li><li><button type="submit" value="ok" class="primary" id="profile-save">Save</button></li></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-ai" class="newsite ai-dialog" aria-labelledby="ai-title">
+  <form method="dialog" id="form-ai">
+    <header class="ns-head">
+      <span class="ns-icon" data-header-icon="sparkle" aria-hidden="true"></span>
+      <div><h2 id="ai-title">AI</h2><p id="ai-status" role="status" aria-live="polite"></p></div>
+      <div id="ai-head-tools" class="ai-head-tools"></div>
+    </header>
+    <div id="ai-messages" class="ai-messages"></div>
+    <div id="ai-picker" class="ai-picker" hidden></div>
+    <div class="ai-compose">
+      <div id="ai-refs" class="ai-refs" hidden></div>
+      <textarea id="ai-input" rows="3" name="ai-message" placeholder="What should Claude do on this site? Enter sends, Shift+Enter makes a new line" autocomplete="off" data-1p-ignore data-lpignore="true" data-form-type="other" aria-label="Message to Claude"></textarea>
+    </div>
+    <menu id="ai-actions"></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-changes" class="newsite changes-dialog" aria-labelledby="changes-title">
+  <form method="dialog" id="form-changes">
+    <header class="ns-head">
+      <span class="ns-icon" data-header-icon="history" aria-hidden="true"></span>
+      <div><h2 id="changes-title">Changes</h2><p id="changes-status" role="status" aria-live="polite"></p></div>
+    </header>
+    <div id="changes-body" class="changes-body"></div>
+    <menu id="changes-actions"></menu>
   </form>
 </dialog>
 
@@ -1399,6 +1442,7 @@
 <dialog id="dlg-preview" class="wide editor preview-dialog" aria-labelledby="preview-title">
   <div class="toolbar editor-toolbar">
     <div class="editor-file"><div class="editor-file-line"><strong id="preview-title"></strong></div><span id="preview-size" class="muted"></span></div>
+    <button type="button" id="preview-full" hidden>Full screen</button>
     <button type="button" id="preview-download">Download</button>
     <button type="button" id="preview-close">Close</button>
   </div>

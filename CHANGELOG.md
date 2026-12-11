@@ -2,6 +2,103 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.278] - Unreleased
+
+### Added
+- AI on a site (an administrator's, first steps of phase 18): AI beside Shell on the main site and each environment here
+  opens a chat with Claude in Harbor's own window. Claude Code works in the site's folder on the server the site is on,
+  told what the site is, where its environments run and how Harbor publishes them; its words, and each command and file
+  it uses, are shown as they come, with Stop while it works. The chat is kept on the server and goes on where it was
+  when it is opened again, also after a restart, until New chat. Open in terminal opens Claude Code's own window there.
+  AI stands last among an environment's tools, set apart and lit in violet. While Claude works on a site, the site says AI working
+  (on its card and its page), also with the window closed and to the other administrators
+- Profile has AI: Claude on each server with sites (each its own login), signed in as whom and until when, with
+  Sign in… (Claude's own sign-in in the terminal, once) and Sign out. The login is the administrator's own, kept in
+  `/var/lib/harbor/ai/<user>`. Claude Code is installed on the server the first time it is used. It shows how much of the
+  plan's limits is used, the session's (5 hours) and the week's, and when each resets, as Claude Code's /usage does
+- Use on every server… in Profile's AI: Claude makes a token that lasts a year (`claude setup-token`, signed in once in
+  the terminal; Harbor takes it from there itself), and writes it as your login on every Linux server in Servers (members, SQL and mail servers
+  too), so AI there needs no sign-in of its own. Their Profile says where it came from; Send to every server sends it
+  again to those added since, and Sign out here takes it off them all
+- Solution AI: AI in the header opens a chat over every site, on this server and on a master its members'. It is
+  given, not had by a role (Solution AI under Role in the user's window): to an administrator over every site, and
+  to a user over the sites they have AI on, as them; the owner has it always. It may do all the one using it may: Claude acts through Harbor's own actions
+  and API, so they are checked, locked and shown in Processes as the buttons' are, and asks before it publishes
+- Harbor's tools in Claude (an MCP server of Harbor's own, `ai_mcp.py`): a site's AI has its site's tasks and service;
+  Solution AI every site's, New site, any task, and all of Harbor's API (`harbor_api_routes` lists each route and what
+  it does, from the new `/api/routes`; `harbor_api` calls it), so it makes a Scheduled job, a user or a DNS record as
+  Harbor does. Claude Code's own scheduled prompts and cloud triggers are off: they lived only in the chat. Solution
+  AI works in every site's folder on its server with its own tools, as a site's AI does in its own (not the admin
+  site, nor the sites' scripts and publish settings), so it can make a site and build it
+- Changes and Ask AI on an environment on another Linux server, where Harbor (this version or later) runs too: its
+  Work row has them as an environment here has, and they open on that server's Harbor, asked through this one over
+  the environment's own SSH as its Shell is (an administrator's), only for the environment's own site there. Claude
+  is signed in on that server's own Harbor once (Profile, AI), or from here with Use on every server…. Changes shows
+  how many files changed there, as its status says it
+- AI can be given to a user site by site, as a site action beside Terminal: it gives Terminal and Files too, as it works
+  in the folder. A site they create has AI on it, as it has everything. A user's AI runs as their own Linux user in the
+  sandbox their Terminal has, with the folders they have AI on alone (scripts and publish settings unseen); they sign
+  in to Claude in Profile, AI the same way, or are given Harbor's Claude
+- Add a file… in the chat: the site's folders as Files has them; a file opens by its lines, and the lines to talk about
+  are marked with the pointer (or the whole file is taken). They go with the message as chips, and Claude is given the
+  file's path and the marked lines
+- New chat keeps the chat before: Earlier chats at the top of the window opens one again, and Claude goes on where it
+  was. Terminal (Claude Code's own window) sits there too, out of the way
+- Claude works on after its window is closed: when it is done, a notice says so with the start of its answer, and Open
+  goes to the site and opens its AI there (Solution AI's opens where you are). The header's AI shows a spinner while
+  Solution AI works. A chat cut off by a restart of Harbor says so
+- Claude has a memory: its CLAUDE.md, written when the login is made and kept up to date, says how Harbor works, where
+  it runs and that publishing, restarting and clearing logs go through harbor-ai (`harbor-ai publish`, `restart`,
+  `clear-logs`, …), never around Harbor. What Claude or the user add beside Harbor's part is kept
+- Images in the chat: pasted (a screenshot) or dropped on the window, shown as a small picture with the message. Each
+  is kept once on the server, by its content's hash, and the chat holds only its name, never the image; Claude is given
+  its path and looks at it, and a click shows it in the preview window, with Full screen. The images are root's and
+  read-only to Claude; deleting a chat deletes the images only it held, and one never sent goes after a day
+- Chats can be deleted: Chats at the top of the window lists the earlier ones, each with a bin beside it, and has Delete
+  this chat… and Clear earlier chats…; Claude's own copy goes with them, so they take no room
+- Solution AI can make a site (`harbor-ai create-site <name> --type html|python|csharp|umbraco [--no-https]`), as New
+  site does; a site's AI cannot
+- Changes on every site (phase 19): Harbor keeps a history of each site's folder and each environment's of its own,
+  without commits or messages. Changes in an environment's new Work row (with how many files changed) lists what
+  changed since the start (the history's start, the last publish or Accept), whoever changed it (a publish, Claude,
+  Umbraco, a share), with its full path and when it changed. A file opens on its versions, one for each time it
+  changed, each compared with now, and goes back to the version chosen (its name typed to confirm; what it was is kept
+  as a version first). Accept changes makes now the new start. A snapshot is taken every ten minutes when something
+  changed, before Claude works on a site and after a publish or a package update; logs, builds, media, caches,
+  databases, binaries and large files are left out
+- Settings > General has Changes history: how long the snapshots are kept (1, 3, 6, 9 or 12 months, 12 at first, or
+  all), what the histories take, and the last cleanup. Older snapshots go on every site and environment each night at
+  03:00, or at once with Clean up now…; the version each file had at the limit is kept as the first, and nothing newer
+  changes
+- Shell, Files, Changes and Ask AI (the site's AI, named so it reads as what it does) have a row of their own on an
+  environment's card, Work, under Site
+
+- Changes is a site action of its own for a user: it shows what changed and Accept; Roll back changes the file, so it needs Files, which gives Changes as well.
+- A Harbor master that hosts sites and SQL of its own is a server as any other there: a user's Web Server and SQL Server on it are given in the user window, New site offers it beside its members, and software, imports and SQL tools are installed on it. One with its Web Server off hosts nothing, as before.
+- Ask AI and Changes on a site's card, and Solution AI in the header, on a phone too; AI and Changes take the whole screen there.
+- Harbor's Claude: an administrator or a user can be given AI on the token sent with Use on every server (the user window, beside Solution AI), so they need no Claude login of their own. Claude in their chat sends its requests to Harbor, which passes them on to Anthropic with the token: the token never enters the sandbox, and they cannot read it, sign in or out, or open Claude's own terminal.
+
+### Security
+- AI never runs as root: Claude runs as www-data in a systemd sandbox, as a user's Terminal does. A site's AI sees only
+  that site's folder (not its scripts or publish settings), cannot reach other sites, Harbor or the server, cannot
+  become root, and the files it writes stay www-data's. A user's runs as their own Linux user instead, so it can do no
+  more than their Terminal. The logins' folder is root's
+  alone, so the sites, which run as www-data too, cannot reach it
+- Claude acts in Harbor (harbor-ai) as the user who chats, with their rights: what they may not do in Harbor is refused
+  to it too. A site's AI has a key for that site alone: publish, restart, stop, start, clear logs and packages, nothing
+  of another site and not the list of sites
+
+### Fixed
+- A user whose Web Server is turned off no longer keeps May create sites: New site is gone and no site is made for them, also for one saved that way before.
+- On a phone: Change bindings… and Rename… are not shown on a site's card, Uses stands over its meters, and the limit dialog no longer scrolls sideways.
+- Show log in a service's status scrolls the window down to the log.
+- Claude is done shows no notice while that chat's window is open: the answer is seen there.
+- A server's head in the sites list wraps on a phone: its name and count on a line each, not broken in two.
+- A user whose Web Server was turned off kept the sites given before, unseen: turned on again, they came back ticked as
+  if just chosen. Without Web Server no site is kept
+- A copy of a site that was a build from a machine, which has its project now, can be published again: it had no Publish
+  (and Publish all said Unknown script), as it had recorded none of a project's tools
+
 ## [1.0.277] - 2026-12-11
 
 ### Fixed

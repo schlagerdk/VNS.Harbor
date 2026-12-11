@@ -46,7 +46,7 @@ class ServerFilesTests(unittest.TestCase):
                        session=session, hmac=hmac, urlparse=urlparse, redirect=redirect,
                        WEB_ROOT=str(self.web), MAX_EDIT_BYTES=2 * 1024 * 1024,
                        editable_file=editable_file, contains_editable_files=contains_editable_files,
-                       file_metadata=file_metadata)
+                       file_metadata=file_metadata, AI_CLAUDE_PREFIX="/api/ai/claude/")
         names = {"protect", "error", "safe_path", "rel", "server_files", "fs_root", "fs_path", "fs_relative",
                  "is_site_root", "own_like_parent", "valid_name", "build_command",
                  "fs_list", "fs_read", "fs_save", "fs_create", "fs_rename", "fs_delete",

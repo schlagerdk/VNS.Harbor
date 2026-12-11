@@ -87,8 +87,12 @@ SITE_ACTIONS = [
     ("appsettings", "Edit appsettings.json"),
     ("packages_view", "See NuGet packages"),
     ("packages", "Change NuGet packages"),
+    # What changed in its folder, and Accept (Roll back changes files: Files'); Files gives it
+    ("changes", "Changes"),
     ("files", "Files"),
     ("terminal", "Terminal"),
+    # Claude in the site's folder, and Harbor's actions on it as the user: as much as Terminal, which it gives
+    ("ai", "AI"),
     # Its setup
     ("bindings", "Change bindings"),
     ("certificate", "Issue certificate"),
@@ -115,6 +119,19 @@ SQL_ACTION_NAMES = {name for name, _ in SQL_ACTIONS}
 
 def is_admin(user):
     return bool(user) and (user.get("id") == ROOT or user.get("role") == "admin")
+
+
+def ai_solution(user):
+    """Whether they may use Solution AI (phase 18), Claude over every site they may with all of Harbor as they have it:
+    one it is given to (an administrator over every site; a user over their sites with AI, as their own Linux user and
+    with their rights), and the owner (root) always"""
+    return bool(user) and (user.get("id") == ROOT or bool(user.get("ai_solution")))
+
+
+def ai_harbor(user):
+    """Whether their AI runs on Harbor's Claude (the token sent with Use on every server), through Harbor, which never
+    shows it to them: given to an administrator or a user, never the owner (root), whose own login it is"""
+    return bool(user) and user.get("id") != ROOT and bool(user.get("ai_harbor"))
 
 
 def root_user(config):
@@ -319,6 +336,14 @@ def clean_engines(given):
     return [engine for engine in ENGINES if engine in given]
 
 
+def creates_sites(user):
+    """Whether a user may create sites here: an administrator, or one given it with the Web Server on (one saved with it
+    off and the right still kept has none)"""
+    if is_admin(user):
+        return True
+    return bool(user and user.get("web") and user.get("create_sites"))
+
+
 def has_web(user):
     """Whether the Web Server is a user's: on, and a site given (or the right to make one). On with nothing in it is
     no access: it is not shown."""
@@ -439,6 +464,9 @@ DEFAULT_SQL_ACTIONS = ["backup", "query"]
 
 def site_actions(given):
     actions = {action for action in given if action in SITE_ACTION_NAMES}
+    # AI works in the site's folder and runs commands there: it is Terminal (and with it Files) as well
+    if "ai" in actions:
+        actions.add("terminal")
     # A terminal reaches the site's folder as the user's Linux user: it is Files as well
     if "terminal" in actions:
         actions.add("files")
@@ -446,7 +474,7 @@ def site_actions(given):
     # Change NuGet packages and Edit appsettings.json as well; not Delete, which takes the site itself away (its service,
     # its Apache site, its environments), more than its files
     if "files" in actions:
-        actions.update(("packages", "appsettings"))
+        actions.update(("packages", "appsettings", "changes"))
     # Changing the NuGet packages is seeing them as well
     if "packages" in actions:
         actions.add("packages_view")
@@ -660,6 +688,11 @@ def clean(data, existing=None, sites=None, connections=None):
                                   if isinstance(name, str) and domain_name(str(name).strip().lower().rstrip("."))})
     if not user["dns_domains"]:
         user["dns"] = False
+    # AI (phase 18): on a site it is the site's own AI action (given site by site, with Terminal). Solution AI may do
+    # all an administrator may: given to an administrator alone, and gone when they are made a user
+    user.pop("ai_site", None)
+    user["ai_solution"] = bool(data.get("ai_solution", existing.get("ai_solution", False)))
+    user["ai_harbor"] = bool(data.get("ai_harbor", existing.get("ai_harbor", False)))
     # Mail (phase 15): the mail domains on the mailcow server they keep, each with how many mailboxes they may have
     user["mail"] = bool(data.get("mail", existing.get("mail", False)))
     given = data.get("mail_domains", existing.get("mail_domains", {})) or {}
@@ -697,6 +730,10 @@ def clean(data, existing=None, sites=None, connections=None):
     # Web Server with nothing in it is no access, unless their environments are hosted here (a master's user)
     if user["web"] and not user["sites"] and not user["create_sites"] and not data.get("create_envs", existing.get("create_envs")):
         user["web"] = False
+    # No Web Server: no site kept for them either, to come back unseen when it is turned on again, nor the right to make one
+    if not user["web"]:
+        user["sites"] = {}
+        user["create_sites"] = False
     user["limits"] = clean_limits(data.get("limits", existing.get("limits")))
     # What they made is kept by the admin as they make it, never sent by a form
     user["made"] = existing.get("made") or {}

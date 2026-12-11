@@ -95,7 +95,7 @@ console.log(JSON.stringify(sortedEnvironments(input).map((env) => env.binding)))
         self.assertIn('const bindingRow = el("dd", { className: "meta-with-action" }, binding,', source)
         self.assertIn('const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), bindingRow);', source)
         # Change bindings… stands at the right of the binding it changes
-        self.assertIn('bindingRow.append(el("button", { type: "button", className: "meta-action", textContent: "Change bindings…"', source)
+        self.assertIn('bindingRow.append(el("button", { type: "button", className: "meta-action desktop-only", textContent: "Change bindings…"', source)
         self.assertIn(".env-head .publish-status { flex-basis: auto; }", (APP / "static/style.css").read_text())
         row = source[source.index("function compactEnvironmentRow"):source.index("function siteCard(")]
         self.assertIn('openLink("Frontend", address.url', row)
@@ -268,7 +268,7 @@ console.log(JSON.stringify([first, firstNone, none.hidden]));
         self.assertEqual(app.count('@app.route("/api/remote-fs/<site>/<action>"'), 1)
         self.assertLess(app.index("def windows_files("), app.index('@app.route("/api/remote-fs/<site>/<action>"'))
         self.assertIn('response = windows_files(site, target, data)', app)
-        self.assertIn('add("Files", () => openFiles("", remoteRef(site, env)), "desktop-only");', source)
+        self.assertIn('addWork("Files", () => openFiles("", remoteRef(site, env)), "desktop-only");', source)
         # data_sync.sh still reads and saves appsettings.json with the narrow helper
         script = (ROOT_DIR / "tests/legacy" / "windows_file.sh").read_text()  # as it was; harbor is compared with it in tests/
         self.assertIn("^(web\\.config|appsettings(\\.[A-Za-z0-9_-]+)?\\.json)$", script)

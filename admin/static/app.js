@@ -62,7 +62,7 @@ const buttonPermission = {
 	"Clear logs": "clear_logs", "Sync data…": "sync_data", "Sync settings…": "sync_settings", "Sync setup…": "sync_setup",
 	"Fix permissions": "files", "Change bindings": "bindings", "Change bindings…": "bindings", "Blocking…": "blocking", "Issue certificate": "certificate", "Change environment": "environment",
 	"Check service": "admin", "Edit service": "admin", "Edit config": "admin", "Edit web.config": "files", "Edit appsettings.json": "appsettings",
-	"Stop": "service", "Start": "service", "Restart": "service", "Logs": "logs", "Shell": "terminal", "Files": "files",
+	"Stop": "service", "Start": "service", "Restart": "service", "Logs": "logs", "Ask AI": "ai", "Shell": "terminal", "Files": "files", "Changes": "changes",
 	"Copy site": "copy_site", "Delete site": "delete", "Remove…": "delete", "Delete everything": "delete_all",
 	"Migrate…": "admin", "Set up site…": "admin", "Move under main site": "admin", "Add environment": "create_env",
 	"Check": "packages", "Update all": "packages", "Update": "packages", "Add": "packages", "Remove": "packages", "Run custom script": "scripts",
@@ -1412,7 +1412,7 @@ function userContext() {
 // What the page shows of the server it is on, once it knows: a master's own Settings host nothing (no software), a
 // member's chosen at the top have it, and the master's own settings are not shown as the member's
 function markServer() {
-	document.body.classList.toggle("is-master", Boolean(currentUser.master) && !serverContext);
+	document.body.classList.toggle("is-master", Boolean(currentUser.master) && !serverContext && !currentUser.hosts_sites);
 	document.body.classList.toggle("on-member", Boolean(serverContext) && Boolean(currentUser.admin) && serverContext === pickedServer);
 }
 async function route() {
@@ -1711,6 +1711,8 @@ async function loadSites() {
 	if (userMembers.length) userContext();
 	sitesLoaded = true;
 	if (data.update_check) monitorUpdateCheck(data.update_check);
+	aiTopBusy = !!data.ai_top_busy;
+	if (data.ai_mine?.length) aiFollowMine(data.ai_mine);
 	// The admin site, from Settings: its own page (who can reach it, its certificate and service)
 	$("#server-tab-admin").hidden = !allSites.some((s) => s.admin);
 	// Windows is for the few who have it: Copy sites when a site here has an environment on Windows, Import sites when
@@ -1964,6 +1966,8 @@ function matches(site) {
 // ------------------------------------------------------------------ button icons
 // Inline SVG (Lucide-style, 24x24 stroke icons); the CSP does not allow external images
 const iconPaths = {
+	// AI: sparkles, a large one and two small
+	sparkle: "M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6zM18 13l.8 2.2L21 16l-2.2.8L18 19l-.8-2.2L15 16l2.2-.8zM18 3l.6 1.4L20 5l-1.4.6L18 7l-.6-1.4L16 5l1.4-.6z",
 	network: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8",
 	cpu: "M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
 	memory: "M3 7h18a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM6 17v3M10 17v3M14 17v3M18 17v3M6 10v4M10 10v4M14 10v4M18 10v4",
@@ -2022,10 +2026,13 @@ const iconPaths = {
 	sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4",
 	activity: "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
 	clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM12 6v6l4 2",
+	history: "M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2",
+	image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21",
 	pencil: "M21.17 6.81a2.12 2.12 0 0 0-3-3L3.84 17.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4",
 	eraser: "M7 21l-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21M22 21H7M5 11l9 9",
 	manage: "M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",
 	external: "M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+	maximize: "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3",
 	key: "M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4",
 	server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 7h5M12 17h5",
 	package: "m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5",
@@ -2043,12 +2050,12 @@ const ACTION_TONES = [
 	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
 	["teal", /^(Check|Test|Measure|Send test|Send a test|Verify)(?!\w)/],
 	// Settings changed: gray for now, not purple (1.0.194, tried as fewer colours on a page)
-	["gray", /^(Change|Edit|Rename|Sync setup|Backoffice login|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
+	["gray", /^(Change(?!s$)|Edit|Rename|Sync setup|Backoffice login|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
 	// Moves or copies data: purple (1.0.194; pink before)
 	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
-	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup)/],
+	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup|Use on every server|Send to every server)/],
 	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Turn on|Release|Send|Create|Update|Take in use)(?!\w)/],
-	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed)(?!\w)/],
+	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed|Changes)(?!\w)/],
 ];
 function toneFor(label, fallback = "") {
 	const text = String(label || "").trim();
@@ -2065,7 +2072,7 @@ function applyTone(button, fallback) {
 
 // label (exact, or a prefix ending in "*") -> [icon, tone]
 const buttonStyles = {
-	"Shell": ["terminal", "blue"], "Server shell": ["terminal", "blue"], "New file": ["file", "blue"], "New folder": ["folder", "blue"], "Upload": ["upload", "blue"], "Browse /": ["folder", "blue"], "Files": ["folder", "blue"], "Manage": ["manage", "blue"],
+	"Ask AI": ["sparkle", "blue"], "Changes": ["history", "blue"], "Shell": ["terminal", "blue"], "Server shell": ["terminal", "blue"], "New file": ["file", "blue"], "New folder": ["folder", "blue"], "Upload": ["upload", "blue"], "Browse /": ["folder", "blue"], "Files": ["folder", "blue"], "Manage": ["manage", "blue"],
 	"Publish": ["upload", "green"], "Publish all": ["upload", "green"], "Publish environments": ["upload", "green"], "Sync settings…": ["sync", "blue"], "Start": ["play", "green"],
 	"Check for updates": ["download", "amber"],
 	"Add package": ["download", "green"], "Remove package": ["trash", "red"],
@@ -2552,14 +2559,52 @@ function editWindowsSite(server, site) {
 }
 
 function updateSiteActivity() {
+	updateAiTop();
+	// First: nothing in the badges below can keep them from it
+	for (const button of document.querySelectorAll("button.ai-button[data-site]")) aiButtonWorking(button);
 	for (const badge of document.querySelectorAll(".site-activity")) {
 		const tasks = Object.values(terminals).filter((task) => !task.exited && task.sites.includes(badge.dataset.site)
 			&& (!badge.dataset.scope || task.scope === "all" || task.scope === badge.dataset.scope)
 			// An environment's card only shows the tasks that work on it
 			&& (!badge.dataset.target || !task.targets?.length || task.targets.includes(badge.dataset.target)));
-		badge.hidden = tasks.length === 0;
-		badge.title = tasks.map((task) => task.taskTitle).join("\n");
+		// AI working on it (a chat busy, this window's or anyone's as the server last said): the main site's folder on
+		// its card and the main site's, an environment's on the environments'
+		const ai = aiBusyOn(badge.dataset.site).filter((where) => !badge.dataset.scope || where === (badge.dataset.scope === "main" ? "main" : "env"));
+		badge.hidden = tasks.length === 0 && ai.length === 0;
+		badge.classList.toggle("ai", !tasks.length && ai.length > 0);
+		badge.lastElementChild.textContent = tasks.length ? "Working" : "AI working";
+		badge.title = [...tasks.map((task) => task.taskTitle), ...(ai.length ? ["Claude is working on the site (AI)"] : [])].join("\n");
 	}
+}
+// A site's Ask AI while Claude works there: a spinner for its sparkle, as the header's AI has
+function aiButtonWorking(button) {
+	const busy = aiBusyOn(button.dataset.site).includes(button.dataset.scope);
+	if (button.classList.contains("working") === busy) return;
+	button.classList.toggle("working", busy);
+	button.querySelector(".activity-spinner")?.remove();
+	if (busy) button.prepend(el("span", { className: "activity-spinner", ariaHidden: "true" }));
+	button.title = busy ? "Claude is working here: open it to follow" : "";
+}
+// Where AI works on a site now ("main", "env"): what the server said with the sites, and this window's own chat at once
+// The header's AI while Solution AI works (this window's chat, or as the server last said): a spinner for its sparkle
+let aiTopBusy = false;
+function updateAiTop() {
+	const button = $("#btn-ai-top");
+	const busy = aiChat?.top ? !!aiChat.busy : aiTopBusy;
+	if (button.classList.contains("working") === busy) return;
+	button.classList.toggle("working", busy);
+	button.querySelector(".activity-spinner")?.remove();
+	if (busy) button.prepend(el("span", { className: "activity-spinner", ariaHidden: "true" }));
+	button.title = busy ? "Solution AI is working: open it to follow" : "Solution AI: Claude over every site, with Harbor's own actions";
+}
+function aiBusyOn(name) {
+	const found = new Set(allSites.filter((site) => site.name === name).flatMap((site) => site.ai_busy || []));
+	if (aiChat && !aiChat.top && aiChat.site === name) {
+		const where = isTarget(aiChat.env) ? "env" : "main";
+		if (aiChat.busy) found.add(where);
+		else found.delete(where);
+	}
+	return [...found];
 }
 
 function siteActivity(site, scope = "", target = "") {
@@ -3931,7 +3976,7 @@ function envPanel(site, env) {
 		...(site.answers_any_name && !isTarget(env) ? [el("span", { className: "badge any-name", title: "Apache sends a request for a name that no other site has to this site", textContent: "any name" })] : []));
 	// Change bindings… at the right of the binding it changes, as Rename… beside the folder (those who may change it)
 	if ((!hasProd(site) || !site.admin) && env.mode !== "windows" && !missing) {
-		bindingRow.append(el("button", { type: "button", className: "meta-action", textContent: "Change bindings…", title: "Its binding and aliases",
+		bindingRow.append(el("button", { type: "button", className: "meta-action desktop-only", textContent: "Change bindings…", title: "Its binding and aliases",
 			onclick: () => run(() => changeBinding(site, isTarget(env) ? "prod" : "test", env)) }));
 	}
 	const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), bindingRow);
@@ -3988,7 +4033,7 @@ function envPanel(site, env) {
 		// Rename… at the right of its folder, which is named after it there (an administrator's)
 		const folder = el("dd", { className: "meta-with-action" }, el("span", { textContent: env.folder ? "/var/www/" + env.folder : "—" }));
 		if (currentUser.admin && env.folder && !site.admin && !site.managed_by) {
-			folder.append(el("button", { type: "button", className: "meta-action", textContent: "Rename…", title: "Rename its folder, service and config on its server",
+			folder.append(el("button", { type: "button", className: "meta-action desktop-only", textContent: "Rename…", title: "Rename its folder, service and config on its server",
 				onclick: () => run(() => renameSite(site, env)) }));
 		}
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), folder);
@@ -4008,7 +4053,7 @@ function envPanel(site, env) {
 		// A name that was a mistake: Rename… at the right of its folder, as Backoffice login… beside the backoffice (an
 		// administrator's; its environments are taken along)
 		if (currentUser.admin && !isTarget(env) && !site.admin && !site.managed_by) {
-			folder.append(el("button", { type: "button", className: "meta-action", textContent: "Rename…", title: "Rename its folder, service and config",
+			folder.append(el("button", { type: "button", className: "meta-action desktop-only", textContent: "Rename…", title: "Rename its folder, service and config",
 				onclick: () => run(() => renameSite(site)) }));
 		}
 		if (showFolder) meta.append(el("dt", { textContent: "Folder" }), folder);
@@ -4017,7 +4062,7 @@ function envPanel(site, env) {
 		// An environment here: Rename… at the right of its service, the name it gives (its folder is the site's)
 		const service = el("dd", { className: "meta-with-action" }, el("span", { textContent: env.unit }));
 		if (currentUser.admin && isTarget(env) && env.mode === "local" && !site.admin && !site.managed_by) {
-			service.append(el("button", { type: "button", className: "meta-action", textContent: "Rename…", title: "Rename its service, config and certificate's folder",
+			service.append(el("button", { type: "button", className: "meta-action desktop-only", textContent: "Rename…", title: "Rename its service, config and certificate's folder",
 				onclick: () => run(() => renameSite(site, env)) }));
 		}
 		if (env.unit) meta.append(el("dt", { textContent: "Service" }), service);
@@ -4032,6 +4077,10 @@ function envPanel(site, env) {
 	const actions = el("div", { className: "actions" });
 	actions.dataset.group = "Site";
 	const add = (label, handler, className, row = actions) => row.append(el("button", { textContent: label, className: "small " + (className || ""), onclick: () => run(handler) }));
+	// Working in it (its shell, its files, what changed in them, AI) a row of its own under the service's
+	const work = el("div", { className: "actions" });
+	work.dataset.group = "Work";
+	const addWork = (label, handler, className) => add(label, handler, className, work);
 	// Migrate, Copy and Delete change where the site lives, so they have their own row
 	const manage = el("div", { className: "actions" });
 	manage.dataset.group = "Manage";
@@ -4053,14 +4102,46 @@ function envPanel(site, env) {
 		// Only Publish and Delete site are offered: there is nothing on the server to work with
 	} else if (env.mode === "windows") {
 		// No shell on IIS, but its files can be browsed and edited over SMB
-		add("Files", () => openFiles("", remoteRef(site, env)), "desktop-only");
+		addWork("Files", () => openFiles("", remoteRef(site, env)), "desktop-only");
 	} else if (env.mode === "remote") {
 		// A shell on another server runs as root there: an administrator's alone
-		if (currentUser.admin) add("Shell", () => openTask({ kind: "remote_tool", site: site.name, tool: "shell", ...targetFields(env) }), "desktop-only");
-		add("Files", () => openFiles("", remoteRef(site, env)), "desktop-only");
+		if (currentUser.admin) addWork("Shell", () => openTask({ kind: "remote_tool", site: site.name, tool: "shell", ...targetFields(env) }), "desktop-only");
+		addWork("Files", () => openFiles("", remoteRef(site, env)), "desktop-only");
+		// Changes and AI on it, by Harbor on its server (its status says it runs there), through this one: its folder
+		// is a site of its own there. As root there, as its Shell is: an administrator's
+		if (currentUser.admin && env.harbor && env.folder && !site.admin) {
+			const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment,
+				where: serverNameOf(env.host) || env.host };
+			const server = `${site.name}@${env.target || "prod"}`;
+			addWork("Changes", () => openChanges(there, its, server), "group-start changes-button");
+			const changes = its.button = work.lastElementChild;
+			changes.title = "What changed in its folder on its server, and a way back for each file";
+			// How many, as its status said it (asked of its server in the background, not once more for the button). Added
+			// after the card is drawn, as a site's own count is: its icon and colour go by its label, "Changes" alone
+			if (env.changes) queueMicrotask(() => changes.append(el("span", { className: "count changes-count", textContent: String(env.changes), title: `${env.changes} changed` })));
+			addWork("Ask AI", () => openAi(there, its, server), "push-right ai-button");
+		}
 	} else if (env.mode !== "windows") {
-		add("Shell", () => openTask({ kind: "shell", site: site.name, path: env.path, scope: isTarget(env) ? "prod" : "main", ...(isTarget(env) ? targetFields(env) : {}) }), "desktop-only");
-		add("Files", () => openFiles(env.path), "desktop-only");
+		addWork("Shell", () => openTask({ kind: "shell", site: site.name, path: env.path, scope: isTarget(env) ? "prod" : "main", ...(isTarget(env) ? targetFields(env) : {}) }), "desktop-only");
+		addWork("Files", () => openFiles(env.path), "desktop-only");
+		// What changed in its folder since a snapshot, whoever changed it, and each file back on its own (phase 19)
+		if (!isTarget(env) || env.path) {
+			addWork("Changes", () => openChanges(site, env), "group-start changes-button");
+			const changes = work.lastElementChild;
+			Object.assign(changes.dataset, { site: site.name, env: changesKey(env) });
+			changes.title = "What changed in its folder, and a way back for each file";
+			changesCount(site, env, changes);
+		}
+		// AI on the site, in its folder here (Claude Code, each signed in once or on Harbor's Claude).
+		// At the row's right end, lit as nothing else is: it is the way to work on the site itself
+		// A user's where they have AI on it (as their own Linux user, as their Terminal)
+		if (can(site.name, envKeyOf(env), "ai") && !site.admin) {
+			addWork("Ask AI", () => openAi(site, env), "push-right ai-button");
+			// A spinner in its sparkle's place while Claude works here (updateSiteActivity)
+			Object.assign(work.lastElementChild.dataset, { site: site.name, scope: isTarget(env) ? "env" : "main" });
+			// Also when the card is drawn after the last update (opened, or drawn again): as it is now at once
+			aiButtonWorking(work.lastElementChild);
+		}
 	}
 
 	// Each row is one kind of task, named at its left
@@ -4221,6 +4302,7 @@ function envPanel(site, env) {
 	if (settings.children.length) panel.append(settings);
 	if (extraTools) panel.append(extraTools);
 	if (actions.children.length) panel.append(actions);
+	if (work.children.length) panel.append(work);
 	if (manage.children.length) panel.append(manage);
 	// Tools that are rarely the point of the row stand to the right: clearing logs, editing files, the syncs, custom scripts
 	// (New script… in their place while there are none), and logs, shell and files beside Stop and Restart. Only with
@@ -4240,9 +4322,11 @@ function envPanel(site, env) {
 		}
 	}
 	// A phone keeps what is used on the go: publish, the syncs, start or stop, restart, logs, clearing them, checking the
-	// service, a certificate, the environment's kind and Remove environment. A site is not deleted from a phone. The rest
-	// is on the desktop; rows left without buttons are hidden by the stylesheet.
+	// service, a certificate, the environment's kind, Remove environment, what changed in it and its AI (Changes and Ask
+	// AI, by their class: Changes' count is added to its label). A site is not deleted from a phone. The rest is on the
+	// desktop; rows left without buttons are hidden by the stylesheet.
 	for (const node of panel.querySelectorAll(".actions > *")) {
+		if (node.matches(".changes-button, .ai-button")) continue;
 		if (!/^(Publish|Sync setup…|Sync data…|Sync settings…|Start|Stop|Restart|Logs|Clear logs|Check service|Issue certificate|Change environment|Remove…)$/.test(node.textContent.trim())) node.classList.add("desktop-only");
 	}
 	// Locked alone: an amber edge, and only what looks at it left (and its padlock)
@@ -5637,6 +5721,9 @@ $("#menu-profile").onclick = () => {
 	twoFactor = null;
 	drawTwoFactorBadge(currentUser.two_factor);
 	profileStart = { username: name, name: currentUser.name || "" };
+	// AI is an administrator's (Claude Code on the server, as root)
+	// AI: theirs where they have it (an administrator's, Solution AI, or AI on a site)
+	profileDialog.querySelector("[data-profile-tab=ai]").hidden = !currentUser.ai_site && !currentUser.ai_solution;
 	showProfileTab("account");
 	profileDialog.showModal();
 };
@@ -5665,10 +5752,12 @@ function showProfileTab(tab) {
 	}
 	$("#profile-account").hidden = tab !== "account";
 	$("#profile-signin").hidden = tab !== "signin";
+	$("#profile-ai").hidden = tab !== "ai";
 	$("#profile-save").hidden = tab !== "account";
 	syncProfileChanged();
 	$("#profile-cancel").textContent = tab === "account" ? "Cancel" : "Close";
 	if (tab === "signin" && !twoFactor) run(loadTwoFactor);
+	if (tab === "ai") run(loadAiAccounts);
 }
 for (const button of profileDialog.querySelectorAll("[data-profile-tab]")) {
 	button.prepend(svgIcon(button.dataset.icon));
@@ -6027,7 +6116,7 @@ $("#setup-site-dns").replaceChildren(dnsCard($("#form-setup-site").binding, { on
 // refusing the form before it is checked again
 for (const type of ["input", "change"]) siteForm.addEventListener(type, () => siteForm.binding.setCustomValidity(""));
 $("#btn-new-site").onclick = () => { showSiteServerChoice(); siteForm.reset(); siteForm.elements.template.setCustomValidity(""); siteForm.binding.setCustomValidity(""); delete siteForm.binding.dataset.edited; delete siteForm.elements.publish.dataset.edited; tempDomain = null; showTempDomains(); syncSiteForm(); limitFieldIn(siteForm, "Size limit of the site"); siteForm.limitNote.textContent = "Optional. The site and every environment it gets later, wherever they run. Past it, it shows in Usage and is mailed with the usage alerts. Changed later under Settings, Usage."; dialog.showModal(); siteForm.site.focus(); };
-// On a master, which hosts nothing itself: New site is made on a member, chosen as the dialog's first thing (its
+// On a master: New site is made on a member or on the master itself when it takes sites, chosen as the dialog's first thing (its
 // templates and the rest read from it); the page goes on as every server's once the dialog closes
 function chooseSiteServer(name) {
 	serverContext = name;
@@ -6052,8 +6141,15 @@ function showSiteServerChoice() {
 		return;
 	}
 	// An administrator's every member; a user's those they may make sites on
-	const members = (currentUser.admin && currentUser.master ? joinedMembers() : !currentUser.admin ? currentUser.create_on || [] : [])
-		.filter((name) => !takesNoSites(name));
+	// A master that takes sites itself: this server too, first ("")
+	const here = currentUser.admin && currentUser.master && currentUser.takes_sites ? [""] : [];
+	const members = [...here, ...(currentUser.admin && currentUser.master ? joinedMembers() : !currentUser.admin ? currentUser.create_on || [] : [])
+		.filter((name) => !takesNoSites(name))];
+	// Only this server: nothing to choose
+	if (members.length === 1 && members[0] === "") {
+		box.hidden = true;
+		return box.replaceChildren();
+	}
 	siteServerChosen = members.length > 0;
 	box.hidden = !members.length;
 	if (!members.length) return box.replaceChildren();
@@ -6062,8 +6158,8 @@ function showSiteServerChoice() {
 	box.replaceChildren(el("div", { className: "ns-section", textContent: "Where does it run?" }),
 		el("div", { className: "type-cards site-server-cards" }, ...members.map((name) => el("label", { className: "type-card" + (quiet(name) ? " disabled" : "") },
 			el("input", { type: "radio", name: "site_server", value: name, disabled: quiet(name), onchange: () => chooseSiteServer(name) }),
-			el("span", { className: "tc-title" }, toneServer(svgIcon("server"), name), name),
-			el("span", { className: "tc-sub", textContent: quiet(name) ? "Does not answer now: it may be restarting" : "A member: the site is made there" })))));
+			el("span", { className: "tc-title" }, toneServer(svgIcon("server"), name || currentUser.server_me), name || currentUser.server_me),
+			el("span", { className: "tc-sub", textContent: !name ? "This server: the site is made here" : quiet(name) ? "Does not answer now: it may be restarting" : "A member: the site is made there" })))));
 	chooseSiteServer(members.find((name) => !quiet(name)) || members[0]);
 }
 dialog.addEventListener("close", () => { if (siteServerChosen) userContext(); });
@@ -7578,19 +7674,34 @@ const previewKind = (name) => PREVIEW_KINDS[name.includes(".") ? name.split(".")
 const previewDialog = $("#dlg-preview");
 function previewFile(path, item) {
 	const url = fsUrl("download") + "?path=" + encodeURIComponent(path);
-	$("#preview-title").textContent = item.name;
-	$("#preview-size").textContent = sizeText(item.size);
+	showPreview(url + "&inline=1", url, item.name, sizeText(item.size), previewKind(item.name));
+}
+// The window a picture or PDF is shown in: Files' and the AI chat's images alike. A picture can fill the screen
+function showPreview(url, download, name, size, kind = "image") {
+	$("#preview-title").textContent = name;
+	$("#preview-size").textContent = size;
 	const failed = () => $("#preview-body").replaceChildren(el("p", { className: "empty", textContent: "It could not be shown. Download it instead." }));
-	$("#preview-body").replaceChildren(previewKind(item.name) === "pdf"
-		? el("iframe", { className: "preview-pdf", src: url + "&inline=1", title: item.name })
-		: el("img", { className: "preview-image", src: url + "&inline=1", alt: item.name, onerror: failed }));
-	$("#preview-download").onclick = () => el("a", { href: url, download: item.name }).click();
+	$("#preview-body").replaceChildren(kind === "pdf"
+		? el("iframe", { className: "preview-pdf", src: url, title: name })
+		: el("img", { className: "preview-image", src: url, alt: name, onerror: failed }));
+	$("#preview-full").hidden = kind === "pdf" || !document.fullscreenEnabled;
+	$("#preview-download").onclick = () => el("a", { href: download, download: name }).click();
 	if (!previewDialog.open) previewDialog.showModal();
 	$("#preview-close").focus();
 }
 applyTone($("#preview-download"), "blue");
 $("#preview-download").prepend(svgIcon("download"));
 $("#preview-download").classList.add("toned-action");
+applyTone($("#preview-full"), "blue");
+$("#preview-full").prepend(svgIcon("maximize"));
+$("#preview-full").classList.add("toned-action");
+// The picture alone on the whole screen, on black: Esc or a click brings the window back
+$("#preview-full").onclick = () => {
+	const image = $("#preview-body .preview-image");
+	if (!image) return;
+	image.onclick = () => document.fullscreenElement && document.exitFullscreen();
+	run(() => image.requestFullscreen());
+};
 $("#preview-close").onclick = () => previewDialog.close();
 // Closed, nothing of it is kept loading
 previewDialog.addEventListener("close", () => $("#preview-body").replaceChildren());
@@ -7775,6 +7886,211 @@ async function showInEditor(path, content) {
 }
 
 const editorValue = () => (monacoEditor && !$("#editor-box").hidden ? monacoEditor.getValue() : $("#editor-text").value);
+// ------------------------------------------------------------------ changes (a site's history, phase 19)
+// What changed in an environment's folder since a snapshot, whoever changed it (Umbraco, SFTP, Files, AI, a publish):
+// each file compared with what it was, and rolled back on its own. Harbor takes the snapshots itself
+const changesDialog = $("#dlg-changes");
+let changesView = null;
+const CHANGE_STATES = { modified: ["Modified", "amber"], added: ["New", "green"], deleted: ["Deleted", "red"] };
+function changesQuery(view, extra = {}) {
+	return new URLSearchParams({ env: view.key, ...(view.since ? { since: view.since } : {}), ...extra }).toString();
+}
+const changesKey = (env) => (isTarget(env) ? env.target : "main");
+// server: where its folder is: a member, or (site@target) a remote environment's server, through this one
+const changesMayRollBack = (view) => currentUser.admin || can(view.site.name, view.key, "files");
+async function openChanges(site, env, server = "") {
+	changesView = { site, env, key: changesKey(env), since: "", server: server || userServerOf(site.name) || site.harbor_server || serverContext || "" };
+	$("#changes-title").textContent = `Changes · ${bindingLabel(env) || site.name}`;
+	changesDialog.showModal();
+	await changesLoad();
+}
+async function changesLoad() {
+	const view = changesView;
+	$("#changes-status").textContent = "Reading the folder…";
+	$("#changes-body").replaceChildren(loadingState("Comparing the files with the snapshot…"));
+	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })));
+	const data = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes?${changesQuery(view)}`, { server: view.server });
+	if (changesView !== view) return;
+	// "" is the start (the history's start, the last publish or Accept), as the server takes none given
+	view.since = data.since === data.start ? "" : data.since;
+	view.start = data.start;
+	view.base = data.base;
+	view.snapshots = data.snapshots || [];
+	view.files = data.files || [];
+	// A remote environment's button: its count as the list now says (its status, read a while ago, may be behind)
+	if (view.env.button && !view.since) {
+		view.env.button.querySelector(".count")?.remove();
+		if (view.files.length) view.env.button.append(el("span", { className: "count changes-count", textContent: String(view.files.length), title: `${view.files.length} changed` }));
+	}
+	view.folder = data.folder || "";
+	changesDraw(view);
+}
+function changesSnapshotLabel(snapshot) {
+	return `${snapshot.said} · ${formatDate(snapshot.at * 1000)}`;
+}
+function changesDraw(view) {
+	changesDialog.classList.remove("comparing");
+	const current = view.base || view.snapshots[0];
+	const count = view.files.length;
+	$("#changes-status").textContent = !current ? "" : `${count ? `${count} ${count === 1 ? "file" : "files"} changed` : "Nothing changed"} since ${changesSnapshotLabel(current).replace(/^./, (first) => first.toLowerCase())}`;
+	// Always since the start: a file's own versions are where an older one is seen and gone back to
+	const rows = view.files.map((file) => {
+		const [said, tone] = CHANGE_STATES[file.state] || CHANGE_STATES.modified;
+		// Rolled back from its versions, the one to go back to chosen there: never straight to the start
+		const back = tonedButton("Roll back…", "undo", "red", () => run(() => changesCompare(view, file)));
+		// Roll back changes the file: Files' (Changes alone sees them, and accepts them)
+		back.hidden = !changesMayRollBack(view);
+		back.classList.add("small");
+		back.title = `Choose the version of ${file.path} to go back to`;
+		// The whole row opens it, its time and state too
+		return el("div", { className: "changes-row" },
+			el("button", { type: "button", className: "changes-file", title: `The versions of ${file.path}`, onclick: () => run(() => changesCompare(view, file)) },
+				svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: file.path.split("/").pop() }),
+					// Its path in the site's folder, so it is known which of the files of that name it is (the whole path on
+					// the server on hover: the folder itself is the site's, known already)
+					el("small", { textContent: `/${file.path}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path })),
+				// When it was changed last, as its time on the disk says (a deleted file has none)
+				file.changed ? el("time", { className: "changes-when", dateTime: new Date(file.changed * 1000).toISOString(), textContent: formatDate(file.changed * 1000) }) : "",
+				el("span", { className: `changes-state tone-${tone}`, textContent: said })), back);
+	});
+	$("#changes-body").replaceChildren(rows.length ? el("div", { className: "changes-list" }, ...rows)
+		: el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon changes-empty-icon" }, svgIcon("history")),
+			el("strong", { textContent: "Nothing has changed" }),
+			el("span", { textContent: "Every file is as it was at the snapshot. A change made anywhere (Umbraco, SFTP, Files, AI) shows here." })));
+	const accept = tonedButton("Accept changes", "check", "green", () => run(() => changesAccept(view)));
+	accept.classList.add("primary");
+	accept.title = "What is there now becomes the start: the changes are kept in the history, and the list is empty";
+	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })),
+		...(count && !view.since ? [el("li", {}, accept)] : []));
+}
+// A file's versions (each snapshot it changed in) beside Monaco's diff of the one chosen and now, as Files shows code:
+// the one chosen is what Roll back… brings back. The newest before now is chosen first, never the start by itself
+async function changesCompare(view, file) {
+	changesDialog.classList.add("comparing");
+	$("#changes-body").replaceChildren(loadingState("Reading the file's versions…"));
+	const listed = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/versions?${new URLSearchParams({ env: view.key, path: file.path })}`, { server: view.server });
+	if (changesView !== view) return;
+	const versions = listed.versions || [];
+	const changedNow = versions[0]?.id === "" ? versions[0] : null;
+	const older = versions.filter((version) => version.id);
+	// Always Now at the top: without a change since the newest version, that version is what is there, shown as Now
+	// (when and why it was made under it), and the one before it is the first to go back to
+	const now = changedNow || (older[0] ? { ...older[0], id: "", same: true } : null);
+	const choices = changedNow ? older : older.slice(1);
+	const back = tonedButton("Back", "back", "gray", () => changesDraw(view));
+	view.back = () => changesDraw(view);
+	const rollback = tonedButton("Roll back…", "undo", "red", () => run(() => changesRollback(view, file, chosen)));
+	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"), el("code", { textContent: file.path })), el("span", { className: "ai-picker-actions" }, rollback, back));
+	const box = el("div", { className: "changes-diff" });
+	const timeline = el("ol", { className: "changes-versions", ariaLabel: "Versions" });
+	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare" }, timeline, box));
+	let chosen = choices[0] || now || null;
+	// Now is shown as it is (nothing to go back to from it): Roll back… is for an older version
+	const showRollback = () => { rollback.hidden = !chosen?.id || !changesMayRollBack(view); };
+	showRollback();
+	const lines = (version) => version.added === null ? "" : `+${version.added} −${version.removed}`;
+	const drawTimeline = () => timeline.replaceChildren(
+		...(now ? [el("li", {}, el("button", { type: "button", className: "changes-version is-now" + (now === chosen ? " chosen" : ""), title: "The file as it is now",
+			onclick: () => { chosen = now; showRollback(); drawTimeline(); run(showDiff); } }, el("span", { className: "changes-version-dot" }),
+			el("span", { className: "changes-version-text" }, el("strong", { textContent: "Now" }), el("small", { textContent: now.same
+				? [formatDate(now.at * 1000), now.said, now.state === "added" ? "new" : lines(now)].filter(Boolean).join(" · ")
+				: now.at ? formatDate(now.at * 1000) : (CHANGE_STATES[now.state] || [""])[0] }))))] : []),
+		...choices.map((version) => {
+			const item = el("button", { type: "button", className: "changes-version" + (version === chosen ? " chosen" : ""),
+				title: "Compare this version with now", onclick: () => { chosen = version; showRollback(); drawTimeline(); run(showDiff); } },
+			el("span", { className: "changes-version-dot" }),
+			el("span", { className: "changes-version-text" }, el("strong", { textContent: formatDate(version.at * 1000) }),
+				el("small", { textContent: [version.said, version.state === "deleted" ? "deleted" : version.state === "added" ? "new" : lines(version)].filter(Boolean).join(" · ") })));
+			if (version === chosen) item.setAttribute("aria-current", "true");
+			return el("li", {}, item);
+		}));
+	drawTimeline();
+	if (!chosen) {
+		box.append(el("p", { className: "muted changes-note", textContent: "This file has one version: there is nothing before it to go back to." }));
+		return;
+	}
+	let monaco = null;
+	try { monaco = await loadMonaco(); } catch { monaco = null; }
+	if (changesView !== view) return;
+	let editor = null, original = null, modified = null, plain = false;
+	const dispose = () => { editor?.dispose(); original?.dispose(); modified?.dispose(); editor = null; original = null; };
+	back.addEventListener("click", dispose);
+	changesDialog.addEventListener("close", dispose, { once: true });
+	view.back = () => { dispose(); changesDraw(view); };
+	const showDiff = async () => {
+		const version = chosen;
+		// Now: the file as it is, read beside the newest version (its "after")
+		const data = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/file?${new URLSearchParams({ env: view.key, path: file.path, since: version.id || older[0]?.id || "" })}`, { server: view.server });
+		if (changesView !== view || chosen !== version) return;
+		if (data.binary || !monaco) {
+			dispose();
+			box.replaceChildren(data.binary ? el("p", { className: "muted changes-note", textContent: "Not a text file: it can be rolled back, not shown." })
+				: el("pre", { className: "changes-plain", textContent: `--- ${formatDate(version.at * 1000)}\n${data.before ?? "(not there)"}\n\n+++ Now\n${data.after ?? "(deleted)"}` }));
+			return;
+		}
+		const language = languageFor(file.path) || monaco.languages.getLanguages().find((known) => (known.extensions || []).includes("." + file.path.split(".").pop().toLowerCase()))?.id;
+		const wanted = !version.id;
+		if (editor && plain !== wanted) dispose();
+		if (!editor) {
+			box.replaceChildren();
+			monaco.editor.setTheme("vs-dark");
+			plain = wanted;
+			modified = monaco.editor.createModel("", language);
+			if (plain) {
+				editor = monaco.editor.create(box, { model: modified, readOnly: true, automaticLayout: true, fontSize: 12, minimap: { enabled: false }, scrollBeyondLastLine: false });
+			} else {
+				original = monaco.editor.createModel("", language);
+				// On a phone: its lines wrapped (no scrolling sideways), and no ruler or folding beside them
+				const narrow = phoneWidth.matches ? { wordWrap: "on", diffWordWrap: "on", renderOverviewRuler: false, folding: false, glyphMargin: false, lineNumbersMinChars: 2, lineDecorationsWidth: 6 } : {};
+				editor = monaco.editor.createDiffEditor(box, { readOnly: true, originalEditable: false, automaticLayout: true, renderSideBySide: false, fontSize: 12, minimap: { enabled: false }, scrollBeyondLastLine: false, ...narrow });
+				editor.setModel({ original, modified });
+			}
+		}
+		original?.setValue(data.before ?? "");
+		modified.setValue(data.after ?? "");
+	};
+	await showDiff();
+}
+async function changesRollback(view, file, version) {
+	if (!version) return;
+	const name = file.path.split("/").pop();
+	const when = `${formatDate(version.at * 1000)} (${version.said.replace(/^./, (first) => first.toLowerCase())})`;
+	const what = version.state === "deleted" ? `${file.path} was not there ${when}: it is deleted.` : `${file.path} goes back to how it was ${when}.`;
+	if (!await ask({ title: `Roll back ${name}?`, message: `${what} What it is now is kept as a version first, to go back to. Type ${name} to confirm.`, match: name, danger: true, ok: "Roll back" })) return;
+	await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/rollback`, { server: view.server, json: { env: view.key, path: file.path, since: version.id } });
+	toast(`${name} is rolled back.`, "ok");
+	await changesLoad();
+	changesCount(view.site, view.env);
+}
+async function changesAccept(view) {
+	if (!await ask({ title: "Accept the changes?", message: "What is there now becomes the start, and the list is emptied. The changes stay in the history, to compare with and go back to.", input: false, ok: "Accept changes" })) return;
+	await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/accept`, { server: view.server, json: { env: view.key } });
+	toast("The changes are accepted.", "ok");
+	await changesLoad();
+	changesCount(view.site, view.env);
+}
+// How many files changed, on the card's Changes button: asked as the card is drawn
+async function changesCount(site, env, button = null) {
+	const target = button || document.querySelector(`button.changes-button[data-site="${CSS.escape(site.name)}"][data-env="${CSS.escape(changesKey(env))}"]`);
+	if (!target) return;
+	try {
+		const data = await api(`/api/sites/${encodeURIComponent(site.name)}/changes/count?env=${encodeURIComponent(changesKey(env))}`, { server: userServerOf(site.name) || site.harbor_server || serverContext || "" });
+		target.querySelector(".count")?.remove();
+		if (data.count) target.append(el("span", { className: "count changes-count", textContent: String(data.count), title: `${data.count} changed` }));
+	} catch {
+		// The count is a help: the button works without it
+	}
+}
+// Esc in a file's versions goes back to the list, as Back does; in the list it closes the window
+changesDialog.addEventListener("cancel", (event) => {
+	if (!changesDialog.classList.contains("comparing") || !changesView?.back) return;
+	event.preventDefault();
+	changesView.back();
+});
+changesDialog.addEventListener("close", () => {
+	changesView = null;
+	changesDialog.classList.remove("comparing");
+});
 // ------------------------------------------------------------------ config snippets
 // Ready-made rules for an IIS web.config or an Apache site config, put in the right place in the file that is open.
 // The file only changes in the editor, so the rules can be read and adjusted before Save.
@@ -9074,7 +9390,11 @@ async function openServiceStatus(site, env) {
 	await loadServiceStatus();
 }
 $("#service-refresh").onclick = () => run(loadServiceStatus);
-$("#service-log-toggle").onclick = () => setServiceLog(!serviceShown.logOpen);
+$("#service-log-toggle").onclick = () => {
+	setServiceLog(!serviceShown.logOpen);
+	// Shown: the window goes down to it, so the log is seen (on a phone it opens under the fold)
+	if (serviceShown.logOpen) requestAnimationFrame(() => $("#service-log-panel").scrollIntoView({ block: "end", behavior: "smooth" }));
+};
 $("#service-close").onclick = () => serviceDialog.close();
 
 // ---- An action runs in a window of its own: its steps, and the output only when something went wrong or is asked for.
@@ -10857,21 +11177,52 @@ async function openServerSettings() {
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the settings…"));
 	try {
-		const [server, keepAlive, fixAuto] = await Promise.all([loadServerAddress().catch(() => null),
+		const [server, keepAlive, fixAuto, history] = await Promise.all([loadServerAddress().catch(() => null),
 			api("/api/keep-alive").catch(() => ({ installed: false, enabled: false, interval_minutes: 5 })),
-			api("/api/fix-permissions/auto").catch(() => ({ unavailable: true }))]);
+			api("/api/fix-permissions/auto").catch(() => ({ unavailable: true })),
+			api("/api/history-settings").catch(() => null)]);
 		// A member's users sign in on the master (Forgot password and the addresses it took over are the master's): not its
 		const member = Boolean(pickedServer || currentUser?.member_of);
 		const [domains, signIn] = await Promise.all([api("/api/temp-domains").catch(() => ({ domains: [] })), member ? null : api("/api/sign-in").catch(() => null)]);
 		// The address and the temporary addresses, then keep-alive (its mail and the mail server are under Notifications),
 		// then the sign-in page
 		list.replaceChildren(publicAddressCard(server), tempDomainsCard(domains.domains, server), keepAliveCard(keepAlive),
-			...(fixAuto.unavailable ? [] : [fixPermissionsCard(fixAuto)]), ...(signIn ? [signInCard(signIn)] : []));
+			...(fixAuto.unavailable ? [] : [fixPermissionsCard(fixAuto)]), ...(history ? [historyCard(history)] : []), ...(signIn ? [signInCard(signIn)] : []));
 	} finally {
 		list.removeAttribute("aria-busy");
 	}
 }
 
+// The sites' Changes history: how many months of snapshots each keeps (the older go each night at 03:00, on every site
+// and environment here), what it takes, and the last cleanup, with one now
+function historyCard(history) {
+	const months = history.keep_months;
+	const label = (value) => value ? `${value} month${value === 1 ? "" : "s"}` : "All";
+	const save = (value) => run(async () => {
+		await api("/api/history-settings", { method: "PUT", json: { keep_months: value } });
+		toast(value ? `The history keeps ${label(value).toLowerCase()}: older snapshots go tonight.` : "The history is kept in full.", "ok");
+		await openServerSettings();
+	});
+	const last = history.last_cleanup;
+	const cleanup = tonedButton("Clean up now…", "trash", "red", () => run(async () => {
+		if (!(await ask({ title: "Clean up the history now?", message: `Snapshots older than ${label(months).toLowerCase()} go on every site and environment here, as each night. The version a file had at the limit is kept, and nothing newer changes. What goes cannot be brought back.`,
+			input: false, ok: "Clean up", danger: true }))) return;
+		const done = await api("/api/history-settings/cleanup", { method: "POST", json: {} });
+		toast(done.snapshots ? `${done.snapshots} snapshot${done.snapshots === 1 ? "" : "s"} gone, ${sizeText(done.freed)} freed.` : "Nothing was old enough to go.", "ok");
+		await openServerSettings();
+	}));
+	const card = toolCard({ icon: "history", tone: "blue", title: "Changes history",
+		detail: `${sizeText(history.size)} for ${history.histories} folder${history.histories === 1 ? "" : "s"}` + (last ? ` · cleaned up ${formatDate(last.at * 1000)}` + (last.snapshots ? `, ${last.snapshots} snapshots gone` : "") : ""),
+		state: months ? `Keeps ${label(months).toLowerCase()}` : "Keeps all", stateClass: "ok",
+		text: "Each site's and environment's history of its files (Changes). Snapshots older than this go each night at 03:00; the version each file had then is kept as the first.",
+		actions: months ? [cleanup] : [] });
+	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
+	card.append(el("div", { className: "keep-alive-interval history-keep", role: "group", ariaLabel: "How long to keep" },
+		el("span", { className: "keep-alive-every", textContent: "Keep" }),
+		...history.choices.map((value) => el("button", { type: "button", textContent: label(value), className: value === months ? "active" : "",
+			ariaPressed: String(value === months), onclick: () => value !== months && save(value) }))));
+	return card;
+}
 // The sign-in page: Forgot password (with the mail server), and the addresses Harbor took over, whose visitors are told
 // their old password does not work here
 function signInCard(signIn) {
@@ -13959,6 +14310,9 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 // check that ran since the page loaded (behind a change, the hourly one, or a limit sent from another server)
 // The master's own page (not a member chosen in Settings): its members' are its too
 const onMasterItself = () => Boolean(currentUser?.master) && !serverContext && joinedMembers().length > 0;
+// The master itself while it hosts no sites of its own (its Web Server off): no software, imports or tools there. One
+// that hosts sites itself is a server as any other there
+const masterHostsNothing = () => onMasterItself() && !currentUser?.hosts_sites;
 // What is over on the master and each of its members, each said by its server
 async function usageOverEverywhere() {
 	const { over } = await api("/api/usage/over");
@@ -15474,8 +15828,8 @@ let windowsServerCount = 0;
 function showWindowsMenu() {
 	const copy = allSites.some((site) => (site.environments || []).some((env) => env.mode === "windows"));
 	$("#settings-windows-move").hidden = !copy;
-	// A master hosts nothing: it imports no site (its Windows servers list theirs on Web Server)
-	const imports = Boolean(windowsServerCount) && !(currentUser.master && !serverContext);
+	// A master that hosts nothing: it imports no site (its Windows servers list theirs on Web Server)
+	const imports = Boolean(windowsServerCount) && !(currentUser.master && !serverContext && !currentUser.hosts_sites);
 	$("#settings-windows-import").hidden = !imports;
 	// Windows is a part of Settings, there while there is something to do with it
 	$("#server-tab-windows").hidden = !copy && !imports;
@@ -19991,7 +20345,7 @@ function openAgain(item) {
 	});
 }
 function userSummary(user) {
-	if (user.role === "admin") return "Administrator · everything";
+	if (user.role === "admin") return "Administrator · everything" + (user.ai_solution ? " · Solution AI" : "") + (user.ai_harbor ? " · Harbor's Claude" : "");
 	const parts = [];
 	if (user.web) parts.push(`${Object.keys(user.sites || {}).length} site${Object.keys(user.sites || {}).length === 1 ? "" : "s"}${user.create_sites ? " · creates sites" : ""}`);
 	if (user.sql) parts.push(`${Object.keys(user.connections || {}).length} SQL connection${Object.keys(user.connections || {}).length === 1 ? "" : "s"}`);
@@ -20076,7 +20430,9 @@ function userText(user) {
 }
 // What a user may, as chips: an icon and how many for each part, and the members they have access on
 function userChips(user) {
-	if (user.role === "admin") return [el("span", { className: "user-chip admin" }, svgIcon("shield"), "Everything")];
+	if (user.role === "admin") return [el("span", { className: "user-chip admin" }, svgIcon("shield"), "Everything"),
+		...(user.ai_solution ? [el("span", { className: "user-chip tone-blue", title: "Solution AI: Claude over every site, with all of Harbor they may use" }, svgIcon("sparkle"), "Solution AI")] : []),
+		...(user.ai_harbor ? [el("span", { className: "user-chip tone-purple", title: "Their AI runs on Harbor's Claude: no sign-in of their own" }, svgIcon("key"), "Harbor's Claude")] : [])];
 	const count = (object) => Object.keys(object || {}).length;
 	const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
 	// Each says which part it is, then how much of it; on hover what it is in full
@@ -20098,6 +20454,8 @@ function userChips(user) {
 			`Web Server: ${Object.keys(user.sites || {}).join(", ") || "no site yet"}${user.create_sites ? "; may make sites" : ""}`)] : []),
 		...(user.sql ? [chip("database", "purple", "SQL", plural(count(user.connections), "connection"),
 			`SQL Server: ${plural(count(user.connections), "connection")}${user.manage_connections ? "; may add connections" : ""}`)] : []),
+		...(user.ai_solution ? [chip("sparkle", "blue", "AI", "Solution AI", "Solution AI: Claude over the sites they have AI on, as them")] : []),
+		...(user.ai_harbor ? [chip("key", "purple", "AI", "Harbor's Claude", "Their AI runs on Harbor's Claude: no sign-in of their own")] : []),
 		...(user.dns ? [chip("cloud", "orange", "DNS", plural((user.dns_domains || []).length, "domain"),
 			`DNS (Cloudflare: ${cfParts.join(", ")}${usersData?.simply_zones ? `; Simply.com: ${simplyParts.join(", ")}` : ""}): ${(user.dns_domains || []).join(", ")}`)] : []).map((part) => {
 			if (dnsWhere) part.append(el("span", { className: "user-chip-where", textContent: dnsWhere }));
@@ -20259,6 +20617,7 @@ function siteActionChips(chosen, kind = "") {
 		const box = el("input", { type: "checkbox", value, checked: chosen.includes(value) });
 		const chip = el("label", { className: "grant-chip action" }, box, el("span", { textContent: text }));
 		if (value === "terminal") chip.title = "A shell in the site's folder as their own Linux user: everything that user may do there, Files too";
+		if (value === "ai") chip.title = "Claude in the site's folder as their own Linux user, and Harbor's actions on it they may do: Terminal and Files too";
 		if (value === "delete") chip.title = "Deletes the site itself: its service, its Apache site and its environments, not only its files";
 		return chip;
 	});
@@ -20266,7 +20625,7 @@ function siteActionChips(chosen, kind = "") {
 	// user), Files gives what it can do in the folder anyway (the .csproj and with it the packages, appsettings.json),
 	// and changing the packages is seeing them. Deleting the site is never given by another
 	const actionBox = (value) => chips.map((chip) => chip.querySelector("input")).find((box) => box.value === value);
-	const gives = [["terminal", "files", "Terminal"], ["files", "packages", "Files"], ["files", "appsettings", "Files"],
+	const gives = [["ai", "terminal", "AI"], ["terminal", "files", "Terminal"], ["files", "packages", "Files"], ["files", "appsettings", "Files"], ["files", "changes", "Files"],
 		["packages", "packages_view", "Change NuGet packages"]];
 	const applyGives = () => {
 		// A box given by one choice stays locked while any choice that gives it is ticked
@@ -20589,6 +20948,12 @@ function syncTwoStepRequired() {
 	box.closest(".sync-option").title = admin ? "An administrator always signs in with two steps" : "";
 	box.closest(".sync-option").querySelector(".sync-option-sub").textContent = admin ? "Always, for an administrator"
 		: "A passkey, or a code from an app or by mail after the password. Set up at their next sign-in";
+	// Solution AI and Harbor's Claude, for either role: an administrator's Solution AI is over every site, a user's over
+	// the sites they have AI on, as them. Harbor's Claude is never the owner's, whose AI is their own login
+	userForm.querySelector(".user-ai").hidden = userForm.dataset.mode === "template";
+	userForm.querySelector(".user-solution-ai .sync-option-sub").textContent = admin ? "Claude over every site, and all of Harbor they may use as administrator"
+		: "Claude over the sites they have AI on, as them: what they may in Harbor, nothing more";
+	userForm.querySelector(".user-ai-harbor").hidden = userForm.dataset.root === "true";
 }
 userForm.require_two_factor.addEventListener("change", () => { userForm.require_two_factor.dataset.chosen = String(userForm.require_two_factor.checked); });
 for (const input of userForm.querySelectorAll("input[name=role]")) input.addEventListener("change", syncTwoStepRequired);
@@ -20628,6 +20993,9 @@ function openUserEditor(user = null, template = null, editTemplate = undefined) 
 	userRole.closest(".type-card").classList.toggle("disabled", userRole.disabled);
 	userRole.closest(".type-card").title = userRole.disabled ? "Another administrator can change your role" : "";
 	userForm.require_two_factor.dataset.chosen = String(Boolean(user?.require_two_factor));
+	userForm.ai_solution.checked = Boolean(user?.ai_solution);
+	userForm.ai_harbor.checked = Boolean(user?.ai_harbor);
+	userForm.dataset.root = String(Boolean(user?.root));
 	syncTwoStepRequired();
 	userForm.send_login.checked = false;
 	syncSendLogin();
@@ -20707,21 +21075,22 @@ function fillUserAccess(access, owner, asTemplate = false) {
 	for (const box of userForm.querySelectorAll("input[name=connection_engine]")) box.checked = engines.includes(box.value);
 	// A user: the sites and connections, each ticked or not; a template: what each one given to a user gives
 	// Those given first, then the rest, each by name (as the window opens: ticking one does not move it while it is open)
-	const given = (name) => access?.sites?.[name] ? 0 : 1;
+	// Without Web Server none of its sites count (an older save could keep some): none is ticked when it is turned on
+	const sites = access?.web ? access.sites || {} : {};
+	const given = (name) => sites[name] ? 0 : 1;
 	$("#user-sites").replaceChildren(...(asTemplate ? [] : Object.entries(data.sites).sort(([a], [b]) => given(a) - given(b) || byName(a, b))
-		.map(([name, envs]) => siteGrantRow(name, envs, access?.sites?.[name], owner))));
+		.map(([name, envs]) => siteGrantRow(name, envs, sites[name], owner))));
 	userSitesSearch.reset(!asTemplate, keepUserFilter);
 	$("#user-sites-hint").hidden = asTemplate;
 	$("#user-connections").replaceChildren(...(asTemplate ? [] : data.connections.length ? [...data.connections].sort((a, b) => (access?.connections?.[a.id] ? 0 : 1) - (access?.connections?.[b.id] ? 0 : 1)).map((connection) => connectionGrantRow(connection, access?.connections?.[connection.id], owner))
 		: [el("p", { className: "muted", textContent: "There are no SQL connections yet." })]));
 	// Cloudflare is the master's own: not a member's
 	$("#dlg-user").classList.toggle("on-member-access", Boolean(userServer));
-	// A master hosts nothing: its own access is Cloudflare's alone (Web Server and SQL Server are its members')
-	$("#dlg-user").classList.toggle("on-master-access", !userServer && Boolean((usersData?.members || []).length));
-	// A member with no SQL connections (no SQL Server on it, none added): no SQL Server part, unless they have it there
-	$("#dlg-user").classList.toggle("no-sql-access", Boolean(userServer) && !(data.connections || []).length && !access?.sql);
-	// A member that hosts no sites (a SQL Server's): its SQL Server alone
-	$("#dlg-user").classList.toggle("no-web-access", Boolean(userServer) && (currentUser.members_no_web || []).includes(userServer));
+	// A server with no SQL connections (no SQL Server on it, none added): no SQL Server part, unless they have it there
+	$("#dlg-user").classList.toggle("no-sql-access", Boolean(userServer || (usersData?.members || []).length) && !(data.connections || []).length && !access?.sql);
+	// A server that hosts no sites (a SQL Server's, a master that hosts none itself): its SQL Server alone
+	$("#dlg-user").classList.toggle("no-web-access", userServer ? (currentUser.members_no_web || []).includes(userServer)
+		: Boolean((usersData?.members || []).length) && !currentUser.hosts_sites && !Object.keys(data.sites || {}).length && !access?.web);
 	// One that keeps its sites: theirs there stay theirs, and they make no new one there
 	$("#dlg-user").classList.toggle("closed-access", Boolean(userServer) && (currentUser.members_closed || []).includes(userServer));
 	// Once this server's sites are drawn: whether it may make environments for them
@@ -21086,6 +21455,8 @@ function saveUserForm(close) {
 		const servers = Object.fromEntries(Object.entries(userDrafts).filter(([name]) => name).map(([name, access]) => [name, serverAccess(noWeb(name, access))]));
 		const body = { username: userForm.elements.handle.value.trim(), name: userForm.elements.name.value.trim(), email: userForm.email.value.trim(), disabled: userForm.disabled.checked,
 			require_two_factor: userForm.require_two_factor.checked, ...own,
+			ai_solution: userForm.ai_solution.checked,
+			ai_harbor: userForm.ai_harbor.checked,
 			...((usersData.members || []).length ? { servers } : {}) };
 		if (userForm.elements.secret_new.value) body.password = userForm.elements.secret_new.value;
 		if (userForm.send_login.checked && !userForm.querySelector(".user-send-login").hidden) body.send_login = true;
@@ -21272,11 +21643,11 @@ async function readLeftovers() {
 async function showServerTab(tab) {
 	// A master hosts nothing: its own Settings have no software (.NET, Node.js, SQL Server), its members' have; what was
 	// installed before it became one is shown until it is removed. Read once, in the background unless it is asked for.
-	if (!pickedServer && currentUser?.master && !masterLeftovers) {
+	if (!pickedServer && currentUser?.master && !currentUser.hosts_sites && !masterLeftovers) {
 		const reading = readLeftovers();
 		if (MASTER_SOFTWARE.includes(tab)) await reading;
 	}
-	const hostsNothing = !pickedServer && Boolean(currentUser?.master) && joinedMembers().length > 0 && MASTER_SOFTWARE.includes(tab) && !masterLeftovers?.[tab];
+	const hostsNothing = !pickedServer && Boolean(currentUser?.master) && !currentUser.hosts_sites && joinedMembers().length > 0 && MASTER_SOFTWARE.includes(tab) && !masterLeftovers?.[tab];
 	if ((pickedServer && MASTER_WIDE_TABS.includes(tab)) || hostsNothing) {
 		tab = "settings";
 		history.replaceState(null, "", "#server/settings");
@@ -21536,7 +21907,7 @@ async function openServerTools() {
 	if (!list.childElementCount) list.replaceChildren(loadingState("Looking at the server…"));
 	try {
 		const status = await api("/api/server/tools");
-		const master = onMasterItself();
+		const master = masterHostsNothing();
 		const what = master ? "left from before it became a master: its members host the sites" : "what this server has for its sites";
 		$("#server-tools-os").textContent = status.os.name ? `${status.os.name} · ${what}` : what[0].toUpperCase() + what.slice(1);
 		// On the master: a part whose software is all removed leaves the menu, and General is shown in its place
@@ -21658,7 +22029,7 @@ function serverToolCards(status) {
 	const cards = [];
 	// The master's own: only what is still installed, and only to remove it (it hosts nothing, so nothing is added or
 	// updated there)
-	const master = onMasterItself();
+	const master = masterHostsNothing();
 	// SQL Server: Microsoft SQL Server and PostgreSQL, a group each with its server, its tools and its password, the
 	// password only while the server is here
 	const sqlGroup = (title) => el("div", { className: "tool-group-head" }, el("span", { className: "tool-group-icon" }, svgIcon("database")),
@@ -21734,7 +22105,7 @@ function serverToolCards(status) {
 					"Its SDKs and runtimes go from this server. The newest host stays, so the other versions keep running.", "Remove", { tool: "dotnet_remove", channel: item.channel }, true), "ghost tool-danger"),
 					sites.length ? { disabled: true, title: `Used by ${sites.map((site) => site.site).join(", ")}: move them to another version first` }
 						// A master hosts nothing: its last version can go too
-						: status.dotnet.length === 1 && !(currentUser.master && !serverContext) ? { disabled: true, title: "The only version here: it stays" } : {})],
+						: status.dotnet.length === 1 && !masterHostsNothing() ? { disabled: true, title: "The only version here: it stays" } : {})],
 		});
 		card.querySelector(":scope > .tool-actions").before(list);
 		card.dataset.tool = "dotnet";
@@ -22881,6 +23252,707 @@ document.addEventListener("keydown", (event) => {
 	closeDock();
 });
 
+
+// ------------------------------------------------------------------ AI on a site (phase 18)
+// Claude Code on the server the site is on, run by Harbor without its terminal: a chat in Harbor's own window, in the
+// site's folder, with the administrator's own Claude login there. It goes on where it was when it is opened again
+const aiDialog = $("#dlg-ai");
+let aiChat = null;
+const AI_TOOL_ICONS = { Bash: "terminal", Read: "file", Edit: "pencil", Write: "pencil", MultiEdit: "pencil", Glob: "search", Grep: "search",
+	WebFetch: "globe", WebSearch: "globe", TodoWrite: "check", Task: "sparkle", Agent: "sparkle" };
+// The servers an administrator may use AI on: this one, and on a master each member that hosts sites (each its own login)
+const aiServers = () => serverContext ? [serverContext] : ["", ...(currentUser.master ? joinedMembers().filter((name) => !takesNoSites(name)) : [])];
+// Claude's words as they are written: paragraphs, lists, headings, code blocks, `code` and **bold**; nothing else is HTML
+function aiInline(text) {
+	return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((piece) =>
+		piece.length > 2 && piece.startsWith("`") && piece.endsWith("`") ? el("code", { textContent: piece.slice(1, -1) })
+			: piece.length > 4 && piece.startsWith("**") && piece.endsWith("**") ? el("strong", { textContent: piece.slice(2, -2) })
+				: document.createTextNode(piece));
+}
+function aiMarkdown(text) {
+	const box = el("div", { className: "ai-text" });
+	String(text).split(/^```[^\n]*\n?/m).forEach((part, index) => {
+		if (index % 2) return box.append(el("pre", {}, el("code", { textContent: part.replace(/\n$/, "") })));
+		// Each run of lines a paragraph, a list (- or 1.) or a heading of its own: a list straight under a line of words
+		// (**What I did:** and its points) is a list, not words with dashes
+		const item = /^\s*(?:[-*]|\d+\.)\s+/;
+		for (const block of part.split(/\n{2,}/)) {
+			let words = [];
+			let points = [];
+			const flushWords = () => {
+				if (words.length) box.append(el("p", {}, ...words.flatMap((line, at) => [...(at ? [el("br")] : []), ...aiInline(line)])));
+				words = [];
+			};
+			const flushPoints = () => {
+				if (points.length) box.append(el(/^\s*\d+\./.test(points[0]) ? "ol" : "ul", {}, ...points.map((line) => el("li", {}, ...aiInline(line.replace(item, ""))))));
+				points = [];
+			};
+			for (const line of block.split("\n").filter((line) => line.trim())) {
+				if (item.test(line)) {
+					flushWords();
+					points.push(line);
+				} else if (/^#{1,4}\s/.test(line)) {
+					flushWords();
+					flushPoints();
+					box.append(el("h4", {}, ...aiInline(line.replace(/^#+\s*/, ""))));
+				} else if (points.length && /^\s{2,}\S/.test(line)) {
+					// A point's next line, indented under it
+					points[points.length - 1] += " " + line.trim();
+				} else {
+					flushPoints();
+					words.push(line);
+				}
+			}
+			flushWords();
+			flushPoints();
+		}
+	});
+	return box;
+}
+function aiEvent(event) {
+	if (event.kind === "user") return el("div", { className: "ai-msg ai-user" }, el("div", { className: "ai-bubble" }, el("span", { textContent: event.text }),
+		...(event.refs?.length ? [el("span", { className: "ai-bubble-refs" }, ...event.refs.map((ref) => aiRefChip(ref)))] : [])));
+	if (event.kind === "text") return el("div", { className: "ai-msg ai-claude" }, aiMarkdown(event.text));
+	if (event.kind === "tool") return el("div", { className: "ai-tool", title: event.detail || event.name },
+		svgIcon(AI_TOOL_ICONS[event.name] || "sparkle"), el("strong", { textContent: event.name }), el("span", { textContent: event.detail || "" }));
+	if (event.kind === "tool_error") return el("div", { className: "ai-tool error", title: event.text }, svgIcon("x"), el("span", { textContent: event.text || "It did not work" }));
+	if ((event.kind === "done" || event.kind === "ended") && event.error) return el("div", { className: "ai-note error", textContent: event.error });
+	if (event.kind === "ended" && event.stopped) return el("div", { className: "ai-note", textContent: "Stopped." });
+	return null;
+}
+const aiQuery = (chat) => chat.top ? "top=1" : `site=${encodeURIComponent(chat.site)}${chat.path ? `&path=${encodeURIComponent(chat.path)}` : ""}`;
+// Who the chat is about, as the server is told it: a site and its folder, or Solution AI (top) over every site
+const aiWhat = (chat) => chat.top ? { top: true } : { site: chat.site, path: chat.path };
+const aiCall = (chat, url, options = {}) => api(url, { ...options, server: chat.server });
+// What the window says and offers now: Send (or Sign in… while Claude has no login there), Stop while it works
+function aiDraw(chat) {
+	const list = $("#ai-messages");
+	list.querySelector(".ai-working")?.remove();
+	if (chat.busy) list.append(el("div", { className: "ai-working", role: "status" }, el("span", { className: "loading-ring small" }), "Claude is working…"));
+	const ready = chat.installed && chat.signed_in;
+	$("#ai-status").textContent = chat.error ? chat.error : !chat.read ? "Opening…" : !ready ? `Sign in to Claude${chat.where || chat.server ? ` on ${chat.where || chat.server}` : ""} first: once, and it is kept`
+		: chat.busy ? "Claude is working on it…" : chat.top ? `Every site${chat.server ? ` on ${chat.server}` : ""}: Claude uses Harbor's own actions`
+		: `${chat.label}${chat.server ? ` on ${chat.server}` : ""}: Claude works in its folder`;
+	const input = $("#ai-input");
+	input.disabled = !ready;
+	// Opened: the cursor in it as soon as it can be written in (once it is known Claude is signed in)
+	if (chat.focusInput && ready && aiDialog.open && $("#ai-picker").hidden) {
+		chat.focusInput = false;
+		input.focus();
+	}
+	const send = tonedButton(ready ? "Send" : "Sign in…", ready ? "send" : "key", "green", () => run(ready ? () => aiSend(chat) : () => aiSignIn(chat)));
+	send.classList.add("primary");
+	if (ready) send.disabled = chat.busy || !input.value.trim();
+	$("#ai-actions").replaceChildren(
+		el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
+		// Not on a phone: its lines are pointed at with a pointer, and there is no room for them there
+		...(ready ? [el("li", { className: "desktop-only" }, tonedButton("Add a file…", "file", "blue", () => run(() => aiPickFolder(chat, chat.top ? "" : chat.path || chat.site))))] : []),
+		...(chat.busy ? [el("li", {}, tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat))))] : []),
+		el("li", {}, send));
+	aiDialog.sendButton = ready ? send : null;
+	aiDrawHead(chat);
+}
+// Out of the way at the top: the chats before New chat, to go back to or delete one by one, deleting the one shown,
+// and Claude Code's own window
+function aiDrawHead(chat) {
+	const ready = chat.installed && chat.signed_in;
+	const tools = [];
+	// A new chat beside the chats before it: this one is kept among them
+	if (ready && !chat.busy && chat.events) {
+		const fresh = tonedButton("New chat", "plus", "green", () => run(() => aiNew(chat)));
+		fresh.classList.add("small");
+		fresh.title = "Start a new chat: this one is kept under Chats, to go back to";
+		tools.push(fresh);
+	}
+	if (ready && !chat.busy && (chat.earlier?.length || chat.events)) {
+		// Deleting in red, apart at the end: chats take room on the server (Claude's own conversations too)
+		const danger = [
+			...(chat.events ? [tonedButton("Delete this chat…", "trash", "red", () => run(() => aiDeleteChat(chat)))] : []),
+			...(chat.earlier?.length ? [tonedButton("Clear earlier chats…", "trash", "red", () => run(() => aiClearEarlier(chat)))] : [])];
+		danger.forEach((button) => button.classList.add("tool-danger"));
+		const menu = moreMenu(danger);
+		const trigger = menu.querySelector(".script-menu-trigger");
+		const panel = menu.querySelector(".script-menu-panel");
+		const close = () => { panel.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
+		trigger.replaceChildren(svgIcon("clock"), el("span", { textContent: "Chats" }), el("span", { className: "script-menu-chevron", ariaHidden: "true" }));
+		trigger.title = "The chats before New chat, to open again or delete, and deleting this one";
+		panel.setAttribute("aria-label", "Chats");
+		// Each earlier chat a row: opened by its name, deleted by the bin beside it, as a custom script is in its menu
+		if (chat.earlier?.length) panel.prepend(el("section", { className: "script-menu-group" }, ...chat.earlier.map((kept) => {
+			// Its first words on one line, when below it
+			const open = el("button", { type: "button", className: "script-menu-item card-menu-item ai-earlier-item", title: kept.title,
+				onclick: (event) => { event.stopPropagation(); close(); run(() => aiOpenEarlier(chat, kept)); } },
+			el("span", { className: "card-menu-icon" }, svgIcon("clock")),
+			el("span", { className: "ai-earlier-text" }, el("span", { className: "script-menu-item-label", textContent: kept.title }),
+				el("small", { textContent: formatDate(kept.at * 1000) })));
+			open.setAttribute("role", "menuitem");
+			open.style.setProperty("--item-tone", "var(--tone-blue)");
+			const remove = el("button", { type: "button", className: "script-menu-edit danger", title: `Delete ${kept.title}`, ariaLabel: `Delete ${kept.title}`,
+				onclick: (event) => { event.stopPropagation(); close(); run(() => aiDeleteEarlier(chat, kept)); } }, svgIcon("trash"));
+			return el("div", { className: "script-menu-row" }, open, remove);
+		})));
+		menu.classList.add("ai-earlier");
+		tools.push(menu);
+	}
+	// Not on a remote environment's server (site@target): its terminal is not bridged there
+	// Nor on Harbor's Claude: Claude's own terminal is a login's of one's own
+	if (ready && !chat.busy && !chat.server.includes("@") && !currentUser.ai_harbor) {
+		const terminal = tonedButton("Terminal", "terminal", "blue", () => run(() => aiTerminal(chat)));
+		terminal.classList.add("small");
+		terminal.title = "Claude Code in the terminal, for what the chat does not show (its commands, /model): a conversation of its own";
+		tools.push(terminal);
+	}
+	$("#ai-head-tools").replaceChildren(...tools);
+}
+async function aiLoadEarlier(chat) {
+	try {
+		chat.earlier = (await aiCall(chat, `/api/ai/chats?${aiQuery(chat)}`)).chats || [];
+	} catch {
+		chat.earlier = [];
+	}
+	if (aiChat === chat) aiDrawHead(chat);
+}
+async function aiClearEarlier(chat) {
+	const count = chat.earlier.length;
+	if (!await ask({ title: "Clear earlier chats?", message: `${count === 1 ? "The earlier chat is" : `The ${count} earlier chats are`} deleted, with Claude's own copy, to free the room they take. The chat in the window stays. What Claude changed on the site stays.`,
+		input: false, ok: "Clear earlier chats", danger: true })) return;
+	await aiCall(chat, "/api/ai/chats", { method: "DELETE", json: aiWhat(chat) });
+	chat.earlier = [];
+	aiDrawHead(chat);
+	toast(count === 1 ? "The earlier chat is deleted." : `${count} earlier chats deleted.`, "ok");
+}
+async function aiDeleteEarlier(chat, kept) {
+	if (!await ask({ title: "Delete this earlier chat?", message: `"${kept.title}" is deleted, with Claude's own copy. What Claude changed on the site stays.`,
+		input: false, ok: "Delete chat", danger: true })) return;
+	await aiCall(chat, "/api/ai/chats", { method: "DELETE", json: { ...aiWhat(chat), id: kept.id } });
+	chat.earlier = chat.earlier.filter((other) => other.id !== kept.id);
+	aiDrawHead(chat);
+	toast("The earlier chat is deleted.", "ok");
+}
+// The chat in the window deleted, not kept among the earlier ones: the window starts on a new one
+async function aiDeleteChat(chat) {
+	if (!await ask({ title: "Delete this chat?", message: "It is deleted, with Claude's own copy, and not kept under Earlier chats. What Claude changed on the site stays.",
+		input: false, ok: "Delete chat", danger: true })) return;
+	await aiCall(chat, "/api/ai/chat", { method: "DELETE", json: { ...aiWhat(chat), forget: true } });
+	chat.reopen();
+	toast("The chat is deleted.", "ok");
+}
+// An earlier chat in the window again: the one here goes among the earlier, and Claude goes on where that one was
+async function aiOpenEarlier(chat, kept) {
+	await aiCall(chat, "/api/ai/chats", { json: { ...aiWhat(chat), id: kept.id } });
+	chat.reopen();
+}
+function aiShow(chat, events) {
+	const list = $("#ai-messages");
+	const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+	for (const event of events) {
+		chat.after = Math.max(chat.after, event.seq || 0);
+		const node = aiEvent(event);
+		if (node) {
+			list.querySelector(".ai-empty")?.remove();
+			list.append(node);
+			chat.events = true;
+		}
+	}
+	if (atEnd || events.some((event) => event.kind === "user")) list.scrollTop = list.scrollHeight;
+}
+// Asked until Claude is done: each answer waits on the server a while for more
+async function aiPoll(chat) {
+	if (chat.polling) return;
+	chat.polling = true;
+	try {
+		while (aiChat === chat && aiDialog.open) {
+			let data;
+			try {
+				data = await aiCall(chat, `/api/ai/chat?${aiQuery(chat)}&after=${chat.after}`);
+				chat.error = "";
+			} catch (error) {
+				chat.error = error.message;
+				aiDraw(chat);
+				await new Promise((resolve) => setTimeout(resolve, 4000));
+				continue;
+			}
+			if (aiChat !== chat) return;
+			Object.assign(chat, { read: true, busy: data.busy, installed: data.installed, signed_in: data.signed_in });
+			aiShow(chat, data.events || []);
+			aiDraw(chat);
+			updateSiteActivity();
+			if (!data.busy) break;
+		}
+	} finally {
+		chat.polling = false;
+	}
+}
+async function aiSend(chat) {
+	const input = $("#ai-input");
+	const text = input.value.trim();
+	if (!text || chat.busy) return;
+	await aiCall(chat, "/api/ai/chat", { json: { ...aiWhat(chat), text, refs: chat.refs || [] } });
+	input.value = "";
+	chat.refs = [];
+	aiDrawRefs(chat);
+	chat.busy = true;
+	aiDraw(chat);
+	updateSiteActivity();
+	aiPoll(chat);
+}
+async function aiStop(chat) {
+	await aiCall(chat, "/api/ai/chat", { method: "DELETE", json: { ...aiWhat(chat), stop: true } });
+	aiPoll(chat);
+}
+async function aiNew(chat) {
+	if (!await ask({ title: "Start a new chat?", message: "This one is kept under Earlier chats at the top, to go back to. What Claude changed on the site stays.", input: false, ok: "New chat" })) return;
+	await aiCall(chat, "/api/ai/chat", { method: "DELETE", json: aiWhat(chat) });
+	chat.reopen();
+}
+// Claude's own sign-in, in the terminal on the server the site is on: the window comes back when it is done
+async function aiSignIn(chat) {
+	// Harbor's Claude: nothing of their own to sign in to; an administrator sends it to the server
+	if (currentUser.ai_harbor) {
+		toast(`Harbor's Claude is not on ${chat.where || chat.server || "this server"} yet: an administrator sends it with Use on every server… in Profile, AI.`, "error");
+		return;
+	}
+	// A remote environment's server (site@target): its terminal is not bridged here, so it is signed in on its own Harbor
+	if (chat.server.includes("@")) {
+		toast(`Claude signs in on ${chat.where || "that server"}'s own Harbor once: open it, then Profile, AI, Sign in….`, "error");
+		return;
+	}
+	aiDialog.close();
+	const t = await openTask({ kind: "ai_login" }, { server: chat.server, fixed: true });
+	if (t) t.afterTask = () => chat.reopen();
+}
+// Claude Code's own window, for what the chat does not show (its commands, /model): a conversation of its own
+async function aiTerminal(chat) {
+	aiDialog.close();
+	if (chat.top) return openTask({ kind: "ai", top: true }, { server: chat.server, fixed: true });
+	await openTask({ kind: "ai", site: chat.site, path: chat.path, scope: isTarget(chat.env) ? "prod" : "main", ...(isTarget(chat.env) ? targetFields(chat.env) : {}) });
+}
+function openAi(site, env, server = "") {
+	// where: the server it is on, by its name, as the window says it (a remote environment's; else the server chosen)
+	const chat = { site: site.name, siteObject: site, env, path: env.path || "", label: bindingLabel(env) || site.name, where: env.where || "",
+		server: server || userServerOf(site.name) || site.harbor_server || serverContext || "", reopen: () => openAi(site, env, server) };
+	aiOpen(chat, `AI: ${chat.label}`, "Ask Claude about this site",
+		"Build a page, fix an error, change its setup: Claude works in the site's folder and tells you what it did.");
+}
+// Solution AI: Claude over every site (on a master, its members' too), with Harbor's own actions (harbor-ai): check
+// and update packages, publish, clear logs, as the buttons do, each shown under Processes
+function openAiTop() {
+	const server = headerServer();
+	const chat = { top: true, site: "", env: null, path: "", label: server || currentUser.server_me || "this server", server, reopen: openAiTop };
+	aiOpen(chat, `Solution AI: ${chat.label}`, "Ask Claude about all your sites",
+		"Check for package updates, update them and publish all, clear logs, compare sites: Claude uses Harbor's own actions, and asks before it publishes.");
+}
+function aiOpen(chat, title, emptyTitle, emptyText) {
+	Object.assign(chat, { after: 0, events: false, busy: false, read: false, refs: [], earlier: [], focusInput: true });
+	aiChat = chat;
+	aiLoadEarlier(chat);
+	$("#ai-picker").hidden = true;
+	$("#ai-messages").hidden = false;
+	aiDrawRefs(chat);
+	$("#ai-title").textContent = title;
+	$("#ai-messages").replaceChildren(el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon" }, svgIcon("sparkle")),
+		el("strong", { textContent: emptyTitle }), el("span", { textContent: emptyText })));
+	$("#ai-input").value = "";
+	$("#ai-input").placeholder = `${chat.top ? "What should Claude do across the sites?" : "What should Claude do on this site?"} Enter sends, Shift+Enter makes a new line. Paste or drop images in`;
+	aiDraw(chat);
+	aiDialog.showModal();
+	$("#ai-input").focus();
+	aiPoll(chat);
+}
+// A file the message points at: by its path, the whole of it or lines from..to (what was marked goes with it)
+function aiRefChip(ref, remove = null) {
+	// An image: a small picture of it and its name, the whole of it opening it full size in a tab of its own (the
+	// cross that leaves it out apart, beside it)
+	if (ref.image) {
+		const url = aiImageUrl(ref.image);
+		return el("span", { className: "ai-ref ai-ref-image" },
+			el("a", { href: url, target: "_blank", rel: "noopener", className: "ai-ref-open", title: `Show ${ref.label || "the image"}`,
+				onclick: (event) => {
+					// Shown in the preview window (a new tab still opens it, by the middle button or with Cmd/Ctrl)
+					event.stopPropagation();
+					if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+					event.preventDefault();
+					showPreview(url, url, ref.label || "Image", "");
+				} },
+				el("span", { className: "ai-ref-thumb" }, el("img", { src: url, alt: "", loading: "lazy", onerror: (event) => event.target.replaceWith(svgIcon("image")) })),
+				el("span", { className: "ai-ref-name", textContent: ref.label || "Image" })),
+			...(remove ? [el("button", { type: "button", className: "ai-ref-remove", title: "Leave it out", ariaLabel: `Leave out ${ref.label || "the image"}`, onclick: remove }, svgIcon("x"))] : []));
+	}
+	const name = ref.path.split("/").pop();
+	const lines = ref.from ? (ref.from === ref.to ? ` · line ${ref.from}` : ` · lines ${ref.from}–${ref.to}`) : "";
+	return el("span", { className: "ai-ref", title: ref.path + lines }, svgIcon("file"), el("span", { textContent: name + lines }),
+		...(remove ? [el("button", { type: "button", className: "ai-ref-remove", title: "Leave it out", ariaLabel: `Leave out ${name}`, onclick: remove }, svgIcon("x"))] : []));
+}
+function aiDrawRefs(chat) {
+	const box = $("#ai-refs");
+	box.hidden = !chat.refs?.length;
+	box.replaceChildren(...(chat.refs || []).map((ref, index) => aiRefChip(ref, () => { chat.refs.splice(index, 1); aiDrawRefs(chat); })));
+}
+// An image of the chat's, from the server its chat is on
+const aiImageUrl = (image) => viaPath(aiChat?.server || "", `/api/ai/image?image=${encodeURIComponent(image)}`);
+// Images pasted or dropped in: each kept on the server once, the message holding only its name (no image in the history)
+async function aiAddImages(chat, files) {
+	const images = [...files].filter((file) => file.type.startsWith("image/"));
+	if (!images.length) {
+		toast("Only images can be added this way: a file of the site is added with Add a file….", "error");
+		return;
+	}
+	for (const file of images) {
+		if ((chat.refs || []).length >= 8) {
+			toast("A message can point at 8 files and images at most.", "error");
+			break;
+		}
+		const data = await new Promise((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result);
+			reader.onerror = () => reject(new Error("The image could not be read."));
+			reader.readAsDataURL(file);
+		});
+		const saved = await aiCall(chat, "/api/ai/image", { json: { data } });
+		if (aiChat !== chat) return;
+		const label = file.name && !/^image\.\w+$/.test(file.name) ? file.name : `Pasted image ${formatDate(Date.now())}`;
+		if (!(chat.refs ||= []).some((ref) => ref.image === saved.image)) chat.refs.push({ image: saved.image, label });
+		aiDrawRefs(chat);
+	}
+	$("#ai-input").focus();
+}
+// Add a file…: the site's folders (Solution AI: every site's), as Files shows them, in the chat's own window
+function aiPickerShow(...parts) {
+	$("#ai-messages").hidden = true;
+	const picker = $("#ai-picker");
+	picker.hidden = false;
+	picker.replaceChildren(...parts);
+}
+function aiPickerClose() {
+	$("#ai-picker").hidden = true;
+	$("#ai-messages").hidden = false;
+	$("#ai-input").focus();
+}
+// Back: from a file to its folder, from a folder to the chat (Esc does the same)
+function aiPickerHead(chat, path, ...buttons) {
+	const crumbs = path ? path.split("/") : [];
+	const file = $("#ai-picker").dataset.view === "file";
+	const back = file ? () => run(() => aiPickFolder(chat, crumbs.slice(0, -1).join("/"))) : aiPickerClose;
+	return el("div", { className: "ai-picker-head" },
+		el("span", { className: "ai-picker-path" }, svgIcon("folder"), ...crumbs.flatMap((part, index) => [
+			...(index ? [el("span", { className: "ai-picker-sep", textContent: "/" })] : []),
+			el("button", { type: "button", className: "ai-crumb", textContent: part, onclick: () => run(() => aiPickFolder(chat, crumbs.slice(0, index + 1).join("/"))) })]),
+			...(crumbs.length ? [] : [el("span", { textContent: "All sites" })])),
+		el("span", { className: "ai-picker-actions" }, ...buttons, tonedButton("Back", "back", "gray", back)));
+}
+// Only what can be worked on: text files that are not a build's output or Harbor's own, and folders with such a file in
+// them (Files says has_editable_files); bin, obj, packages, logs and caches left out
+const AI_SKIP_FOLDERS = new Set(["bin", "obj", "refs", "node_modules", ".git", ".vs", ".idea", ".vns-publish", "scripts", "logs", "temp", "cache", "mediacache"]);
+const AI_SKIP_FILES = [/\.deps\.json$/i, /\.runtimeconfig(\.[a-z]+)?\.json$/i, /\.staticwebassets.*\.json$/i, /\.min\.(js|css)$/i, /\.map$/i, /\.lock$/i,
+	/^\.harbor/i, /^vns-harbor\.json$/i, /^package-lock\.json$/i, /\.(dll|pdb|exe|so|nupkg|zip)$/i];
+function aiWorkable(item) {
+	if (item.dir) return item.has_editable_files !== false && !AI_SKIP_FOLDERS.has(item.name.toLowerCase());
+	return item.editable && !AI_SKIP_FILES.some((pattern) => pattern.test(item.name));
+}
+async function aiPickFolder(chat, path) {
+	$("#ai-picker").dataset.view = "folder";
+	aiPickerShow(aiPickerHead(chat, path), loadingState("Reading the folder…"));
+	const data = await api(`/api/fs/list?path=${encodeURIComponent(path)}`, { server: chat.server });
+	if (aiChat !== chat) return;
+	const root = chat.top ? "" : chat.path || chat.site;
+	const up = path && path !== root ? path.split("/").slice(0, -1).join("/") : null;
+	const rows = data.items.filter(aiWorkable).map((item) => el("button", { type: "button", className: "ai-pick" + (item.dir ? " dir" : ""),
+		onclick: () => run(() => item.dir ? aiPickFolder(chat, path ? `${path}/${item.name}` : item.name) : aiPickFile(chat, path ? `${path}/${item.name}` : item.name)) },
+		svgIcon(item.dir ? "folder" : "file"), el("span", { textContent: item.name }),
+		el("small", { textContent: item.dir ? "" : item.size < 1024 ? `${item.size} B` : `${Math.round(item.size / 1024)} KB` })));
+	aiPickerShow(aiPickerHead(chat, path),
+		el("div", { className: "ai-pick-list" },
+			...(up !== null ? [el("button", { type: "button", className: "ai-pick dir", onclick: () => run(() => aiPickFolder(chat, up)) }, svgIcon("back"), el("span", { textContent: ".." }), el("small"))] : []),
+			...(rows.length ? rows : [el("p", { className: "muted ai-pick-none", textContent: "No files here that can be read as text." })])));
+}
+// A file shown by its lines: the lines to talk about marked with the pointer (pressed and drawn over, or a line, then
+// Shift and another), or the whole file
+async function aiPickFile(chat, path) {
+	$("#ai-picker").dataset.view = "file";
+	aiPickerShow(aiPickerHead(chat, path), loadingState("Opening the file…"));
+	const data = await api(`/api/fs/read?path=${encodeURIComponent(path)}`, { server: chat.server });
+	if (aiChat !== chat) return;
+	const lines = data.content.replace(/\n$/, "").split("\n");
+	let from = 0, to = 0, anchor = 0, drawing = false;
+	const add = tonedButton("Add the lines", "plus", "green", () => {
+		chat.refs.push({ path, from, to, excerpt: lines.slice(from - 1, to).join("\n") });
+		aiDrawRefs(chat);
+		aiPickerClose();
+	});
+	add.classList.add("primary");
+	add.disabled = true;
+	const whole = tonedButton("Add the whole file", "file", "green", () => {
+		chat.refs.push({ path, from: 0, to: 0 });
+		aiDrawRefs(chat);
+		aiPickerClose();
+	});
+	const mark = () => {
+		for (const row of view.children) row.classList.toggle("marked", from > 0 && +row.dataset.line >= from && +row.dataset.line <= to);
+		add.disabled = !from;
+		add.lastChild.textContent = !from ? "Add the lines" : from === to ? `Add line ${from}` : `Add lines ${from}–${to}`;
+	};
+	const choose = (line, extend) => {
+		if (!extend || !anchor) anchor = line;
+		[from, to] = [Math.min(anchor, line), Math.max(anchor, line)];
+		mark();
+	};
+	const view = el("div", { className: "ai-file", role: "listbox", ariaLabel: `Lines of ${path}`, ariaMultiSelectable: "true" },
+		...lines.map((text, index) => el("div", { className: "ai-line", role: "option" },
+			el("span", { className: "ai-line-no", textContent: String(index + 1) }), el("code", { textContent: text || " " }))));
+	[...view.children].forEach((row, index) => { row.dataset.line = String(index + 1); });
+	view.addEventListener("mousedown", (event) => {
+		const row = event.target.closest(".ai-line");
+		if (!row || event.button !== 0) return;
+		event.preventDefault();
+		drawing = true;
+		choose(+row.dataset.line, event.shiftKey);
+	});
+	view.addEventListener("mouseover", (event) => {
+		const row = event.target.closest(".ai-line");
+		if (drawing && row) choose(+row.dataset.line, true);
+	});
+	window.addEventListener("mouseup", () => { drawing = false; }, { once: false });
+	aiPickerShow(aiPickerHead(chat, path, whole, add), el("p", { className: "ai-file-hint", textContent: "Mark the lines to talk about: press on a line and draw, or Shift and click another." }), view);
+	aiColorize(view, path, data.content.replace(/\n$/, ""));
+}
+// Its code in colour, as Files' editor shows it (Monaco's own colours, by the same language); plain text where Monaco
+// is not installed, or the file is too long to colour quickly
+async function aiColorize(view, path, text) {
+	if (text.length > 400000) return;
+	let monaco;
+	try { monaco = await loadMonaco(); } catch { return; }
+	const extension = path.split("/").pop().toLowerCase().split(".").pop();
+	const language = languageFor(path) || monaco.languages.getLanguages().find((known) => (known.extensions || []).includes("." + extension))?.id;
+	if (!language || !view.isConnected) return;
+	monaco.editor.setTheme("vs-dark");
+	const html = await monaco.editor.colorize(text, language, { tabSize: 4 });
+	const lines = html.replace(/^<div[^>]*>|<\/div>\s*$/g, "").split("<br/>");
+	const rows = [...view.children];
+	if (lines.length < rows.length) return;
+	rows.forEach((row, index) => { row.lastChild.innerHTML = lines[index] || " "; });
+}
+$("#ai-input").addEventListener("input", () => aiChat && aiDraw(aiChat));
+$("#btn-ai-top").onclick = () => run(openAiTop);
+// An image from the clipboard (a screenshot) goes with the message; text is pasted as it always is
+$("#ai-input").addEventListener("paste", (event) => {
+	const files = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith("image/"));
+	if (!files.length || !aiChat) return;
+	event.preventDefault();
+	run(() => aiAddImages(aiChat, files));
+});
+// Images dragged onto the window: it says so while they are over it
+aiDialog.addEventListener("dragover", (event) => {
+	if (!aiChat || !event.dataTransfer?.types.includes("Files")) return;
+	event.preventDefault();
+	event.dataTransfer.dropEffect = "copy";
+	aiDialog.classList.add("drop-over");
+});
+aiDialog.addEventListener("dragleave", (event) => {
+	if (!aiDialog.contains(event.relatedTarget)) aiDialog.classList.remove("drop-over");
+});
+aiDialog.addEventListener("drop", (event) => {
+	aiDialog.classList.remove("drop-over");
+	if (!aiChat || !event.dataTransfer?.files.length) return;
+	event.preventDefault();
+	run(() => aiAddImages(aiChat, event.dataTransfer.files));
+});
+$("#ai-input").addEventListener("keydown", (event) => {
+	if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+	event.preventDefault();
+	if (aiDialog.sendButton && !aiDialog.sendButton.disabled) aiDialog.sendButton.click();
+});
+// Esc in Add a file… is its Back (a file to its folder, a folder to the chat), as in Changes; in the chat it closes the window
+aiDialog.addEventListener("cancel", (event) => {
+	if ($("#ai-picker").hidden) return;
+	const back = [...$("#ai-picker").querySelectorAll(".ai-picker-head button")].find((button) => button.textContent.trim() === "Back");
+	if (!back) return;
+	event.preventDefault();
+	back.click();
+});
+aiDialog.addEventListener("close", () => {
+	// Closed while Claude works: the site goes on saying so, by what the server says, until it is done
+	const busy = aiChat?.busy && !aiChat.top ? aiChat : null;
+	const closed = aiChat;
+	if (closed?.top) aiTopBusy = !!closed.busy;
+	aiChat = null;
+	if (closed?.busy) aiWatch(closed);
+	if (busy) for (const site of allSites.filter((item) => item.name === busy.site)) site.ai_busy = [...new Set([...(site.ai_busy || []), isTarget(busy.env) ? "env" : "main"])];
+	updateSiteActivity();
+});
+// The user's chats the server says are working (also after the page was loaded again, or Harbor restarted): each
+// followed as a closed one is, so the header's spinner goes and its notice comes when it is done
+const aiFollowed = new Map();
+function aiFollowMine(mine) {
+	for (const busy of mine) {
+		const key = busy.top ? "top" : `${busy.site}|${busy.path}`;
+		if (aiFollowed.get(key)?.watching) continue;
+		if (aiChat && (busy.top ? aiChat.top : aiChat.site === busy.site && (aiChat.path || "") === busy.path)) continue;
+		let chat;
+		if (busy.top) {
+			const server = headerServer();
+			chat = { top: true, site: "", env: null, path: "", label: server || currentUser.server_me || "this server", server, reopen: openAiTop };
+		} else {
+			const site = allSites.find((item) => item.name === busy.site && !item.managed_by);
+			const env = site && (site.environments || []).find((item) => busy.path ? item.path === busy.path : item.key === "main");
+			if (!site || !env) continue;
+			chat = { site: site.name, env, path: env.path || "", label: bindingLabel(env) || site.name,
+				server: userServerOf(site.name) || site.harbor_server || serverContext || "", reopen: () => openAi(site, env) };
+		}
+		Object.assign(chat, { after: 0, busy: true });
+		aiFollowed.set(key, chat);
+		aiWatch(chat);
+	}
+}
+// A chat closed while Claude works (a site's or Solution AI): asked (each answer waits on the server a while) until it
+// is done, then told with a notice that opens it again. Opened again before that, its own window follows it instead
+async function aiWatch(chat) {
+	if (chat.watching) return;
+	chat.watching = true;
+	let last = null;
+	try {
+		while (aiChat !== chat) {
+			let data;
+			try {
+				data = await aiCall(chat, `/api/ai/chat?${aiQuery(chat)}&after=${chat.after}`);
+			} catch {
+				await new Promise((resolve) => setTimeout(resolve, 10000));
+				continue;
+			}
+			for (const event of data.events || []) {
+				chat.after = Math.max(chat.after, event.seq || 0);
+				if (event.kind === "text" || ((event.kind === "ended" || event.kind === "done") && event.error)) last = event;
+			}
+			if (aiChat === chat) return;
+			if (data.busy) continue;
+			chat.busy = false;
+			if (chat.top) aiTopBusy = false;
+			else for (const site of allSites.filter((item) => item.name === chat.site)) site.ai_busy = (site.ai_busy || []).filter((where) => where !== (isTarget(chat.env) ? "env" : "main"));
+			updateSiteActivity();
+			aiDoneNotice(chat, last);
+			return;
+		}
+	} finally {
+		chat.watching = false;
+	}
+}
+// Claude is done (or stopped): a notice that stays until it is opened or closed. Open goes to the site and opens its
+// AI there; Solution AI's opens where the user is
+const aiChatKey = (chat) => chat.top ? `top|${chat.server}` : `${chat.server}|${chat.site}|${chat.path}`;
+function aiDoneNotice(chat, last) {
+	const container = $("#toasts");
+	const key = aiChatKey(chat);
+	// Its window open on the same chat: seen there, no notice needed
+	if (aiDialog.open && aiChat && aiChatKey(aiChat) === key) return;
+	container.querySelector(`.ai-done[data-key="${CSS.escape(key)}"]`)?.remove();
+	const failed = last && last.kind !== "text";
+	const said = failed ? last.error : String(last?.text || "").replace(/[#*`>_]/g, "").replace(/\s+/g, " ").trim();
+	const node = el("div", { className: "toast ai-done" + (failed ? " error" : "") });
+	node.dataset.key = key;
+	node.setAttribute("role", "status");
+	const dismiss = () => {
+		node.remove();
+		if (!container.childElementCount && container.hidePopover) container.hidePopover();
+	};
+	const open = tonedButton("Open", "sparkle", "blue", () => run(async () => {
+		dismiss();
+		if (aiDialog.open) aiDialog.close();
+		// A site's: its page first (so it is seen where it is), then its AI on it
+		if (!chat.top && location.hash !== siteLink(chat.site)) {
+			location.hash = siteLink(chat.site);
+			for (let waited = 0; waited < 3000 && !(currentView === "site" && $("#site-head h2")?.textContent === chat.site); waited += 100) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+		}
+		chat.reopen();
+	}));
+	open.classList.add("primary", "small");
+	node.append(el("span", { className: "ai-done-icon" }, svgIcon("sparkle")),
+		el("div", { className: "ai-done-body" },
+			el("strong", { textContent: (failed ? "Claude stopped · " : "Claude is done · ") + (chat.top ? `Solution AI, ${chat.label}` : chat.label) }),
+			el("p", { textContent: said ? (said.length > 160 ? said.slice(0, 160) + "…" : said) : "Open it to see what it did." }),
+			el("div", { className: "ai-done-actions" }, open)),
+		el("button", { type: "button", className: "ai-done-close", title: "Close", ariaLabel: "Close the notice", onclick: dismiss }, svgIcon("x")));
+	container.append(node);
+	positionToasts();
+}
+// Use on every server…: a token of Claude's that lasts a year (claude setup-token in the terminal), taken by Harbor
+// from what Claude shows and written as your login on every Linux server in Servers; sent again to servers added since
+async function aiSpread(found) {
+	if (!found.spread) {
+		profileDialog.close();
+		await openTask({ kind: "ai_login", token: true }, { fixed: true });
+		toast("Sign in to Claude in the terminal (press c to copy its link). When it shows the token, Harbor sends it to every server: Profile, AI says when it is done.", "ok");
+		return;
+	}
+	if (!await ask({ title: "Send Claude's token to every server?", message: "Each Linux server in Servers gets it as your login, also those added since it was last sent. Claude Code is installed where it is not yet.", input: false, ok: "Send to every server" })) return;
+	await api("/api/ai/spread", { json: {} });
+	toast("Sending it to every server: Profile, AI says when it is done.", "ok");
+	loadAiAccounts();
+}
+// Where the token was sent last, and how it went: on each server, or why not; while it is being sent, said so
+function aiSpreadState(sent) {
+	if (!sent) return null;
+	if (sent.running) return el("p", { className: "ai-spread-state" }, el("span", { className: "activity-spinner", ariaHidden: "true" }), "Sending the token to every server…");
+	if (sent.error) return el("p", { className: "ai-spread-state bad" }, svgIcon("alert"), sent.error);
+	const done = sent.servers.filter((item) => item.ok), failed = sent.servers.filter((item) => !item.ok);
+	const said = [done.length ? `On ${done.map((item) => item.server).join(", ")}` : "", ...failed.map((item) => `not on ${item.server || "the servers"}: ${item.error}`)]
+		.filter(Boolean).join("; ");
+	return el("p", { className: "ai-spread-state" + (failed.length || !said ? " bad" : "") }, svgIcon(failed.length || !said ? "alert" : "check"),
+		(said || "There is no Linux server in Servers to send it to") + ` · ${formatDate(sent.at * 1000)}`);
+}
+// Profile's AI: Claude on each server an administrator may use it on, signed in or not, each its own login
+async function loadAiAccounts() {
+	const box = $("#profile-ai-providers");
+	const servers = aiServers();
+	box.replaceChildren(...servers.map((server) => el("div", { className: "ai-account-loading" }, loadingState(`Asking ${server || "this server"}…`, "span"))));
+	servers.forEach((server, index) => api("/api/ai/account", { server }).then((data) => data.providers[0], (error) => ({ name: "Claude", error: error.message }))
+		.then((found) => box.children[index]?.replaceWith(aiAccountCard(server, found))));
+}
+function aiAccountCard(server, found) {
+	const where = server || currentUser.server_me || "this server";
+	// Harbor's Claude: used, or not on that server yet; nothing to sign in or out of, nothing of the token shown
+	if (found.harbor) {
+		const card = twoFactorCard("sparkle", "purple", `Claude on ${where}`, Boolean(found.signed_in),
+			found.signed_in ? "Your AI uses Harbor's Claude: no sign-in of your own, nothing to sign out of"
+				: "Your AI uses Harbor's Claude, not on this server yet: an administrator sends it with Use on every server…");
+		card.querySelector(".two-factor-state").textContent = found.signed_in ? "Harbor's" : "Not set up";
+		return card;
+	}
+	const plan = found.plan ? ` · Claude ${found.plan[0].toUpperCase() + found.plan.slice(1)}` : "";
+	const text = found.error ? found.error : found.signed_in && found.from ? `Signed in from ${found.from}, with its token${plan}`
+		: found.signed_in ? `Signed in as ${found.email || "you"}${plan}` + (found.expires ? ` · until ${formatDate(found.expires)}` : "")
+		: found.installed ? "Not signed in: AI on a site asks you to, once." : "Claude Code is installed the first time you sign in.";
+	// How much of the plan's limits is used, as Claude Code's /usage says it: the session's and the week's side by side
+	const usage = (found.usage || []).length ? [el("div", { className: "ai-usage" }, ...found.usage.map((limit) => {
+		const meter = usageMeter(limit.label, limit.percent, 100, `${limit.percent}%`);
+		if (limit.resets) meter.append(el("small", { className: "ai-usage-resets", textContent: `Resets ${formatDate(limit.resets)}` }));
+		return meter;
+	}))] : [];
+	const spread = !server ? aiSpreadState(found.sent) : null;
+	// A copy of the token from another server: Anthropic does not tell its use to it, the account's is seen there
+	if (found.signed_in && found.from) usage.push(el("p", { className: "ai-spread-state note" }, svgIcon("info"),
+		`Its use is the account's: seen in Profile on ${found.from}, where the login is`));
+	// Read again while it is being sent, as long as Profile shows it
+	if (found.sent?.running) setTimeout(() => { if (profileDialog.open) loadAiAccounts(); }, 5000);
+	const card = twoFactorCard("sparkle", "purple", `Claude on ${where}`, Boolean(found.signed_in), text, ...usage, ...(spread ? [spread] : []),
+		el("div", { className: "two-factor-actions ai-account-actions" },
+			// This server's own login: its token sent to every Linux server in Servers, so AI there needs no sign-in
+			...(found.signed_in && !server && !found.from && currentUser.admin ? [tonedButton(found.spread ? "Send to every server" : "Use on every server…", "send", "purple", () => run(() => aiSpread(found)))] : []),
+			found.signed_in
+			? tonedButton("Sign out", "x", "red", () => run(async () => {
+				if (!await ask({ title: `Sign out of Claude on ${where}?`, message: "AI on its sites asks you to sign in again. Your chats are kept."
+					+ (found.spread ? " The token sent to the other servers is taken off them too." : ""), input: false, ok: "Sign out", danger: true })) return;
+				await api("/api/ai/account", { method: "DELETE", server });
+				loadAiAccounts();
+			}))
+			: tonedButton("Sign in…", "key", "green", () => run(async () => {
+				profileDialog.close();
+				const t = await openTask({ kind: "ai_login" }, { server, fixed: true });
+				if (t) t.afterTask = () => { $("#menu-profile").click(); showProfileTab("ai"); };
+			}))));
+	card.querySelector(".two-factor-state").textContent = found.signed_in ? "Signed in" : "Signed out";
+	return card;
+}
 
 // ------------------------------------------------------------------ servers (harbor servers)
 // Other servers Harbor works with: added with a password once, then reached with Harbor's own key

@@ -17,7 +17,7 @@ class ServerToolCommandTests(unittest.TestCase):
         nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("server_tool_command", "servers_command")
                  or isinstance(node, ast.Assign) and any(getattr(target, "id", "") == "HOSTING_INSTALLS" for target in node.targets)]
         # Not a master: a master installs nothing to host sites with, and adds every server as its member (phase 13)
-        self.ns = {"abort": abort, "re": re, "HARBOR_COMMAND": "/vns/bin/harbor", "has_members": lambda: False,
+        self.ns = {"abort": abort, "re": re, "HARBOR_COMMAND": "/vns/bin/harbor", "has_members": lambda: False, "master_hosts_nothing": lambda: False,
                    "SQL_EDITIONS": ("Developer", "Express", "Evaluation", "Standard", "Enterprise")}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "server tools", "exec"), self.ns)
 
@@ -50,6 +50,13 @@ class ServerToolCommandTests(unittest.TestCase):
                      {"tool": "node_install", "major": "16"}, {"tool": "node_install", "major": "22;id"}, {"tool": "rm"}):
             with self.assertRaises(BadRequest):
                 self.command(**data)
+
+    def test_a_master_installs_only_while_it_hosts_sites_itself(self):
+        # One that hosts sites of its own is a server as any other; one with its Web Server off installs nothing to host on
+        self.assertEqual(self.command(tool="node_install", major="22")[1][2:], ["server", "node", "install", "22"])
+        self.ns["master_hosts_nothing"] = lambda: True
+        with self.assertRaises(BadRequest):
+            self.command(tool="node_install", major="22")
 
     def test_run_a_scheduled_job(self):
         # The command as one argument, so a job that starts with - is not taken for an option; harbor checks it is a job

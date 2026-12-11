@@ -35,7 +35,8 @@ class TempDomainTests(unittest.TestCase):
 		ns = {"app": self.app, "cfg": self.cfg, "jsonify": jsonify, "request": __import__("flask").request, "secrets": __import__("secrets"),
 			  "CONFIG_LOCK": threading.Lock(), "me": lambda: self.user, "require_admin": lambda: None if self.user["role"] == "admin" else abort(403),
 			  "error": lambda message: (jsonify(error=message), 400), "abort": abort, "save_config": save_config, "audit": lambda text: None,
-			  "access": type("access", (), {"is_admin": staticmethod(lambda user: user["role"] == "admin")}),
+			  "access": type("access", (), {"is_admin": staticmethod(lambda user: user["role"] == "admin"),
+			                             "creates_sites": staticmethod(lambda user: user["role"] == "admin" or bool(user.get("web") and user.get("create_sites")))}),
 			  "dns_name": lambda value, label, fully_qualified=False: value if "." in value else abort(400, "Invalid " + label),
 			  "display_dns_name": lambda name: name.replace("xn--mjk-ula", "mjøk"), "detected_public_address": lambda: "192.0.2.10",
 			  # *.domain points here when a name under it resolves here
@@ -62,7 +63,7 @@ class TempDomainTests(unittest.TestCase):
 
 	def test_a_user_who_may_create_sites_reads_them_and_changes_nothing(self):
 		self.cfg["temp_domains"] = ["example.net"]
-		self.user = {"id": "u_1", "role": "user", "create_sites": True}
+		self.user = {"id": "u_1", "role": "user", "web": True, "create_sites": True}
 		self.assertEqual(self.client.get("/api/temp-domains").json["domains"], [{"name": "example.net", "display": "example.net"}])
 		with self.assertRaises(Abort):
 			self.client.post("/api/temp-domains", json={"name": "example.org"})

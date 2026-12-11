@@ -66,3 +66,24 @@ class MigratedScriptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectScriptsTests(unittest.TestCase):
+    def test_a_copied_build_that_has_its_project_now_can_be_published(self):
+        """A copy of a site that was a build from a machine recorded no scripts; with its project now it gets a C# site's
+        tools (cp-444 had no Publish, and harbor-ai's publish said Unknown script)"""
+        import ast
+        tree = ast.parse((APP / "app.py").read_text())
+        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "project_scripts"
+                 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("PROJECT_SCRIPTS", "MIGRATED_PROJECT_SCRIPTS")]
+        names = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "app", "exec"), names)
+        given = names["project_scripts"]([], True, True, "umbraco")
+        self.assertIn("publish.sh", given)
+        self.assertIn("clear_logs.sh", given)
+        self.assertNotIn("clear_logs.sh", names["project_scripts"]([], True, True, "csharp"))
+        # What it recorded stays as it is; a build without a project keeps none of a project's tools
+        self.assertEqual(names["project_scripts"](["edit_conf.sh", "publish.sh"], True, True, "csharp"), ["edit_conf.sh", "publish.sh"])
+        self.assertEqual(names["project_scripts"](["edit_conf.sh", "publish.sh"], False, True, "csharp"), ["edit_conf.sh"])
+        # A site with its scripts in its folder (not migrated) is left as it is
+        self.assertEqual(names["project_scripts"]([], True, False, "csharp"), [])

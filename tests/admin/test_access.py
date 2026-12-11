@@ -64,12 +64,14 @@ class AccessTests(unittest.TestCase):
     def test_terminal_gives_files(self):
         user = access.clean({"username": "anna", "web": True, "sites": {"shop.dk": {"envs": ["main"], "actions": ["terminal", "logs"]}}},
                             sites={"shop.dk": ["main"]})
-        self.assertEqual(user["sites"]["shop.dk"]["actions"], ["appsettings", "files", "logs", "packages", "packages_view", "terminal"])
+        self.assertEqual(user["sites"]["shop.dk"]["actions"], ["appsettings", "changes", "files", "logs", "packages", "packages_view", "terminal"])
         self.assertTrue(access.can(user, "shop.dk", "main", "terminal"))
 
     def test_files_gives_the_nuget_packages(self):
         """Files can edit the .csproj, and with it the packages: Change and See NuGet packages, also on a grant saved before"""
-        self.assertEqual(access.site_actions(["files"]), ["appsettings", "files", "packages", "packages_view"])
+        self.assertEqual(access.site_actions(["files"]), ["appsettings", "changes", "files", "packages", "packages_view"])
+        # Changes alone sees what changed: not Files, which Roll back needs
+        self.assertEqual(access.site_actions(["changes"]), ["changes"])
         saved = {"id": "u1", "role": "user", "web": True, "sites": {"shop.dk": {"envs": ["main"], "actions": ["files"]}}}
         self.assertTrue(access.can(saved, "shop.dk", "main", "packages"))
         # Files is not deleting the site: that takes its service, Apache site and environments away, more than its files
@@ -139,6 +141,17 @@ class AccessTests(unittest.TestCase):
         self.assertTrue(access.has_web({**user, "sites": {"shop.dk": {"envs": ["main"]}}}))
         self.assertFalse(access.has_sql({**user, "sql": False, "connections": {"c1": {}}}))
         self.assertTrue(access.has_sql({"role": "admin"}))
+
+    def test_no_web_server_takes_the_right_to_create_sites_with_it(self):
+        # The bug: Web Server turned off kept May create sites, and New site still showed and made sites
+        user = access.clean({"username": "anna", "web": True, "create_sites": True}, sites=SITES)
+        self.assertTrue(access.creates_sites(user))
+        user = access.clean({"web": False}, existing=user, sites=SITES)
+        self.assertFalse(user["create_sites"])
+        self.assertFalse(access.creates_sites(user))
+        # One saved before this, Web Server off and the right still kept: it is no right
+        self.assertFalse(access.creates_sites({"role": "user", "web": False, "create_sites": True}))
+        self.assertTrue(access.creates_sites({"role": "admin"}))
 
     def test_a_part_with_nothing_in_it_is_turned_off_as_it_is_saved(self):
         user = access.clean({"username": "anna", "sql": True, "manage_connections": False, "web": True}, sites=SITES, connections=["c1"])
@@ -287,7 +300,7 @@ class AccessTests(unittest.TestCase):
         self.assertTrue(template["id"].startswith("t_"))
         kept = template["access"]
         self.assertEqual(set(kept), set(access.TEMPLATE_KEYS) - {"servers"}, "no sites, connections or anything of the person (servers only on a master)")
-        self.assertEqual(kept["site_rules"], {"actions": ["appsettings", "files", "logs", "packages", "packages_view", "terminal"], "new_envs": False},
+        self.assertEqual(kept["site_rules"], {"actions": ["appsettings", "changes", "files", "logs", "packages", "packages_view", "terminal"], "new_envs": False},
                          "a terminal gives Files, and Files the NuGet packages")
         self.assertEqual(kept["sql_rules"], {"own": True, "actions": ["create", "query"], "limits": {"databases": 2}})
         self.assertEqual(kept["limits"], {"sites": 3, "site_mb": 2048})
