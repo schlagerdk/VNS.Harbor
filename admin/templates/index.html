@@ -168,7 +168,8 @@
           <div id="server-settings-list" class="server-tools" aria-busy="true"></div>
         </div>
         <div id="server-pane-health" class="server-pane" role="tabpanel" aria-labelledby="server-tab-health" hidden>
-          <div class="server-pane-head"><div><h3>Health</h3><p>How this server is: its disks, memory, swap and load over the last days</p></div></div>
+          <div class="server-pane-head"><div><h3>Health</h3><p>How this server is: its disks, memory, swap and load over the last days</p></div><div id="health-tools" class="users-tools health-tools" hidden><div id="health-filter-box" class="targets-search-box sql-filter-box convert-filter-box"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="health-filter" class="sql-filter" type="search" placeholder="Filter servers, reboot, hotplug…" autocomplete="off" spellcheck="false" aria-label="Filter the servers" data-1p-ignore data-lpignore="true"><button type="button" id="health-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div><div class="layout-toggle" role="group" aria-label="Server layout"><button id="health-layout-grid" type="button" title="Grid" aria-label="Grid" aria-pressed="true"></button><button id="health-layout-list" type="button" title="List" aria-label="List" aria-pressed="false"></button></div></div></div>
+          <p id="health-filter-none" class="muted usage-filter-none" hidden>No server matches the filter.</p>
           <div id="server-health-list" class="server-tools health-list" aria-busy="true"></div>
         </div>
         <div id="server-pane-notifications" class="server-pane" role="tabpanel" aria-labelledby="server-tab-notifications" hidden>
@@ -176,7 +177,7 @@
           <div id="server-notifications-list" class="server-tools" aria-busy="true"></div>
         </div>
         <div id="server-pane-servers" class="server-pane" role="tabpanel" aria-labelledby="server-tab-servers" hidden>
-        <div class="server-pane-head"><div><h3>Servers <span id="servers-count" class="server-pane-count"></span></h3><p id="servers-release">Other servers this Harbor works with</p></div></div>
+        <div class="server-pane-head"><div><h3>Servers <span id="servers-count" class="server-pane-count"></span></h3><p id="servers-release">Other servers this Harbor works with</p></div><div class="layout-toggle servers-layout-toggle" role="group" aria-label="Server layout"><button id="servers-layout-grid" type="button" title="Grid" aria-label="Grid" aria-pressed="true"></button><button id="servers-layout-list" type="button" title="List" aria-label="List" aria-pressed="false"></button></div></div>
           <div id="servers-list" class="server-tools" aria-busy="true"></div>
         </div>
         <div id="server-pane-network" class="server-pane" role="tabpanel" aria-labelledby="server-tab-network" hidden>

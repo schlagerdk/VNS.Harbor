@@ -2943,7 +2943,14 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 #server-pane-tools .server-tools, #server-pane-users .users-list, #server-pane-templates .users-list, #servers-list { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; }
 #server-pane-users .users-list > .tool-card, #server-pane-users .users-list > .add-first-card, #server-pane-templates .users-list > .tool-card, #server-pane-templates .users-list > .add-first-card { min-height: 170px; }
 #server-pane-users .users-list > .add-first-card, #server-pane-templates .users-list > .add-first-card { margin-top: 0; }
+/* Add a Linux or Windows server: in the grid a card as a server's, in the row after its last; in the list a low line, its
+   plus beside its words */
 #servers-list > .tool-card, #servers-list > .add-first-card { min-height: 190px; }
+#servers-list.servers-as-list > .add-first-card { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; gap: 14px; min-height: 0; padding: 14px 18px; }
+#servers-list.servers-as-list > .add-first-card .add-first-icon { width: 34px; height: 34px; border-radius: 10px; }
+#servers-list.servers-as-list > .add-first-card .add-first-icon .ico { width: 16px; height: 16px; }
+#servers-list.servers-as-list > .add-first-card .add-first-text { justify-items: start; max-width: none; gap: 2px; text-align: left; }
+#servers-list.servers-as-list > .add-first-card .add-first-text strong { font-size: 14px; }
 #server-pane-tools .server-tools > .tool-card { min-height: 150px; padding: 18px 18px 16px; }
 #server-settings-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
 @media (max-width: 1400px) { #server-pane-tools .server-tools, #server-pane-users .users-list, #server-pane-templates .users-list, #servers-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -3775,6 +3782,42 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-servers.odd > .member-pane[data-harbor-server=""] { grid-column: 1 / -1; }
 .health-servers.odd > .member-pane[data-harbor-server=""] .health-tiles { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 @media (max-width: 900px) { .health-servers { grid-template-columns: minmax(0, 1fr); } }
+/* As a list: a server a line in one card, its name, its measures small beside it and how it is at the end */
+.health-lines.health-servers { display: block; padding: 4px 18px; }
+.health-lines { padding: 4px 18px; }
+.health-lines > .member-pane { display: block; margin: 0; padding: 0; border: 0; background: none; }
+.health-lines > * + * { border-top: 1px solid var(--line) !important; }
+.health-line { display: grid; gap: 12px; padding: 12px 0; }
+.health-line-pane > .health-line { padding: 12px 0; }
+.health-line-row { display: grid; grid-template-columns: 300px minmax(0, 1fr); align-items: center; gap: 22px; min-width: 0; }
+/* Its name, then how it is in a column of its own: every line's state starts at the same place */
+.health-line-row > :is(.loading-state, .health-line-note) { grid-column: 2; }
+.health-line-who { display: grid; grid-template-columns: minmax(0, 1fr) 150px; align-items: center; gap: 12px; min-width: 0; }
+.health-line-who > .tool-state { justify-self: start; margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.health-line-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.health-line-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.health-line-name .site-server-icon { flex: none; }
+.health-line-measures { display: grid; grid-template-columns: repeat(var(--measures, 4), minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.health-line-measure { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 5px 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .14); }
+.health-line-measure.past { border-color: rgba(248, 81, 73, .55); background: rgba(248, 81, 73, .06); }
+.health-line-detail { grid-column: 1 / -1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.health-line-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.health-line-label .ico { flex: none; width: 13px; height: 13px; margin: 0; color: #79c0ff; }
+.health-line-measure strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.health-line-measure .health-bar { grid-column: 1 / -1; height: 5px; }
+.health-line .loading-state { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 0; padding: 0; font-size: 13px; }
+.health-line .loading-ring { width: 16px; height: 16px; filter: none; }
+.health-line .health-hardware { margin-left: 322px; }
+/* Its size in Proxmox: a quiet line under its measures, Change… small at its end */
+.health-line .health-hardware li.health-hardware-size { padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 12.5px; }
+.health-line .health-hardware li.health-hardware-size > .ico { color: var(--muted); }
+.health-line .health-hardware li.health-hardware-size > strong { font-weight: 600; color: var(--text); opacity: .8; }
+.health-line .health-hardware li.health-hardware-size .health-hardware-actions { margin-top: 0; }
+.health-line .health-hardware li.health-hardware-size .health-hardware-actions > button { padding: 2px 9px; font-size: 11.5px; }
+@media (max-width: 900px) { .health-line .health-hardware { margin-left: 0; } .health-line-row { grid-template-columns: minmax(0, 1fr); gap: 10px; } .health-line-measures { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.health-tools { margin-left: auto; }
+.health-tools[hidden] { display: none; }
+#server-pane-health .health-tools .targets-search-box { flex: 0 1 300px; min-width: 180px; margin: 0; }
 @media (max-width: 560px) { .health-chart-grid { grid-template-columns: minmax(0, 1fr); } .health-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Each site's memory and CPU as a table: its name, a column a number (the one sorted by marked), its CPU by the hour */
 .health-site-rows { display: grid; min-width: 0; }
@@ -4729,6 +4772,30 @@ body.not-admin .admin-only-field { display: none !important; }
 .tool-row .dot.blank { visibility: hidden; }
 /* Update all, at the end of a group of servers' head */
 .servers-group > .toned-action, .servers-group > button { margin-left: 12px; flex: none; }
+/* Servers as a list: a card a line, its name and state, what it says in short, and its buttons at the end */
+.server-pane-head > .servers-layout-toggle { margin-left: auto; flex: none; }
+#servers-list.servers-as-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#servers-list.servers-as-list > .tool-card { display: grid; grid-template-columns: 340px minmax(0, 1fr) auto; align-items: center; gap: 8px 18px; min-height: 0; padding: 12px 16px; }
+#servers-list.servers-as-list > .tool-card > .tool-head { grid-column: 1; margin: 0; min-width: 0; }
+#servers-list.servers-as-list > .tool-card > .tool-head { display: grid; grid-template-columns: auto minmax(0, 1fr) 140px; align-items: center; gap: 12px; }
+#servers-list.servers-as-list > .tool-card > .tool-head .tool-state { justify-self: start; margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+#servers-list.servers-as-list > .tool-card > .tool-rows { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; font-size: 12px; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row .dot.blank { display: none; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row .tool-row-name { flex: none; width: auto; color: var(--muted); }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row .tool-row-detail { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#servers-list.servers-as-list > .tool-card > .tool-text { grid-column: 2; margin: 0; font-size: 12px; }
+#servers-list.servers-as-list > .tool-card > .tool-actions { grid-column: 3; grid-row: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 520px; margin: 0; padding: 0; border: 0; }
+#servers-list.servers-as-list > .tool-card > :is(.tool-head, .tool-rows) { grid-row: 1; }
+#servers-list.servers-as-list > .tool-card > .tool-actions > :is(button, a) { padding: 4px 10px; font-size: 12px; }
+#servers-list.servers-as-list > .tool-card > :not(.tool-head, .tool-rows, .tool-text, .tool-actions) { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+	#servers-list.servers-as-list > .tool-card { grid-template-columns: minmax(0, 1fr); }
+	#servers-list.servers-as-list > .tool-card > :is(.tool-head, .tool-rows, .tool-text, .tool-actions) { grid-column: 1; grid-row: auto; }
+	#servers-list.servers-as-list > .tool-card > .tool-actions { justify-content: flex-start; }
+}
+/* Beside one another, the group's gap between them, not that and their margin */
+.servers-group > :is(.toned-action, button) + :is(.toned-action, button) { margin-left: 0; }
 /* The order of a master's servers: a row each, dragged by its grip or moved with its arrows */
 .server-order { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .server-order-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: grab; }

@@ -2,6 +2,22 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.261] - Unreleased
+
+### Added
+- Health: Grid or List, the choice kept. List is a line a server in one card: its name and how it is, then each measure
+  in a small box (its value in its level's colour, a bar, what it is of), its size in Proxmox a quiet line under them
+  and what asks for something (a reboot, hotplug) in a box of its own. On one server too
+- Health on Harbor Master: a filter of the servers by name and by what their section says (reboot, hotplug, a VM's
+  number, does not answer)
+- Servers: Grid or List, the choice kept. List is a server a line: its name and state, what its card says in short,
+  and its buttons at the end
+
+### Fixed
+- Servers: Order… and Names… stood far apart (the group's gap and their own margin between them)
+- Servers: Add a Linux server and Add a Windows server are a card as a server's in the grid, in the place after its last
+  server, and a low line in the list. They took the whole row, as tall as a server's card
+
 ## [1.0.260] - 2026-12-11
 
 ### Fixed

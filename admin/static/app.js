@@ -12261,12 +12261,21 @@ function healthRange() {
 }
 
 function drawHealth() {
-	if (!healthOf) return $("#server-health-list").replaceChildren(...healthCards(healthData));
+	// One server: its layout chosen, nothing to filter
+	$("#health-tools").hidden = false;
+	$("#health-filter-box").hidden = !healthOf;
+	if (!healthOf) {
+		$("#health-filter-none").hidden = true;
+		const [overview, ...rest] = healthCards(healthData);
+		const first = healthLayout === "list" ? el("section", { className: "tool-card tool-card-wide health-lines" }, healthLine(healthData, "", PAGE_AS_LOADED.heading || "This server")) : overview;
+		return $("#server-health-list").replaceChildren(first, ...rest);
+	}
 	// Every server's Now, a section each (one not answering says so), then the charts of the one chosen
 	const names = Object.keys(healthOf);
 	const label = (server) => server || "This server";
 	const nows = names.map((server) => {
 		const data = healthOf[server];
+		if (healthLayout === "list") return el("section", { className: "member-pane health-line-pane", "data-harbor-server": server }, healthLine(data, server, label(server)));
 		const body = data.loading ? el("section", { className: "tool-card tool-card-wide health-now" }, loadingState("Reading its health…"))
 			: data.error ? el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }))
 			: healthCards(data, server)[0];
@@ -12284,9 +12293,70 @@ function drawHealth() {
 	charts?.querySelector(".tool-head .tool-actions")?.prepend(pick);
 	// The servers two by two, each its tiles two by two; with an odd number, this server the whole row above them, its
 	// tiles four in a row; the charts the whole row under them
-	$("#server-health-list").replaceChildren(el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows),
+	// As a list: a server a row, its tiles in one line
+	const servers = healthLayout === "list" ? el("section", { className: "tool-card tool-card-wide health-lines health-servers" }, ...nows)
+		: el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows);
+	$("#server-health-list").replaceChildren(servers,
 		...(charts ? [el("section", { className: "member-pane" }, charts)] : []), el("section", { className: "member-pane" }, sitesCard));
+	applyHealthFilter();
 }
+// Servers as cards or as a list, a line each (its name and state, what its card says in short, its buttons), the choice
+// kept. Only the cards' look changes: they are the same cards
+let serversLayout = "grid";
+try { if (localStorage.getItem("vns-servers-layout") === "list") serversLayout = "list"; } catch (error) { /* none */ }
+$("#servers-layout-grid").append(svgIcon("grid"));
+$("#servers-layout-list").append(svgIcon("rows"));
+function markServersLayout() {
+	for (const layout of ["grid", "list"]) $("#servers-layout-" + layout).setAttribute("aria-pressed", String(serversLayout === layout));
+	$("#servers-list").classList.toggle("servers-as-list", serversLayout === "list");
+}
+markServersLayout();
+for (const layout of ["grid", "list"]) {
+	$("#servers-layout-" + layout).onclick = () => {
+		serversLayout = layout;
+		try { localStorage.setItem("vns-servers-layout", layout); } catch (error) { /* none */ }
+		markServersLayout();
+	};
+}
+// Health's servers as cards (two by two on Harbor Master) or as a list, a line each, the choice kept; and on Harbor
+// Master a filter of them by their name and what their section says (reboot, hotplug, a VM's number, does not answer)
+let healthLayout = "grid";
+try { if (localStorage.getItem("vns-health-layout") === "list") healthLayout = "list"; } catch (error) { /* none */ }
+$("#health-layout-grid").append(svgIcon("grid"));
+$("#health-layout-list").append(svgIcon("rows"));
+function markHealthLayout() {
+	for (const layout of ["grid", "list"]) $("#health-layout-" + layout).setAttribute("aria-pressed", String(healthLayout === layout));
+}
+markHealthLayout();
+for (const layout of ["grid", "list"]) {
+	$("#health-layout-" + layout).onclick = () => {
+		healthLayout = layout;
+		try { localStorage.setItem("vns-health-layout", layout); } catch (error) { /* none */ }
+		markHealthLayout();
+		drawHealth();
+	};
+}
+let healthFiltering = 0;
+function applyHealthFilter() {
+	healthFiltering = 0;
+	const words = searchWords($("#health-filter").value);
+	const panes = [...$("#server-health-list").querySelectorAll(".health-servers > .member-pane")];
+	let kept = 0;
+	for (const pane of panes) {
+		const shown = !words.length || matchesWords(words, (word) => pane.textContent.toLowerCase().includes(word));
+		pane.classList.toggle("sql-filtered", !shown);
+		if (shown) kept += 1;
+	}
+	$("#health-filter-none").hidden = !words.length || kept > 0;
+}
+$("#health-filter").addEventListener("input", applyHealthFilter);
+$("#health-filter").addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyHealthFilter(); }
+});
+$("#health-filter-clear").onclick = () => { $("#health-filter").value = ""; applyHealthFilter(); $("#health-filter").focus(); };
+// A server's hardware rows come in after it is drawn: filtered again with them
+new MutationObserver(() => { if (!healthFiltering) healthFiltering = requestAnimationFrame(applyHealthFilter); })
+	.observe($("#server-health-list"), { childList: true, subtree: true });
 
 // What each measure is now, a tile each (the disks one each), the bar filled as far as it is used and the limit marked;
 // past: the keys past their limit. Health's Now, and Mail's Status for the mail server
@@ -12308,38 +12378,69 @@ function cpuPercent(load, cpus) {
 	const value = load / Math.max(1, cpus) * 100;
 	return value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
 }
+// What is measured now, in the order shown: CPU, memory, swap, then the disks (boot first). Each its level by its limit
+// (the CPU's by its load, its bar full at as much as its CPUs can do). Health's tiles and its list's lines
+function healthMeasures(now, limits = {}, past = new Set()) {
+	const measure = (key, icon, title, value, detail, limit) => {
+		const level = healthLevel(value, limit, past.has(key));
+		return { key, icon, title, value, percent: parseFloat(value), detail, limit, level, past: past.has(key) };
+	};
+	const load = loadLevel(now.load, now.cpus);
+	return [
+		{ key: "load", icon: "cpu", title: "CPU", value: `${cpuPercent(now.load, now.cpus)} %`, percent: cpuPercent(now.load, now.cpus), detail: cpuDetail(now), level: load, past: past.has("load") },
+		measure("memory", "memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
+		...(now.swap === null ? [] : [measure("swap", "memory", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
+		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
+			const disk = now.disks[mount];
+			return measure("disk:" + mount, "hard-drive", `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk);
+		}),
+	];
+}
+// A bar filled as far as it is used, its limit marked
+function healthBar(percent, tone, limit) {
+	return el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, percent || 0))}%;background:${tone}` }),
+		...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : []));
+}
 function healthTiles(now, limits = {}, past = new Set()) {
 	// Each with the icon of what it measures (CPU, memory, a disk), coloured by how it is: 10 % and 90 % memory do not
 	// look alike. Its dot says the same at the title's end
-	const head = (icon, title, tone) => el("span", { className: "health-tile-title" },
-		el("span", { className: "health-tile-icon", ariaHidden: "true" }, svgIcon(icon)), el("span", { className: "health-tile-name", textContent: title }),
-		el("span", { className: "health-dot", style: `background:${tone}` }));
-	const bar = (percent, tone, limit) => el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, percent || 0))}%;background:${tone}` }),
-		...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : []));
-	const tile = (key, icon, title, value, detail, limit) => {
-		const level = healthLevel(value, limit, past.has(key)), tone = HEALTH_LEVELS[level];
-		return el("div", { className: `health-tile level-${level}` + (past.has(key) ? " past" : "") },
-			head(icon, title, tone),
-			el("strong", { className: "health-tile-value", textContent: value }),
-			bar(parseFloat(value), tone, limit),
-			el("small", { textContent: detail }));
-	};
-	const load = loadLevel(now.load, now.cpus);
-	// CPU, memory, then the disks: boot first, then the system's and the data's. The CPU's by its load (the work waiting
-	// for its CPUs): its bar full at as much as they all can do
-	return [
-		el("div", { className: `health-tile level-${load}` },
-			head("cpu", "CPU", HEALTH_LEVELS[load]),
-			el("strong", { className: "health-tile-value", textContent: `${cpuPercent(now.load, now.cpus)} %` }),
-			bar(cpuPercent(now.load, now.cpus), HEALTH_LEVELS[load]),
-			el("small", { textContent: cpuDetail(now) })),
-		tile("memory", "memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
-		...(now.swap === null ? [] : [tile("swap", "memory", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
-		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
-			const disk = now.disks[mount];
-			return tile("disk:" + mount, "hard-drive", `Disk ${mount}`, `${disk.used} %`, `${disk.free_gb} GB free of ${disk.size_gb} GB`, limits.disk);
-		}),
-	];
+	return healthMeasures(now, limits, past).map((item) => {
+		const tone = HEALTH_LEVELS[item.level];
+		return el("div", { className: `health-tile level-${item.level}` + (item.past ? " past" : "") },
+			el("span", { className: "health-tile-title" },
+				el("span", { className: "health-tile-icon", ariaHidden: "true" }, svgIcon(item.icon)), el("span", { className: "health-tile-name", textContent: item.title }),
+				el("span", { className: "health-dot", style: `background:${tone}` })),
+			el("strong", { className: "health-tile-value", textContent: item.value }),
+			healthBar(item.percent, tone, item.limit),
+			el("small", { textContent: item.detail }));
+	});
+}
+// Health as a list: a server a line, its name and how it is, then each measure small beside it (its value and a thin bar,
+// the rest on hover), as far as the line goes. What is past its limit, and its VM's hardware rows, under it
+function healthLine(data, server, label) {
+	const head = el("span", { className: "health-line-name" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
+		el("strong", { textContent: label }));
+	if (data.loading || data.error) {
+		return el("div", { className: "health-line" }, el("div", { className: "health-line-row" }, el("span", { className: "health-line-who" }, head),
+			data.loading ? loadingState("Reading its health…", "span") : el("span", { className: "muted health-line-note", textContent: data.error })));
+	}
+	const limits = data.alerts || data.settings || {};
+	const open = Object.entries(data.open || {});
+	const measures = healthMeasures(data.now, limits, new Set(open.map(([key]) => key))).map((item) => {
+		const tone = HEALTH_LEVELS[item.level];
+		// Its value in its level's colour, what it is of under its bar (of 32 GB, 0.14 of 10 CPUs)
+		return el("span", { className: `health-line-measure level-${item.level}` + (item.past ? " past" : ""), title: `${item.title}: ${item.value}, ${item.detail}` },
+			el("span", { className: "health-line-label" }, svgIcon(item.icon), item.title),
+			el("strong", { textContent: item.value, style: item.level === "ok" ? "" : `color:${tone}` }), healthBar(item.percent, tone, item.limit),
+			el("small", { className: "health-line-detail", textContent: item.detail }));
+	});
+	const state = open.length === 1 ? el("span", { className: "tool-state bad", textContent: open[0][1].why })
+		: open.length ? el("span", { className: "tool-state bad", textContent: `${open.length} things need someone` })
+		: el("span", { className: "tool-state ok", textContent: "Fine" });
+	return el("div", { className: "health-line" },
+		el("div", { className: "health-line-row" }, el("span", { className: "health-line-who" }, head, state),
+			el("div", { className: "health-line-measures", style: `--measures:${measures.length}` }, ...measures)),
+		healthHardware(server || pickedServer || ""));
 }
 // Hardware given in Proxmox while the server runs: a bigger disk, more CPUs or memory, taken in use with a button and no
 // restart (harbor server hardware). Its VM in Proxmox (on the master, connected to it): a change that waits for its
@@ -12403,9 +12504,12 @@ function healthHardware(server) {
 		// Its size in Proxmox, changed from here
 		// Memory still given back in the background: said, and Health read again in a while to show it done
 		if (vm.changing) healthAgainSoon();
-		show(row("server", `${vm.kind === "qemu" ? "VM" : "Container"} ${vm.vmid} in Proxmox`,
+		const size = row("server", `${vm.kind === "qemu" ? "VM" : "Container"} ${vm.vmid} in Proxmox`,
 			[proxmoxSizeText(vm), ...(vm.changing ? [`Proxmox is giving memory back${vm.waiting?.memory ? ` (to ${Math.round(Number(vm.waiting.memory.then) / 1024 * 10) / 10} GB)` : ""}…`] : [])].join(" · "),
-			tonedButton("Change…", "pencil", "gray", () => run(() => askResize(server, vm)))));
+			tonedButton("Change…", "pencil", "gray", () => run(() => askResize(server, vm))));
+		// Only what it is, nothing to do about it: a quiet line in Health's list, not a box as the rows that ask for something
+		size.classList.add("health-hardware-size");
+		show(size);
 		if (vm.kind !== "qemu") return;
 		const waiting = waitingText(vm);
 		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
