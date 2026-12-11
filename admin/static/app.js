@@ -2293,6 +2293,13 @@ function serverFold(key, section, head) {
 // How a server's sites are, beside their count in its group's head: how many of their environments run and how many are
 // down, each as its dot in the list says it (one with no service, starting or unknown is neither; a Windows site keep-alive
 // does not ask neither)
+// A server's sites counted beside its name, and their other environments after a plus (1 + 8: a site with 8 more), as
+// up and down beside it count them all
+function serverSiteCount(sites) {
+	const more = sites.reduce((all, site) => all + site.environments.filter(isTarget).length, 0);
+	return el("span", { className: "site-server-count", textContent: more ? `${sites.length} + ${more}` : String(sites.length),
+		title: `${sites.length} site${sites.length === 1 ? "" : "s"}${more ? `, and ${more} more environment${more === 1 ? "" : "s"}` : ""}` });
+}
 function envUpState(env) {
 	const known = env.unit || (env.mode === "windows" && env.state) || (env.mode === "remote" && env.state && env.state !== "unknown");
 	if (!known) return "";
@@ -2366,8 +2373,7 @@ function renderSites() {
 				siteLayout = serverLayout(server);
 				const head = el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
 					el("strong", { textContent: server || "This server" }),
-					reading && !here.length ? loadingState("Reading its sites…", "span")
-						: el("span", { className: "site-server-count", textContent: String(here.length) }),
+					reading && !here.length ? loadingState("Reading its sites…", "span") : serverSiteCount(here),
 					...serverSiteStates(here.flatMap((site) => site.environments.map(envUpState))),
 					...(reading && here.length ? [loadingState("Reading again…", "span")] : []),
 					...(quiet ? [el("span", { className: "tool-state bad site-server-quiet", textContent: "Does not answer" })] : []),

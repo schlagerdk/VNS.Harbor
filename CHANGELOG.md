@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.271] - Unreleased
+
+### Changed
+- Each server's count of sites in the list says their other environments after a plus (1 + 8: a site with 8 more), as
+  up and down beside it count them all: 1 and 9 up looked wrong
+
 ## [1.0.270] - 2026-12-11
 
 ### Fixed
