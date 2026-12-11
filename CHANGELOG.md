@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.260] - Unreleased
+## [1.0.260] - 2026-12-11
 
 ### Fixed
 - Health is read again when a reboot started from it is done: Hotplug after a reboot stayed until the page was opened
