@@ -11,7 +11,11 @@ class LoadSitesTests(unittest.TestCase):
 		# On a master, what reads the list while the members answer (Export Site's databases) found no site at all
 		source = (APP / "static/app.js").read_text()
 		start = source.index("async function loadSites()")
-		load = source[start:source.index("\n}\n", start) + 3]
+		# With what it reads each member with, waits for and puts together the list with (1.0.268: each member shown as it
+		# answers)
+		helpers = source[source.index("const MEMBER_WAIT = "):source.index("// A user given access on a master's members sees one Harbor:")] \
+			+ source[source.index("// Each member's sites as last read, shown as they come:"):start]
+		load = helpers + source[start:source.index("\n}\n", start) + 3]
 		harness = r"""
 const assert = require("node:assert/strict");
 let currentUser = {admin: true, master: true}, accessSnapshot = "", serverContext = "", managedElsewhere = new Set(), sitesLoaded = false;
@@ -30,6 +34,7 @@ const applyAccess = () => {}, userContext = () => {}, monitorUpdateCheck = () =>
 const joinedMembers = () => ["test-01"], onMasterItself = () => false, refreshWindowsSites = () => {};
 const readDomainOwners = async () => {};
 const $ = () => ({});
+const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsageOver = async () => {};
 (async () => {
 	const loading = loadSites();
 	await new Promise((resolve) => setImmediate(resolve));
@@ -40,6 +45,22 @@ const $ = () => ({});
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 """
 		result = subprocess.run(["node", "-e", load + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+
+	def test_a_servers_group_says_how_many_sites_are_up_and_down(self):
+		"""(7) beside old-prod-01 said nothing of how they were: 5 up · 2 down, a site with no service neither"""
+		source = (APP / "static/app.js").read_text()
+		states = source[source.index("function serverSiteStates("):source.index("function renderSites() {")]
+		harness = states + r"""
+const el = (tag, props = {}, ...children) => ({ tag, ...props, children });
+const text = (node) => typeof node === "string" ? node : (node.children || []).map(text).join(" ");
+const [box] = serverSiteStates(["up", "up", "down", "", "up"]);
+if (text(box).replace(/\s+/g, " ").trim() !== "3 up 1 down") throw new Error(text(box));
+if (serverSiteStates(["", ""]).length) throw new Error("none to say");
+if (text(serverSiteStates(["up"])[0]).trim() !== "1 up") throw new Error("only up");
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
 

@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.269] - Unreleased
+
+### Changed
+- Harbor Master shows its sites at once and each member's as it answers: a member's group spins while it is read, says
+  when it does not answer (it may be restarting), and fills in when it does. Usage, Convert DB and Export Site show every
+  member's section at once, each with its own ring (said to be waited for after 8 seconds), not one ring until all
+  have answered; Notifications and a user's access wait 8 seconds at most on a member
+- Each server's group of sites says how many are up and how many down beside its count (5 up · 2 down), Windows
+  servers' by keep-alive
+
+### Fixed
+- The test of the list while members are read again knows how each member is waited for (CI failed on 1.0.268)
+
 ## [1.0.268] - 2026-12-11
 
 ### Fixed

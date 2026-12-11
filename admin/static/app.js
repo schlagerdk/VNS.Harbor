@@ -1011,12 +1011,21 @@ async function api(url, options = {}) {
 	}
 	return apiCall(url, options);
 }
+// A member's answer waited for a while at most: one restarting (or away) held the whole page on Loading… until its
+// connection gave up. Its sites come when it answers again (quietMembers, read again in a while)
+const MEMBER_WAIT = 8000;
+function memberAnswer(promise, server) {
+	let timer;
+	const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`${server} does not answer: it may be restarting.`)), MEMBER_WAIT); });
+	return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 // A user given access on a master's members sees one Harbor: what they may on each member is joined to what they may
 // here (the sites and SQL connections of each as their own), and they never choose a server
 async function userEverywhere(mine) {
 	const members = mine.members || [];
 	if (!members.length) return mine;
-	const found = await Promise.all(members.map((name) => apiCall(`/api/via/${encodeURIComponent(name)}/me`, {}).catch(() => null)));
+	// A member that does not answer in a while (restarting) is left out: the page does not wait on it
+	const found = await Promise.all(members.map((name) => memberAnswer(apiCall(`/api/via/${encodeURIComponent(name)}/me`, {}), name).catch(() => null)));
 	const joined = { ...mine, sites: { ...(mine.sites || {}) }, connections: { ...(mine.connections || {}) }, create_on: [], env_hosts: [] };
 	found.forEach((there, index) => {
 		if (!there) return;
@@ -1052,16 +1061,28 @@ async function openOnMembers(list, count, open) {
 	const parts = same ? shown.map((section) => section.querySelector(".member-pane-list")) : members.map(() => el("div", { className: list.className + " member-pane-list" }));
 	const sections = same ? shown : members.map((name, index) => el("section", { className: "member-pane", "data-harbor-server": name },
 		el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), name), el("strong", { textContent: name })), parts[index]));
-	// Read the first time: one ring for all of them, and each member's part shown once every one has answered (not a
-	// head and a ring a member, each then left out or filled as it answers)
+	// Every member's section at once, each with its own ring, filled as that member answers: one restarting holds none of
+	// the others up, and is said to be waited for after a while (its own part comes when it answers; a measuring that takes
+	// long is not cut short)
 	if (!same) {
-		for (const part of parts) part.replaceChildren(el("span"));
-		list.replaceChildren(loadingState(`Asking ${members.join(", ")}…`));
+		for (const [index, part] of parts.entries()) part.replaceChildren(loadingState(`Asking ${members[index]}…`));
+		list.replaceChildren(...sections);
 	}
 	try {
-		await Promise.all(members.map((name, index) => open(name, parts[index]).catch((error) => parts[index].replaceChildren(el("p", { className: "muted", textContent: error.message })))));
+		await Promise.all(members.map((name, index) => {
+			const part = parts[index];
+			const slow = setTimeout(() => {
+				const ring = part.querySelector(":scope > .loading-state");
+				if (ring) ring.append(el("small", { className: "muted", textContent: `Still waiting for ${name}: it may be restarting.` }));
+			}, MEMBER_WAIT);
+			return open(name, part).catch((error) => part.replaceChildren(el("p", { className: "muted", textContent: error.message })))
+				.finally(() => {
+					clearTimeout(slow);
+					// Nothing on it: left out once it has said so (unless every one has nothing: below)
+					if (part.dataset.count === "0") sections[index].hidden = true;
+				});
+		}));
 	} finally {
-		if (!same) list.replaceChildren(...sections);
 		list.removeAttribute("aria-busy");
 	}
 	// A member with nothing to show is left out; with nothing on any, the first one's empty state alone, with no server
@@ -1616,56 +1637,67 @@ function siteOwnerChip(site) {
 		title: site.given_to?.length ? owner.title : `${owner.title}: its domain's, as Cloudflare and Mail say it` },
 		svgIcon(icon), ...words.map((text, index) => el("span", { className: index < words.length - 1 ? "who-label" : "", textContent: text }))));
 }
-// A member's answer waited for a while at most: one restarting (or away) held the whole page on Loading… until its
-// connection gave up. Its sites come when it answers again (quietMembers, read again in a while)
-const MEMBER_WAIT = 8000;
-function memberAnswer(promise, server) {
-	let timer;
-	const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`${server} does not answer: it may be restarting.`)), MEMBER_WAIT); });
-	return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
-// The members that did not answer when the sites were read, and the read again that waits for them
-let quietMembers = [];
+// Each member's sites as last read, shown as they come: {name: {state: "loading" | "quiet" | "done", sites}}. Its group
+// in the list spins while it is read for the first time, says so when it does not answer, and keeps what it showed while
+// it is read again. A member that does not answer is read again in a while, until it does
+const memberSitesRead = {};
 let quietMembersTimer = 0;
+const quietMembers = () => Object.keys(memberSitesRead).filter((name) => memberSitesRead[name].state === "quiet");
+// Each member's keep-alive problems as last read, put with this server's as they come
+const memberProblems = {};
+// Told when the list is drawn the first time with this server's sites (the page's Loading… goes then, not when every
+// member has answered)
+let sitesFirstShown = null;
+// The list as it is: this server's sites and each member's read so far. An environment managed from a main site in the
+// list is that site's (shown under it there), not a site of its own; what it uses, measured on its own server, is put on
+// it where its main site lists it
+function composeSites(local, userMembers) {
+	let loaded = [...local];
+	// A member's own admin site too (never listed with the sites): Settings' Admin site shows it on that member
+	for (const name of userMembers) loaded.push(...(memberSitesRead[name]?.sites || []).filter((site) => !site.admin || currentUser.admin).map((site) => ({ ...site, harbor_server: name })));
+	if (!userMembers.length) return loaded;
+	const named = new Set(loaded.map((site) => site.name));
+	const managed = loaded.filter((site) => site.harbor_server && site.managed_by?.site && named.has(site.managed_by.site));
+	// By its server and name: the environment may have the name of its main site
+	managedElsewhere = new Set(managed.map((site) => `${site.harbor_server}|${site.name}`));
+	loaded = loaded.filter((site) => !managedElsewhere.has(`${site.harbor_server || ""}|${site.name}`));
+	// By the server its address is, and its folder there, which is its service
+	const usage = new Map(managed.flatMap((site) => site.environments.filter((env) => env.usage && env.unit)
+		.map((env) => [`${site.harbor_server}|${env.unit.toLowerCase()}`, env.usage])));
+	for (const env of usage.size ? loaded.flatMap((site) => site.environments) : []) {
+		if (env.mode !== "remote" || env.usage || !env.folder) continue;
+		const found = usage.get(`${serverNameOf(env.host) || ""}|${env.folder.toLowerCase()}`);
+		if (found) env.usage = found;
+	}
+	return loaded;
+}
 async function loadSites() {
 	// What the user may do can have changed since the page opened: it is fetched again with the sites
 	try { currentUser = await api("/api/me"); accessSnapshot = JSON.stringify(currentUser); applyAccess(); } catch (error) { /* the page goes on with what it had */ }
 	// A user's sites are those given on this server and on each member, in one list: each knows where it is
 	const userMembers = joinedMembers();
 	if (userMembers.length) serverContext = "";
+	for (const name of Object.keys(memberSitesRead)) if (!userMembers.includes(name)) delete memberSitesRead[name];
+	// Each member asked at once, beside this server: one not shown yet spins in its group meanwhile
+	for (const name of userMembers) if (!memberSitesRead[name] || memberSitesRead[name].state === "quiet") memberSitesRead[name] = { state: "loading", sites: memberSitesRead[name]?.sites || [] };
+	let local = null;
+	// What reads the list meanwhile (Export Site's databases, Usage) finds each member's sites as they were until its
+	// new ones come
+	const show = () => {
+		if (local === null) return;
+		allSites = composeSites(local, userMembers);
+		keepAliveProblems = [...keepAliveProblems.filter((problem) => !problem.server), ...Object.values(memberProblems).flat()];
+		renderSites();
+		if (currentView === "site") renderSite(decodeURIComponent(location.hash.slice(6)));
+	};
+	const reads = userMembers.map((name) => memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)
+		.then((there) => { memberSitesRead[name] = { state: "done", sites: there.sites || [] }; },
+			() => { memberSitesRead[name] = { state: "quiet", sites: memberSitesRead[name]?.sites || [] }; })
+		.then(show));
 	// Whose each domain is (an administrator's, the master's register): a site in one of them shows it
 	const [data] = await Promise.all([api("/api/sites"), readDomainOwners()]);
-	// Built aside and put in place whole: the members answer slowly, and what reads the list meanwhile (Export Site's
-	// databases, Usage) must find the members' sites as they were, not this server's alone
-	let loaded = data.sites || [];
-	if (userMembers.length) {
-		const found = await Promise.all(userMembers.map((name) => memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)
-			.then((there) => ({ name, sites: there.sites || [] })).catch(() => ({ name, sites: [], quiet: true }))));
-		// One that did not answer: said once, and the sites read again in a while until it does
-		const quiet = found.filter((item) => item.quiet).map((item) => item.name);
-		if (quiet.some((name) => !quietMembers.includes(name))) toast(`${quiet.join(", ")} ${quiet.length === 1 ? "does" : "do"} not answer: ${quiet.length === 1 ? "its" : "their"} sites are shown when ${quiet.length === 1 ? "it answers" : "they answer"}.`);
-		quietMembers = quiet;
-		clearTimeout(quietMembersTimer);
-		if (quiet.length) quietMembersTimer = setTimeout(() => run(loadSites), 20000);
-		// A member's own admin site too (never listed with the sites): Settings' Admin site shows it on that member
-		for (const { name, sites } of found) loaded.push(...sites.filter((site) => !site.admin || currentUser.admin).map((site) => ({ ...site, harbor_server: name })));
-		// An environment managed from a main site in the list is that site's (shown under it there): not a site of its own
-		const named = new Set(loaded.map((site) => site.name));
-		const managed = loaded.filter((site) => site.harbor_server && site.managed_by?.site && named.has(site.managed_by.site));
-		// By its server and name: the environment may have the name of its main site
-		managedElsewhere = new Set(managed.map((site) => `${site.harbor_server}|${site.name}`));
-		loaded = loaded.filter((site) => !managedElsewhere.has(`${site.harbor_server || ""}|${site.name}`));
-		// What such an environment uses, measured on its own server: put on it where its main site lists it (by the
-		// server its address is, and its folder there, which is its service)
-		const usage = new Map(managed.flatMap((site) => site.environments.filter((env) => env.usage && env.unit)
-			.map((env) => [`${site.harbor_server}|${env.unit.toLowerCase()}`, env.usage])));
-		for (const env of usage.size ? loaded.flatMap((site) => site.environments) : []) {
-			if (env.mode !== "remote" || env.usage || !env.folder) continue;
-			const found = usage.get(`${serverNameOf(env.host) || ""}|${env.folder.toLowerCase()}`);
-			if (found) env.usage = found;
-		}
-	}
-	allSites = loaded;
+	local = data.sites || [];
+	allSites = composeSites(local, userMembers);
 	if (userMembers.length) userContext();
 	sitesLoaded = true;
 	if (data.update_check) monitorUpdateCheck(data.update_check);
@@ -1679,23 +1711,31 @@ async function loadSites() {
 	}
 	defaultUmbracoVersion = (data.defaults || {}).umbraco_version || "";
 	// What keep-alive finds wrong now, for Needs attention and each card's state (an administrator's view)
+	let memberChecks = [];
 	if (currentUser.admin) {
-		keepAliveProblems = await api("/api/keep-alive/log").then((log) => log.problems || []).catch(() => []);
+		keepAliveProblems = [...await api("/api/keep-alive/log").then((log) => log.problems || []).catch(() => []), ...Object.values(memberProblems).flat()];
 		// What an administrator cleared of them: left out while it says the same
 		attentionDismissed = await api("/api/attention/dismiss").then((data) => data.dismissed || {}).catch(() => ({}));
-		// On the master: each member's too, each said by its server (a member that does not answer is left out)
+		// On the master: each member's too, each said by its server, put in as it comes (one that does not answer is left out)
 		if (onMasterItself()) {
-			const found = await Promise.all(joinedMembers().filter((server) => !quietMembers.includes(server)).map((server) => memberAnswer(api(viaPath(server, "/api/keep-alive/log")), server)
-				.then((log) => (log.problems || []).map((problem) => ({ ...problem, server }))).catch(() => [])));
-			keepAliveProblems = [...keepAliveProblems, ...found.flat()];
-			await refreshUsageOver(true).catch(() => {});
+			memberChecks = joinedMembers().map((server) => memberAnswer(api(viaPath(server, "/api/keep-alive/log")), server)
+				.then((log) => { memberProblems[server] = (log.problems || []).map((problem) => ({ ...problem, server })); }, () => { delete memberProblems[server]; })
+				.then(show));
+			refreshUsageOver().catch(() => {});
 		}
 	}
 	renderSites();
+	sitesFirstShown?.();
+	sitesFirstShown = null;
 	// The Windows servers' sites come when their shares have answered: the list is drawn again then
 	if (currentUser.admin) refreshWindowsSites();
 	if (currentView === "site") renderSite(decodeURIComponent(location.hash.slice(6)));
 	if (currentView === "sql") await refreshSql();
+	// Done when every member has answered or been waited for: what awaits loadSites finds the whole list. One that did not
+	// answer is read again in a while, until it does
+	await Promise.all([...reads, ...memberChecks]);
+	clearTimeout(quietMembersTimer);
+	if (quietMembers().length) quietMembersTimer = setTimeout(() => run(loadSites), 20000);
 	// A master's members' sites are in the list itself, each under its server
 }
 // A master's members and their sites (phase 13): null until asked, then [{server, admin, reachable, error, sites}]
@@ -2247,6 +2287,15 @@ function serverFold(key, section, head) {
 	show(searching || !foldedServers.has(key));
 	return section;
 }
+// How a server's sites are, beside their count in its group's head: how many answer and how many are down (a site
+// with no service, or a Windows site keep-alive does not ask, is neither)
+function serverSiteStates(states) {
+	const up = states.filter((state) => state === "up").length, down = states.filter((state) => state === "down").length;
+	if (!up && !down) return [];
+	return [el("span", { className: "site-server-states", title: `${up} running, ${down} down` },
+		...(up ? [el("span", { className: "site-server-state up" }, el("span", { className: "dot active" }), `${up} up`)] : []),
+		...(down ? [el("span", { className: "site-server-state down" }, el("span", { className: "dot inactive" }), `${down} down`)] : []))];
+}
 function renderSites() {
 	// On a master, its members' sites are found by the search too
 	const memberCount = currentUser?.master && !serverContext ? (memberSites || []).reduce((all, member) => all + member.sites.filter((site) => !site.admin).length, 0) : 0;
@@ -2269,7 +2318,8 @@ function renderSites() {
 	applySiteLayout();
 	box.replaceChildren();
 	const visible = overviewSites().filter(matches);
-	$("#no-sites").hidden = visible.length > 0;
+	// Not "your first site" while members are still read: their sites may come
+	$("#no-sites").hidden = visible.length > 0 || Object.values(memberSitesRead).some((read) => read.state === "loading");
 	sitesListed = visible.length;
 	showNewSiteButton();
 	// Grid or list is a choice only when there are sites to show
@@ -2300,14 +2350,24 @@ function renderSites() {
 		try {
 			for (const server of ["", ...servers]) {
 				const here = visible.filter((site) => (site.harbor_server || "") === server);
-				if (!here.length) continue;
+				// A member still read (its spinner), or not answering (said), has its group however the list is filtered
+				const read = server ? memberSitesRead[server] : null;
+				const reading = read?.state === "loading", quiet = read?.state === "quiet";
+				if (!here.length && !reading && !(quiet && filter === "all" && !query)) continue;
 				siteLayout = serverLayout(server);
 				const head = el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
-					el("strong", { textContent: server || "This server" }), el("span", { className: "site-server-count", textContent: String(here.length) }),
+					el("strong", { textContent: server || "This server" }),
+					reading && !here.length ? loadingState("Reading its sites…", "span")
+						: el("span", { className: "site-server-count", textContent: String(here.length) }),
+					...serverSiteStates(here.map((site) => ({ active: "up", inactive: "down" })[siteState(site)] || "")),
+					...(reading && here.length ? [loadingState("Reading again…", "span")] : []),
+					...(quiet ? [el("span", { className: "tool-state bad site-server-quiet", textContent: "Does not answer" })] : []),
 					// On a phone every list is a list: no choice there
 					...(phoneWidth.matches ? [] : [serverLayoutToggle(server)]));
-				box.append(serverFold(server, el("section", { className: "site-server-group" }, head,
-					el("div", { className: "cards" + (siteLayout === "list" ? " list" : "") }, ...here.map(siteCard))), head));
+				const body = here.length ? el("div", { className: "cards" + (siteLayout === "list" ? " list" : "") }, ...here.map(siteCard))
+					: reading ? null
+					: el("p", { className: "muted site-server-note", textContent: `${server} does not answer: it may be restarting. Its sites are shown when it answers.` });
+				box.append(serverFold(server, el("section", { className: "site-server-group" + (here.length ? "" : " site-server-waiting") }, head, ...(body ? [body] : [])), head));
 			}
 		} finally {
 			siteLayout = overall;
@@ -2377,6 +2437,7 @@ function windowsSiteGroups() {
 		const list = serverLayout(key) === "list";
 		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name, title: server.share }),
 			el("span", { className: "site-server-count", textContent: String(sites.length) }),
+			...serverSiteStates(sites.map((site) => !site.keep_alive ? "" : site.keep_alive.state === "active" ? "up" : "down")),
 			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }),
 			// On a phone every list is a list: no choice there
 			...(phoneWidth.matches ? [] : [serverLayoutToggle(key)]));
@@ -9432,11 +9493,15 @@ run(async () => {
 	// The views are hidden until the address picks one, so a site's page does not show the list first. Meanwhile
 	// the page says it is loading, not an empty background
 	if (location.hash.startsWith("#sql") || location.hash.startsWith("#server")) $("#page-loading p").textContent = "Loading…";
-	try { await loadSites(); } finally {
+	// Shown once this server's sites are drawn: the members' come into their groups as each answers
+	const shown = new Promise((resolve) => { sitesFirstShown = resolve; });
+	const loading = loadSites();
+	try { await Promise.race([loading, shown]); } finally {
 		try { await route(); } finally { $("#page-loading").hidden = true; }
 	}
 	await restoreTerminals();
 	updateTerminalState();
+	await loading;
 });
 
 
@@ -13200,7 +13265,7 @@ async function openNotifications() {
 		notificationsOwn = own?.member ? new Set(own.own) : null;
 		// On the master: what is over on every member, as each checked it, in its Usage alerts
 		if (usage && masterSettings() && joinedMembers().length) {
-			const found = await Promise.all(joinedMembers().map((server) => api(viaPath(server, "/api/usage")).catch(() => null)));
+			const found = await Promise.all(joinedMembers().map((server) => memberAnswer(api(viaPath(server, "/api/usage")), server).catch(() => null)));
 			found.forEach((theirs, index) => {
 				if (!theirs) return;
 				usage.over = [...(usage.over || []), ...(theirs.over || []).map((item) => ({ ...item, server: joinedMembers()[index] }))];
@@ -13867,7 +13932,7 @@ const onMasterItself = () => Boolean(currentUser?.master) && !serverContext && j
 async function usageOverEverywhere() {
 	const { over } = await api("/api/usage/over");
 	if (!onMasterItself() || !currentUser.admin) return over;
-	const found = await Promise.all(joinedMembers().filter((server) => !quietMembers.includes(server)).map((server) => memberAnswer(api(viaPath(server, "/api/usage/over")), server)
+	const found = await Promise.all(joinedMembers().filter((server) => !quietMembers().includes(server)).map((server) => memberAnswer(api(viaPath(server, "/api/usage/over")), server)
 		.then((data) => (data.over || []).map((item) => ({ ...item, server }))).catch(() => [])));
 	return [...over, ...found.flat()];
 }

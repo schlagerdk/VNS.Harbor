@@ -90,7 +90,7 @@ class ServerRestartTests(unittest.TestCase):
 		"""With a member restarting, the master's page stood on Loading… until its connection gave up: each member is
 		waited for a while at most, its sites shown when it answers again"""
 		source = JS.read_text()
-		wait = source[source.index("const MEMBER_WAIT = "):source.index("// The members that did not answer")]
+		wait = source[source.index("const MEMBER_WAIT = "):source.index("// A user given access on a master's members sees one Harbor:")]
 		harness = wait.replace("const MEMBER_WAIT = 8000;", "const MEMBER_WAIT = 50;") + """
 const never = new Promise(() => {});
 memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
@@ -104,6 +104,19 @@ memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
 		self.assertIn("memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)", load)
 		self.assertIn("memberAnswer(api(viaPath(server, \"/api/keep-alive/log\")), server)", load)
 		self.assertIn("setTimeout(() => run(loadSites), 20000)", load)
+		# The list drawn with this server's sites before the members have answered, each member's group filled as it does
+		self.assertLess(load.index("sitesFirstShown?.()"), load.index("await Promise.all([...reads, ...memberChecks])"))
+		self.assertIn(".then(show)", load)
+		start = source[source.index("const shown = new Promise((resolve) => { sitesFirstShown = resolve; });"):]
+		self.assertIn("await Promise.race([loading, shown])", start[:400])
+		# A member's group spins while it is read, and says when it does not answer
+		render = source[source.index("function renderSites() {"):source.index("// A Windows server's sites, listed where they are")]
+		self.assertIn('"Reading its sites…"', render)
+		self.assertIn("does not answer: it may be restarting", render)
+		# Usage, Convert DB and Export Site: every member's section at once, each with its own ring
+		members = source[source.index("async function openOnMembers("):source.index("async function apiCall(")]
+		self.assertIn("loadingState(`Asking ${members[index]}…`)", members)
+		self.assertIn("list.replaceChildren(...sections);", members[:members.index("await Promise.all")])
 
 
 if __name__ == "__main__":
