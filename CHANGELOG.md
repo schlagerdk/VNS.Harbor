@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.251] - Unreleased
+## [1.0.251] - 2026-12-11
 
 ### Added
 - New VM: the address is asked about as it is typed, and said free or taken, and by what: Settings, Network (a server
