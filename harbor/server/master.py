@@ -727,11 +727,19 @@ def sync_hosts(system, quiet=False):
 
 def keep_name(system, address, names):
     """Another name kept in the block (a mail server's, at its internal address), in place of a line that has any of
-    the names already; written where the names are kept. Returns whether they are written now"""
+    the names already: the other names on that line kept with it (mailserver.example.com mailserver mail stays so, not
+    mailserver.example.com alone, which left mail to DNS). Written where the names are kept. Returns whether they are
+    written now"""
     setting = hosts_setting(system)
     wanted = {name.casefold() for name in names}
-    kept = [line for line in setting.get("names", []) if not wanted & {name.casefold() for name in line.split()[1:]}]
-    setting["names"] = checked_names([*kept, " ".join([address, *names])], member_names(member_lines(system)))
+    kept, others = [], []
+    for line in setting.get("names", []):
+        there = line.split()[1:]
+        if wanted & {name.casefold() for name in there}:
+            others += [name for name in there if name.casefold() not in wanted and name not in others]
+        else:
+            kept.append(line)
+    setting["names"] = checked_names([*kept, " ".join([address, *names, *others])], member_names(member_lines(system)))
     write_json(system.path(HOSTS_SETTING), setting)
     if setting.get("on") and members(system):
         sync_hosts(system, quiet=True)

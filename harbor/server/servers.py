@@ -774,7 +774,9 @@ def status(system, name):
                 "error": [f"it is {known[name]['from']} now"], **move}
     result = remote(system, entry, "python3 -", input=STATUS, check=False)
     if not result.ok:
+        # A mail server not answering: still one, as known from before (under Mail in Servers, not among Harbor's)
         return {"name": name, **{key: entry[key] for key in ("host", "user", "port")}, "member": bool(entry.get("member")), "no_web": bool(entry.get("no_web")), "closed": bool(entry.get("closed")), "sql_closed": bool(entry.get("sql_closed")), "reachable": False,
+                "mail": bool(entry.get("mail")), "mail_server": bool(entry.get("mailcow") or entry.get("mail")),
                 "error": (result.stderr or result.stdout).strip().splitlines()[-1:] or ["no answer"], **move}
     try:
         found = json.loads(result.stdout.strip().splitlines()[-1])
@@ -786,6 +788,8 @@ def status(system, name):
              "keep_harbor": uninstall_blockers(system, name, entry, found), **move}
     # A mail server: mailcow there, and whether it is the one Mail uses
     found["mail"] = bool(entry.get("mail"))
+    # The members it was set up for (Set up Harbor's mail): None where it never was
+    found["mail_set_up"] = entry.get("mail_set_up")
     # Nothing on it yet: its card offers Set up (a new Harbor, another server moved there, or a mail server). One with
     # mailcow is a mail server, not empty
     found["empty"] = empty(found) and name not in known and not found.get("mailcow")

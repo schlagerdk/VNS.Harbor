@@ -1,5 +1,6 @@
 """A mail server in Servers (harbor/server/mail_server.py, 1.0.149): who may send through its mailcow without a login,
 written the same in Postfix's extra.cf and Rspamd's options.inc, and never everyone"""
+import json
 import unittest
 
 from harbor.server import mail_server
@@ -189,7 +190,7 @@ class ConnectTests(unittest.TestCase):
 			"mail-01": {"host": "10.0.0.100", "user": "root", "port": 22, "mail": True},
 			"sql-02": {"host": "172.23.3.22", "user": "root", "port": 22, "member": True},
 			"web-09": {"host": "192.0.2.9", "user": "root", "port": 22, "member": True}}))
-		(root / "var/lib/harbor/hosts-names.json").write_text(json.dumps({"on": True, "names": ["10.0.0.99 mail.example.com old"]}))
+		(root / "var/lib/harbor/hosts-names.json").write_text(json.dumps({"on": True, "names": ["10.0.0.99 mail.example.com mailserver mail"]}))
 		self.root = root
 
 		def ssh(argv, input=None):
@@ -224,10 +225,14 @@ class ConnectTests(unittest.TestCase):
 	def test_its_name_its_relay_and_harbors_mail(self):
 		from harbor.server import master
 		mail_server.connect(self.system, "mail-01", "mail.example.com")
-		# Its name at its internal address, in place of the line it had, written on the members and here
-		self.assertEqual(master.hosts_setting(self.system)["names"], ["10.0.0.100 mail.example.com"])
+		# Its name at its internal address, in place of the line it had, written on the members and here. The other names
+		# on that line kept with it: they were dropped, and mail (the server's name in Servers) went to DNS, so it was not
+		# reached any more
+		self.assertEqual(master.hosts_setting(self.system)["names"], ["10.0.0.100 mail.example.com mailserver mail"])
 		block = master.hosts_block(self.system)
-		self.assertIn("10.0.0.100 mail.example.com\n", block)
+		self.assertIn("10.0.0.100 mail.example.com mailserver mail\n", block)
+		# Set up for its members: its card offers Set up Harbor's mail again only once another is there
+		self.assertEqual(json.loads((self.root / "var/lib/harbor/servers.json").read_text())["mail-01"]["mail_set_up"], ["sql-02", "web-09"])
 		writes = [index for index, line in enumerate(self.system.commands) if "BEGIN SERVERS" in line]
 		self.assertEqual(len(writes), 3, "on both members and on this server")
 		# 172.23.0.0/16 holds sql-02 and this server; web-09 is added, by its name

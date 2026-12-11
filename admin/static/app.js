@@ -22777,7 +22777,7 @@ async function openServers() {
 		const rank = (item) => item.this ? -1 : joinedMembers().includes(item.name) ? joinedMembers().indexOf(item.name) : 1000;
 		const linux = data.servers.filter((item) => item.kind !== "windows").sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 		// A mail server (mailcow there, not one of Harbor's own): under a heading of its own after the Linux servers
-		const mailServer = (item) => Boolean(item.mailcow) && !item.this && !item.member;
+		const mailServer = (item) => Boolean(item.mailcow || item.mail_server) && !item.this && !item.member;
 		const mails = linux.filter(mailServer);
 		// Those whose Harbor is older than this server's: Update all updates them one after another, where there are two
 		// (on a member, not the other members: the master updates them)
@@ -22917,9 +22917,12 @@ function serverCard(item, release) {
 	// A mail server (mailcow there): the version it runs, and whether Mail uses it; its relay is edited under Mail
 	if (item.mailcow) {
 		rows.push(toolRow("Mail", [`mailcow${item.mailcow === "yes" ? "" : " " + item.mailcow}`, item.mail ? "used by Mail" : "not used by Mail yet"].join(" · "), { on: Boolean(item.mail) }));
+		// Set up Harbor's mail (its name at its internal address on every server, them in its relay, Harbor's mail through
+		// it) only where it is not yet: never set up, or a member there since that it was not set up for
+		const setUp = item.mail_set_up;
+		const needsSetUp = !Array.isArray(setUp) || joinedMembers().some((member) => !setUp.includes(member));
 		actions.push(...(item.mail ? [tonedButton("Relay", "send", "teal", () => { location.hash = "#mail/relay"; }),
-			// Its name at its internal address on every server, them in its relay, Harbor's mail through it (again)
-			tonedButton("Set up Harbor's mail", "mail", "green", () => runServers({ action: "mail_connect", name: item.name }))]
+			...(needsSetUp ? [tonedButton("Set up Harbor's mail", "mail", "green", () => runServers({ action: "mail_connect", name: item.name }))] : [])]
 			: [tonedButton("Use for Mail", "mail", "teal", () => runServers({ action: "mail_link", name: item.name }))]));
 	}
 	// Nothing on it yet: a new Harbor of its own, another server moved there, or a mail server

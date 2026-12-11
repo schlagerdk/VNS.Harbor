@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.265] - Unreleased
+
+### Fixed
+- Set up Harbor's mail took the other names off the mail server's line in /etc/hosts (mailserver.example.com mailserver
+  mail became mailserver.example.com alone): a mail server added by its short name was then looked up in DNS and not
+  reached any more. They are kept with it now
+- Servers: Set up Harbor's mail is offered only where it is not set up yet: never, or for a member that came since
+- Servers: a mail server that does not answer stays under Mail, as it was known before, not among the Linux servers
+
 ## [1.0.264] - 2026-12-11
 
 ### Changed

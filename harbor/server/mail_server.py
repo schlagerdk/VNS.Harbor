@@ -805,6 +805,12 @@ def connect(system, name, hostname=None):
         system.say("Added to its relay: " + ", ".join(f"{network} ({server})" for network, server in missing.items()))
     else:
         system.say("Every server in Harbor may send through it already.")
+    # Set up for these servers: its card offers it again only once another member is there (Servers)
+    from harbor.server.servers import servers, write_json, SERVERS
+    known = servers(system)
+    if name in known:
+        known[name]["mail_set_up"] = sorted(members)
+        write_json(system.path(SERVERS), known)
     system.step("Send Harbor's mail through it")
     report = _site_report()
     current = report.load_mail()
