@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.278] - Unreleased
+## [1.0.278] - 2026-12-11
 
 ### Added
 - AI on a site (an administrator's, first steps of phase 18): AI beside Shell on the main site and each environment here
