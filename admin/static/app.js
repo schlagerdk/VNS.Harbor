@@ -12083,6 +12083,12 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					const withHistory = there.folders.filter(hasHistory);
 					if (withHistory.length) remoteKept.add(item.site);
 					else remoteKept.delete(item.site);
+					// Said once it answers: found by "history" too
+					const group = li.closest(".convert-group");
+					if (group && withHistory.length && !/\bhistory\b/.test(group.dataset.search)) {
+						group.dataset.search += " history";
+						applyChangesFilter();
+					}
 					const size = withHistory.reduce((all, folder) => all + (folder.size || 0), 0);
 					stateText.className = "changes-state " + (!on ? "off" : kept ? "on" : "new");
 					stateText.textContent = !on ? "Off" : kept ? "Kept" : "Not started yet";
@@ -12163,7 +12169,9 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
 			// "changes" finds those with something changed, here or in an environment on another server
 			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));
-			node.dataset.search = [item.site, kindLabel[kind], siteOn ? "on" : "off", ...(changed ? ["changes", "changed"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
+			// "history": those with Clear history… shown, here or on another server (as it said last)
+			const kept = item.folders.some(hasHistory) || remoteKept.has(item.site);
+			node.dataset.search = [item.site, kindLabel[kind], siteOn ? "on" : "off", ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
 				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};

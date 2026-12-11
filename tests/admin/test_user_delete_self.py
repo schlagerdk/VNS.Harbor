@@ -17,10 +17,11 @@ class UserDeleteSelfTests(unittest.TestCase):
 		self.app = Flask(__name__)
 		self.cfg = {"users": [{"id": "u_me", "username": "me", "role": "admin"}, {"id": "u_other", "username": "other", "role": "user"}]}
 		self.saved = []
-		nodes = [node for node in ast.parse(APP.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("api_user", "api_user_two_factor_reset")]
+		self.pushed = []
+		nodes = [node for node in ast.parse(APP.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in ("api_user", "delete_user", "api_user_two_factor_reset")]
 		self.ns = {"app": self.app, "request": request, "jsonify": jsonify, "cfg": self.cfg, "CONFIG_LOCK": threading.Lock(), "require_admin": lambda: None,
 				   "users_from_master": lambda: None, "me": lambda: {"id": "u_me"}, "save_config": lambda: self.saved.append(True),
-				   "linux_users_changed": lambda: None, "audit": lambda text: None, "push_master_users": lambda: None, "pushed_said": lambda result: "",
+				   "linux_users_changed": lambda: None, "audit": lambda text: None, "push_master_users": lambda: self.pushed.append(self.ns["CONFIG_LOCK"].locked()), "pushed_said": lambda result: "",
 				   "factors_changed": lambda user_id: None, "error": lambda text, code=400: (jsonify(error=text), code)}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), "api_user", "exec"), self.ns)
 
@@ -39,6 +40,8 @@ class UserDeleteSelfTests(unittest.TestCase):
 		_answer, code = self.delete("u_other")
 		self.assertEqual(code, 200)
 		self.assertEqual([user["id"] for user in self.cfg["users"]], ["u_me"])
+		# The members told once the lock is let go: told with it held, the master hung for good (1.0.283)
+		self.assertEqual(self.pushed, [False])
 
 	def test_their_own_user_is_not_locked(self):
 		with self.app.test_request_context(method="PUT", json={"disabled": True}):

@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.285] - 2026-12-11
+
+### Fixed
+- Settings, Changes' search finds the sites with a history to clear (Clear history… shown) by "history", here and on another server.
+- The test of Delete user lifts the function that now deletes, and checks that the members are told once the config's lock is let go (CI failed on 1.0.283 and 1.0.284).
+
 ## [1.0.284] - 2026-12-11
 
 ### Fixed
