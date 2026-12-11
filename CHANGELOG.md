@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.266] - Unreleased
+## [1.0.266] - 2026-12-11
 
 ### Added
 - Health on Harbor Master shows the mail server under Mail, beneath the servers as on Servers: its memory, swap, CPU and
