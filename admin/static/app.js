@@ -2020,19 +2020,20 @@ const buttonStyles = {
 };
 
 // A server's own colour, the same wherever it is named (its sites, Health, Usage, Servers, a user's access, Convert,
-// Rspamd): its place in the list of every server's name the admin sends (this one first, then Servers' by name). A name
-// not in it (one only Cloudflare knows) comes after them, in the order first seen. "" is this server
+// Rspamd): the place the admin gave it once and keeps (server_tones). A name not in it (one only Cloudflare knows) comes
+// after them, in the order first seen. "" is this server
 // Eight hues spread round the wheel, so no two servers look alike: blue, purple, teal, green, orange, pink, yellow and
 // lime (amber beside orange, and a second light blue, were too close to tell apart)
 const SERVER_TONES = ["#58a6ff", "#a371f7", "#39c5cf", "#3fb950", "#f0883e", "#db61a2", "#e3d04b", "#9bd14a"];
 const otherServers = [];
 function serverTone(name) {
-	const known = currentUser?.server_tones || [];
-	const key = name || known[0] || "";
-	let index = known.indexOf(key);
-	if (index < 0) {
+	// The admin keeps each server's colour once given ({name: place}), so adding or removing a server changes no other's
+	const known = currentUser?.server_tones || {};
+	const key = name || currentUser?.server_me || "";
+	let index = known[key];
+	if (!Number.isInteger(index)) {
 		if (!otherServers.includes(key)) otherServers.push(key);
-		index = known.length + otherServers.indexOf(key);
+		index = Object.keys(known).length + otherServers.indexOf(key);
 	}
 	return SERVER_TONES[index % SERVER_TONES.length];
 }
@@ -12209,6 +12210,35 @@ let healthServer = "";
 const HEALTH_WAIT = 15000;
 // A server's health read, neither reading still nor failed
 const healthReady = (server) => Boolean(healthOf?.[server]) && !healthOf[server].error && !healthOf[server].loading;
+// Mail's server on the master's Health, under Servers as on Servers: no Harbor on it, so it is measured over SSH as Mail
+// measures it (its Now and its VM in Proxmox; no samples, charts or sites). null when Mail has no server in Servers
+let healthMail = null;
+const MAIL_HEALTH_WAIT = 45000;
+// Its Now as a Harbor server's health reads (what is past this Harbor's limits, its updates and reboot said as Health does)
+function mailHealthData(found) {
+	const { now, limits = {}, updates } = found;
+	const open = {};
+	const past = (key, value, limit, what) => { if (value != null && limit && value >= limit) open[key] = { why: `${what} ${value} % (limit ${limit} %)` }; };
+	past("memory", now.memory, limits.memory, "Memory");
+	past("swap", now.swap, limits.swap, "Swap");
+	for (const [mount, disk] of Object.entries(now.disks || {})) past("disk:" + mount, disk.used, limits.disk, `Disk ${mount}`);
+	if (updates?.reboot) open.reboot = { why: "Reboot needed" };
+	else if (updates?.security) open.updates = { why: `${updates.security} security update${updates.security === 1 ? "" : "s"} waiting` };
+	return { now, settings: limits, open, mail: true };
+}
+async function readMailHealth() {
+	let timer;
+	const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error("The mail server does not answer: it may be restarting.")), MAIL_HEALTH_WAIT); });
+	try {
+		const found = await Promise.race([api("/api/mail/health", { server: "" }), late]);
+		return found.server ? { name: found.server, data: mailHealthData(found) } : null;
+	} catch (error) {
+		// No Mail here (404) shows nothing; one that does not answer says so
+		return /not found|404/i.test(error.message) ? null : { name: healthMail?.name || "Mail server", data: { error: error.message } };
+	} finally {
+		clearTimeout(timer);
+	}
+}
 async function openHealth() {
 	// Its hardware read anew: Health opened again, or after a change there (Change…, hotplug, a reboot)
 	healthHardwareRead.clear();
@@ -12241,6 +12271,13 @@ async function openHealth() {
 				healthData = healthOf[healthServer];
 				drawHealth();
 			});
+			// Mail's server, read beside them (over SSH it takes longer), shown under them once it answers
+			if (currentUser?.mail_server) {
+				if (healthMail) healthMail = { ...healthMail, data: healthMail.data.error ? { loading: true } : healthMail.data };
+				reads.push(readMailHealth().then((found) => { healthMail = found; if (healthOf) drawHealth(); }));
+			} else {
+				healthMail = null;
+			}
 			Promise.all(reads).finally(() => list.removeAttribute("aria-busy"));
 			return;
 		} else {
@@ -12306,9 +12343,37 @@ function drawHealth() {
 	const servers = healthLayout === "list" ? el("section", { className: "tool-card tool-card-wide health-lines health-servers" }, ...nows)
 		: el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows);
 	$("#server-health-list").replaceChildren(healthGroup("server", "Servers", "Each as it is now, sampled every 5 minutes", names.length), servers,
+		...(healthMail ? [healthGroup("mail", "Mail", "The mail server the sites send through: measured when Health opens"), mailHealthPane(healthMail)] : []),
 		...(charts ? [healthGroup("clock", "Over time", "One server's memory, swap, CPU and disks: chosen in its card"), el("section", { className: "member-pane" }, charts)] : []),
 		healthGroup("globe", "Sites", "What each takes of memory and CPU, on every server"), el("section", { className: "member-pane" }, sitesCard));
 	applyHealthFilter();
+}
+// Mail's server in Health: as a server's Now (cards or a line), its VM in Proxmox under it
+function mailHealthPane({ name, data }) {
+	if (healthLayout === "list") {
+		return el("section", { className: "tool-card tool-card-wide health-lines health-servers" },
+			el("section", { className: "member-pane health-line-pane", "data-harbor-server": name }, healthLine(data, name, name)));
+	}
+	let body;
+	if (data.loading || data.error) {
+		body = el("section", { className: "tool-card tool-card-wide health-now" }, data.loading ? loadingState("Reading its health…") : el("p", { className: "muted", textContent: data.error }));
+	} else {
+		const open = Object.entries(data.open);
+		body = el("section", { className: "tool-card tool-card-wide tone-blue health-now" },
+			el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("activity")),
+				el("div", { className: "tool-title" }, el("strong", { textContent: "Now" }), el("small", { textContent: "Measured over SSH: Harbor does not run on it" })),
+				open.length === 1 ? el("span", { className: "tool-state bad", textContent: open[0][1].why })
+					: open.length ? el("span", { className: "tool-state bad", textContent: `${open.length} things need someone` })
+					: el("span", { className: "tool-state ok", textContent: "Fine" })),
+			el("div", { className: "health-tiles" }, ...healthTiles(data.now, data.settings, new Set(open.map(([key]) => key)))),
+			// Its updates and reboot are Mail's: there, with their buttons
+			...(data.open.reboot || data.open.updates ? [el("ul", { className: "health-open" }, el("li", {}, svgIcon(data.open.reboot ? "restart" : "shield"),
+				el("strong", { textContent: data.open.reboot ? "Reboot" : "Updates" }), el("span", { textContent: (data.open.reboot || data.open.updates).why }),
+				tonedButton("Mail", "mail", "blue", () => go("#mail"))))] : []),
+			healthHardware(name));
+	}
+	return el("div", { className: "health-servers health-mail" }, el("section", { className: "member-pane", "data-harbor-server": name },
+		el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("mail")), name), el("strong", { textContent: name })), body));
 }
 // Servers as cards or as a list, a line each (its name and state, what its card says in short, its buttons), the choice
 // kept. Only the cards' look changes: they are the same cards
@@ -12579,6 +12644,19 @@ function resizeWaits(values, vm) {
 	if (vm.memory_hotplug && Number(values.memory) < vm.memory_mb / 1024) said.push("Less memory is given back while it runs, in the background: Proxmox empties it out first, which takes a while.");
 	return said.join(" ");
 }
+// The memory (MB) a VM with memory hotplug can be started with, at or above memory_mb: 1 GB, then 32 DIMMs of 512 MB, 32
+// of 1 GB, 2 GB and so on (proxmox.hotplug_memory). Up to 49 GB any GB, then odd GB only up to 113 (64 GB would not start)
+function hotplugMemory(memoryMb) {
+	let total = 1024, dimm = 512;
+	if (memoryMb <= total) return total;
+	for (let band = 0; band < 8; band += 1, dimm *= 2) {
+		for (let index = 0; index < 32; index += 1) {
+			total += dimm;
+			if (total >= memoryMb) return total;
+		}
+	}
+	return total;
+}
 // What is wrong with a size typed for a VM or container, by field ("cpus", "memory", a disk's key): said as it is typed.
 // As Proxmox takes it: disks only grown (CPUs past the room wait for the reboot, less memory takes a while: resizeWaits)
 function resizeProblems(values, vm) {
@@ -12590,6 +12668,12 @@ function resizeProblems(values, vm) {
 	else if (most && cpus > most) problems.cpus = `Its node has ${most}.`;
 	if (vm.kind !== "qemu" && (!whole(values.swap) || Number(values.swap) < 0)) problems.swap = "Give whole GB, 0 for none.";
 	if (!whole(values.memory) || memory < 1) problems.memory = "Give whole GB.";
+	else if (vm.kind === "qemu" && vm.memory_hotplug && hotplugMemory(memory * 1024) !== memory * 1024) {
+		// Proxmox would not start it with it: the sizes beside it that it takes
+		let below = memory - 1;
+		while (below > 1 && hotplugMemory(below * 1024) !== below * 1024) below -= 1;
+		problems.memory = `With memory hotplug: ${below} or ${hotplugMemory(memory * 1024) / 1024} GB, not ${memory}.`;
+	}
 	for (const disk of vm.disks || []) {
 		const value = values.disks?.[disk.key];
 		if (!whole(value)) problems[disk.key] = "Give whole GB.";
@@ -12705,8 +12789,9 @@ async function askHotplug(server, vm) {
 			const wrong = hotplugRoomProblem(room.value, vm);
 			if (wrong) throw new Error(wrong);
 			const value = Number(room.value);
-			await api("/api/proxmox/hardware", { json: { server, max_cpus: value }, server: "" });
-			toast(`Hotplug is on for ${name} after its next restart, with room for up to ${value} CPUs.`);
+			const turned = await api("/api/proxmox/hardware", { json: { server, max_cpus: value }, server: "" });
+			toast(`Hotplug is on for ${name} after its next reboot, with room for up to ${value} CPUs` + (turned?.memory_raised_to
+				? `, and ${turned.memory_raised_to / 1024} GB memory: Proxmox starts it with memory hotplug only at sizes such as that.` : "."));
 			if (typeof openHealth === "function") await openHealth();
 		} });
 	judge();
@@ -22883,7 +22968,8 @@ function serverCard(item, release) {
 	const harbor = item.harbor && item.harbor.name;
 	const order = harbor && release ? compareVersions(releaseVersion(release), releaseVersion(harbor)) : 0;
 	const current = harbor && order <= 0;
-	const state = !item.reachable ? ["Not reachable", "bad"] : !item.compatible ? ["Cannot run Harbor", "bad"] : item.empty ? ["Empty", "warn"]
+	// A mail server is not one of Harbor's: said so, not as one waiting for Harbor
+	const state = !item.reachable ? ["Not reachable", "bad"] : item.mailcow && !harbor ? ["Mail server", "ok"] : !item.compatible ? ["Cannot run Harbor", "bad"] : item.empty ? ["Empty", "warn"]
 		: !harbor ? ["No Harbor", "next"] : order < 0 ? ["Newer than this server", "ok"] : current ? ["Up to date", "ok"] : ["Update available", "warn"];
 	// On a member chosen at the top: another member there was made known to it by Harbor Master (so its sites publish to
 	// its environments there, and copy and move to it): the master updates, rolls back and removes it, not this one
@@ -22898,7 +22984,8 @@ function serverCard(item, release) {
 			{ on: !item.sql_closed })] : []),
 		// The system's own state too: lit where it can run Harbor (its Ubuntu and Python), as Member and Harbor are lit
 		toolRow("System", `${item.os || "—"} · Python ${item.python || "—"}`, { on: Boolean(item.compatible) }),
-		toolRow("Harbor", harbor || "Not installed", { on: Boolean(harbor) }),
+		// Where it runs: without it, its state says so already (No Harbor, Mail server)
+		...(harbor ? [toolRow("Harbor", harbor, { on: true })] : []),
 		// Being moved to another server (Migrate on that one's card): it runs on here until Finish
 		...(item.moving_to ? [toolRow("Moving to", `${item.moving_to}: it runs here until the move is finished`, { on: true })] : []),
 		...(item.vns ? [toolRow("Old installation", item.vns + (item.admin ? ` · admin ${item.admin}` : ""))] : []),
@@ -24677,11 +24764,31 @@ function askAddServer({ kind: given = null, after = null, prefill = null } = {})
 			? "Its share and login are kept, so Import from Windows can choose it. Harbor runs nothing there."
 			: "Harbor logs in once with the password and puts its own SSH key there. The password is not kept.";
 	};
+	// A Linux server from Servers with Proxmox connected: one there already, or a new VM made in Proxmox (New VM, as on
+	// Proxmox's card), chosen here rather than found further down the page
+	const offerVm = chosenKind === "linux" && given !== "windows" && !after && !prefill && !pickedServer && proxmoxReached();
+	const nameField = field("Name", { name: "name", required: true, pattern: "[a-z0-9][a-z0-9\\-]{0,62}", placeholder: "A short name for it, such as web-01", maxLength: 63 });
+	const source = (value, title, sub, checked) => el("label", { className: "type-card" },
+		el("input", { type: "radio", name: "source", value, checked, onchange: () => showSource() }),
+		el("span", { className: "tc-title", textContent: title }), el("span", { className: "tc-sub", textContent: sub }));
+	const showSource = () => {
+		const vm = form.elements.source?.value === "vm";
+		for (const part of [nameField, linux]) {
+			part.hidden = vm;
+			for (const input of part.querySelectorAll("input")) input.disabled = vm;
+		}
+		if (!vm) showKind();
+		button.textContent = vm ? "New VM…" : "Add server";
+		$("#server-action-text").textContent = vm ? "Proxmox makes it from its template; Harbor adds it here as an empty server, to set up from its card."
+			: "Harbor logs in once with the password and puts its own SSH key there. The password is not kept.";
+	};
 	$("#server-action-fields").replaceChildren(
+		...(offerVm ? [el("div", { className: "type-cards" }, source("existing", "Existing server", "One that runs already, reached over SSH", true),
+			source("vm", "New VM in Proxmox", "Made from its template, then added here", false))] : []),
 		el("div", { className: "type-cards", hidden: Boolean(given) }, kind("linux", "Linux", "Over SSH: Harbor installs and updates it", chosenKind === "linux"), kind("windows", "Windows", "A share and its login, for Import from Windows", chosenKind === "windows")),
-		field("Name", { name: "name", required: true, pattern: "[a-z0-9][a-z0-9\\-]{0,62}", placeholder: "A short name for it, such as web-01", maxLength: 63 }),
-		linux, windows);
+		nameField, linux, windows);
 	showKind();
+	if (offerVm) showSource();
 	// Known already where it is asked for (a limit set on that server): its name and address put in
 	if (prefill?.name) form.elements.name.value = prefill.name;
 	if (prefill?.host) form.elements.host.value = prefill.host;
@@ -24700,6 +24807,12 @@ function askAddServer({ kind: given = null, after = null, prefill = null } = {})
 	form.onsubmit = (event) => {
 		event.preventDefault();
 		const values = form.elements;
+		// A new VM: made in New VM's own dialog, which adds it here once Proxmox has made it
+		if (values.source?.value === "vm") {
+			serverActionDialog.close();
+			run(askNewVm);
+			return;
+		}
 		const payload = values.kind.value === "windows"
 			? { action: "add_windows", name: values.name.value.trim(), share: values.share.value.trim(), user: values.smb_user.value.trim(),
 				password: values.smb_password.value, domain: values.domain.value.trim() }

@@ -145,6 +145,31 @@ class ProxmoxTests(unittest.TestCase):
 		with self.assertRaisesRegex(proxmox.ProxmoxError, "Root login"):
 			proxmox.enable_hotplug(SETTINGS, {"kind": "qemu", "node": "pve03", "vmid": 201}, Refusing())
 
+	def test_memory_hotplug_only_at_sizes_proxmox_starts_with(self):
+		"""prod-01 (64 GB) did not start after Turn on hotplug: "memory size (65536) must be aligned to 2048 for
+		hotplugging". 1 GB, then DIMMs of 512 MB, 1 GB, 2 GB … 32 of each: above 49 GB odd GB only"""
+		self.assertEqual([proxmox.hotplug_memory(gb * 1024) // 1024 for gb in (1, 2, 16, 17, 32, 49, 50, 51, 64, 65, 113, 114)],
+			[1, 2, 16, 17, 32, 49, 51, 51, 65, 65, 113, 117])
+		self.assertEqual(proxmox.hotplug_memory_problem(32768), "")
+		self.assertEqual(proxmox.hotplug_memory_problem(65536), "With memory hotplug Proxmox starts it with 63 or 65 GB, not 64.")
+		# Turned on for a VM of 64 GB: its memory raised to 65, which it starts with, and said
+		fake = FakeProxmox()
+		guest = {"kind": "qemu", "node": "pve03", "vmid": 201}
+		original = fake.request
+		fake.request = lambda method, path, body=None: (200, "OK", json.dumps({"data": {"sockets": 1, "cores": 24, "memory": "65536", "numa": 0}})) \
+			if method == "GET" and path == "/nodes/pve03/qemu/201/config" else original(method, path, body)
+		found = proxmox.enable_hotplug(SETTINGS, guest, fake, max_cpus=24)
+		put = next(body for method, path, body in fake.calls if method == "PUT")
+		self.assertEqual((put["memory"], put["numa"]), (66560, 1))
+		self.assertEqual(found["memory_raised_to"], 66560)
+		# Changed to 64 GB with memory hotplug on: refused, nothing changed
+		plugged = {"sockets": 1, "cores": 8, "vcpus": 4, "memory": "32768", "numa": 1, "hotplug": "network,disk,usb,cpu,memory"}
+		fake = FakeProxmox()
+		fake.request = lambda method, path, body=None: (200, "OK", json.dumps({"data": plugged})) if path == "/nodes/pve03/qemu/201/config" \
+			else (200, "OK", json.dumps({"data": []})) if path.endswith("/pending") else original(method, path, body)
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "63 or 65 GB, not 64"):
+			proxmox.resize(SETTINGS, guest, memory_mb=65536, connection=fake)
+
 	def test_a_vms_hardware_and_what_waits_for_its_restart(self):
 		"""More memory given in Proxmox to a VM without hotplug waits for its restart: said so, and hotplug turned on"""
 		guest = {"kind": "qemu", "node": "pve03", "vmid": 201, "name": "web-01"}

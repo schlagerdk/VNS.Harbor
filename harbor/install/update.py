@@ -167,6 +167,12 @@ def after_update(system):
         keep_www_html_out(system)
     except OSError as exc:
         system.warn(f"/var/www/html was not kept out: {exc}")
+    # Threads not limited by the memory a VM with memory hotplug boots with (1.0.266: sites did not start after a reboot)
+    from harbor.server.init import fix_thread_limits
+    try:
+        fix_thread_limits(system)
+    except OSError as exc:
+        system.warn(f"The limits on threads were not fixed: {exc}")
     if system.path("/etc/cron.d/vns-keep-alive").is_file() or system.path(INITIALIZED).is_file():
         # The keep-alive job runs the release in use, no longer /vns
         worked.append(attempt(system, "The keep-alive job was not updated.", "python3", f"{LIB}/keep_alive.py", "--install"))

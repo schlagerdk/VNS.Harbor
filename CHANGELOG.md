@@ -2,6 +2,30 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.266] - Unreleased
+
+### Added
+- Health on Harbor Master shows the mail server under Mail, beneath the servers as on Servers: its memory, swap, CPU and
+  disks now (measured over SSH, as Mail measures them), what is past the limits, and its VM in Proxmox with Change…
+- Servers: Add a member (Add a Linux server) chooses between an existing server and a new VM in Proxmox, where Proxmox
+  is connected: New VM there, as on Proxmox's card further down
+
+### Fixed
+- Turn on hotplug: a VM's memory is raised to a size Proxmox starts it with under memory hotplug (64 GB to 65), and
+  said. Proxmox gives such a VM 1 GB and then DIMMs of 512 MB, 1 GB, 2 GB …, 32 of each, so above 49 GB only odd GB
+  start; prod-01 with 64 GB did not start after its reboot ("memory size (65536) must be aligned to 2048")
+- Change… and New VM: memory hotplug's sizes only. 64 GB is refused as it is typed, with the two beside it (63 or 65)
+- Servers: a server without Harbor says so once, in its state (No Harbor), not again in a Harbor: Not installed row;
+  a mail server's state is Mail server
+- Sites on a VM with memory hotplug start after a reboot: the kernel worked out its threads from the ~1 GB such a VM
+  boots with (~1800 in all, ~900 for every site together), so the last sites to start said "Out of memory" and many
+  answered 503. Update and server init now fix the limits (threads-max 262144, systemd's tasks and processes) where
+  they were that low; other servers are left as they are
+- Start and Restart of a site's service also turn it on at boot: one that had been turned off stayed down after each
+  reboot (test.koegefestuge.dk)
+- Each server keeps its colour once given: adding or removing a server no longer changes the colours of those after it
+  by name
+
 ## [1.0.265] - 2026-12-11
 
 ### Fixed

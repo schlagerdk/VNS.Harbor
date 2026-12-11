@@ -48,6 +48,44 @@ def keep_www_html_out(system):
     return changed
 
 
+
+# The kernel works out how many threads may run from the memory at boot, and systemd its limits from that (15% for a
+# service, half for a user). A VM with memory hotplug boots with ~1 GB: ~1800 threads in all and ~900 for www-data, which
+# every site runs as, so after a reboot the last sites to start could not make threads (.NET says "Out of memory"). Fixed
+# limits instead, only where the kernel's own were that low (with all its memory a server has far more)
+THREADS_MAX = 262144
+LOW_THREADS_MAX = 100000
+THREADS_SYSCTL = "/etc/sysctl.d/90-harbor-threads.conf"
+THREADS_SYSTEMD = "/etc/systemd/system.conf.d/90-harbor-threads.conf"
+THREADS_NOTE = "# Harbor: fixed, not worked out from the memory at boot (with memory hotplug only ~1 GB then)\n"
+THREADS_SYSCTL_TEXT = f"{THREADS_NOTE}kernel.threads-max = {THREADS_MAX}\n"
+THREADS_SYSTEMD_TEXT = f"{THREADS_NOTE}[Manager]\nDefaultTasksMax=4096\nDefaultLimitNPROC=131072\n"
+
+
+def fix_thread_limits(system):
+    """Fixed limits on threads where the kernel's, worked out at boot, were too low for the sites. Whether anything
+    changed (applied at once; sites started before keep their old limit until restarted)"""
+    try:
+        threads_max = int(system.path("/proc/sys/kernel/threads-max").read_text().strip())
+    except (OSError, ValueError):
+        return False
+    if threads_max >= LOW_THREADS_MAX and not system.path(THREADS_SYSCTL).is_file():
+        return False
+    changed = False
+    for name, text in ((THREADS_SYSCTL, THREADS_SYSCTL_TEXT), (THREADS_SYSTEMD, THREADS_SYSTEMD_TEXT)):
+        path = system.path(name)
+        if not path.is_file() or path.read_text() != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            changed = True
+    if changed or threads_max < LOW_THREADS_MAX:
+        system.run("sysctl", "-q", "-p", THREADS_SYSCTL, check=False)
+    if changed:
+        system.run("systemctl", "daemon-reexec", check=False)
+        system.say(f"Threads no longer limited by the memory the server booted with (was {threads_max} in all)")
+    return changed
+
+
 def init(system):
     from harbor.server.apache import install_apache_conf, install_restart, install_tls_policy, set_servername
     system.plan(["Install the packages Harbor needs", *([] if system.which("rclone") else ["Install rclone"]), "Set up Apache",
@@ -70,6 +108,7 @@ def init(system):
     install_restart(system)
     remove_default_page(system)
     keep_www_html_out(system)
+    fix_thread_limits(system)
 
     if not system.path(ACME).is_file():
         system.step("Install acme.sh")

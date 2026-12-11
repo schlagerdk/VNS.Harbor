@@ -810,6 +810,29 @@ class DefaultPageTests(Server):
         keep_www_html_out(self.system())
         self.assertTrue((html / "index.html").is_file())
 
+    def test_threads_are_not_limited_by_the_memory_a_hotplug_vm_boots_with(self):
+        """After a reboot sites on VMs with memory hotplug did not start: the kernel gave ~1800 threads in all, from the
+        ~1 GB they boot with, and .NET said Out of memory"""
+        from harbor.server.init import THREADS_SYSCTL, THREADS_SYSTEMD, fix_thread_limits
+        proc = self.root / "proc/sys/kernel"
+        proc.mkdir(parents=True)
+        (proc / "threads-max").write_text("2059198\n")
+        system = self.system()
+        self.assertFalse(fix_thread_limits(system))
+        self.assertFalse((self.root / THREADS_SYSCTL.lstrip("/")).exists())
+        self.assertEqual(system.commands, [])
+        (proc / "threads-max").write_text("1835\n")
+        system = self.system()
+        self.assertTrue(fix_thread_limits(system))
+        self.assertIn("kernel.threads-max = 262144", (self.root / THREADS_SYSCTL.lstrip("/")).read_text())
+        self.assertIn("DefaultLimitNPROC=131072", (self.root / THREADS_SYSTEMD.lstrip("/")).read_text())
+        self.assertIn("systemctl daemon-reexec", system.commands)
+        # Set: the kernel's is high now, and nothing more to do
+        (proc / "threads-max").write_text("262144\n")
+        system = self.system()
+        self.assertFalse(fix_thread_limits(system))
+        self.assertNotIn("systemctl daemon-reexec", system.commands)
+
 
 class SambaTests(Server):
     def answers(self, **more):

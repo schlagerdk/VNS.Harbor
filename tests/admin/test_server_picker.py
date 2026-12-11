@@ -167,6 +167,9 @@ check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "3
 check(resizeWaits({ cpus: "9", memory: "8" }, sized), "More than 8 CPUs waits for its reboot: Harbor makes room for them in Proxmox. Health offers the reboot.");
 check(resizeWaits({ cpus: "8", memory: "4" }, sized), "Less memory is given back while it runs, in the background: Proxmox empties it out first, which takes a while.");
 check(resizeWaits({ cpus: "8", memory: "8" }, sized), "");
+// With memory hotplug only sizes Proxmox starts it with: 64 GB did not start prod-01
+check(resizeProblems({ cpus: "4", memory: "64", disks: { scsi0: "40" } }, sized).memory, "With memory hotplug: 63 or 65 GB, not 64.");
+check(resizeProblems({ cpus: "4", memory: "65", disks: { scsi0: "40" } }, sized).memory, undefined);
 // Memory given back in the background is not said to wait for the reboot
 check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, changing: true, waiting: { memory: { now: "8192", then: "4096" } } }), "");
 check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, waiting: { memory: { now: "8192", then: "4096" } } }), "memory 8 GB → 4 GB");
@@ -195,6 +198,25 @@ check(all["os-updates@linux-02"].count, 1);
 """
         result = subprocess.run(["node", "-e", merge + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_mail_server_is_in_health_under_the_servers(self):
+        """Health on Harbor Master showed every Harbor server but not the mail server, which Servers shows under its own
+        heading: it is measured as Mail measures it, what is past this Harbor's limits said as for a server"""
+        source = APP.read_text()
+        data = source[source.index("function mailHealthData("):source.index("async function readMailHealth(")]
+        harness = """
+const check = (got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(wanted)); };
+const now = { memory: 95, swap: null, disks: { "/": { used: 40 } }, load: 0.1, cpus: 4, memory_mb: 16384 };
+const found = mailHealthData({ server: "mail", now, limits: { memory: 90, disk: 90 }, updates: { reboot: true, security: 2 } });
+check(Object.keys(found.open), ["memory", "reboot"]);
+check(found.settings, { memory: 90, disk: 90 });
+check(mailHealthData({ now: { ...now, memory: 20 }, limits: { memory: 90 }, updates: null }).open, {});
+"""
+        result = subprocess.run(["node", "-e", data + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        draw = source[source.index("function drawHealth() {"):source.index("function mailHealthPane(")]
+        self.assertIn('healthGroup("mail", "Mail"', draw)
+        self.assertIn("mailHealthPane(healthMail)", draw)
 
 
 if __name__ == "__main__":

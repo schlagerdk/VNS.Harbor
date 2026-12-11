@@ -7849,6 +7849,10 @@ def api_service(name):
     result = subprocess.run(["systemctl", action, service_name(unit)], capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
         return error((result.stderr or result.stdout).strip() or "systemctl failed", 500)
+    # Started: it starts at boot too. One left disabled (by a move undone, by hand) ran until the next reboot and was then
+    # down until started again here, each time (test.koegefestuge.dk on test-01)
+    if action in ("start", "restart"):
+        subprocess.run(["systemctl", "enable", service_name(unit)], capture_output=True, text=True, timeout=60)
     return jsonify(ok=True)
 
 
@@ -8091,7 +8095,8 @@ def api_proxmox_hardware():
         found = proxmox.enable_hotplug(settings, guest, max_cpus=max_cpus)
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
-    audit(f"Turned on hotplug of CPUs and memory for VM {guest['vmid']} ({server or 'this server'}), up to {found.get('max_cpus_then')} CPUs")
+    audit(f"Turned on hotplug of CPUs and memory for VM {guest['vmid']} ({server or 'this server'}), up to {found.get('max_cpus_then')} CPUs"
+          + (f", its memory raised to {found['memory_raised_to'] // 1024} GB" if found.get("memory_raised_to") else ""))
     return jsonify(found)
 
 
@@ -10362,6 +10367,28 @@ def server_tone_names():
     return [me] + sorted(name for name, entry in (found.items() if isinstance(found, dict) else []) if isinstance(entry, dict) and name != me)
 
 
+SERVER_TONE_COUNT = 8  # SERVER_TONES in app.js
+
+
+def server_tones(names=None):
+    """Each server's colour (its place in SERVER_TONES in app.js), kept once given: a server added or removed never
+    changes another's colour, as the place in a list by name did. A new one gets the colour fewest have (the first of
+    them); the first time, each keeps the colour its place by name gave it"""
+    every = server_tone_names()
+    with CONFIG_LOCK:
+        kept = cfg.get("server_tones")
+        given = {name: slot for name, slot in kept.items() if name in every and isinstance(slot, int)} if isinstance(kept, dict) else \
+            {name: index % SERVER_TONE_COUNT for index, name in enumerate(every)}
+        for name in every:
+            if name not in given:
+                used = [list(given.values()).count(slot) for slot in range(SERVER_TONE_COUNT)]
+                given[name] = used.index(min(used))
+        if given != kept:
+            cfg["server_tones"] = given
+            save_config()
+    return {name: slot for name, slot in given.items() if names is None or name in names}
+
+
 def in_server_order(items):
     """A list of the members' (each {server, …}) in the order of the members"""
     order = {name: index for index, name in enumerate(member_names())}
@@ -10492,9 +10519,10 @@ def api_me():
                    # Two-step sign-in: whether they have it, and whether it is required of them (Users)
                    two_factor=bool(_two_factor.methods(user.get("two_factor") if user["id"] != access.ROOT else cfg.get("two_factor"))),
                    two_factor_required=two_factor_required(user),
-                   # The servers' names in the order their colours are given (the same everywhere): an administrator all
-                   # of them, a user this server and the members they have
-                   server_tones=server_tone_names() if admin else [socket.gethostname().split(".")[0]] + sorted(name for name in member_names() if (user.get("servers") or {}).get(name)),
+                   # Each server's colour (the same everywhere, kept once given): an administrator all of them, a user this
+                   # server and the members they have
+                   server_tones=server_tones() if admin else server_tones([socket.gethostname().split(".")[0]] + [name for name in member_names() if (user.get("servers") or {}).get(name)]),
+                   server_me=socket.gethostname().split(".")[0],
                    # A master (phase 13): its members' sites on Web Server, for an administrator
                    master=admin and has_members(),
                    # The servers the page can work on: an administrator every member, a user those they were given

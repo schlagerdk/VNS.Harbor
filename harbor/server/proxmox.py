@@ -697,6 +697,9 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 	if not template:
 		raise ProxmoxError(f"There is no template {values['template']}.")
 	source = vm_config(settings, template["node"], template["vmid"], connection)
+	# Its template adds memory while it runs: only a size Proxmox can start it with, said before anything is made
+	if "memory" in hotplugged(source) and hotplug_memory_problem(values["memory"] * 1024):
+		raise ProxmoxError(hotplug_memory_problem(values["memory"] * 1024))
 	if not any(str(value).endswith(":cloudinit") or "cloudinit" in str(value) for key, value in source.items() if re.fullmatch(r"(ide|scsi|sata)\d+", key)):
 		raise ProxmoxError(f"{template['name']} has no cloud-init drive: its clones could not be given an address or keys.")
 	step(f"Clone {template['name']} as {values['name']}")
@@ -1095,6 +1098,8 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, sw
 				if config.get("vcpus"):
 					body["vcpus"] = cpus
 		if memory_mb and memory_mb != found["memory_mb"]:
+			if found["memory_hotplug"] and hotplug_memory_problem(memory_mb):
+				raise ProxmoxError(hotplug_memory_problem(memory_mb))
 			body["memory"] = memory_mb
 	else:
 		# A container's CPUs as it has them: its CPU time limit while it sees all its node's (cores unlimited, kept so), else
@@ -1190,11 +1195,43 @@ def cpu_room(vcpus, max_cpus, node):
 	return {"sockets": sockets, "cores": -(-max_cpus // sockets), "vcpus": vcpus}
 
 
+def hotplug_memory(memory_mb):
+	"""The memory a VM with memory hotplug can be started with, at or above memory_mb (MB). Proxmox gives it 1 GB at
+	start and the rest as DIMMs: 32 of 512 MB, then 32 of 1 GB, 2 GB, 4 GB and so on, each band after the one before. So
+	up to 17 GB any 512 MB, up to 49 GB any GB, up to 113 GB odd GB only (51, 53 … 65), then 4 GB apart. Any other size
+	and it is refused at its start: "memory size (65536) must be aligned to 2048 for hotplugging", as prod-01 was"""
+	total, dimm = 1024, 512
+	if memory_mb <= total:
+		return total
+	for _ in range(8):
+		for _ in range(32):
+			total += dimm
+			if total >= memory_mb:
+				return total
+		dimm *= 2
+	return total
+
+
+def hotplug_memory_problem(memory_mb):
+	"""What is wrong with a VM's memory under memory hotplug: "" where Proxmox can start it with it"""
+	if hotplug_memory(memory_mb) == memory_mb:
+		return ""
+	above = hotplug_memory(memory_mb)
+	below = max((size for size in (hotplug_memory(each) for each in range(1024, memory_mb, 512)) if size < memory_mb), default=1024)
+	gb = lambda mb: f"{mb / 1024:g}"
+	return f"With memory hotplug Proxmox starts it with {gb(below)} or {gb(above)} GB, not {gb(memory_mb)}."
+
+
 def hotplug_config(config, max_cpus, node):
 	"""What a VM's config gets for CPUs and memory to be added while it runs: hotplug and NUMA, and room for up to max_cpus
 	CPUs laid out as its node's (cpu_room), its CPUs in use as now. In effect after its next restart"""
 	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
-	return {"hotplug": HOTPLUG, "numa": 1, **cpu_room(int(config.get("vcpus") or sockets * cores), max_cpus, node)}
+	body = {"hotplug": HOTPLUG, "numa": 1, **cpu_room(int(config.get("vcpus") or sockets * cores), max_cpus, node)}
+	# Its memory as hotplug can start it with: raised to the next size it takes (64 GB to 65), else it would not start
+	memory = int(str(config.get("memory") or 0).split(",")[0].removeprefix("current=") or 0)
+	if memory and hotplug_memory(memory) != memory:
+		body["memory"] = hotplug_memory(memory)
+	return body
 
 
 def hotplug_refused(error):
@@ -1221,11 +1258,13 @@ def enable_hotplug(settings, guest, connection=None, max_cpus=0):
 		raise ProxmoxError(f"Its node has {node_cpus} CPUs: room for more is not possible.")
 	if max_cpus and max_cpus < in_use:
 		raise ProxmoxError(f"It has {in_use} CPUs in use: room for fewer is not possible.")
+	body = hotplug_config(config, max_cpus or suggested_room(in_use, node_cpus), node)
 	try:
-		call(settings, "PUT", f"{path}/config", hotplug_config(config, max_cpus or suggested_room(in_use, node_cpus), node), connection)
+		call(settings, "PUT", f"{path}/config", body, connection)
 	except ProxmoxError as error:
 		raise ProxmoxError(hotplug_refused(error).removeprefix("Hotplug was not turned on: ")) from None
-	return hardware(settings, guest, connection)
+	# Its memory raised to a size hotplug starts it with (64 GB to 65): said
+	return {**hardware(settings, guest, connection), **({"memory_raised_to": body["memory"]} if "memory" in body else {})}
 
 
 def migrate(system, name, node, connection=None):

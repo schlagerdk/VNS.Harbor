@@ -8,6 +8,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import tempfile
 import time
@@ -150,6 +151,21 @@ class RemoteApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/sites/example.test/logs?scope=prod&target=../x").status_code, 400)
         self.assertEqual(self.client.post("/api/sites/example.test/service",
                          json={"scope": "prod", "action": "delete"}).status_code, 400)
+
+    def test_a_site_started_here_starts_at_boot_too(self):
+        """test.koegefestuge.dk was down after each reboot: its service was disabled, and Start only started it"""
+        ran = []
+        fake = SimpleNamespace(run=lambda argv, **kwargs: ran.append(argv) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+        self.ns.update(subprocess=fake, unit_of=lambda unit: unit, require_site=lambda *args: None, unit_env=lambda site, unit: "test",
+                       audit=lambda text: None, ADMIN_SITE="admin.test")
+        for action in ("start", "restart"):
+            ran.clear()
+            self.assertEqual(self.client.post("/api/sites/example.test/service", json={"action": action}).status_code, 200)
+            self.assertEqual(ran, [["systemctl", action, "example.test"], ["systemctl", "enable", "example.test"]])
+        # Stopped: left as it is at boot
+        ran.clear()
+        self.client.post("/api/sites/example.test/service", json={"action": "stop"})
+        self.assertEqual(ran, [["systemctl", "stop", "example.test"]])
 
     def test_unknown_or_local_target_rejected(self):
         self.assertEqual(self.client.get("/api/sites/unknown.test/logs?scope=prod").status_code, 400)
