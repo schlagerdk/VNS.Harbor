@@ -67,6 +67,11 @@ class ServerRestartTests(unittest.TestCase):
 		# The server picked at the top reboots itself
 		self.assertIn("server && server !== serverContext ? restartListedServer({ name: server }) : restartServer()", source)
 
+	def test_health_is_read_again_after_a_reboot_from_it(self):
+		"""Hotplug after a reboot stayed on Health after the reboot had taken it in"""
+		source = JS.read_text()
+		self.assertIn('else if (payload.action === "reboot" && serverTabOpen("health")) await openHealth();', source)
+
 
 if __name__ == "__main__":
 	unittest.main()

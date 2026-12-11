@@ -1043,7 +1043,18 @@ def hardware(settings, guest, connection=None):
 		"cpu_hotplug": "cpu" in plugged, "memory_hotplug": "memory" in plugged,
 		"vcpus": vcpus, "max_cpus": max_cpus, "vcpus_then": vcpus_then, "max_cpus_then": max_then,
 		"node_cpus": node_cpus_of(settings, guest["node"], connection),
-		"memory_mb": int(config.get("memory") or 0), "disks": guest_disks(config), "waiting": waiting}
+		"memory_mb": int(config.get("memory") or 0), "disks": guest_disks(config), "waiting": waiting,
+		"changing": changing(settings, guest, connection)}
+
+
+def changing(settings, guest, connection=None):
+	"""Whether a change of a VM's config still runs in Proxmox: memory given back while it runs is emptied out of it
+	first, which takes a while (Harbor does not change it again meanwhile)"""
+	try:
+		active = call(settings, "GET", f"/nodes/{guest['node']}/tasks?vmid={guest['vmid']}&source=active", connection=connection) or []
+	except ProxmoxError:
+		return False
+	return any(isinstance(task, dict) and task.get("type") == "qmconfig" for task in active)
 
 
 def guest_disks(config):
@@ -1059,10 +1070,11 @@ def guest_disks(config):
 	return found
 
 
-def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, swap_mb=None):
+def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, swap_mb=None, patience=5, sleep=time.sleep):
 	"""A VM's or container's CPUs, memory and disks changed from Harbor (harbor's Change… on Health): what hotplug takes
-	while it runs at once, the rest at its restart. Disks only grow, and memory taken while it runs is not given back
-	while it runs. Its hardware as it is then"""
+	while it runs at once, the rest at its restart. Disks only grow. Less memory is given back while it runs, which takes
+	Proxmox a while: waited for a few seconds (`patience`), what it says at once taken in, then left to it in the
+	background (busy). Its hardware as it is then"""
 	found = hardware(settings, guest, connection)
 	kind, path = guest["kind"], f"/nodes/{guest['node']}/{guest['kind']}/{guest['vmid']}"
 	body = {}
@@ -1083,8 +1095,6 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, sw
 				if config.get("vcpus"):
 					body["vcpus"] = cpus
 		if memory_mb and memory_mb != found["memory_mb"]:
-			if found["memory_hotplug"] and memory_mb < found["memory_mb"]:
-				raise ProxmoxError("Memory added while it runs is not given back while it runs: lower it in Proxmox, then restart it.")
 			body["memory"] = memory_mb
 	else:
 		# A container's CPUs as it has them: its CPU time limit while it sees all its node's (cores unlimited, kept so), else
@@ -1112,14 +1122,40 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, sw
 			raise ProxmoxError(f"A disk only grows: {key} has {sizes[key]:g} GB.")
 		if size > sizes[key]:
 			grown[key] = size
-	if body:
+	busy = False
+	if body and kind == "qemu":
+		if found.get("changing") and "memory" in body:
+			raise ProxmoxError("Proxmox is still giving its memory back: change it again when that is done.")
+		# As a task of Proxmox's (POST): memory given back is emptied out of the VM first, in the background
+		try:
+			upid = call(settings, "POST", f"{path}/config", body, connection)
+			if isinstance(upid, str) and upid.startswith("UPID:"):
+				wait(settings, guest["node"], upid, timeout=patience, connection=connection, sleep=sleep)
+		except ProxmoxError as error:
+			# Still emptying: Proxmox goes on with it in the background, and Health shows it when it is done
+			if "did not end in time" in str(error):
+				busy = True
+			# What it could not take while it runs (CPUs past its room) Proxmox keeps in its pending config, and says as a
+			# hotplug problem: it waits for its reboot, which Health then offers
+			elif not waits_for_reboot(body, settings, path, connection):
+				raise
+	elif body:
 		call(settings, "PUT", f"{path}/config", body, connection)
 	for key, size in grown.items():
 		upid = call(settings, "PUT", f"{path}/resize", {"disk": key, "size": f"{int(size)}G"}, connection)
 		# A container's resize is a task of its own: waited for, as its filesystem grows in it
 		if isinstance(upid, str) and upid.startswith("UPID:"):
 			wait(settings, guest["node"], upid, connection=connection)
-	return hardware(settings, guest, connection)
+	return {**hardware(settings, guest, connection), **({"busy": True} if busy else {})}
+
+
+def waits_for_reboot(body, settings, path, connection=None):
+	"""Whether what Proxmox would not hotplug was kept in a VM's pending config for its reboot: each key of body it took
+	is now or waits"""
+	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
+	pending = {item["key"]: item.get("pending") for item in call(settings, "GET", f"{path}/pending", connection=connection) or []
+		if isinstance(item, dict) and "pending" in item}
+	return all(str(pending.get(key, config.get(key))) == str(value) for key, value in body.items())
 
 
 def restart(settings, guest, connection=None):

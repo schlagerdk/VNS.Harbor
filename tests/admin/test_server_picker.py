@@ -161,11 +161,15 @@ const box = { kind: "lxc", cores: 4, memory_mb: 32768, swap_mb: 8192, node_cpus:
 check(JSON.stringify(resizeProblems({ cpus: "4", memory: "32", swap: "0", disks: {} }, box)), "{}");
 check(resizeProblems({ cpus: "4", memory: "32", swap: "", disks: {} }, box).swap, "Give whole GB, 0 for none.");
 check(JSON.stringify(resizeProblems({ cpus: "6", memory: "12", disks: { scsi0: "60" } }, sized)), "{}");
-// Past its room: not refused, but said to wait for its restart (room is made for them in Proxmox)
+// Past its room and less memory: not refused, but said to wait for its reboot (room is made for them in Proxmox)
 check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "30" } }, sized)),
-	JSON.stringify({ memory: "Not below 8 GB while it runs.", scsi0: "Only grows: 40 GB now." }));
-check(resizeWaits({ cpus: "9" }, sized), "More than 8 CPUs waits for its reboot: Harbor makes room for them in Proxmox, and Health offers the reboot.");
-check(resizeWaits({ cpus: "8" }, sized), "");
+	JSON.stringify({ scsi0: "Only grows: 40 GB now." }));
+check(resizeWaits({ cpus: "9", memory: "8" }, sized), "More than 8 CPUs waits for its reboot: Harbor makes room for them in Proxmox. Health offers the reboot.");
+check(resizeWaits({ cpus: "8", memory: "4" }, sized), "Less memory is given back while it runs, in the background: Proxmox empties it out first, which takes a while.");
+check(resizeWaits({ cpus: "8", memory: "8" }, sized), "");
+// Memory given back in the background is not said to wait for the reboot
+check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, changing: true, waiting: { memory: { now: "8192", then: "4096" } } }), "");
+check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, waiting: { memory: { now: "8192", then: "4096" } } }), "memory 8 GB → 4 GB");
 check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, cpu_hotplug: false, memory_hotplug: false, disks: [] }).cpus, "Its node has 128.");
 """
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)

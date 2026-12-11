@@ -223,19 +223,64 @@ class ProxmoxTests(unittest.TestCase):
 			"boot": "order=scsi0", "scsi0": "ceph-vm:vm-201-disk-0,size=40G", "ide2": "ceph-vm:vm-201-cloudinit,media=cdrom"}
 		fake = Sized(plugged)
 		proxmox.resize(SETTINGS, guest, cpus=6, memory_mb=12288, disks={"scsi0": 60}, connection=fake)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"vcpus": 6, "memory": 12288}), fake.calls)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"vcpus": 6, "memory": 12288}), fake.calls)
 		self.assertIn(("PUT", "/nodes/pve03/qemu/201/resize", {"disk": "scsi0", "size": "60G"}), fake.calls)
 		self.assertEqual(proxmox.guest_disks(plugged), [{"key": "scsi0", "size_gb": 40.0}])
-		# Past its room, memory lowered while it runs, a disk shrunk or unknown: refused, nothing changed
 		# Past its room (8): room made for them, as its node's (pve03: 32 CPUs, sockets not known), at its restart
 		fake = Sized(plugged)
 		proxmox.resize(SETTINGS, guest, cpus=12, connection=fake)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"sockets": 1, "cores": 12, "vcpus": 12}), fake.calls)
-		for wrong in ({"cpus": 33}, {"memory_mb": 4096}, {"disks": {"scsi0": 30}}, {"disks": {"scsi1": 30}}):
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"sockets": 1, "cores": 12, "vcpus": 12}), fake.calls)
+
+		# Proxmox keeps what it could not hotplug in its pending config, and says a hotplug problem: CPUs past its room
+		# (min-test could not take 32 on a VM of 16: "vcpus: hotplug problem - you can't add more vcpus than maxcpus").
+		# It waits for its reboot, not refused
+		class Pending(Sized):
+			def __init__(self, config, keeps=True, running=False):
+				super().__init__(config)
+				self.keeps, self.running, self.waiting = keeps, running, []
+
+			def request(self, method, path, body=None):
+				if method == "POST" and path == "/nodes/pve03/qemu/201/config":
+					self.calls.append((method, path, body))
+					if self.keeps:
+						self.waiting = [{"key": key, "value": self.config.get(key), "pending": value} for key, value in body.items()]
+					return 200, "OK", json.dumps({"data": "UPID:pve03:0001:qmconfig"})
+				if "/tasks/" in path:
+					return 200, "OK", json.dumps({"data": {"status": "running"} if self.running
+						else {"status": "stopped", "exitstatus": "vcpus: hotplug problem - you can't add more vcpus than maxcpus"}})
+				if path == "/nodes/pve03/qemu/201/pending":
+					return 200, "OK", json.dumps({"data": self.waiting})
+				return super().request(method, path, body)
+		fake = Pending(plugged)
+		found = proxmox.resize(SETTINGS, guest, cpus=12, connection=fake)
+		self.assertTrue(fake.waiting)
+		self.assertNotIn("busy", found)
+		# Not kept: said as Proxmox says it
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "hotplug problem"):
+			proxmox.resize(SETTINGS, guest, cpus=12, connection=Pending(plugged, keeps=False))
+		# Less memory while it runs: Proxmox empties it out of the VM first, which takes a while. Left to it in the
+		# background (busy), and its memory not changed again until that is done
+		class Emptying(Pending):
+			def request(self, method, path, body=None):
+				if path == "/nodes/pve03/tasks?vmid=201&source=active":
+					return 200, "OK", json.dumps({"data": [{"type": "qmconfig", "id": "201"}] if self.waiting else []})
+				return super().request(method, path, body)
+		fake = Emptying(plugged, running=True)
+		found = proxmox.resize(SETTINGS, guest, memory_mb=4096, connection=fake, patience=0, sleep=lambda seconds: None)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"memory": 4096}), fake.calls)
+		self.assertTrue(found["busy"])
+		self.assertTrue(found["changing"])
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "still giving its memory back"):
+			proxmox.resize(SETTINGS, guest, memory_mb=2048, connection=fake)
+		# Its CPUs still changed meanwhile
+		proxmox.resize(SETTINGS, guest, cpus=6, connection=fake, patience=0, sleep=lambda seconds: None)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"vcpus": 6}), fake.calls)
+		# Past its node, a disk shrunk or unknown: refused, nothing changed
+		for wrong in ({"cpus": 33}, {"disks": {"scsi0": 30}}, {"disks": {"scsi1": 30}}):
 			fake = Sized(plugged)
 			with self.assertRaises(proxmox.ProxmoxError):
 				proxmox.resize(SETTINGS, guest, connection=fake, **wrong)
-			self.assertFalse([call for call in fake.calls if call[0] == "PUT"])
+			self.assertFalse([call for call in fake.calls if call[0] in ("PUT", "POST")])
 		# A container that sees all its node's CPUs, held to 24 by its CPU limit: 24 is what it has, and 16 its limit alone
 		# (its cores left unlimited, as they were: 16 set them too)
 		class Container(FakeProxmox):
@@ -261,7 +306,7 @@ class ProxmoxTests(unittest.TestCase):
 		# Without hotplug: cores, at its restart; shared evenly over its sockets
 		fake = Sized({"sockets": 2, "cores": 2, "memory": "8192", "scsi0": "ceph-vm:vm-201-disk-0,size=40G"})
 		proxmox.resize(SETTINGS, guest, cpus=8, memory_mb=4096, connection=fake)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"cores": 4, "memory": 4096}), fake.calls)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"cores": 4, "memory": 4096}), fake.calls)
 		with self.assertRaises(proxmox.ProxmoxError):
 			proxmox.resize(SETTINGS, guest, cpus=5, connection=Sized({"sockets": 2, "cores": 2, "memory": "8192"}))
 

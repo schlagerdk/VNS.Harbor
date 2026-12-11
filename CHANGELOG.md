@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.260] - Unreleased
+
+### Fixed
+- Health is read again when a reboot started from it is done: Hotplug after a reboot stayed until the page was opened
+  again
+- Change… on a VM with hotplug: more CPUs than its room failed with Proxmox's "hotplug problem", though Proxmox had kept
+  them for its reboot. What Proxmox keeps for the reboot now waits for it, and Health offers the reboot
+- Change… on a VM with hotplug takes less memory while it runs, as Proxmox does: Proxmox empties it out of the VM in
+  the background, and the dialog does not wait for it. Meanwhile Health says Proxmox is giving memory back (read again
+  every half minute), and the memory cannot be changed again. It was refused
+
 ## [1.0.259] - 2026-12-11
 
 ### Fixed
