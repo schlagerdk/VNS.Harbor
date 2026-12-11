@@ -2293,12 +2293,12 @@ function serverFold(key, section, head) {
 // How a server's sites are, beside their count in its group's head: how many of their environments run and how many are
 // down, each as its dot in the list says it (one with no service, starting or unknown is neither; a Windows site keep-alive
 // does not ask neither)
-// A server's sites counted beside its name, and their other environments after a plus (1 + 8: a site with 8 more), as
+// A server's sites counted beside its name in words, and their other environments with them (1 site & 8 environments), as
 // up and down beside it count them all
+const countOf = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 function serverSiteCount(sites) {
 	const more = sites.reduce((all, site) => all + site.environments.filter(isTarget).length, 0);
-	return el("span", { className: "site-server-count", textContent: more ? `${sites.length} + ${more}` : String(sites.length),
-		title: `${sites.length} site${sites.length === 1 ? "" : "s"}${more ? `, and ${more} more environment${more === 1 ? "" : "s"}` : ""}` });
+	return el("span", { className: "site-server-count", textContent: countOf(sites.length, "site") + (more ? ` & ${countOf(more, "environment")}` : "") });
 }
 function envUpState(env) {
 	const known = env.unit || (env.mode === "windows" && env.state) || (env.mode === "remote" && env.state && env.state !== "unknown");
@@ -2451,7 +2451,7 @@ function windowsSiteGroups() {
 		const key = "windows:" + server.name;
 		const list = serverLayout(key) === "list";
 		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name, title: server.share }),
-			el("span", { className: "site-server-count", textContent: String(sites.length) }),
+			el("span", { className: "site-server-count", textContent: countOf(sites.length, "site") }),
 			...serverSiteStates(sites.map((site) => !site.keep_alive ? "" : site.keep_alive.state === "active" ? "up" : "down")),
 			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }),
 			// On a phone every list is a list: no choice there

@@ -51,7 +51,7 @@ const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsa
 	def test_a_servers_group_says_how_many_sites_are_up_and_down(self):
 		"""(7) beside old-prod-01 said nothing of how they were: 5 up · 2 down, by each environment (a site's 9 said 1 up)"""
 		source = (APP / "static/app.js").read_text()
-		states = source[source.index("function serverSiteCount("):source.index("function renderSites() {")]
+		states = source[source.index("const countOf = "):source.index("function renderSites() {")]
 		harness = states + r"""
 const el = (tag, props = {}, ...children) => ({ tag, ...props, children });
 const text = (node) => typeof node === "string" ? node : (node.children || []).map(text).join(" ");
@@ -63,12 +63,13 @@ if (text(serverSiteStates(["up"])[0]).trim() !== "1 up") throw new Error("only u
 const envs = [{ unit: "a", state: "active" }, { unit: "b", state: "failed" }, { unit: "c", state: "inactive" }, { unit: "d", state: "activating" },
 	{ mode: "remote", state: "unknown" }, { mode: "remote", state: "active" }, {}];
 if (envs.map(envUpState).join(",") !== "up,down,down,,,up,") throw new Error(envs.map(envUpState).join(","));
-// Its count: the sites, and their other environments after a plus (kikayo's one site with 8 more said 1, then 9 up)
+// Its count in words: the sites, and their other environments with them (kikayo's one site with 8 more said 1, then 9 up)
 const isTarget = (env) => env.key !== "main";
 const site = (more) => ({ environments: [{ key: "main" }, ...Array.from({ length: more }, (_, i) => ({ key: "e" + i }))] });
-if (serverSiteCount([site(8)]).textContent !== "1 + 8") throw new Error(serverSiteCount([site(8)]).textContent);
-if (serverSiteCount([site(0), site(0)]).textContent !== "2") throw new Error("no more");
-if (serverSiteCount([site(1), site(2)]).title !== "2 sites, and 3 more environments") throw new Error(serverSiteCount([site(1), site(2)]).title);
+const said = (sites) => serverSiteCount(sites).textContent;
+if (said([site(8)]) !== "1 site & 8 environments") throw new Error(said([site(8)]));
+if (said([site(0), site(0)]) !== "2 sites") throw new Error(said([site(0), site(0)]));
+if (said([site(1)]) !== "1 site & 1 environment") throw new Error(said([site(1)]));
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
