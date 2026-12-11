@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.279] - Unreleased
+## [1.0.279] - 2026-12-11
 
 ### Fixed
 - Profile, AI lists Claude on every member, also one closed to new sites (it keeps its own) and one without a Web Server (a SQL Server's).
