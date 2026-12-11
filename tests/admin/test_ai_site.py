@@ -634,6 +634,24 @@ class AiUsageTests(unittest.TestCase):
 			self.assertEqual(len(asked), 1)
 
 
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_profile_lists_claude_on_every_member_also_one_closed_to_new_sites_or_without_a_web_server(self):
+		"""The bug: a member that keeps its sites but takes no new ones, or has no Web Server (a SQL Server), was left out of
+		Profile, AI, though its sites and the server itself are still worked on with Claude"""
+		source = (APP.parent / "static/app.js").read_text()
+		line = next(line for line in source.splitlines() if line.startswith("const aiServers = "))
+		harness = line + r"""
+let serverContext = "";
+const currentUser = { master: true, members_no_web: ["sql"], members_closed: ["kept"], takes_sites: true };
+const joinedMembers = () => ["test", "kept", "sql"];
+const takesNoSites = (server) => [...currentUser.members_no_web, ...currentUser.members_closed].includes(server);
+const got = JSON.stringify(aiServers());
+if (got !== JSON.stringify(["", "test", "kept", "sql"])) throw new Error(got);
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class AiSpreadTests(unittest.TestCase):
 	def test_the_token_is_written_as_the_login_on_every_server_and_taken_off_again(self):
 		"""Use on every server…: Claude's year-long token written as the same administrator's login on each Linux server in

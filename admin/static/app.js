@@ -23261,7 +23261,8 @@ let aiChat = null;
 const AI_TOOL_ICONS = { Bash: "terminal", Read: "file", Edit: "pencil", Write: "pencil", MultiEdit: "pencil", Glob: "search", Grep: "search",
 	WebFetch: "globe", WebSearch: "globe", TodoWrite: "check", Task: "sparkle", Agent: "sparkle" };
 // The servers an administrator may use AI on: this one, and on a master each member that hosts sites (each its own login)
-const aiServers = () => serverContext ? [serverContext] : ["", ...(currentUser.master ? joinedMembers().filter((name) => !takesNoSites(name)) : [])];
+// Every member: its sites, also on one closed to new ones, and the server itself (a SQL Server's) are worked on with Claude
+const aiServers = () => serverContext ? [serverContext] : ["", ...(currentUser.master ? joinedMembers() : [])];
 // Claude's words as they are written: paragraphs, lists, headings, code blocks, `code` and **bold**; nothing else is HTML
 function aiInline(text) {
 	return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((piece) =>
