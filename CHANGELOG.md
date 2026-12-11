@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.250] - Unreleased
+## [1.0.250] - 2026-12-11
 
 ### Added
 - `dev/affected_tests.py [--run]`: the test modules a change touches (a function, class or element id changed, a
