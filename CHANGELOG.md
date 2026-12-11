@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.288] - 2026-12-12
+
+### Fixed
+- Settings' Software with a member chosen at the top follows its Web Server and SQL Server as Harbor Master's own does: SQL Server is not shown where it hosts no databases, .NET and Node.js not where it hosts no sites, unless something of it is left installed there. Every member's card in Servers has SQL Server… and its SQL Server row, also one with none installed (prod-01 had neither).
+
 ## [1.0.287] - 2026-12-11
 
 ### Added

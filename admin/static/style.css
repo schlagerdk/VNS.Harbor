@@ -4805,11 +4805,12 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .member-pane.only-empty > .site-server-head { display: none; }
 .server-tools.member-pane-list { grid-template-columns: minmax(0, 1fr); }
 .member-pane-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
-/* A master that hosts no sites has no .NET or Node.js, one that hosts no databases no SQL Server: each only while it is
-   still installed from before it became one, until it is removed. The heading goes with the last of them */
-body.is-master.master-no-sql:not(.master-has-dotnet):not(.master-has-node):not(.master-has-sql) #server-group-software,
-body.is-master:not(.master-has-dotnet) #server-tab-dotnet, body.is-master:not(.master-has-node) #server-tab-node,
-body.master-no-sql:not(.master-has-sql) #server-tab-sql { display: none; }
+/* A server that hosts no sites has no .NET or Node.js, one that hosts no databases no SQL Server (the master and a member
+   chosen at the top alike): each only while it is still installed from before, until it is removed. The heading goes with
+   the last of them */
+body.no-sites-here.no-sql-here:not(.master-has-dotnet):not(.master-has-node):not(.master-has-sql) #server-group-software,
+body.no-sites-here:not(.master-has-dotnet) #server-tab-dotnet, body.no-sites-here:not(.master-has-node) #server-tab-node,
+body.no-sql-here:not(.master-has-sql) #server-tab-sql { display: none; }
 /* New site on a master: the member it is made on, as the kind of site is chosen */
 .site-server-cards .tc-title { display: inline-flex; align-items: center; gap: 8px; }
 .site-server-cards .tc-title .ico { width: 15px; height: 15px; margin: 0; color: #d2a8ff; }

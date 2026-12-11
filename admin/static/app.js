@@ -949,6 +949,9 @@ async function chooseServer(name, hash = "#sites", after = null) {
 	document.body.classList.add("switching-server");
 	try { name ? sessionStorage.setItem("vns-server", name) : sessionStorage.removeItem("vns-server"); } catch (error) { /* none */ }
 	serverContext = name || "";
+	// What is left installed of Software was the other server's
+	masterLeftovers = null;
+	markLeftovers();
 	allSites = [];
 	sitesLoaded = false;
 	sqlConnections = [];
@@ -1416,11 +1419,11 @@ function userContext() {
 	else serverContext = "";
 	markServer();
 }
-// What the page shows of the server it is on, once it knows: a master's own Settings host nothing (no software), a
-// member's chosen at the top have it, and the master's own settings are not shown as the member's
+// What the page shows of the server it is on, once it knows: Software follows what it hosts (the master's and a
+// member's chosen at the top alike), and the master's own settings are not shown as the member's
 function markServer() {
-	document.body.classList.toggle("is-master", Boolean(currentUser.master) && !serverContext && !currentUser.hosts_sites);
-	document.body.classList.toggle("master-no-sql", Boolean(currentUser.master) && !serverContext && currentUser.hosts_sql === false);
+	document.body.classList.toggle("no-sites-here", serverLacks("dotnet"));
+	document.body.classList.toggle("no-sql-here", serverLacks("sql"));
 	document.body.classList.toggle("on-member", Boolean(serverContext) && Boolean(currentUser.admin) && serverContext === pickedServer);
 }
 async function route() {
@@ -14645,9 +14648,12 @@ const onMasterItself = () => Boolean(currentUser?.master) && !serverContext && j
 // The master itself while it hosts no sites of its own (its Web Server off): no software, imports or tools there. One
 // that hosts sites itself is a server as any other there
 const masterHostsNothing = () => onMasterItself() && !currentUser?.hosts_sites;
-// A part of Software the master itself has no use for: .NET and Node.js while it hosts no sites, SQL Server while it
-// hosts no databases (SQL Server…: Hosts no databases). Each by itself: a master that is a SQL server only has SQL Server
-const masterLacks = (tab) => onMasterItself() && (tab === "sql" ? currentUser?.hosts_sql === false : !currentUser?.hosts_sites);
+// A part of Software the server the page is on has no use for: .NET and Node.js while it hosts no sites (Web Server…),
+// SQL Server while it hosts no databases (SQL Server…). Each by itself, and the same on the master and on a member
+// chosen at the top (what it says of itself): one that hosts databases alone has SQL Server alone
+function serverLacks(tab) {
+	return Boolean(currentUser?.admin) && (tab === "sql" ? currentUser?.hosts_sql === false : currentUser?.hosts_sites === false);
+}
 // What is over on the master and each of its members, each said by its server
 async function usageOverEverywhere() {
 	const { over } = await api("/api/usage/over");
@@ -21996,11 +22002,11 @@ async function readLeftovers() {
 async function showServerTab(tab) {
 	// A master hosts nothing: its own Settings have no software (.NET, Node.js, SQL Server), its members' have; what was
 	// installed before it became one is shown until it is removed. Read once, in the background unless it is asked for.
-	if (!pickedServer && MASTER_SOFTWARE.some(masterLacks) && !masterLeftovers) {
+	if (MASTER_SOFTWARE.some(serverLacks) && !masterLeftovers) {
 		const reading = readLeftovers();
 		if (MASTER_SOFTWARE.includes(tab)) await reading;
 	}
-	const hostsNothing = !pickedServer && MASTER_SOFTWARE.includes(tab) && masterLacks(tab) && !masterLeftovers?.[tab];
+	const hostsNothing = MASTER_SOFTWARE.includes(tab) && serverLacks(tab) && !masterLeftovers?.[tab];
 	if ((pickedServer && MASTER_WIDE_TABS.includes(tab)) || hostsNothing) {
 		tab = "settings";
 		history.replaceState(null, "", "#server/settings");
@@ -22260,14 +22266,15 @@ async function openServerTools() {
 	if (!list.childElementCount) list.replaceChildren(loadingState("Looking at the server…"));
 	try {
 		const status = await api("/api/server/tools");
-		const master = MASTER_SOFTWARE.some(masterLacks);
-		const what = masterLacks(serverTab) ? "left from before it became a master: its members host the sites" : "what this server has for its sites";
+		const master = MASTER_SOFTWARE.some(serverLacks);
+		const what = !serverLacks(serverTab) ? "what this server has for its sites"
+			: onMasterItself() ? "left from before it became a master: its members host the sites" : "left from before: this server hosts none now";
 		$("#server-tools-os").textContent = status.os.name ? `${status.os.name} · ${what}` : what[0].toUpperCase() + what.slice(1);
 		// On the master: a part whose software is all removed leaves the menu, and General is shown in its place
 		if (master) {
 			masterLeftovers = leftoversOf(status);
 			markLeftovers();
-			if (MASTER_SOFTWARE.includes(serverTab) && masterLacks(serverTab) && !masterLeftovers[serverTab] && serverTabOpen("tools")) return go("#server/settings");
+			if (MASTER_SOFTWARE.includes(serverTab) && serverLacks(serverTab) && !masterLeftovers[serverTab] && serverTabOpen("tools")) return go("#server/settings");
 		}
 		list.replaceChildren(...serverToolCards(status));
 		toolsDrawn = true;
@@ -24484,8 +24491,9 @@ function serverCard(item, release) {
 		...(item.member || ownRoles ? [toolRow("Web Server", item.no_web ? (ownRoles ? "Hosts no sites: no user has a Web Server here" : "Hosts no sites: its SQL Server only") : item.closed ? "Keeps its sites: no new site or environment" : "Hosts sites",
 			{ on: !item.no_web })] : []),
 		// Only where it has a SQL Server of its own (one told by an older Harbor, which does not say, too)
-		...((item.member && item.sql_server !== false) || ownRoles ? [toolRow("SQL Server", item.no_sql ? "Hosts no databases" : item.sql_closed ? "Keeps its databases: none converted, moved or copied here" : "Takes new databases",
-			{ on: !item.sql_closed && !item.no_sql })] : []),
+		...(item.member || ownRoles ? [toolRow("SQL Server", item.no_sql ? "Hosts no databases" : item.sql_server === false ? "None installed"
+			: item.sql_closed ? "Keeps its databases: none converted, moved or copied here" : "Takes new databases",
+			{ on: !item.sql_closed && !item.no_sql && item.sql_server !== false })] : []),
 		// The system's own state too: lit where it can run Harbor (its Ubuntu and Python), as Member and Harbor are lit
 		toolRow("System", `${item.os || "—"} · Python ${item.python || "—"}`, { on: Boolean(item.compatible) }),
 		// Where it runs: without it, its state says so already (No Harbor, Mail server)
@@ -24540,7 +24548,8 @@ function serverCard(item, release) {
 		// Whether it hosts sites: all it is given, only those it has (no new one), or none (a SQL Server's)
 		actions.push(tonedButton("Web Server…", "globe", "green", () => askWebState(item)));
 		// Whether its SQL Server takes databases from Convert, Move and Copy, or keeps its own
-		if (item.sql_server !== false || item.sql_closed) actions.push(tonedButton("SQL Server…", "database", "purple", () => askSqlState(item)));
+		// On each, as on the master's own card: one with no SQL Server installed can be set too (Hosts no databases)
+		actions.push(tonedButton("SQL Server…", "database", "purple", () => askSqlState(item)));
 		actions.push(tonedButton("Leave…", "x", "amber", () => run(async () => {
 			if (!(await ask({ title: `${item.name} no longer a member?`, message: `Its sites are no longer shown here. Nothing changes on ${item.name}: its sites keep running.`,
 				input: false, ok: "Leave" }))) return;
