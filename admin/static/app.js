@@ -1616,6 +1616,17 @@ function siteOwnerChip(site) {
 		title: site.given_to?.length ? owner.title : `${owner.title}: its domain's, as Cloudflare and Mail say it` },
 		svgIcon(icon), ...words.map((text, index) => el("span", { className: index < words.length - 1 ? "who-label" : "", textContent: text }))));
 }
+// A member's answer waited for a while at most: one restarting (or away) held the whole page on Loading… until its
+// connection gave up. Its sites come when it answers again (quietMembers, read again in a while)
+const MEMBER_WAIT = 8000;
+function memberAnswer(promise, server) {
+	let timer;
+	const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`${server} does not answer: it may be restarting.`)), MEMBER_WAIT); });
+	return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+// The members that did not answer when the sites were read, and the read again that waits for them
+let quietMembers = [];
+let quietMembersTimer = 0;
 async function loadSites() {
 	// What the user may do can have changed since the page opened: it is fetched again with the sites
 	try { currentUser = await api("/api/me"); accessSnapshot = JSON.stringify(currentUser); applyAccess(); } catch (error) { /* the page goes on with what it had */ }
@@ -1628,7 +1639,14 @@ async function loadSites() {
 	// databases, Usage) must find the members' sites as they were, not this server's alone
 	let loaded = data.sites || [];
 	if (userMembers.length) {
-		const found = await Promise.all(userMembers.map((name) => api(`/api/via/${encodeURIComponent(name)}/sites`).then((there) => ({ name, sites: there.sites || [] })).catch(() => ({ name, sites: [] }))));
+		const found = await Promise.all(userMembers.map((name) => memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)
+			.then((there) => ({ name, sites: there.sites || [] })).catch(() => ({ name, sites: [], quiet: true }))));
+		// One that did not answer: said once, and the sites read again in a while until it does
+		const quiet = found.filter((item) => item.quiet).map((item) => item.name);
+		if (quiet.some((name) => !quietMembers.includes(name))) toast(`${quiet.join(", ")} ${quiet.length === 1 ? "does" : "do"} not answer: ${quiet.length === 1 ? "its" : "their"} sites are shown when ${quiet.length === 1 ? "it answers" : "they answer"}.`);
+		quietMembers = quiet;
+		clearTimeout(quietMembersTimer);
+		if (quiet.length) quietMembersTimer = setTimeout(() => run(loadSites), 20000);
 		// A member's own admin site too (never listed with the sites): Settings' Admin site shows it on that member
 		for (const { name, sites } of found) loaded.push(...sites.filter((site) => !site.admin || currentUser.admin).map((site) => ({ ...site, harbor_server: name })));
 		// An environment managed from a main site in the list is that site's (shown under it there): not a site of its own
@@ -1667,7 +1685,7 @@ async function loadSites() {
 		attentionDismissed = await api("/api/attention/dismiss").then((data) => data.dismissed || {}).catch(() => ({}));
 		// On the master: each member's too, each said by its server (a member that does not answer is left out)
 		if (onMasterItself()) {
-			const found = await Promise.all(joinedMembers().map((server) => api(viaPath(server, "/api/keep-alive/log"))
+			const found = await Promise.all(joinedMembers().filter((server) => !quietMembers.includes(server)).map((server) => memberAnswer(api(viaPath(server, "/api/keep-alive/log")), server)
 				.then((log) => (log.problems || []).map((problem) => ({ ...problem, server }))).catch(() => [])));
 			keepAliveProblems = [...keepAliveProblems, ...found.flat()];
 			await refreshUsageOver(true).catch(() => {});
@@ -13849,7 +13867,7 @@ const onMasterItself = () => Boolean(currentUser?.master) && !serverContext && j
 async function usageOverEverywhere() {
 	const { over } = await api("/api/usage/over");
 	if (!onMasterItself() || !currentUser.admin) return over;
-	const found = await Promise.all(joinedMembers().map((server) => api(viaPath(server, "/api/usage/over"))
+	const found = await Promise.all(joinedMembers().filter((server) => !quietMembers.includes(server)).map((server) => memberAnswer(api(viaPath(server, "/api/usage/over")), server)
 		.then((data) => (data.over || []).map((item) => ({ ...item, server }))).catch(() => [])));
 	return [...over, ...found.flat()];
 }

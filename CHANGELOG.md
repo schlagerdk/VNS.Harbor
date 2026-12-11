@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.268] - Unreleased
+
+### Fixed
+- Harbor Master's page no longer stands on Loading… while a member restarts: each member is waited for 8 seconds at
+  most, one that does not answer is said in a message, and its sites are shown when it answers again (read again every
+  20 seconds until it does)
+
 ## [1.0.267] - 2026-12-11
 
 ### Changed

@@ -86,5 +86,25 @@ class ServerRestartTests(unittest.TestCase):
 		self.assertIn('autocomplete="off"', field)
 
 
+	def test_a_member_restarting_does_not_hold_the_page_on_loading(self):
+		"""With a member restarting, the master's page stood on Loading… until its connection gave up: each member is
+		waited for a while at most, its sites shown when it answers again"""
+		source = JS.read_text()
+		wait = source[source.index("const MEMBER_WAIT = "):source.index("// The members that did not answer")]
+		harness = wait.replace("const MEMBER_WAIT = 8000;", "const MEMBER_WAIT = 50;") + """
+const never = new Promise(() => {});
+memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
+	if (!/test-01 does not answer/.test(error.message)) process.exit(3);
+	memberAnswer(Promise.resolve({ sites: [1] }), "prod-01").then((found) => process.exit(found.sites.length === 1 ? 0 : 4));
+});
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		load = source[source.index("async function loadSites() {"):source.index("// A master's members and their sites (phase 13)")]
+		self.assertIn("memberAnswer(api(`/api/via/${encodeURIComponent(name)}/sites`), name)", load)
+		self.assertIn("memberAnswer(api(viaPath(server, \"/api/keep-alive/log\")), server)", load)
+		self.assertIn("setTimeout(() => run(loadSites), 20000)", load)
+
+
 if __name__ == "__main__":
 	unittest.main()
