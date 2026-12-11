@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.255] - Unreleased
+
+### Added
+- Change… on a container: its swap too, beside its memory (0 for none)
+- Change… on a VM with hotplug: more CPUs than its room are taken, not refused: room is made for them in Proxmox (laid
+  out as its node's), in use at its restart, said in the dialog as it is typed and by Health's Waits for a restart
+
+### Changed
+- A container's CPUs as Proxmox gives them: those it sees, else its CPU limit ("limited to 24 CPUs", not "all CPUs" and
+  its node's 128 offered). Changed as it has them: its CPU limit alone while its cores are unlimited (kept so), else its
+  cores with its limit. Health is read again a moment after, when the container shows them
+- Disks said as disks ("disk 40 GB", or Disk 1, Disk 2 when it has more), not by Proxmox's keys such as rootfs or scsi0
+
 ## [1.0.254] - 2026-12-11
 
 ### Added

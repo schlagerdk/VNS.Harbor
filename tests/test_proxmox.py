@@ -227,11 +227,37 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertIn(("PUT", "/nodes/pve03/qemu/201/resize", {"disk": "scsi0", "size": "60G"}), fake.calls)
 		self.assertEqual(proxmox.guest_disks(plugged), [{"key": "scsi0", "size_gb": 40.0}])
 		# Past its room, memory lowered while it runs, a disk shrunk or unknown: refused, nothing changed
-		for wrong in ({"cpus": 9}, {"memory_mb": 4096}, {"disks": {"scsi0": 30}}, {"disks": {"scsi1": 30}}):
+		# Past its room (8): room made for them, as its node's (pve03: 32 CPUs, sockets not known), at its restart
+		fake = Sized(plugged)
+		proxmox.resize(SETTINGS, guest, cpus=12, connection=fake)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"sockets": 1, "cores": 12, "vcpus": 12}), fake.calls)
+		for wrong in ({"cpus": 33}, {"memory_mb": 4096}, {"disks": {"scsi0": 30}}, {"disks": {"scsi1": 30}}):
 			fake = Sized(plugged)
 			with self.assertRaises(proxmox.ProxmoxError):
 				proxmox.resize(SETTINGS, guest, connection=fake, **wrong)
 			self.assertFalse([call for call in fake.calls if call[0] == "PUT"])
+		# A container that sees all its node's CPUs, held to 24 by its CPU limit: 24 is what it has, and 16 its limit alone
+		# (its cores left unlimited, as they were: 16 set them too)
+		class Container(FakeProxmox):
+			def request(self, method, path, body=None):
+				if method == "GET" and path == "/nodes/pve02/lxc/300/config":
+					self.calls.append((method, path, body))
+					return 200, "OK", json.dumps({"data": {"cpulimit": "24", "memory": 32768, "rootfs": "local:300/vm-300-disk-0.raw,size=40G"}})
+				return super().request(method, path, body)
+		container = {"kind": "lxc", "node": "pve02", "vmid": 300}
+		found = proxmox.hardware(SETTINGS, container, Container())
+		self.assertEqual((found["cores"], found["cpulimit"], found["disks"]), (0, 24.0, [{"key": "rootfs", "size_gb": 40.0}]))
+		fake = Container()
+		proxmox.resize(SETTINGS, container, cpus=24, connection=fake)
+		self.assertFalse([call for call in fake.calls if call[0] == "PUT"])
+		fake = Container()
+		proxmox.resize(SETTINGS, container, cpus=16, connection=fake)
+		self.assertIn(("PUT", "/nodes/pve02/lxc/300/config", {"cpulimit": 16}), fake.calls)
+		# Its swap, as Proxmox keeps it beside its memory: 0 none
+		self.assertEqual(found["swap_mb"], 0)
+		fake = Container()
+		proxmox.resize(SETTINGS, container, swap_mb=8192, connection=fake)
+		self.assertIn(("PUT", "/nodes/pve02/lxc/300/config", {"swap": 8192}), fake.calls)
 		# Without hotplug: cores, at its restart; shared evenly over its sockets
 		fake = Sized({"sockets": 2, "cores": 2, "memory": "8192", "scsi0": "ceph-vm:vm-201-disk-0,size=40G"})
 		proxmox.resize(SETTINGS, guest, cpus=8, memory_mb=4096, connection=fake)

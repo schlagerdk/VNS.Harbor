@@ -12363,12 +12363,33 @@ function healthHardware(server) {
 function hotplugRoom(vm) {
 	return Math.max(vm.vcpus, Math.min(vm.vcpus * 2, vm.node_cpus || vm.vcpus * 2));
 }
+// Its CPUs as Proxmox gives them: a VM's in use; a container's it sees, else its CPU limit (0: all its node's, unlimited)
+function proxmoxCpus(vm) {
+	return vm.kind === "qemu" ? vm.vcpus : vm.cores || Math.ceil(vm.cpulimit || 0);
+}
+// A disk said as a disk, not by Proxmox's key (rootfs, scsi0): "Disk" when it has one, else "Disk 1", "Disk 2" in its
+// order (a container's rootfs first, its mount points after)
+function proxmoxDisks(vm) {
+	const rank = (key) => key === "rootfs" ? 0 : 1;
+	return [...(vm.disks || [])].sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key, undefined, { numeric: true }));
+}
+function diskName(vm, disk) {
+	const disks = proxmoxDisks(vm);
+	return disks.length === 1 ? "Disk" : `Disk ${disks.findIndex((one) => one.key === disk.key) + 1}`;
+}
 // A VM's or container's size as Proxmox has it: its CPUs (a container's 0: all its node's), memory and disks
 function proxmoxSizeText(vm) {
-	const cpus = vm.kind === "qemu" ? vm.vcpus : vm.cores;
+	const cpus = proxmoxCpus(vm);
 	const gb = (value) => `${Math.round(value * 10) / 10} GB`;
-	return [cpus ? `${cpus} CPU${cpus === 1 ? "" : "s"}` : "all CPUs", `${gb(vm.memory_mb / 1024)} memory`,
-		...(vm.disks || []).map((disk) => `${disk.key} ${gb(disk.size_gb)}`)].join(" · ");
+	// A container that sees all its node's CPUs, held to a CPU limit: said by its limit, not as all of them
+	const cpuText = cpus ? `${cpus} CPU${cpus === 1 ? "" : "s"}` : "all CPUs";
+	return [vm.kind !== "qemu" && !vm.cores && vm.cpulimit ? `limited to ${cpuText}` : cpuText, `${gb(vm.memory_mb / 1024)} memory`,
+		...(vm.swap_mb ? [`${gb(vm.swap_mb / 1024)} swap`] : []), ...proxmoxDisks(vm).map((disk) => `${diskName(vm, disk).toLowerCase()} ${gb(disk.size_gb)}`)].join(" · ");
+}
+// What waits for a VM's restart of what is typed: CPUs past the room hotplug has for them while it runs ("": none)
+function resizeWaits(values, vm) {
+	return vm.kind === "qemu" && vm.cpu_hotplug && Number(values.cpus) > vm.max_cpus
+		? `More than ${vm.max_cpus} CPUs waits for its restart in Proxmox: Harbor makes room for them, and Health says it waits.` : "";
 }
 // What is wrong with a size typed for a VM or container, by field ("cpus", "memory", a disk's key): said as it is typed.
 // As Proxmox takes it: CPUs within a VM's room while hotplug is on, memory not lowered while it runs, disks only grown
@@ -12376,9 +12397,10 @@ function resizeProblems(values, vm) {
 	const problems = {};
 	const whole = (value) => String(value).trim() !== "" && Number.isInteger(Number(value));
 	const cpus = Number(values.cpus), memory = Number(values.memory);
-	const most = vm.kind === "qemu" && vm.cpu_hotplug ? vm.max_cpus : vm.node_cpus;
+	const most = vm.node_cpus;
 	if (!whole(values.cpus) || cpus < 1) problems.cpus = "Give a whole number of CPUs.";
-	else if (most && cpus > most) problems.cpus = vm.kind === "qemu" && vm.cpu_hotplug ? `Room for up to ${most} while it runs.` : `Its node has ${most}.`;
+	else if (most && cpus > most) problems.cpus = `Its node has ${most}.`;
+	if (vm.kind !== "qemu" && (!whole(values.swap) || Number(values.swap) < 0)) problems.swap = "Give whole GB, 0 for none.";
 	const memoryNow = vm.memory_mb / 1024;
 	if (!whole(values.memory) || memory < 1) problems.memory = "Give whole GB.";
 	else if (vm.kind === "qemu" && vm.memory_hotplug && memory < memoryNow) problems.memory = `Not below ${memoryNow} GB while it runs.`;
@@ -12394,22 +12416,27 @@ function resizeProblems(values, vm) {
 async function askResize(server, vm) {
 	const name = server || PAGE_AS_LOADED.heading || "this server";
 	const qemu = vm.kind === "qemu";
-	const now = { cpus: qemu ? vm.vcpus : vm.cores || vm.node_cpus || 1, memory: Math.ceil(vm.memory_mb / 1024) };
+	const now = { cpus: proxmoxCpus(vm) || vm.node_cpus || 1, memory: Math.ceil(vm.memory_mb / 1024) };
 	const number = (key, value, min) => el("input", { name: key, type: "number", min, step: 1, required: true, value });
 	const fields = { cpus: number("cpus", now.cpus, 1), memory: number("memory", now.memory, 1) };
+	// A container's swap beside its memory, as Proxmox has it (a VM's is its own, in it)
+	const swapNow = Math.ceil((vm.swap_mb || 0) / 1024);
+	if (!qemu) fields.swap = number("swap", swapNow, 0);
 	const errors = {};
 	const labelled = (key, title, input) => {
 		errors[key] = el("small", { className: "field-error", role: "alert", hidden: true });
 		return el("label", {}, title, input, errors[key]);
 	};
-	const disks = (vm.disks || []).map((disk) => {
+	const disks = proxmoxDisks(vm).map((disk) => {
 		fields[disk.key] = number(disk.key, Math.ceil(disk.size_gb), Math.ceil(disk.size_gb));
-		return labelled(disk.key, `Disk ${disk.key} (GB)`, fields[disk.key]);
+		return labelled(disk.key, `${diskName(vm, disk)} (GB)`, fields[disk.key]);
 	});
-	const values = () => ({ cpus: fields.cpus.value, memory: fields.memory.value,
+	const values = () => ({ cpus: fields.cpus.value, memory: fields.memory.value, swap: fields.swap?.value,
 		disks: Object.fromEntries((vm.disks || []).map((disk) => [disk.key, fields[disk.key].value])) });
 	const judge = () => {
 		const problems = resizeProblems(values(), vm);
+		// What waits for a restart said in the hint, as it is typed
+		hint.textContent = [live, resizeWaits(values(), vm)].filter(Boolean).join(" ");
 		for (const [key, small] of Object.entries(errors)) {
 			small.textContent = problems[key] || "";
 			small.hidden = !problems[key];
@@ -12417,22 +12444,25 @@ async function askResize(server, vm) {
 		}
 		$("#form-dialog-ok").disabled = Object.keys(problems).length > 0;
 	};
-	const live = !qemu ? "All of it is taken while it runs."
+	const live = !qemu ? `All of it is taken while it runs. CPUs: ${vm.cores ? `those it sees${vm.cpulimit ? ", and its CPU limit with them" : ""}` : "its CPU limit; it sees all its node's, as now"}.`
 		: vm.cpu_hotplug && vm.memory_hotplug ? "CPUs and memory are added while it runs, and disks grow at once; the server then takes them in use."
 		: "Disks grow at once and the server takes them in use; CPUs and memory wait for its restart in Proxmox, as hotplug is off.";
+	const hint = el("p", { className: "hint", textContent: live });
 	openFormDialog({ icon: "server", title: `Change ${name}`, ok: "Save",
 		text: `${qemu ? "VM" : "Container"} ${vm.vmid} in Proxmox: ${proxmoxSizeText(vm)}.`,
 		// All in one row, side by side: CPUs, memory, then each disk (wrapped on a phone)
-		fields: [el("div", { className: "resize-grid" }, labelled("cpus", "CPUs", fields.cpus), labelled("memory", "Memory (GB)", fields.memory), ...disks),
-			el("p", { className: "hint", textContent: live })],
+		fields: [el("div", { className: "resize-grid" }, labelled("cpus", "CPUs", fields.cpus), labelled("memory", "Memory (GB)", fields.memory),
+			...(fields.swap ? [labelled("swap", "Swap (GB)", fields.swap)] : []), ...disks),
+			hint],
 		submit: async () => {
 			const problems = resizeProblems(values(), vm);
 			if (Object.keys(problems).length) throw new Error(Object.values(problems)[0]);
 			const typed = values();
 			const grown = Object.fromEntries(Object.entries(typed.disks).map(([key, value]) => [key, Number(value)])
 				.filter(([key, value]) => value > Math.ceil(vm.disks.find((disk) => disk.key === key).size_gb)));
-			const cpus = Number(typed.cpus), memory = Number(typed.memory);
-			const body = { server, ...(cpus !== now.cpus ? { cpus } : {}), ...(memory !== now.memory ? { memory_gb: memory } : {}), ...(Object.keys(grown).length ? { disks: grown } : {}) };
+			const cpus = Number(typed.cpus), memory = Number(typed.memory), swap = Number(typed.swap);
+			const body = { server, ...(cpus !== now.cpus ? { cpus } : {}), ...(memory !== now.memory ? { memory_gb: memory } : {}),
+				...(fields.swap && swap !== swapNow ? { swap_gb: swap } : {}), ...(Object.keys(grown).length ? { disks: grown } : {}) };
 			if (Object.keys(body).length === 1) return;
 			await api("/api/proxmox/resize", { json: body, server: "" });
 			// A VM's new disk, CPUs and memory taken in use on it (a container has them already): here when it is this server or
@@ -12440,7 +12470,11 @@ async function askResize(server, vm) {
 			const reached = !server || joinedMembers().includes(server);
 			if (qemu && reached) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
 			else toast(qemu ? `${name} has its new size in Proxmox: take it in use on its own Health (Take in use).` : `${name} has its new size.`);
-			if (typeof openHealth === "function") await openHealth();
+			if (typeof openHealth === "function") {
+				await openHealth();
+				// A container shows its new CPUs and memory a moment after Proxmox gives them: Health read again then
+				if (!qemu) setTimeout(() => openHealth().catch(() => {}), 4000);
+			}
 		} });
 	for (const input of Object.values(fields)) input.addEventListener("input", judge);
 	judge();

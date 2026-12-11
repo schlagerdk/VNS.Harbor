@@ -8109,16 +8109,21 @@ def api_proxmox_resize():
         abort(400, "Give its CPUs")
     if not number(memory_gb) or not 0 <= memory_gb <= 16384:
         abort(400, "Give its memory in GB")
+    # A container's swap (none given: as it is)
+    swap_gb = data.get("swap_gb")
+    if swap_gb is not None and (not number(swap_gb) or not 0 <= swap_gb <= 16384):
+        abort(400, "Give its swap in GB")
     if not isinstance(disks, dict) or not all(re.fullmatch(r"[a-z]{2,6}\d{0,2}", str(key)) and number(size) and 0 < size <= 1048576 for key, size in disks.items()):
         abort(400, "Give its disks in GB")
     settings, guest, failed = proxmox_guest_of(server)
     if failed:
         return failed
     try:
-        found = proxmox.resize(settings, guest, cpus=cpus, memory_mb=memory_gb * 1024, disks=disks)
+        found = proxmox.resize(settings, guest, cpus=cpus, memory_mb=memory_gb * 1024, disks=disks,
+                               swap_mb=None if swap_gb is None else swap_gb * 1024)
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
-    audit(f"Changed VM {guest['vmid']} ({server or 'this server'}) in Proxmox: {cpus or '-'} CPUs, {memory_gb or '-'} GB memory, disks {disks or '-'}")
+    audit(f"Changed VM {guest['vmid']} ({server or 'this server'}) in Proxmox: {cpus or '-'} CPUs, {memory_gb or '-'} GB memory, {'-' if swap_gb is None else swap_gb} GB swap, disks {disks or '-'}")
     return jsonify(found)
 
 

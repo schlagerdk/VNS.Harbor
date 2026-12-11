@@ -116,7 +116,7 @@ check(shellTabOf("", found).id, 1);
 
     def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
         source = APP.read_text()
-        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("// Hotplug turned on for a VM, or its room")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxSizeText("):source.index("async function askResize(")]
+        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("// Hotplug turned on for a VM, or its room")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxCpus("):source.index("async function askResize(")]
         harness = """
 const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
 check(hardwareText({ disks: [{ mount: "/", now_gb: 39, new_gb: 59.9 }], cpus: 2, memory_gb: 16 }), "/ 39 → 59.9 GB · 2 CPUs · 16 GB memory");
@@ -144,11 +144,25 @@ check(cpuPercent(6, 8), 75);
 check(cpuPercent(12, 8), 150);
 // Change… on Health: its size said, and what Proxmox would refuse said by its field as it is typed
 const sized = { kind: "qemu", vcpus: 4, max_cpus: 8, cpu_hotplug: true, memory_hotplug: true, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
-check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · scsi0 40 GB");
+check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · disk 40 GB");
 check(proxmoxSizeText({ kind: "lxc", cores: 0, memory_mb: 2048, disks: [] }), "all CPUs · 2 GB memory");
+// A container that sees all its node's CPUs, held to 24 by its CPU limit: not "all CPUs", and 24 offered, not its node's 128
+check(proxmoxSizeText({ kind: "lxc", cores: 0, cpulimit: 24, memory_mb: 32768, disks: [{ key: "rootfs", size_gb: 40 }] }), "limited to 24 CPUs · 32 GB memory · disk 40 GB");
+check(proxmoxCpus({ kind: "lxc", cores: 0, cpulimit: 24, node_cpus: 128 }), 24);
+check(proxmoxCpus({ kind: "lxc", cores: 8, cpulimit: 24 }), 8);
+// Disks said as disks, not by Proxmox's keys: rootfs first, then its mount points
+check(proxmoxSizeText({ kind: "lxc", cores: 2, memory_mb: 2048, disks: [{ key: "mp0", size_gb: 100 }, { key: "rootfs", size_gb: 8 }] }), "2 CPUs · 2 GB memory · disk 1 8 GB · disk 2 100 GB");
+// A container's swap said and asked beside its memory
+check(proxmoxSizeText({ kind: "lxc", cores: 4, memory_mb: 32768, swap_mb: 8192, disks: [] }), "4 CPUs · 32 GB memory · 8 GB swap");
+const box = { kind: "lxc", cores: 4, memory_mb: 32768, swap_mb: 8192, node_cpus: 128, disks: [] };
+check(JSON.stringify(resizeProblems({ cpus: "4", memory: "32", swap: "0", disks: {} }, box)), "{}");
+check(resizeProblems({ cpus: "4", memory: "32", swap: "", disks: {} }, box).swap, "Give whole GB, 0 for none.");
 check(JSON.stringify(resizeProblems({ cpus: "6", memory: "12", disks: { scsi0: "60" } }, sized)), "{}");
+// Past its room: not refused, but said to wait for its restart (room is made for them in Proxmox)
 check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "30" } }, sized)),
-	JSON.stringify({ cpus: "Room for up to 8 while it runs.", memory: "Not below 8 GB while it runs.", scsi0: "Only grows: 40 GB now." }));
+	JSON.stringify({ memory: "Not below 8 GB while it runs.", scsi0: "Only grows: 40 GB now." }));
+check(resizeWaits({ cpus: "9" }, sized), "More than 8 CPUs waits for its restart in Proxmox: Harbor makes room for them, and Health says it waits.");
+check(resizeWaits({ cpus: "8" }, sized), "");
 check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, cpu_hotplug: false, memory_hotplug: false, disks: [] }).cpus, "Its node has 128.");
 """
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)

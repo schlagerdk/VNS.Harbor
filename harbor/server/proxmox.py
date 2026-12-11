@@ -1024,7 +1024,9 @@ def hardware(settings, guest, connection=None):
 	if guest["kind"] != "qemu":
 		config = call(settings, "GET", f"/nodes/{guest['node']}/lxc/{guest['vmid']}/config", connection=connection) or {}
 		return {"kind": guest["kind"], "vmid": guest["vmid"], "node": guest["node"], "name": guest.get("name", ""),
-			"cores": int(config.get("cores") or 0), "memory_mb": int(config.get("memory") or 0), "disks": guest_disks(config),
+			# cores: the CPUs it sees (0: all its node's); cpulimit: the CPU time it may use, in CPUs (0: no limit)
+			"cores": int(config.get("cores") or 0), "cpulimit": float(config.get("cpulimit") or 0),
+			"memory_mb": int(config.get("memory") or 0), "swap_mb": int(config.get("swap") or 0), "disks": guest_disks(config),
 			"node_cpus": node_cpus_of(settings, guest["node"], connection)}
 	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
 	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
@@ -1057,7 +1059,7 @@ def guest_disks(config):
 	return found
 
 
-def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None):
+def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, swap_mb=None):
 	"""A VM's or container's CPUs, memory and disks changed from Harbor (harbor's Change… on Health): what hotplug takes
 	while it runs at once, the rest at its restart. Disks only grow, and memory taken while it runs is not given back
 	while it runs. Its hardware as it is then"""
@@ -1069,9 +1071,11 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None):
 		sockets = int(config.get("sockets") or 1)
 		if cpus and cpus != found["vcpus"]:
 			if found["cpu_hotplug"]:
+				# Past its room: room made for them, laid out as its node's, in use at its restart (Health says it waits)
 				if cpus > found["max_cpus"]:
-					raise ProxmoxError(f"It has room for up to {found['max_cpus']} CPUs: more takes more room (Change… on Hotplug), and a restart.")
-				body["vcpus"] = cpus
+					body.update(cpu_room(cpus, cpus, node_topology(settings, guest["node"], connection)))
+				else:
+					body["vcpus"] = cpus
 			else:
 				if cpus % sockets:
 					raise ProxmoxError(f"It has {sockets} sockets: give a number of CPUs they share evenly.")
@@ -1083,10 +1087,20 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None):
 				raise ProxmoxError("Memory added while it runs is not given back while it runs: lower it in Proxmox, then restart it.")
 			body["memory"] = memory_mb
 	else:
-		if cpus and cpus != found["cores"]:
-			body["cores"] = cpus
+		# A container's CPUs as it has them: its CPU time limit while it sees all its node's (cores unlimited, kept so), else
+		# those it sees, its limit along with them where it has one
+		if cpus and cpus != (found["cores"] or (-(-found["cpulimit"] // 1) if found["cpulimit"] else 0)):
+			if found["cores"]:
+				body["cores"] = cpus
+				if found["cpulimit"]:
+					body["cpulimit"] = cpus
+			else:
+				body["cpulimit"] = cpus
 		if memory_mb and memory_mb != found["memory_mb"]:
 			body["memory"] = memory_mb
+		# A container's swap (a VM's is its own, in it): 0 none
+		if swap_mb is not None and swap_mb != found["swap_mb"]:
+			body["swap"] = swap_mb
 	if found.get("node_cpus") and cpus > found["node_cpus"]:
 		raise ProxmoxError(f"Its node has {found['node_cpus']} CPUs: no more.")
 	sizes = {item["key"]: item["size_gb"] for item in found["disks"]}
