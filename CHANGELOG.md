@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.276] - Unreleased
+
+### Fixed
+- Servers shows every server at once, each as last read with a small Asking… by its state, and draws each card as its
+  server answers: one restarting held the whole page on Asking the servers… while the others were asked one by one
+- A static site counts as up while Apache is, which serves it: prod-01 said 19 sites, 4 up, with all of them answering
+
 ## [1.0.275] - 2026-12-11
 
 ### Fixed

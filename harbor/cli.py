@@ -605,7 +605,8 @@ def _servers(args, system):
         if args.host:
             servers.set_host(system, name, args.host)
     else:
-        names = [args.name] if args.name else sorted(servers.servers(system))  # a Windows server tells whether its share opens
+        # This server only: Servers shows it at once, and asks each of the others on its own
+        names = [] if getattr(args, "here", False) else [args.name] if args.name else sorted(servers.servers(system))  # a Windows server tells whether its share opens
         # Every server: this one first
         found = ([] if args.name else [servers.here(system)]) + [servers.status(system, name) for name in names]
         print(json.dumps(found, indent=2))
@@ -1642,6 +1643,7 @@ def parser():
     command.set_defaults(handler=_master)
     command = other.add_parser("status", help="the version handshake with a server, or every server, as JSON")
     command.add_argument("name", nargs="?", default="")
+    command.add_argument("--here", action="store_true", help="this server only (Servers shows it at once, the others as they answer)")
     command.set_defaults(handler=_servers)
 
     users = groups.add_parser("users", help="a Linux user for each user of the admin").add_subparsers(dest="command", required=True, metavar="<command>")

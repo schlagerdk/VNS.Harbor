@@ -6264,6 +6264,9 @@ def environment_info(key, label, unit, binding, port, path, states, **extra):
     service = bool(unit) and unit_of(unit)
     info = {"key": key, "label": label, "unit": unit if service else "", "binding": binding, "port": port, "path": path,
             "state": states.get(unit, "") if service else ""}
+    if unit and not service and states.get(APACHE_STATE):
+        # Static: up while Apache is, which serves it
+        info["apache"] = states[APACHE_STATE]
     info.update(extra)
     if unit:
         config_text = read_text(os.path.join(APACHE_SITES, unit + ".conf"))
@@ -6595,6 +6598,17 @@ def site_info(name, states):
         "setup_kind": setup_kind(root) if not_set_up else "",
         "environments": environments,
     }
+
+
+APACHE_STATE = "apache2"
+
+
+def apache_state():
+    """Apache's state (active, inactive, failed), which serves the static sites: "" where it cannot be asked"""
+    try:
+        return subprocess.run(["systemctl", "is-active", "apache2.service"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def service_states(names):
@@ -7641,6 +7655,8 @@ def api_sites():
     for n in names:
         units.extend(site_units(n))
     states = service_states(units)
+    # A static site has no service of its own: Apache serves it, so it is up while Apache is
+    states[APACHE_STATE] = apache_state()
     with ThreadPoolExecutor(max_workers=8) as executor:
         sites = list(executor.map(lambda name: site_info(name, states), names))
     adoption_candidates(sites)
@@ -7975,10 +7991,57 @@ def servers_status_kept():
     return kept
 
 
+def server_status_one(args):
+    """harbor servers status with args (a server's name, or --here): its list, ValueError where it cannot be read"""
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "status", *args], capture_output=True, text=True, timeout=60)
+        return json.loads(result.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        app.logger.error("harbor servers status %s: %s", " ".join(args), exc)
+        raise ValueError("The server could not be read.") from None
+
+
 @app.route("/api/servers")
 def api_servers():
-    """The other servers and what each runs (harbor servers status), and the release this server would install"""
+    """The other servers and what each runs (harbor servers status), and the release this server would install.
+    listed: this server and the others at once, each as last read (pending, to be asked on its own with name), so one that
+    does not answer (restarting) holds none of the others back. name: that one server, asked now"""
     require_admin()
+    if not os.path.isfile(HARBOR_COMMAND):
+        return error("Harbor is missing. Update VNS first.", 500)
+    name = request.args.get("name", "")
+    if name:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", name):
+            return error("Give a server's name.")
+        try:
+            found = server_status_one([name])
+        except ValueError as exc:
+            return error(str(exc), 502)
+        if not found:
+            return error(f"{name} is not in Servers.", 404)
+        # Kept for the badge, in place of what it said last
+        with SERVERS_STATUS_LOCK:
+            if SERVERS_STATUS["servers"] is not None:
+                SERVERS_STATUS["servers"] = [found[0] if item.get("name") == name and not item.get("this") else item for item in SERVERS_STATUS["servers"]]
+        return jsonify(server=found[0], release=this_release())
+    if request.args.get("listed"):
+        from harbor.core.system import System
+        from harbor.server import servers
+        try:
+            here = server_status_one(["--here"])
+        except ValueError as exc:
+            return error(str(exc), 502)
+        with SERVERS_STATUS_LOCK:
+            last = {item.get("name"): item for item in SERVERS_STATUS["servers"] or [] if isinstance(item, dict) and not item.get("this")}
+        found = list(here)
+        for other, entry in sorted(servers.servers(System()).items()):
+            # As it was last read; one never read yet by its entry alone, which its card shows while it is asked
+            known = last.get(other) or {"name": other, "kind": entry.get("kind", "linux"), "host": entry.get("host", ""), "user": entry.get("user", ""),
+                                        "port": entry.get("port", 22), "share": entry.get("share", ""), "member": bool(entry.get("member")),
+                                        "no_web": bool(entry.get("no_web")), "mail": bool(entry.get("mail")),
+                                        "mail_server": bool(entry.get("mailcow") or entry.get("mail")), "mailcow": bool(entry.get("mailcow")), "unread": True}
+            found.append({**known, "pending": True})
+        return jsonify(servers=found, release=this_release())
     try:
         found = servers_status()
     except ValueError as exc:

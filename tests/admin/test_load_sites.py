@@ -63,6 +63,9 @@ if (text(serverSiteStates(["up"])[0]).trim() !== "1 up") throw new Error("only u
 const envs = [{ unit: "a", state: "active" }, { unit: "b", state: "failed" }, { unit: "c", state: "inactive" }, { unit: "d", state: "activating" },
 	{ mode: "remote", state: "unknown" }, { mode: "remote", state: "active" }, {}];
 if (envs.map(envUpState).join(",") !== "up,down,down,,,up,") throw new Error(envs.map(envUpState).join(","));
+// A static site is up while Apache is: prod-01's 15 said nothing (19 sites, 4 up, all of them answering)
+const statics = [{ apache: "active" }, { apache: "failed" }, { mode: "remote", apache: "active" }, { unit: "a", state: "active", apache: "failed" }];
+if (statics.map(envUpState).join(",") !== "up,down,,up") throw new Error(statics.map(envUpState).join(","));
 // Its count in words: the sites, and their other environments with them (kikayo's one site with 8 more said 1, then 9 up)
 const isTarget = (env) => env.key !== "main";
 const site = (more) => ({ environments: [{ key: "main" }, ...Array.from({ length: more }, (_, i) => ({ key: "e" + i }))] });

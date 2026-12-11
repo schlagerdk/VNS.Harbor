@@ -3817,6 +3817,8 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-line .loading-ring { width: 16px; height: 16px; filter: none; }
 /* Its ring on the line of the measures' icons and the hardware's ring: inside their 1px border and 12px padding */
 .health-line-row > .loading-state { padding-left: 13px; }
+/* A server Servers asks now: a small ring and Asking… beside its state, its card as last read meanwhile */
+.server-asking { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .health-line .health-hardware { margin-left: 322px; }
 /* Its size in Proxmox: a quiet line under its measures, Change… small at its end */
 .health-line .health-hardware li.health-hardware-size { padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 12.5px; }
