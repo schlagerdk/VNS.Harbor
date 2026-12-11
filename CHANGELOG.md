@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.264] - Unreleased
+## [1.0.264] - 2026-12-11
 
 ### Changed
 - Servers: the mail server (mailcow there) under a heading of its own, Mail, after the Linux servers, not among Harbor's
