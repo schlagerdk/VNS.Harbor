@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.255] - Unreleased
+## [1.0.255] - 2026-12-11
 
 ### Added
 - Change… on a container: its swap too, beside its memory (0 for none)
