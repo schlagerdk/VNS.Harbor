@@ -9,7 +9,8 @@ All notable changes to VNS Harbor are listed here, newest first.
   the address its admin is reached by on the local network, over HTTP, with no public address or DNS check; a public
   one for its public address, and HTTPS once its address points to it
 - Health, Turn on hotplug: how many CPUs the VM may get while it runs is chosen there (twice those in use to start),
-  and changed with Change… until its restart. It was all its node's CPUs, so a VM with 4 got room for 128
+  and changed with Change… until its restart. It was all its node's CPUs, so a VM with 4 got room for 128. A number past its node's
+  CPUs, or below those in use, is said under the field as it is typed, and the button is off until it is right
 - New VM from a template with hotplug: room for twice the CPUs chosen, not all its node's
 
 ### Fixed

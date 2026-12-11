@@ -116,7 +116,7 @@ check(shellTabOf("", found).id, 1);
 
     def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
         source = APP.read_text()
-        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("async function askHotplug(")]
+        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("// Hotplug turned on for a VM, or its room")]
         harness = """
 const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
 check(hardwareText({ disks: [{ mount: "/", now_gb: 39, new_gb: 59.9 }], cpus: 2, memory_gb: 16 }), "/ 39 → 59.9 GB · 2 CPUs · 16 GB memory");
@@ -129,6 +129,13 @@ check(waitingText({ waiting: { vcpus: { now: null, then: "4" }, cores: { now: "4
 check(waitingText({ vcpus: 2, vcpus_then: 2, max_cpus: 2, max_cpus_then: 2 }), "");
 check(hotplugRoom({ vcpus: 4, node_cpus: 128 }), 8);
 check(hotplugRoom({ vcpus: 20, node_cpus: 32 }), 32);
+// Said as it is typed: 200 on a node with 128 was taken without a word until the button
+const vm = { vcpus: 4, node_cpus: 128 };
+check(hotplugRoomProblem("200", vm), "Its node has 128 CPUs: no more.");
+check(hotplugRoomProblem("2", vm), "It has 4 in use: no fewer.");
+check(hotplugRoomProblem("", vm), "Give a whole number of CPUs.");
+check(hotplugRoomProblem("8.5", vm), "Give a whole number of CPUs.");
+check(hotplugRoomProblem("8", vm), "");
 """
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

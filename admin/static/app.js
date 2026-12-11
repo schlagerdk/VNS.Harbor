@@ -12292,6 +12292,15 @@ function healthHardware(server) {
 function hotplugRoom(vm) {
 	return Math.max(vm.vcpus, Math.min(vm.vcpus * 2, vm.node_cpus || vm.vcpus * 2));
 }
+// What is wrong with the most CPUs typed for a VM, said as it is typed ("": nothing)
+function hotplugRoomProblem(typed, vm) {
+	const value = Number(String(typed).trim());
+	if (String(typed).trim() === "" || !Number.isInteger(value)) return "Give a whole number of CPUs.";
+	if (value < vm.vcpus) return `It has ${vm.vcpus} in use: no fewer.`;
+	if (vm.node_cpus && value > vm.node_cpus) return `Its node has ${vm.node_cpus} CPUs: no more.`;
+	if (value > 1024) return "No more than 1024.";
+	return "";
+}
 // Hotplug turned on for a VM, or its room for CPUs changed while it waits for its restart: how many CPUs it may get while
 // it runs, chosen here (Proxmox keeps room for them as cores; those in use stay as they are)
 async function askHotplug(server, vm) {
@@ -12300,19 +12309,30 @@ async function askHotplug(server, vm) {
 	const most = vm.node_cpus || 1024;
 	const room = el("input", { name: "max_cpus", type: "number", min: vm.vcpus, max: most, step: 1, required: true,
 		value: pending ? vm.max_cpus_then : hotplugRoom(vm) });
+	// Said under the field as it is typed, and the dialog's button off while it is wrong
+	const problem = el("small", { className: "field-error", role: "alert", hidden: true });
+	const judge = () => {
+		problem.textContent = hotplugRoomProblem(room.value, vm);
+		problem.hidden = !problem.textContent;
+		room.setAttribute("aria-invalid", String(!problem.hidden));
+		$("#form-dialog-ok").disabled = !problem.hidden;
+	};
+	room.addEventListener("input", judge);
 	openFormDialog({ icon: "cpu", title: pending ? `Room for CPUs on ${name}` : `Turn on hotplug for ${name}`, ok: pending ? "Save" : "Turn on hotplug",
 		text: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs. It takes effect at its next restart in Proxmox, which you choose.`,
 		fields: [el("div", { className: "ns-grid" },
 			el("label", {}, "CPUs in use", lockedValue(String(vm.vcpus))),
-			el("label", {}, "Up to", room)),
+			el("label", {}, "Up to", room, problem)),
 		el("p", { className: "hint", textContent: `Its node has ${vm.node_cpus || "an unknown number of"} CPUs. Later: raise its vCPUs (Processors, VCPUs) in Proxmox up to this, then Take in use here.` })],
 		submit: async () => {
+			const wrong = hotplugRoomProblem(room.value, vm);
+			if (wrong) throw new Error(wrong);
 			const value = Number(room.value);
-			if (!Number.isInteger(value) || value < vm.vcpus || value > most) throw new Error(`Give a number from ${vm.vcpus} to ${most}.`);
 			await api("/api/proxmox/hardware", { json: { server, max_cpus: value }, server: "" });
 			toast(`Hotplug is on for ${name} after its next restart, with room for up to ${value} CPUs.`);
 			if (typeof openHealth === "function") await openHealth();
 		} });
+	judge();
 }
 // One server's health: its Now and its charts (server: the member's, on the master's own Health)
 function healthCards(data, server = "") {
