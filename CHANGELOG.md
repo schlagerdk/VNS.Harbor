@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.267] - Unreleased
+## [1.0.267] - 2026-12-11
 
 ### Changed
 - No hotplug of CPUs and memory: it did not work well. Memory was not given back while a VM ran, a VM booted with ~1 GB
