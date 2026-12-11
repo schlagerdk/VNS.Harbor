@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.277] - Unreleased
+## [1.0.277] - 2026-12-11
 
 ### Fixed
 - Health is read again when Take in use on New hardware is done: the disk grown showed as it was until the page was
