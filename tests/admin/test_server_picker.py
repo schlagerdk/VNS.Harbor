@@ -142,6 +142,9 @@ check(healthDiskOrder(["/srv", "/", "/boot/efi", "/boot"]).join(" "), "/boot /bo
 check(cpuPercent(0.74, 128), 0.6);
 check(cpuPercent(6, 8), 75);
 check(cpuPercent(12, 8), 150);
+// A container's figure is the CPUs it keeps busy itself, not its node's load
+check(cpuDetail({ load: 0.02, cpus: 2, load_kind: "busy" }), "0.02 of 2 CPUs in use: room to spare");
+check(cpuDetail({ load: 0.74, cpus: 128 }), "Load 0.74 on 128 CPUs: room to spare");
 // Change… on Health: its size said, and what Proxmox would refuse said by its field as it is typed
 const sized = { kind: "qemu", vcpus: 4, max_cpus: 8, cpu_hotplug: true, memory_hotplug: true, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
 check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · disk 40 GB");

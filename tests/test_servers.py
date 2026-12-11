@@ -54,6 +54,29 @@ class ServerTests(unittest.TestCase):
             return ""
         return {"ssh": ssh, "sshpass": sshpass}
 
+    def test_a_server_restarted_and_waited_for(self):
+        """Servers, Restart…: the server restarted over SSH, and waited for until it answers again"""
+        from harbor.core.system import Stop
+        from harbor.server import servers
+        system = self.system(**self.keyless())
+        self.assertEqual(self.add(system), 0, system.said)
+        tries = []
+
+        def ssh(argv):
+            if argv[-1] == "true":
+                tries.append(True)
+                return Result(255, "", "Connection refused") if len(tries) < 3 else ""
+            return ""
+        system = self.system(ssh=ssh)
+        servers.reboot(system, "two", sleep=lambda seconds: None)
+        self.assertTrue(any(command.endswith("systemd-run --on-active=2 systemctl reboot >/dev/null") for command in system.commands))
+        self.assertEqual(len(tries), 3)
+        self.assertIn("two is back.", system.said)
+        # Never answering: said, to be looked at in Proxmox
+        system = self.system(ssh=lambda argv: Result(255, "", "Connection refused"))
+        with self.assertRaisesRegex(Stop, "ten minutes"):
+            servers.reboot(system, "two", sleep=lambda seconds: None)
+
     def test_add_puts_the_key_there_and_keeps_no_password(self):
         system = self.system(**self.keyless())
         self.assertEqual(self.add(system), 0, system.said)

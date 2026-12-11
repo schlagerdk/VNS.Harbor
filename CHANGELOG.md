@@ -2,6 +2,21 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.256] - Unreleased
+
+### Added
+- Servers: Restart… on a server, whenever it is wanted (not only when an update asks), its name typed first. Another
+  server is restarted as a task that waits until it answers again
+
+### Changed
+- Health in a container: CPU is the CPUs it keeps busy itself, read from its own cgroup over a second. Its load is its
+  node's, so a quiet container on a busy node showed CPU 126 % where Proxmox said 0.01 %
+- Restart… on Updates, when an update asks, also asks for the server's name to be typed
+
+### Fixed
+- Health on a master: each server drawn as it answers, the others reading meanwhile. One restarting held the whole page
+  (Loading…) until it answered; it is said not to answer after 15 seconds
+
 ## [1.0.255] - 2026-12-11
 
 ### Added

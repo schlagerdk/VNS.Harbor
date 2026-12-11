@@ -491,6 +491,9 @@ def _servers(args, system):
     elif args.command == "mail-os-update":
         from harbor.server import mail_server
         mail_server.os_update(system, args.name, args.scope)
+    elif args.command == "reboot":
+        from harbor.server import servers as known
+        known.reboot(system, args.name)
     elif args.command == "mail-reboot":
         from harbor.server import mail_server
         mail_server.reboot(system, args.name)
@@ -1534,6 +1537,9 @@ def parser():
     command = other.add_parser("mail-os-update", help="the OS updates installed on the mail server: the security updates, or all of them (none removed)")
     command.add_argument("name")
     command.add_argument("scope", choices=("security", "all"))
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("reboot", help="the server restarted, and waited for until it answers")
+    command.add_argument("name")
     command.set_defaults(handler=_servers)
     command = other.add_parser("mail-reboot", help="the mail server restarted, and waited for until it answers")
     command.add_argument("name")

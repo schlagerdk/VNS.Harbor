@@ -12205,6 +12205,10 @@ const loadLevel = (load, cpus) => load / Math.max(1, cpus) >= 1 ? "over" : load 
 // The master's own Health: this server's and every member's, each its Now, and the charts of the one chosen
 let healthOf = null;
 let healthServer = "";
+// How long Health waits for a server before it says it does not answer (one restarting answers no one)
+const HEALTH_WAIT = 15000;
+// A server's health read, neither reading still nor failed
+const healthReady = (server) => Boolean(healthOf?.[server]) && !healthOf[server].error && !healthOf[server].loading;
 async function openHealth() {
 	const list = $("#server-health-list");
 	list.setAttribute("aria-busy", "true");
@@ -12215,10 +12219,28 @@ async function openHealth() {
 	};
 	try {
 		if (masterSettings() && joinedMembers().length) {
+			// Each server drawn as it answers, the others reading meanwhile: one restarting (or slow) holds none of the rest
+			// up, and is said not to answer after a while. What a server showed before stays until its new answer
 			const servers = ["", ...joinedMembers()];
-			const answers = await Promise.all(servers.map((server) => read(server).catch((error) => ({ error: error.message }))));
-			healthOf = Object.fromEntries(servers.map((server, index) => [server, answers[index]]));
-			if (!(healthServer in healthOf) || healthOf[healthServer].error) healthServer = servers.find((server) => !healthOf[server].error) ?? "";
+			const before = healthOf || {};
+			healthOf = Object.fromEntries(servers.map((server) => [server, before[server] && !before[server].error && !before[server].loading ? before[server] : { loading: true }]));
+			if (!(healthServer in healthOf)) healthServer = "";
+			healthData = healthOf[healthServer];
+			drawHealth();
+			const label = (server) => server || "This server";
+			const reads = servers.map(async (server) => {
+				let timer;
+				const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`${label(server)} does not answer: it may be restarting.`)), HEALTH_WAIT); });
+				const answer = await Promise.race([read(server), late]).catch((error) => ({ error: error.message })).finally(() => clearTimeout(timer));
+				if (!healthOf || !(server in healthOf)) return;
+				healthOf[server] = answer;
+				// The charts of one that answers, if the one shown cannot
+				if (!healthReady(healthServer)) healthServer = servers.find(healthReady) ?? healthServer;
+				healthData = healthOf[healthServer];
+				drawHealth();
+			});
+			Promise.all(reads).finally(() => list.removeAttribute("aria-busy"));
+			return;
 		} else {
 			healthOf = null;
 			healthServer = "";
@@ -12243,18 +12265,19 @@ function drawHealth() {
 	const label = (server) => server || "This server";
 	const nows = names.map((server) => {
 		const data = healthOf[server];
-		const body = data.error ? el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }))
+		const body = data.loading ? el("section", { className: "tool-card tool-card-wide health-now" }, loadingState("Reading its health…"))
+			: data.error ? el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }))
 			: healthCards(data, server)[0];
 		return el("section", { className: "member-pane", "data-harbor-server": server },
 			el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server), el("strong", { textContent: label(server) })), body);
 	});
 	const chosen = healthOf[healthServer];
-	const [, charts] = chosen && !chosen.error ? healthCards(chosen, healthServer) : [];
+	const [, charts] = healthReady(healthServer) ? healthCards(chosen, healthServer) : [];
 	// Every server's sites in one list, whichever server's charts are shown
-	const sitesCard = healthSites(names.filter((server) => !healthOf[server].error).map((server) => ({ data: healthOf[server], server: label(server) })), true);
+	const sitesCard = healthSites(names.filter(healthReady).map((server) => ({ data: healthOf[server], server: label(server) })), true);
 	// Which server's charts: chosen beside the time shown
 	const pick = el("div", { className: "crontab-output health-range health-server", role: "group", ariaLabel: "Server shown" },
-		...names.filter((server) => !healthOf[server].error).map((server) => el("button", { type: "button", className: "crontab-seg", textContent: label(server),
+		...names.filter(healthReady).map((server) => el("button", { type: "button", className: "crontab-seg", textContent: label(server),
 			ariaPressed: String(server === healthServer), onclick: () => { healthServer = server; healthData = healthOf[server]; drawHealth(); } })));
 	charts?.querySelector(".tool-head .tool-actions")?.prepend(pick);
 	// The servers two by two, each its tiles two by two; with an odd number, this server the whole row above them, its
@@ -12269,6 +12292,13 @@ function drawHealth() {
 function healthDiskOrder(mounts) {
 	const rank = (mount) => mount === "/boot" || mount.startsWith("/boot/") ? 0 : mount === "/" ? 1 : 2;
 	return [...mounts].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+// What the CPU tile's figure is of: the load on its CPUs, or in a container the CPUs it keeps busy itself (its load is
+// its node's)
+function cpuDetail(now) {
+	const cpus = `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}`;
+	const state = now.load / now.cpus >= 1 ? "busy" : "room to spare";
+	return now.load_kind === "busy" ? `${now.load.toFixed(2)} of ${cpus} in use: ${state}` : `Load ${now.load.toFixed(2)} on ${cpus}: ${state}`;
 }
 // How busy its CPUs are, in % as the other tiles: its load (the work running or waiting, a number with no unit) over its
 // CPUs; 100 % all of them busy, more work waiting past it
@@ -12300,7 +12330,7 @@ function healthTiles(now, limits = {}, past = new Set()) {
 			head("cpu", "CPU", HEALTH_LEVELS[load]),
 			el("strong", { className: "health-tile-value", textContent: `${cpuPercent(now.load, now.cpus)} %` }),
 			bar(cpuPercent(now.load, now.cpus), HEALTH_LEVELS[load]),
-			el("small", { textContent: `Load ${now.load.toFixed(2)} on ${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
+			el("small", { textContent: cpuDetail(now) })),
 		tile("memory", "memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
 		...(now.swap === null ? [] : [tile("swap", "memory", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
 		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
@@ -12803,10 +12833,16 @@ function askOsUpdate(updates, start = null, serves = "the sites") {
 }
 // The server restarted, as an update asks: the page waits (the update's overlay) until it runs in a new boot, then reads
 // its updates again. A member chosen at the top is restarted through the master, which waits for it the same way
+async function restartListedServer(item) {
+	if (!await ask({ title: `Restart ${item.name}?`, message: `${item.name} restarts: its sites, SQL Server and admin are away for the minute or two it takes, and start again by themselves. Type ${item.name} to confirm.`,
+		match: item.name, ok: "Restart" })) return;
+	await runServers({ action: "reboot", name: item.name });
+}
 async function restartServer() {
 	const name = pickedServer || PAGE_AS_LOADED.heading || "the server";
-	if (!await ask({ title: `Restart ${name}?`, message: `${name} restarts: its sites, SQL Server and this admin are away for the minute or two it takes, and start again by themselves.`,
-		input: false, ok: "Restart" })) return;
+	// Its name typed first, as for the other actions that cannot be taken back while they run
+	if (!await ask({ title: `Restart ${name}?`, message: `${name} restarts: its sites, SQL Server and this admin are away for the minute or two it takes, and start again by themselves. Type ${name} to confirm.`,
+		match: name, ok: "Restart" })) return;
 	const { boot } = await api("/api/health/reboot", { json: {} });
 	const overlay = $("#system-update-overlay");
 	$("#system-update-title").textContent = `Restarting ${name}`;
@@ -22749,6 +22785,9 @@ function serverCard(item, release) {
 	// Its VM or container in Proxmox: its health, and Migrate to another node
 	if (proxmoxReached() && !pickedServer && item.host) actions.push(proxmoxButton(item));
 	// No Shell here: Terminal's server picker opens one on any server
+	// Restarted whenever it is wanted (not only when an update asks), its name typed first: this server as Updates does it,
+	// another as a task that waits until it answers again
+	if (item.reachable) actions.push(tonedButton("Restart…", "restart", "orange", () => run(() => item.this ? restartServer() : restartListedServer(item))));
 	actions.push(tonedButton("Edit…", "pencil", "amber", () => askEditServer(item)));
 	actions.push(Object.assign(tonedButton("Remove…", "trash", "red", () => askRemoveServer(item)), { className: "tool-danger" }));
 	// Its main actions as buttons (Open admin, Update, Set up, Trust new key), the rest in More

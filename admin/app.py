@@ -8460,6 +8460,9 @@ def servers_command(data):
         if scope not in ("security", "all"):
             abort(400, "Install the security updates or all of them")
         return (f"Install the security updates on {name}" if scope == "security" else f"Install the OS updates on {name}"), harbor + ["mail-os-update", name, scope], {}
+    if action == "reboot":
+        # Restarted from Servers, its name typed first in the page; waited for until it answers
+        return f"Restart {name}", harbor + ["reboot", name], {}
     if action == "mail_reboot":
         return f"Restart {name}", harbor + ["mail-reboot", name], {}
     if action == "mail_relay":

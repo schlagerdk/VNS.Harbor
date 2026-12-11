@@ -209,5 +209,28 @@ class SiteUsageTests(unittest.TestCase):
 		self.assertEqual(calls[0][:6], ["nice", "-n", "19", "ionice", "-c", "3"])
 
 
+
+class ContainerCpuTests(unittest.TestCase):
+	"""A container's load is its node's: a quiet container on a busy node showed CPU 126 %, Proxmox 0.01 %. Its own
+	cgroup's CPU time is read instead"""
+
+	def test_a_containers_cpus_busy_from_its_own_cgroup(self):
+		with tempfile.TemporaryDirectory() as folder:
+			marker, stat = Path(folder) / "container", Path(folder) / "cpu.stat"
+			marker.write_text("lxc\n")
+			readings = iter(["usage_usec 1000000\nuser_usec 1\n", "usage_usec 1250000\nuser_usec 1\n"])
+			times = iter([10.0, 11.0])
+			def sleep(seconds):
+				stat.write_text(next(readings))
+			stat.write_text(next(readings))
+			self.assertEqual(health.container_busy(stat=stat, marker=marker, sleep=sleep, clock=lambda: next(times)), 0.25)
+			# Not a container, or its cgroup not read: its load as before
+			marker.write_text("")
+			self.assertIsNone(health.container_busy(stat=stat, marker=marker, sleep=lambda seconds: None))
+			marker.write_text("lxc\n")
+			stat.unlink()
+			self.assertIsNone(health.container_busy(stat=stat, marker=marker, sleep=lambda seconds: None))
+
+
 if __name__ == "__main__":
 	unittest.main()

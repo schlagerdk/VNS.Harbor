@@ -157,9 +157,33 @@ def disks(mounts=Path("/proc/mounts"), statvfs=os.statvfs):
 	return found
 
 
+CONTAINER = Path("/run/systemd/container")
+CPU_STAT = Path("/sys/fs/cgroup/cpu.stat")
+
+
+def container_busy(window=1.0, stat=CPU_STAT, marker=CONTAINER, sleep=time.sleep, clock=time.monotonic):
+	"""In a container (LXC): the CPUs it keeps busy, from its own cgroup's CPU time over a second. Its /proc/loadavg is
+	its node's, every container's and the node's own work in it (a quiet container on a busy node showed 126 %).
+	None outside one, or where its cgroup is not read"""
+	try:
+		if marker.read_text().strip() != "lxc":
+			return None
+		def used():
+			return int(next(line.split()[1] for line in stat.read_text().splitlines() if line.startswith("usage_usec ")))
+		first, started = used(), clock()
+		sleep(window)
+		second, ended = used(), clock()
+	except (OSError, ValueError, StopIteration):
+		return None
+	return round(max(0, second - first) / 1e6 / max(ended - started, 1e-3), 2)
+
+
 def sample(now=None):
-	load = Path("/proc/loadavg").read_text().split()
-	return {"at": int(now or time.time()), "load": float(load[0]), "cpus": os.cpu_count() or 1, **memory(), "disks": disks()}
+	# The load: the work running or waiting, as the node has it; in a container the CPUs it keeps busy itself (load_kind)
+	busy = container_busy()
+	load = float(Path("/proc/loadavg").read_text().split()[0]) if busy is None else busy
+	return {"at": int(now or time.time()), "load": load, **({"load_kind": "busy"} if busy is not None else {}),
+		"cpus": os.cpu_count() or 1, **memory(), "disks": disks()}
 
 
 # ---- each site's memory and CPU

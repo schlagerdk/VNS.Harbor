@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import json
 import re
 import shlex
+import time
 
 from harbor.core.system import Stop
 from harbor.state.store import read_json, write_json
@@ -238,6 +239,24 @@ def login_methods(system, entry):
                         check=False, capture=True)
     found = re.search(r"Permission denied \(([^)]*)\)", (result.stderr or "") + (result.stdout or ""))
     return {item.strip() for item in found[1].split(",") if item.strip()} if found else None
+
+
+def reboot(system, name, sleep=time.sleep):
+    """harbor servers reboot NAME: the server restarted (Servers, Restart…), and waited for until it answers again. Its
+    sites start again by themselves"""
+    entry = server(system, name)
+    system.plan([f"Restart {name}", "Wait for it to answer"])
+    system.step(f"Restart {name}")
+    # A moment later, so the SSH session ends before the server goes
+    remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
+    system.step("Wait for it to answer")
+    sleep(20)
+    for _ in range(108):
+        if remote(system, entry, "true", check=False).ok:
+            system.say(f"{name} is back.")
+            return
+        sleep(5)
+    raise Stop(f"{name} did not answer within ten minutes of its restart: look at it in Proxmox.")
 
 
 def remote(system, entry, command, input=None, check=True, capture=True):
