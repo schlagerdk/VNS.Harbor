@@ -174,7 +174,7 @@ class ProxmoxTests(unittest.TestCase):
 				if path == "/cluster/resources?type=vm":
 					self.calls.append((method, path, body))
 					return 200, "OK", json.dumps({"data": [{"type": "qemu", "vmid": 9000, "node": "pve01", "template": 1},
-						{"type": "qemu", "vmid": 201, "name": "test-01", "node": "pve03"}, {"type": "lxc", "vmid": 300, "name": "linux-01", "node": "pve02"},
+						{"type": "qemu", "vmid": 201, "name": "web-01", "node": "pve03"}, {"type": "lxc", "vmid": 300, "name": "web-02", "node": "pve02"},
 						{"type": "lxc", "vmid": 301, "name": "mail", "node": "pve02"}]})
 				if path in configs:
 					return 200, "OK", json.dumps({"data": configs[path]})
@@ -182,7 +182,7 @@ class ProxmoxTests(unittest.TestCase):
 		found = proxmox.address_neighbours(SETTINGS, "10.3.0.40", connection=Guests())
 		self.assertEqual(found, {"holder": None, "vlan": "3", "bridge": "vmbr0", "gateway": "10.3.0.1"})
 		found = proxmox.address_neighbours(SETTINGS, "10.3.0.17", connection=Guests())
-		self.assertEqual(found["holder"], {"kind": "lxc", "vmid": 300, "name": "linux-01", "node": "pve02"})
+		self.assertEqual(found["holder"], {"kind": "lxc", "vmid": 300, "name": "web-02", "node": "pve02"})
 		# A network with no VLAN tag on its guests: none
 		self.assertEqual(proxmox.address_neighbours(SETTINGS, "10.10.10.5", connection=Guests())["vlan"], "")
 		self.assertEqual(proxmox.address_neighbours(SETTINGS, "172.16.0.5", connection=Guests()), {"holder": None, "vlan": "", "bridge": "", "gateway": ""})

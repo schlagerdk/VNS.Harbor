@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.252] - Unreleased
+
+### Changed
+- Servers, Set up, New: chosen Internal or Public first. An internal server (a SQL Server, a backup) is asked only for
+  the address its admin is reached by on the local network, over HTTP, with no public address or DNS check; a public
+  one for its public address, and HTTPS once its address points to it
+
 ## [1.0.251] - 2026-12-11
 
 ### Added

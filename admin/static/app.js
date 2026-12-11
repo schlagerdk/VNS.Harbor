@@ -23606,6 +23606,12 @@ async function askFinishMove(item, from) {
 
 // Set up an empty server: a new Harbor of its own (its admin's address, HTTPS and first user), or another server moved
 // there (chosen among those with Harbor). The choice is two cards; what each needs shows under the one chosen.
+// Set up's HTTPS card: offered only on a public server, once its admin's address points to it from outside. An internal
+// one (a SQL Server, a backup) is reached on the local network only, over HTTP, without DNS or a public address
+function setupHttpsAllowed(reach, dnsState) {
+	return reach === "public" && dnsState === "here";
+}
+
 function askSetupServer(item) {
 	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, ...props }));
 	// A choice as the other option cards: its icon in its colour, what it is and what it means, a tick once chosen
@@ -23630,21 +23636,49 @@ function askSetupServer(item) {
 	const sharedPublic = item.public && serversListed.some((other) => other.name !== item.name && other.public === item.public);
 	const publicAddress = el("input", { name: "public_address", value: item.public && !sharedPublic ? item.public : "", placeholder: "203.0.113.20",
 		maxLength: 64, autocomplete: "off", spellcheck: false, pattern: "[0-9.]+" });
-	const dns = dnsCard(binding, { expect: () => publicAddress.value.trim() || "?", onState: (state) => {
-		if (state === "checking") return;
-		const allowed = state === "here";
+	let dnsState = "";
+	const reachOf = () => fresh.querySelector("input[name=setup_reach]:checked")?.value || "";
+	const httpsAllows = () => {
+		const allowed = setupHttpsAllowed(reachOf(), dnsState);
 		httpsCard.hidden = !allowed;
 		httpsBox.disabled = !allowed;
 		httpsBox.checked = allowed && httpsChosen;
 		httpsValue.value = httpsBox.checked ? "y" : "n";
+	};
+	const dns = dnsCard(binding, { expect: () => publicAddress.value.trim() || "?", onState: (state) => {
+		if (state === "checking") return;
+		dnsState = state;
+		httpsAllows();
 	} });
+	// Internal or public: chosen first, as nothing else of the part means anything before it. Internal asks only for the
+	// address the admin is reached by on the local network; public for where the internet reaches it, and HTTPS
+	const publicLabel = el("label", {}, "Its public address", publicAddress);
+	const reachHint = el("p", { className: "hint" });
 	const fresh = el("div", { className: "server-kind-fields server-setup-fields" },
-		el("div", { className: "ns-grid" }, el("label", {}, "Admin address", binding), el("label", {}, "Its public address", publicAddress)),
-		dns, httpsCard, httpsValue,
-		el("div", { className: "ns-grid" },
-			field("First user", { name: "user", value: "admin", maxLength: 64, pattern: "[A-Za-z0-9._@\\-]+" }),
-			field("Password", { name: "password", type: "password", autocomplete: "new-password", minLength: 8, maxLength: 256 })),
-		el("p", { className: "hint", textContent: "With HTTPS, the address must reach this server from outside (DNS, and the firewall's ports 80 and 443) before it is set up." }));
+		el("div", { className: "sync-options-row setup-reach", role: "radiogroup", ariaLabel: "Where it is reached" },
+			option("setup_reach", "internal", "Internal", "Reached on the local network only, such as a SQL Server", "network", "blue", false, () => showReach()),
+			option("setup_reach", "public", "Public", "Runs sites reached from the internet", "globe", "green", false, () => showReach())),
+		el("div", { className: "setup-reach-fields" },
+			el("div", { className: "ns-grid" }, el("label", {}, "Admin address", binding), publicLabel),
+			dns, httpsCard, httpsValue,
+			el("div", { className: "ns-grid" },
+				field("First user", { name: "user", value: "admin", maxLength: 64, pattern: "[A-Za-z0-9._@\\-]+" }),
+				field("Password", { name: "password", type: "password", autocomplete: "new-password", minLength: 8, maxLength: 256 })),
+			reachHint));
+	const reachFields = fresh.querySelector(".setup-reach-fields");
+	const showReach = () => {
+		const reach = reachOf();
+		const internal = reach === "internal";
+		reachFields.hidden = !reach;
+		publicLabel.hidden = dns.hidden = internal;
+		publicAddress.disabled = internal || !reach;
+		binding.placeholder = internal ? item.host || item.name : `admin.${item.name}.example.com`;
+		for (const name of ["binding", "user", "password"]) fresh.querySelector(`[name="${name}"]`).required = Boolean(reach);
+		reachHint.textContent = internal
+			? "The admin is reached over HTTP at this address, from the local network only: no DNS, public address or firewall opening is needed."
+			: "With HTTPS, the address must reach this server from outside (DNS, and the firewall's ports 80 and 443) before it is set up.";
+		httpsAllows();
+	};
 	// The servers one can be moved from: with Harbor, answering, not being moved already; this server too
 	const sources = serversListed.filter((other) => other.kind !== "windows" && other.name !== item.name && other.reachable && other.harbor && !other.move && !other.moving_to);
 	const from = el("input", { type: "hidden", name: "from" });
@@ -23728,8 +23762,8 @@ function askSetupServer(item) {
 			for (const input of part.querySelectorAll("input")) input.disabled = !on;
 		}
 		for (const name of ["binding", "user", "password"]) fresh.querySelector(`[name="${name}"]`).required = chosen === "new";
-		// The HTTPS card stays off until DNS says so, whatever show() did to the part's fields
-		if (chosen === "new") httpsBox.disabled = httpsCard.hidden;
+		// Internal or public decides the rest: the public address, the DNS check and HTTPS
+		if (chosen === "new") showReach();
 	};
 	show();
 	openFormDialog({ icon: "server", title: `Set up ${item.name}`, text: `${item.name} has no Harbor, admin or sites yet.`,
@@ -23749,6 +23783,7 @@ function askSetupServer(item) {
 				await runServers({ action: "move_start", name: item.name, from: from.value });
 				return;
 			}
+			if (!reachOf()) throw new Error("Choose Internal or Public.");
 			const values = form.elements;
 			await runServers({ action: "setup", name: item.name, binding: values.binding.value.trim(), https: values.https.value,
 				user: values.user.value.trim(), password: values.password.value });

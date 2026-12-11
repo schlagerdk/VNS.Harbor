@@ -5263,6 +5263,9 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .server-setup-fields .sync-options-row { margin: 0 0 16px; }
 .server-setup-fields .server-cards { margin-bottom: 12px; }
 .server-setup-fields > .hint { margin: 0; line-height: 1.5; }
+.setup-reach-fields [hidden] { display: none !important; }
+.setup-reach-fields .ns-grid:has(> [hidden]) { grid-template-columns: minmax(0, 1fr); }
+.setup-reach-fields > .hint { margin: 0; line-height: 1.5; }
 /* Three fields side by side (New VM's cores, memory and disk); one under another on a phone */
 .ns-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 560px) { .ns-grid.three { grid-template-columns: minmax(0, 1fr); } }

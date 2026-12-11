@@ -38,7 +38,7 @@ class NetworkTests(unittest.TestCase):
 
 	def test_what_an_address_is_used_by_and_what_is_free(self):
 		found = store()
-		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
+		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old web"})
 		network.edit_address(found, {"ip": "192.0.2.37", "name": "Old prod", "forward": "10.3.0.10", "ports": "80, 443"})
 		known = network.known_servers({"test-01": {"host": "10.3.0.19", "public": "192.0.2.44"}, "old": {"kind": "windows", "share": "//10.3.0.10/d$/web"}},
 									  own_name="harbor", own_addresses=["10.3.0.5"])
@@ -85,7 +85,7 @@ class NetworkTests(unittest.TestCase):
 	def test_a_network_removed_takes_its_written_addresses_along(self):
 		found = store()
 		network.edit_address(found, {"ip": "10.10.10.100", "name": "mail"})
-		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
+		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old web"})
 		dmz = next(item for item in found["networks"] if item["name"] == "DMZ")
 		network.remove_network(found, dmz["id"])
 		self.assertEqual([item["ip"] for item in found["addresses"]], ["10.3.0.12"])
@@ -312,7 +312,7 @@ class ListedTests(unittest.TestCase):
 		import re
 		import subprocess
 		found = store()
-		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
+		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old web"})
 		network.edit_address(found, {"ip": "10.3.0.100 - 199", "name": "DHCP"})
 		vlan3 = next(item for item in network.overview(found)["networks"] if item["name"] == "VLAN3")
 		source = (ROOT / "admin/static/app.js").read_text()
@@ -446,16 +446,16 @@ class NetworkApiTests(unittest.TestCase):
 		self.assertEqual(self.audited, ["Added the network VLAN3 (10.3.0.0/24, VLAN 3)"])
 		identifier = answer["networks"][0]["id"]
 		self.client.put("/api/network/networks", json={"id": identifier, "name": "VLAN3", "cidr": "10.3.0.0/24", "vlan": 3, "gateway": "10.3.0.1"})
-		answer = self.client.post("/api/network/addresses", json={"ip": "10.3.0.12", "name": "Old kikayo"}).json
+		answer = self.client.post("/api/network/addresses", json={"ip": "10.3.0.12", "name": "Old web"}).json
 		self.assertEqual(answer["networks"][0]["next_free"], "10.3.0.2")
 		wrong = self.client.post("/api/network/addresses", json={"ip": "10.3.0.12", "name": "Again"})
 		self.assertEqual(wrong.status_code, 400)
 		self.assertIn("already", wrong.json["error"])
-		self.client.put("/api/network/addresses", json={"original": "10.3.0.12", "ip": "10.3.0.13", "name": "Old kikayo"})
+		self.client.put("/api/network/addresses", json={"original": "10.3.0.12", "ip": "10.3.0.13", "name": "Old web"})
 		self.assertEqual(network.load(self.path)["addresses"][0]["ip"], "10.3.0.13")
 		exported = self.client.get("/api/network/export").json
 		self.assertTrue(exported["name"].startswith("network-") and exported["name"].endswith(".md"))
-		self.assertIn("| 10.3.0.13 | Old kikayo |", exported["text"])
+		self.assertIn("| 10.3.0.13 | Old web |", exported["text"])
 		self.client.delete("/api/network/addresses", json={"ip": "10.3.0.13"})
 		self.client.delete("/api/network/networks", json={"id": identifier})
 		self.assertEqual(network.load(self.path), {"networks": [], "addresses": []})
@@ -514,14 +514,14 @@ class NewVmAddressTests(unittest.TestCase):
 
 	def test_its_network_and_what_uses_it(self):
 		found = store()
-		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old kikayo"})
+		network.edit_address(found, {"ip": "10.3.0.12", "name": "Old web"})
 		network.edit_address(found, {"ip": "10.3.0.100-10.3.0.150", "name": "DHCP"})
-		known = {"10.3.0.20": [{"name": "prod-01", "source": "servers"}]}
+		known = {"10.3.0.20": [{"name": "web-01", "source": "servers"}]}
 		free = network.address_use(found, "10.3.0.21", known)
 		self.assertEqual(free["network"], {"name": "VLAN3", "cidr": "10.3.0.0/24", "vlan": 3, "gateway": "10.3.0.1", "next_free": "10.3.0.2"})
 		self.assertEqual(free["used_by"], "")
-		self.assertEqual(network.address_use(found, "10.3.0.20", known)["used_by"], "prod-01")
-		self.assertEqual(network.address_use(found, "10.3.0.12", known)["used_by"], "Old kikayo")
+		self.assertEqual(network.address_use(found, "10.3.0.20", known)["used_by"], "web-01")
+		self.assertEqual(network.address_use(found, "10.3.0.12", known)["used_by"], "Old web")
 		self.assertEqual(network.address_use(found, "10.3.0.1", known)["used_by"], "the gateway")
 		self.assertEqual(network.address_use(found, "10.3.0.120", known)["used_by"], "set aside (DHCP)")
 		# In none of the networks kept: nothing said of it here

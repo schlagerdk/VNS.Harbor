@@ -56,7 +56,7 @@ class LoadingDialogTests(unittest.TestCase):
 
 
 	def test_new_vms_address_said_free_or_taken_and_its_vlan_filled_in(self):
-		"""New VM took 172.23.3.20 (prod-01's) and asked for its VLAN by hand: the address is asked as it is typed, and its
+		"""New VM took an address another server had and asked for its VLAN by hand: the address is asked as it is typed, and its
 		network's VLAN and gateway filled in, never over what was typed"""
 		source = APP_JS.read_text()
 		code = source[source.index("// A field Harbor fills in, while it is the one filled in"):source.index("async function askNewVm() {")]
@@ -71,14 +71,36 @@ check(vlan.value, "10");
 vlan.value = "7"; vlan.dataset = {};
 fillSuggested(vlan, "3");
 check(vlan.value, "7");
-check(addressState({ taken: "172.23.3.20 is prod-01's.", vlan: "3" }), { tone: "bad", icon: "alert", text: "172.23.3.20 is prod-01's." });
-check(addressState({ taken: "", vlan: "3", network: { name: "VLAN3", cidr: "172.23.3.0/24" } }).text,
+check(addressState({ taken: "10.0.3.20 is web-01's.", vlan: "3" }), { tone: "bad", icon: "alert", text: "10.0.3.20 is web-01's." });
+check(addressState({ taken: "", vlan: "3", network: { name: "VLAN3", cidr: "10.0.3.0/24" } }).text,
 	"Free: nothing Harbor or Proxmox knows uses it, and nothing answers at it · VLAN3, VLAN 3");
 check(addressState({ taken: "", vlan: "", network: null }).tone, "ok");
 check(addressState(null), null);
 """
 		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
+
+
+	def test_an_internal_server_is_set_up_without_a_public_address(self):
+		"""Set up asked every new Harbor for its public address and DNS, also a SQL Server reached only inside: it is chosen
+		Internal or Public first, and HTTPS is offered only to a public one whose address points to it"""
+		source = APP_JS.read_text()
+		start = source.index("function setupHttpsAllowed(")
+		code = source[start:source.index("\n}\n", start) + 3]
+		harness = """
+const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
+check(setupHttpsAllowed("public", "here"), true);
+check(setupHttpsAllowed("public", "elsewhere"), false);
+check(setupHttpsAllowed("internal", "here"), false);
+check(setupHttpsAllowed("", "here"), false);
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		body = source[source.index("function askSetupServer(item) {"):source.index("async function askMemberHosts()")]
+		self.assertIn('option("setup_reach", "internal", "Internal"', body)
+		self.assertIn('option("setup_reach", "public", "Public"', body)
+		self.assertIn("publicLabel.hidden = dns.hidden = internal;", body)
+		self.assertIn('throw new Error("Choose Internal or Public.")', body)
 
 
 if __name__ == "__main__":
