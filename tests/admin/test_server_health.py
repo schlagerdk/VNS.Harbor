@@ -100,7 +100,7 @@ class ServerHealthTests(unittest.TestCase):
 
 	def test_a_restart_asked_for_and_the_settings_checked(self):
 		self.run_at(1000, updates={**UPDATES, "security": 0, "reboot": True, "reboot_packages": ["linux-image-6.8"]})
-		self.assertIn("The server asks to be restarted after updating linux-image-6.8", self.sent[0][2])
+		self.assertIn("The server asks to be rebooted after updating linux-image-6.8", self.sent[0][2])
 		with self.assertRaises(ValueError):
 			health.validate_settings({"disk": 5})
 		with self.assertRaises(ValueError):
@@ -224,6 +224,15 @@ class ContainerCpuTests(unittest.TestCase):
 				stat.write_text(next(readings))
 			stat.write_text(next(readings))
 			self.assertEqual(health.container_busy(stat=stat, marker=marker, sleep=sleep, clock=lambda: next(times)), 0.25)
+			# Over the minutes since the samples' reading, not a second of Health's own reading: 3 s of CPU in 300 s
+			state = Path(folder) / "state"
+			stat.write_text("usage_usec 10000000\n")
+			# The first, kept by the samples: over a second, as there is no reading before it
+			health.container_busy(stat=stat, marker=marker, clock=lambda: 1000.0, state=state, keep=True, sleep=lambda seconds: None)
+			stat.write_text("usage_usec 13000000\n")
+			self.assertEqual(health.container_busy(stat=stat, marker=marker, clock=lambda: 1300.0, state=state, sleep=lambda seconds: self.fail("waited")), 0.01)
+			# Only Health's read: no reading kept
+			self.assertEqual(len(json.loads((state / health.CPU_READINGS).read_text())), 1)
 			# Not a container, or its cgroup not read: its load as before
 			marker.write_text("")
 			self.assertIsNone(health.container_busy(stat=stat, marker=marker, sleep=lambda seconds: None))

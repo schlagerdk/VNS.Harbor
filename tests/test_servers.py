@@ -83,7 +83,7 @@ class ServerTests(unittest.TestCase):
             servers.reboot(system, "two", sleep=lambda seconds: None)
         self.assertEqual(restarted, [guest])
         self.assertFalse(any("systemctl reboot" in command for command in system.commands))
-        self.assertTrue(any("Restarted by Proxmox (VM 201 on pve03)" in line for line in system.said))
+        self.assertTrue(any("Rebooted by Proxmox (VM 201 on pve03)" in line for line in system.said))
         # Never answering: said, to be looked at in Proxmox
         system = self.system(ssh=lambda argv: Result(255, "", "Connection refused"))
         with self.assertRaisesRegex(Stop, "ten minutes"):

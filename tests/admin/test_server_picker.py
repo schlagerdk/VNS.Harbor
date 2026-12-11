@@ -164,7 +164,7 @@ check(JSON.stringify(resizeProblems({ cpus: "6", memory: "12", disks: { scsi0: "
 // Past its room: not refused, but said to wait for its restart (room is made for them in Proxmox)
 check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "30" } }, sized)),
 	JSON.stringify({ memory: "Not below 8 GB while it runs.", scsi0: "Only grows: 40 GB now." }));
-check(resizeWaits({ cpus: "9" }, sized), "More than 8 CPUs waits for its restart in Proxmox: Harbor makes room for them, and Health says it waits.");
+check(resizeWaits({ cpus: "9" }, sized), "More than 8 CPUs waits for its reboot: Harbor makes room for them in Proxmox, and Health offers the reboot.");
 check(resizeWaits({ cpus: "8" }, sized), "");
 check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, cpu_hotplug: false, memory_hotplug: false, disks: [] }).cpus, "Its node has 128.");
 """

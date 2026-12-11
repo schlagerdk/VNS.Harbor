@@ -1971,7 +1971,7 @@ const iconPaths = {
 const ACTION_TONES = [
 	["gray", /^(Back|Cancel|Copy link)$/],
 	["red", /^(Delete|Remove|Stop|Clear|Reset|Turn off|Blocking|Purge|Drop|Cancel move)(?!\w)/],
-	["orange", /^(Restart|Reload|Switch over|Take over)(?!\w)/],
+	["orange", /^(Restart|Reboot|Reload|Switch over|Take over)(?!\w)/],
 	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
 	["teal", /^(Check|Test|Measure|Send test|Send a test|Verify)(?!\w)/],
 	// Settings changed: gray for now, not purple (1.0.194, tried as fewer colours on a page)
@@ -12189,7 +12189,7 @@ $("#form-dialog-ok").addEventListener("click", () => {
 let healthData = null;
 let healthDays = 1;
 // Each measure its own hue in the charts over time; a tile now is coloured by how it is (healthLevel)
-const HEALTH_NAMES = { disk: "Disk almost full", memory: "Memory almost full", swap: "Swap in use", updates: "Updates waiting", reboot: "Restart needed" };
+const HEALTH_NAMES = { disk: "Disk almost full", memory: "Memory almost full", swap: "Swap in use", updates: "Updates waiting", reboot: "Reboot needed" };
 const HEALTH_TONES = { memory: "var(--blue)", swap: "var(--purple)", load: "#8b93f8", disk: "#39c5bb" };
 // How a measure is now, as its tile's colour: green with room to spare, amber from 85 % of its limit, red at its limit
 // (without a limit, 75 % and 90 %); past: its alert is open, red whatever the number
@@ -12381,8 +12381,11 @@ function healthHardware(server) {
 		const waiting = waitingText(vm);
 		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
 		const off = !vm.cpu_hotplug || !vm.memory_hotplug;
-		if (waiting) show(row("restart", "Waits for a restart", `${waiting} in Proxmox: ${off ? "hotplug of CPUs and memory is off" : "Proxmox could not add it while it runs"}`));
-		if (pending) show(row("restart", "Hotplug after a restart", "CPUs and memory can be added while it runs once the VM has restarted in Proxmox",
+		// Rebooted from here when something waits for it (through Proxmox, which takes it in), not only from Servers
+		const reboot = () => tonedButton("Reboot…", "restart", "orange", () => run(() => server ? restartListedServer({ name: server }) : restartServer()));
+		if (waiting) show(row("restart", "Waits for a reboot", `${waiting} in Proxmox: ${off ? "hotplug of CPUs and memory is off" : "Proxmox could not add it while it runs"}`,
+			...(pending ? [] : [reboot()])));
+		if (pending) show(row("restart", "Hotplug after a reboot", "CPUs and memory can be added while it runs once the VM has rebooted in Proxmox", reboot(),
 			tonedButton("Change…", "pencil", "gray", () => run(() => askHotplug(server, vm)))));
 		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's restart",
 			tonedButton("Turn on hotplug…", "cpu", "green", () => run(() => askHotplug(server, vm)))));
@@ -12419,7 +12422,7 @@ function proxmoxSizeText(vm) {
 // What waits for a VM's restart of what is typed: CPUs past the room hotplug has for them while it runs ("": none)
 function resizeWaits(values, vm) {
 	return vm.kind === "qemu" && vm.cpu_hotplug && Number(values.cpus) > vm.max_cpus
-		? `More than ${vm.max_cpus} CPUs waits for its restart in Proxmox: Harbor makes room for them, and Health says it waits.` : "";
+		? `More than ${vm.max_cpus} CPUs waits for its reboot: Harbor makes room for them in Proxmox, and Health offers the reboot.` : "";
 }
 // What is wrong with a size typed for a VM or container, by field ("cpus", "memory", a disk's key): said as it is typed.
 // As Proxmox takes it: CPUs within a VM's room while hotplug is on, memory not lowered while it runs, disks only grown
@@ -12476,7 +12479,7 @@ async function askResize(server, vm) {
 	};
 	const live = !qemu ? `All of it is taken while it runs. CPUs: ${vm.cores ? `those it sees${vm.cpulimit ? ", and its CPU limit with them" : ""}` : "its CPU limit; it sees all its node's, as now"}.`
 		: vm.cpu_hotplug && vm.memory_hotplug ? "CPUs and memory are added while it runs, and disks grow at once; the server then takes them in use."
-		: "Disks grow at once and the server takes them in use; CPUs and memory wait for its restart in Proxmox, as hotplug is off.";
+		: "Disks grow at once and the server takes them in use; CPUs and memory wait for its reboot, as hotplug is off.";
 	const hint = el("p", { className: "hint", textContent: live });
 	openFormDialog({ icon: "server", title: `Change ${name}`, ok: "Save",
 		text: `${qemu ? "VM" : "Container"} ${vm.vmid} in Proxmox: ${proxmoxSizeText(vm)}.`,
@@ -12536,7 +12539,7 @@ async function askHotplug(server, vm) {
 	};
 	room.addEventListener("input", judge);
 	openFormDialog({ icon: "cpu", title: pending ? `Room for CPUs on ${name}` : `Turn on hotplug for ${name}`, ok: pending ? "Save" : "Turn on hotplug",
-		text: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs. It takes effect at its next restart in Proxmox, which you choose.`,
+		text: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs. It takes effect at its next reboot, which you choose (Reboot… on Health or Servers).`,
 		fields: [el("div", { className: "ns-grid" },
 			el("label", {}, "CPUs in use", lockedValue(String(vm.vcpus))),
 			el("label", {}, "Up to", room, problem)),
@@ -12775,7 +12778,7 @@ function healthUpdatesCard(updates) {
 			: "Nothing installs updates by itself here: turn on the automatic security updates, so a hole is closed without waiting for someone.",
 		actions: [tonedButton("Check now", "search", "blue", checkHealthUpdates),
 			...(updates.count ? [tonedButton("Install updates…", "download", "green", () => askOsUpdate(updates))] : []),
-			...(updates.reboot ? [tonedButton("Restart…", "restart", "orange", restartServer)] : []),
+			...(updates.reboot ? [tonedButton("Reboot…", "restart", "orange", restartServer)] : []),
 			updates.unattended ? tonedButton("Turn off automatic security updates…", "stop", "red", turnOffUnattended)
 				: tonedButton("Turn on automatic security updates…", "shield", "purple", turnOnUnattended)] });
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
@@ -12783,8 +12786,8 @@ function healthUpdatesCard(updates) {
 		el("span", { className: "crontab-chip " + (updates.unattended ? "ok" : "warn") }, svgIcon(updates.unattended ? "check" : "alert"), updates.unattended ? "Automatic security updates on" : "Automatic security updates off"),
 		el("span", { className: "crontab-chip " + (security ? "bad" : "ok") }, svgIcon("shield"), `${security} security update${security === 1 ? "" : "s"}`),
 		el("span", { className: "crontab-chip" }, svgIcon("package"), `${other} other update${other === 1 ? "" : "s"}`),
-		...(updates.reboot ? [el("span", { className: "crontab-chip warn", title: updates.reboot_packages.join(", ") }, svgIcon("restart"), "Restart needed")] : [])));
-	if (updates.reboot) card.append(el("p", { className: "server-action-note", textContent: "The server asks to be restarted" + (updates.reboot_packages.length ? ` after updating ${updates.reboot_packages.join(", ")}` : "") + ". Restart it when the sites can be away for a minute." }));
+		...(updates.reboot ? [el("span", { className: "crontab-chip warn", title: updates.reboot_packages.join(", ") }, svgIcon("restart"), "Reboot needed")] : [])));
+	if (updates.reboot) card.append(el("p", { className: "server-action-note", textContent: "The server asks to be rebooted" + (updates.reboot_packages.length ? ` after updating ${updates.reboot_packages.join(", ")}` : "") + ". Reboot it when the sites can be away for a minute." }));
 	if (updates.packages.length) {
 		const rows = el("ul", { className: "health-packages", hidden: true }, ...updates.packages.map((item) => el("li", {},
 			el("code", { textContent: item.name }), el("span", { textContent: item.version }),
@@ -12834,18 +12837,18 @@ function askOsUpdate(updates, start = null, serves = "the sites") {
 // The server restarted, as an update asks: the page waits (the update's overlay) until it runs in a new boot, then reads
 // its updates again. A member chosen at the top is restarted through the master, which waits for it the same way
 async function restartListedServer(item) {
-	if (!await ask({ title: `Restart ${item.name}?`, message: `${item.name} restarts: its sites, SQL Server and admin are away for the minute or two it takes, and start again by themselves. Type ${item.name} to confirm.`,
-		match: item.name, ok: "Restart" })) return;
+	if (!await ask({ title: `Reboot ${item.name}?`, message: `${item.name} reboots: its sites, SQL Server and admin are away for the minute or two it takes, and start again by themselves. Type ${item.name} to confirm.`,
+		match: item.name, ok: "Reboot" })) return;
 	await runServers({ action: "reboot", name: item.name });
 }
 async function restartServer() {
 	const name = pickedServer || PAGE_AS_LOADED.heading || "the server";
 	// Its name typed first, as for the other actions that cannot be taken back while they run
-	if (!await ask({ title: `Restart ${name}?`, message: `${name} restarts: its sites, SQL Server and this admin are away for the minute or two it takes, and start again by themselves. Type ${name} to confirm.`,
-		match: name, ok: "Restart" })) return;
+	if (!await ask({ title: `Reboot ${name}?`, message: `${name} reboots: its sites, SQL Server and this admin are away for the minute or two it takes, and start again by themselves. Type ${name} to confirm.`,
+		match: name, ok: "Reboot" })) return;
 	const { boot } = await api("/api/health/reboot", { json: {} });
 	const overlay = $("#system-update-overlay");
-	$("#system-update-title").textContent = `Restarting ${name}`;
+	$("#system-update-title").textContent = `Rebooting ${name}`;
 	$("#system-update-message").textContent = "Please wait. The page goes on by itself when the server is back.";
 	for (const id of ["#system-update-versions-line", "#system-update-step", "#system-update-output", "#system-update-close", "#system-update-reload"]) $(id).hidden = true;
 	overlay.classList.remove("failed");
@@ -12863,7 +12866,7 @@ async function restartServer() {
 		return;
 	}
 	$("#system-update-title").textContent = "Not back yet";
-	$("#system-update-message").textContent = `${name} has not answered within ten minutes of its restart: look at it in Proxmox.`;
+	$("#system-update-message").textContent = `${name} has not answered within ten minutes of its reboot: look at it in Proxmox.`;
 	$(".update-spinner").hidden = true;
 	overlay.classList.add("failed");
 	$("#system-update-close").hidden = false;
@@ -12953,7 +12956,7 @@ function askHealthAlerts(alerts) {
 		el("p", { className: "hint", textContent: "A percent from 10 to 99, or 0 to leave it out." }),
 		el("div", { className: "ns-section", textContent: "Updates" }),
 		el("div", { className: "crontab-output health-updates-choice", role: "group", ariaLabel: "Updates" }, ...segments),
-		checkOption("reboot", "Restart needed", "When an update asks for the server to be restarted", alerts.reboot, "restart", "amber"),
+		checkOption("reboot", "Reboot needed", "When an update asks for the server to be rebooted", alerts.reboot, "restart", "amber"),
 		...(alerts.mail ? [] : [el("p", { className: "server-action-note", textContent: "No mail server is set up yet: the alerts are sent once one is (Mail server, under Notifications)." })]),
 	];
 	const typed = (form) => ({ enabled: true, emails: typedEmails(form), disk: parseInt(form.elements.disk.value, 10) || 0, memory: parseInt(form.elements.memory.value, 10) || 0,
@@ -16938,18 +16941,18 @@ async function mailServerHealth(box, note) {
 		const waiting = updates ? (updates.security ? `${updates.security} security update${updates.security === 1 ? "" : "s"}` : updates.count ? `${updates.count} update${updates.count === 1 ? "" : "s"}` : "") : "";
 		const said = !updates ? "apt's updates could not be read."
 			: [waiting ? `${waiting} waiting${updates.unattended && updates.security ? ": unattended-upgrades installs the security ones by itself" : ""}.` : "Nothing waits.",
-				...(updates.reboot ? ["It asks to be restarted after an update."] : [])].join(" ");
+				...(updates.reboot ? ["It asks to be rebooted after an update."] : [])].join(" ");
 		box.replaceChildren(el("div", { className: "health-tiles mail-health-tiles" }, ...healthTiles(now, limits, past)),
 			el("div", { className: "relay-row mail-update-row" },
 				el("span", { className: "dns-chip mail-state " + (!updates ? "unknown" : updates.reboot ? "bad" : waiting ? "warn" : "ok"),
-					textContent: !updates ? "Unknown" : updates.reboot ? "Restart needed" : waiting ? "Updates waiting" : "Up to date" }),
+					textContent: !updates ? "Unknown" : updates.reboot ? "Reboot needed" : waiting ? "Updates waiting" : "Up to date" }),
 				el("span", { className: "relay-label-text", textContent: said, title: (updates?.packages || []).map((item) => item.name).join(", ") }),
 				// Installed and restarted from here, as Updates does on a Harbor server: over SSH, in the step window
 				el("span", { className: "mail-os-actions" },
 					...(updates?.count ? [tonedButton("Install updates…", "download", "green", () => askOsUpdate(updates,
 						async (scope) => afterServers(await runServers({ action: "mail_os_update", name: found.server, scope }), () => run(showMailStatus)), "mail"))] : []),
-					...(updates?.reboot ? [tonedButton("Restart…", "restart", "orange", async () => {
-						if (!await ask({ title: `Restart ${found.server}?`, message: `The mail server restarts: mail waits at its senders for the minute or two it is away, and mailcow's containers start again with Docker.`, input: false, ok: "Restart" })) return;
+					...(updates?.reboot ? [tonedButton("Reboot…", "restart", "orange", async () => {
+						if (!await ask({ title: `Reboot ${found.server}?`, message: `The mail server reboots: mail waits at its senders for the minute or two it is away, and mailcow's containers start again with Docker.`, input: false, ok: "Reboot" })) return;
 						afterServers(await runServers({ action: "mail_reboot", name: found.server }), () => run(showMailStatus));
 					})] : []))));
 	} catch (failure) {
@@ -22592,12 +22595,17 @@ document.addEventListener("keydown", (event) => {
 // ------------------------------------------------------------------ servers (harbor servers)
 // Other servers Harbor works with: added with a password once, then reached with Harbor's own key
 
+// Servers read anew more than once at a time (a task's end, and its window closed): only the newest read is drawn. One
+// begun before a change and answered after it drew the card as it was (Web Server kept saying Hosts sites)
+let serversRead = 0;
 async function openServers() {
 	const list = $("#servers-list");
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Asking the servers…"));
+	const read = ++serversRead;
 	try {
 		const [data] = await Promise.all([api("/api/servers"), pickedServer ? null : loadProxmoxSettings()]);
+		if (read !== serversRead) return;
 		// Kept for Set up: the servers one can be moved from
 		serversListed = data.servers;
 		$("#servers-release").textContent = data.release ? `This server runs Harbor ${data.release}` : "Other servers this Harbor works with";
@@ -22647,6 +22655,8 @@ async function openServers() {
 			el("span", { className: "servers-group-title", textContent: "Proxmox" }),
 			el("span", { className: "servers-group-sub", textContent: "The cluster the servers run on: a new VM from its template, added here as an empty server" })),
 		belowActions(await proxmoxCard())];
+		// A newer read begun meanwhile draws them
+		if (read !== serversRead) return;
 		list.replaceChildren(...group("server", "Linux", master ? "Its members, and the servers Harbor installs and updates from here"
 			: pickedServer ? "The other members, made known here by Harbor Master, and the servers of its own" : "Harbor runs there: it installs and updates it from here", linux), addLinux,
 			...group("windows", "Windows", master ? "Shares and their logins: their sites listed on Web Server" : "Shares and their logins, to import, copy or list sites from", windows), addWindows,
@@ -22787,7 +22797,7 @@ function serverCard(item, release) {
 	// No Shell here: Terminal's server picker opens one on any server
 	// Restarted whenever it is wanted (not only when an update asks), its name typed first: this server as Updates does it,
 	// another as a task that waits until it answers again
-	if (item.reachable) actions.push(tonedButton("Restart…", "restart", "orange", () => run(() => item.this ? restartServer() : restartListedServer(item))));
+	if (item.reachable) actions.push(tonedButton("Reboot…", "restart", "orange", () => run(() => item.this ? restartServer() : restartListedServer(item))));
 	actions.push(tonedButton("Edit…", "pencil", "amber", () => askEditServer(item)));
 	actions.push(Object.assign(tonedButton("Remove…", "trash", "red", () => askRemoveServer(item)), { className: "tool-danger" }));
 	// Its main actions as buttons (Open admin, Update, Set up, Trust new key), the rest in More

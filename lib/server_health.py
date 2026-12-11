@@ -10,7 +10,7 @@ reads the OS updates once an hour, and, while the alerts are on, mails what cros
   memory    memory used past its percent, two samples in a row (not a moment's peak)
   swap      swap used past its percent
   updates   security updates waiting (or any updates, as chosen)
-  reboot    the server asks to be restarted after an update
+  reboot    the server asks to be rebooted after an update
 
   server_health.py --run             a sample, the updates when due, and the alerts (cron runs this)
   server_health.py --json            how the server is now, with the samples, as JSON (the admin's Health)
@@ -59,7 +59,7 @@ CHECKS = {
 	"memory": "Memory almost full",
 	"swap": "Swap in use",
 	"updates": "Updates waiting",
-	"reboot": "Restart needed",
+	"reboot": "Reboot needed",
 }
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -116,7 +116,7 @@ def validate_settings(data):
 	if data["updates"] not in ("security", "any", "off"):
 		raise ValueError("Updates are security, any or off")
 	if not isinstance(data["reboot"], bool):
-		raise ValueError("Restart needed is on or off")
+		raise ValueError("Reboot needed is on or off")
 	return data
 
 
@@ -161,16 +161,33 @@ CONTAINER = Path("/run/systemd/container")
 CPU_STAT = Path("/sys/fs/cgroup/cpu.stat")
 
 
-def container_busy(window=1.0, stat=CPU_STAT, marker=CONTAINER, sleep=time.sleep, clock=time.monotonic):
-	"""In a container (LXC): the CPUs it keeps busy, from its own cgroup's CPU time over a second. Its /proc/loadavg is
-	its node's, every container's and the node's own work in it (a quiet container on a busy node showed 126 %).
-	None outside one, or where its cgroup is not read"""
+CPU_READINGS = "cpu-usage.json"
+
+
+def container_busy(window=1.0, stat=CPU_STAT, marker=CONTAINER, sleep=time.sleep, clock=time.time, state=None, keep=False):
+	"""In a container (LXC): the CPUs it keeps busy, from its own cgroup's CPU time. Its /proc/loadavg is its node's,
+	every container's and the node's own work in it (a quiet container on a busy node showed 126 %). Over the minutes
+	since a reading the samples keep (state, written with keep): a second's showed Health's own reading, and the
+	members' read through a master at once, as busy (91 % where Proxmox said 0.02 %). Over a second only before there
+	is one. None outside a container, or where its cgroup is not read"""
 	try:
 		if marker.read_text().strip() != "lxc":
 			return None
 		def used():
 			return int(next(line.split()[1] for line in stat.read_text().splitlines() if line.startswith("usage_usec ")))
 		first, started = used(), clock()
+	except (OSError, ValueError, StopIteration):
+		return None
+	if state is not None:
+		path = Path(state) / CPU_READINGS
+		readings = [item for item in read_json(path, []) if isinstance(item, dict) and isinstance(item.get("usec"), int) and isinstance(item.get("at"), (int, float))]
+		# The newest at least half a minute old, and no more than a quarter of an hour
+		earlier = next((item for item in reversed(readings) if 30 <= started - item["at"] <= 900 and item["usec"] <= first), None)
+		if keep:
+			write_json(path, [*readings[-2:], {"usec": first, "at": started}])
+		if earlier:
+			return round((first - earlier["usec"]) / 1e6 / (started - earlier["at"]), 2)
+	try:
 		sleep(window)
 		second, ended = used(), clock()
 	except (OSError, ValueError, StopIteration):
@@ -178,9 +195,9 @@ def container_busy(window=1.0, stat=CPU_STAT, marker=CONTAINER, sleep=time.sleep
 	return round(max(0, second - first) / 1e6 / max(ended - started, 1e-3), 2)
 
 
-def sample(now=None):
+def sample(now=None, state=None, keep=False):
 	# The load: the work running or waiting, as the node has it; in a container the CPUs it keeps busy itself (load_kind)
-	busy = container_busy()
+	busy = container_busy(state=state, keep=keep)
 	load = float(Path("/proc/loadavg").read_text().split()[0]) if busy is None else busy
 	return {"at": int(now or time.time()), "load": load, **({"load_kind": "busy"} if busy is not None else {}),
 		"cpus": os.cpu_count() or 1, **memory(), "disks": disks()}
@@ -413,7 +430,7 @@ def problems(current, found_updates, settings, before=None):
 			wrong["updates"] = f"{count} {kind}{'' if count == 1 else 's'} waiting" + ("" if found_updates["unattended"] else ", and they are not installed by themselves")
 		if settings["reboot"] and found_updates["reboot"]:
 			names = ", ".join(found_updates["reboot_packages"][:5])
-			wrong["reboot"] = "The server asks to be restarted" + (f" after updating {names}" if names else "")
+			wrong["reboot"] = "The server asks to be rebooted" + (f" after updating {names}" if names else "")
 	return wrong
 
 
@@ -428,7 +445,7 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 	Path(state).mkdir(parents=True, exist_ok=True)
 	with open(Path(state) / "lock", "w") as lock:
 		fcntl.flock(lock, fcntl.LOCK_EX)
-		current = current or sample(now)
+		current = current or sample(now, state=state, keep=True)
 		samples = [item for item in read_json(Path(state) / "samples.json", []) if isinstance(item, dict) and item.get("at", 0) > now - KEEP]
 		samples.append(current)
 		write_json(Path(state) / "samples.json", samples)
@@ -585,7 +602,7 @@ def mail_tried(path, now, error):
 # ---- what the admin shows
 def overview(state=STATE):
 	saved = read_json(Path(state) / "alerts.json", {})
-	return {"now": sample(), "samples": read_json(Path(state) / "samples.json", []), "updates": read_json(Path(state) / "updates.json", None),
+	return {"now": sample(state=state), "samples": read_json(Path(state) / "samples.json", []), "updates": read_json(Path(state) / "updates.json", None),
 			"sites": site_overview(read_json(Path(state) / "sites.json", []), sites_now(), int(time.time())),
 			"open": saved.get("open") or {}, "mail_error": saved.get("mail_error"), "installed": CRON.is_file(), "settings": load_settings()}
 

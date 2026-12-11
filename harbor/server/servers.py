@@ -262,14 +262,14 @@ def reboot(system, name, sleep=time.sleep, connection=None):
     from harbor.server import proxmox
     entry = server(system, name)
     settings, guest = proxmox_guest(system, entry["host"], connection)
-    system.plan([f"Restart {name}", "Wait for it to answer"])
-    system.step(f"Restart {name}")
+    system.plan([f"Reboot {name}", "Wait for it to answer"])
+    system.step(f"Reboot {name}")
     if guest:
         try:
             proxmox.restart(settings, guest, connection)
         except proxmox.ProxmoxError as error:
             raise Stop(f"Proxmox: {error}") from None
-        system.say(f"Restarted by Proxmox ({'VM' if guest['kind'] == 'qemu' else 'container'} {guest['vmid']} on {guest['node']}): what waited for a restart is taken in.")
+        system.say(f"Rebooted by Proxmox ({'VM' if guest['kind'] == 'qemu' else 'container'} {guest['vmid']} on {guest['node']}): what waited for a restart is taken in.")
     else:
         # A moment later, so the SSH session ends before the server goes
         remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
@@ -280,7 +280,7 @@ def reboot(system, name, sleep=time.sleep, connection=None):
             system.say(f"{name} is back.")
             return
         sleep(5)
-    raise Stop(f"{name} did not answer within ten minutes of its restart: look at it in Proxmox.")
+    raise Stop(f"{name} did not answer within ten minutes of its reboot: look at it in Proxmox.")
 
 
 def remote(system, entry, command, input=None, check=True, capture=True):

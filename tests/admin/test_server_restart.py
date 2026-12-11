@@ -42,7 +42,7 @@ class ServerRestartTests(unittest.TestCase):
 	def test_the_restart_is_put_off_a_moment_and_said_with_the_boot_it_leaves(self):
 		self.assertEqual(self.namespace["api_health_reboot"](), {"boot": "first-boot"})
 		self.assertEqual(self.ran, [["systemd-run", "--on-active=5", "systemctl", "reboot"]], "the answer reaches the page before it goes")
-		self.assertEqual(self.audited, ["Restarted the server"])
+		self.assertEqual(self.audited, ["Rebooted the server"])
 
 	def test_the_page_learns_the_boot_it_is_in_without_restarting(self):
 		self.request.method = "GET"
@@ -54,7 +54,7 @@ class ServerRestartTests(unittest.TestCase):
 		"""Only the mail server had Restart…: a Harbor server's OS updates said Restart needed and offered nothing"""
 		source = JS.read_text()
 		card = source[source.index("function healthUpdatesCard("):source.index("const OS_UPDATE_RESTARTS")]
-		self.assertRegex(card, re.escape('...(updates.reboot ? [tonedButton("Restart…", "restart", "orange", restartServer)] : [])'))
+		self.assertRegex(card, re.escape('...(updates.reboot ? [tonedButton("Reboot…", "restart", "orange", restartServer)] : [])'))
 		self.assertIn('api("/api/health/reboot", { json: {} })', source)
 
 

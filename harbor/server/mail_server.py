@@ -897,8 +897,8 @@ def reboot(system, name):
     """The mail server restarted: mailcow's containers start again with Docker. Mail sent meanwhile waits at the sender"""
     from harbor.server.servers import remote
     entry = _entry(system, name)
-    system.plan([f"Restart {name}", "Wait for it to answer", "Wait for mailcow to answer"])
-    system.step(f"Restart {name}")
+    system.plan([f"Reboot {name}", "Wait for it to answer", "Wait for mailcow to answer"])
+    system.step(f"Reboot {name}")
     remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
     system.step("Wait for it to answer")
     time.sleep(20)
@@ -907,7 +907,7 @@ def reboot(system, name):
             break
         time.sleep(5)
     else:
-        raise Stop(f"{name} did not answer within three minutes of its restart: look at it in Proxmox.")
+        raise Stop(f"{name} did not answer within three minutes of its reboot: look at it in Proxmox.")
     # The server answering is not mailcow answering: its containers start after it, and its API says 502 until they
     # run, which Mail showed when it was said to be back at once (1.0.231)
     system.step("Wait for mailcow to answer")

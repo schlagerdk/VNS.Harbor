@@ -84,9 +84,11 @@ class ServerToolCommandTests(unittest.TestCase):
                          ["servers", "remove", "linux-02", "--uninstall"])
         self.assertEqual(self.ns["servers_command"]({"action": "remove", "name": "linux-02", "uninstall": "yes"})[1][2:], ["servers", "remove", "linux-02"])
         for data in ({"action": "add", "name": "Linux 02", "host": "x"}, {"action": "add", "name": "a", "host": "x;id"},
-                     {"action": "add", "name": "a", "host": "x", "port": "22; id"}, {"action": "reboot", "name": "a"}):
+                     {"action": "add", "name": "a", "host": "x", "port": "22; id"}, {"action": "explode", "name": "a"}):
             with self.assertRaises(BadRequest):
                 self.ns["servers_command"](data)
+        # Restart… on a server: a task that restarts it (through Proxmox where it is connected) and waits for it
+        self.assertEqual(self.ns["servers_command"]({"action": "reboot", "name": "linux-02"})[1][2:], ["servers", "reboot", "linux-02"])
 
     def test_set_up_and_move(self):
         """An empty server set up as a Harbor of its own (the password only in the task's environment), or given another"""

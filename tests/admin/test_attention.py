@@ -77,7 +77,7 @@ class AttentionTests(unittest.TestCase):
 		self.assertEqual(found["usage"]["tone"], "amber")
 		self.assertEqual(found["notifications"]["title"], "Could not be mailed: Job alerts")
 		# The OS's updates and restart on Updates, beside Harbor's own, counted apart for the master's badge
-		self.assertEqual(found["updates"], {"count": 3, "tone": "amber", "title": "Harbor v9.9.9 is out\n3 security updates for the OS\nThe server needs a restart",
+		self.assertEqual(found["updates"], {"count": 3, "tone": "amber", "title": "Harbor v9.9.9 is out\n3 security updates for the OS\nThe server needs a reboot",
 											"focus": ["harbor", "os-updates"], "os": 2})
 
 	def test_a_mail_error_put_right_since_shows_no_badge(self):
@@ -128,7 +128,7 @@ class AttentionTests(unittest.TestCase):
 
 	def test_only_updates_waiting_is_amber(self):
 		self.write("health/updates.json", {"security": 0, "reboot": True})
-		self.assertEqual(lifted(self.state)()["updates"], {"count": 1, "tone": "amber", "title": "The server needs a restart", "focus": ["os-updates"], "os": 1})
+		self.assertEqual(lifted(self.state)()["updates"], {"count": 1, "tone": "amber", "title": "The server needs a reboot", "focus": ["os-updates"], "os": 1})
 
 	def test_security_updates_installed_by_themselves_wait_as_the_mail_does(self):
 		"""linux-02's 4 security updates showed 1 on Health, its card Fine and Health not in its menu: unattended-upgrades

@@ -8462,9 +8462,9 @@ def servers_command(data):
         return (f"Install the security updates on {name}" if scope == "security" else f"Install the OS updates on {name}"), harbor + ["mail-os-update", name, scope], {}
     if action == "reboot":
         # Restarted from Servers, its name typed first in the page; waited for until it answers
-        return f"Restart {name}", harbor + ["reboot", name], {}
+        return f"Reboot {name}", harbor + ["reboot", name], {}
     if action == "mail_reboot":
-        return f"Restart {name}", harbor + ["mail-reboot", name], {}
+        return f"Reboot {name}", harbor + ["mail-reboot", name], {}
     if action == "mail_relay":
         # Who may send without a login: the networks (their names kept here, with Mail's settings), or the two files
         # as typed (Advanced)
@@ -8732,7 +8732,7 @@ def api_health_reboot():
     if not failed:
         try:
             proxmox.restart(settings, guest)
-            audit(f"Restarted the server through Proxmox ({guest['kind']} {guest['vmid']})")
+            audit(f"Rebooted the server through Proxmox ({guest['kind']} {guest['vmid']})")
             return jsonify(boot=booted)
         except proxmox.ProxmoxError:
             app.logger.exception("reboot through Proxmox")
@@ -8741,7 +8741,7 @@ def api_health_reboot():
     except (OSError, subprocess.SubprocessError):
         app.logger.exception("reboot")
         return error("The restart could not be started. Inspect the admin app log.", 502)
-    audit("Restarted the server")
+    audit("Rebooted the server")
     return jsonify(boot=booted)
 
 
@@ -8890,7 +8890,7 @@ def api_attention():
     if "reboot" in opened:
         note("updates", "red", said(opened["reboot"]), focus=["os-updates"], key="reboot", seen=" ".join(os_updates.get("reboot_packages") or []) or "reboot")
     elif os_updates.get("reboot"):
-        note("updates", "amber", "The server needs a restart", focus=["os-updates"], key="reboot", seen=" ".join(os_updates.get("reboot_packages") or []) or "reboot")
+        note("updates", "amber", "The server needs a reboot", focus=["os-updates"], key="reboot", seen=" ".join(os_updates.get("reboot_packages") or []) or "reboot")
     jobs = saved(_cron_watch.read_json, _cron_watch.STATE / "alerts.json")
     failing = jobs.get("open") if isinstance(jobs.get("open"), dict) else {}
     if failing:

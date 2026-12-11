@@ -2,6 +2,23 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.257] - Unreleased
+
+### Added
+- Health: Reboot… on a VM's row when something waits for a reboot (Waits for a reboot, Hotplug after a reboot), so the
+  change is taken in from there, through Proxmox, without going to Servers
+
+### Changed
+- Restart of a server is called Reboot everywhere (Servers, Updates, the mail server, Health, its task and alerts)
+
+### Fixed
+- Servers: a card kept its old state after a change (Web Server said Hosts sites after Hosts no sites was saved): two
+  reads at once, and the older answered last. Only the newest read is drawn now
+- Health in a container: its CPU over the minutes since the last sample, not over the second Health reads it. That
+  second held Health's own reading, and on a master the members' read at the same time: a quiet container showed 91 %
+  where Proxmox said 0.02 %
+- Tests: Servers' reboot action is known now, so the test that refused it as unknown refuses another (CI failed on it)
+
 ## [1.0.256] - 2026-12-11
 
 ### Added
