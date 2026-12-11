@@ -241,14 +241,38 @@ def login_methods(system, entry):
     return {item.strip() for item in found[1].split(",") if item.strip()} if found else None
 
 
-def reboot(system, name, sleep=time.sleep):
+def proxmox_guest(system, host, connection=None):
+    """The VM or container Proxmox has at host, with Proxmox's settings: (settings, guest), or (None, None) where no
+    cluster is connected, it is not found, or Proxmox does not answer"""
+    from harbor.server import proxmox
+    settings = proxmox.load(system.path(str(proxmox.SETTINGS)))
+    if not settings:
+        return None, None
+    try:
+        guest = proxmox.find_guest(settings, host, connection)
+    except proxmox.ProxmoxError:
+        return None, None
+    return (settings, guest) if guest else (None, None)
+
+
+def reboot(system, name, sleep=time.sleep, connection=None):
     """harbor servers reboot NAME: the server restarted (Servers, Restart…), and waited for until it answers again. Its
-    sites start again by themselves"""
+    sites start again by themselves. Through Proxmox where it is a VM or container there, as Proxmox's Reboot: what
+    waits in its config for a restart (CPUs, sockets, hotplug) is taken in, which a restart inside it does not do"""
+    from harbor.server import proxmox
     entry = server(system, name)
+    settings, guest = proxmox_guest(system, entry["host"], connection)
     system.plan([f"Restart {name}", "Wait for it to answer"])
     system.step(f"Restart {name}")
-    # A moment later, so the SSH session ends before the server goes
-    remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
+    if guest:
+        try:
+            proxmox.restart(settings, guest, connection)
+        except proxmox.ProxmoxError as error:
+            raise Stop(f"Proxmox: {error}") from None
+        system.say(f"Restarted by Proxmox ({'VM' if guest['kind'] == 'qemu' else 'container'} {guest['vmid']} on {guest['node']}): what waited for a restart is taken in.")
+    else:
+        # A moment later, so the SSH session ends before the server goes
+        remote(system, entry, "systemd-run --on-active=2 systemctl reboot >/dev/null", check=False)
     system.step("Wait for it to answer")
     sleep(20)
     for _ in range(108):

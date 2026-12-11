@@ -1122,6 +1122,13 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, sw
 	return hardware(settings, guest, connection)
 
 
+def restart(settings, guest, connection=None):
+	"""A VM or container restarted by Proxmox, as its Reboot button does: shut down and started again, so what waits in
+	its config for a restart (CPUs, sockets, hotplug) is taken in. A restart inside it keeps its VM running, and takes
+	none of it. Proxmox's task, not waited for"""
+	return call(settings, "POST", f"/nodes/{guest['node']}/{guest['kind']}/{guest['vmid']}/status/reboot", {}, connection)
+
+
 def node_topology(settings, node, connection=None):
 	"""A node's CPUs (its threads, as a VM's CPUs count) and the sockets they sit in: {cpus, sockets} (0: not known)"""
 	info = (call(settings, "GET", f"/nodes/{node}/status", connection=connection) or {}).get("cpuinfo") or {}

@@ -8725,6 +8725,17 @@ def api_health_reboot():
     if request.method == "GET":
         return jsonify(boot=boot_id())
     booted = boot_id()
+    # Through Proxmox where it is connected and has this server, as its Reboot: what waits in its config for a restart
+    # (CPUs, sockets, hotplug) is taken in, which a restart inside it does not do
+    from harbor.server import proxmox
+    settings, guest, failed = proxmox_guest_of("") if proxmox.load() else (None, None, True)
+    if not failed:
+        try:
+            proxmox.restart(settings, guest)
+            audit(f"Restarted the server through Proxmox ({guest['kind']} {guest['vmid']})")
+            return jsonify(boot=booted)
+        except proxmox.ProxmoxError:
+            app.logger.exception("reboot through Proxmox")
     try:
         subprocess.run(["systemd-run", "--on-active=5", "systemctl", "reboot"], capture_output=True, text=True, timeout=30, check=True)
     except (OSError, subprocess.SubprocessError):

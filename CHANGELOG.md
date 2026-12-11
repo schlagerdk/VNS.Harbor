@@ -7,6 +7,9 @@ All notable changes to VNS Harbor are listed here, newest first.
 ### Added
 - Servers: Restart… on a server, whenever it is wanted (not only when an update asks), its name typed first. Another
   server is restarted as a task that waits until it answers again
+- A restart from Harbor (Servers, and Updates when an update asks) goes through Proxmox where it is connected and has
+  the server, as its Reboot: what waits in its config for a restart (CPUs, sockets, hotplug) is taken in. A restart
+  inside it kept its VM running and took none of it. Without Proxmox, it restarts inside as before
 
 ### Changed
 - Health in a container: CPU is the CPUs it keeps busy itself, read from its own cgroup over a second. Its load is its

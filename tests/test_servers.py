@@ -72,6 +72,18 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(any(command.endswith("systemd-run --on-active=2 systemctl reboot >/dev/null") for command in system.commands))
         self.assertEqual(len(tries), 3)
         self.assertIn("two is back.", system.said)
+        # A VM in Proxmox: restarted by Proxmox (its Reboot), so what waits in its config for a restart is taken in; a
+        # restart inside it kept its VM running and took none of it
+        from harbor.server import proxmox
+        guest = {"kind": "qemu", "vmid": 201, "node": "pve03"}
+        restarted = []
+        system = self.system(ssh=lambda argv: "")
+        with mock.patch.object(servers, "proxmox_guest", return_value=({"host": "pve"}, guest)), \
+                mock.patch.object(proxmox, "restart", side_effect=lambda settings, found, connection=None: restarted.append(found)):
+            servers.reboot(system, "two", sleep=lambda seconds: None)
+        self.assertEqual(restarted, [guest])
+        self.assertFalse(any("systemctl reboot" in command for command in system.commands))
+        self.assertTrue(any("Restarted by Proxmox (VM 201 on pve03)" in line for line in system.said))
         # Never answering: said, to be looked at in Proxmox
         system = self.system(ssh=lambda argv: Result(255, "", "Connection refused"))
         with self.assertRaisesRegex(Stop, "ten minutes"):
