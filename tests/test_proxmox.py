@@ -53,6 +53,14 @@ class FakeProxmox:
 			data = "UPID:pve01:0001:clone"
 		elif "/tasks/" in path:
 			data = {"status": "stopped", "exitstatus": "OK"}
+		elif path == "/nodes/pve02/status":
+			data = {"cpuinfo": {"cpus": 48}}
+		elif path == "/nodes/pve03/qemu/201/config":
+			data = {"sockets": 2, "cores": 10, "memory": "32768", "numa": 0, "cpu": "host"}
+		elif path == "/nodes/pve03/qemu/201/pending":
+			data = [{"key": "cores", "value": 10}, {"key": "memory", "value": "32768", "pending": "49152"}, {"key": "name", "value": "web-01"}]
+		elif path == "/nodes/pve03/status":
+			data = {"cpuinfo": {"cpus": 32}}
 		elif path == "/denied":
 			return 403, "Permission check failed", json.dumps({"data": None, "message": "Permission check failed (/vms/9000, VM.Clone)\n"})
 		return 200, "OK", json.dumps({"data": data})
@@ -96,6 +104,8 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(config["ipconfig0"], "ip=10.0.0.15/24,gw=10.0.0.1")
 		self.assertEqual(config["memory"], 16384)
 		self.assertEqual(config["sockets"], 2)
+		# CPUs and memory can be added while it runs: as many cores as its node has, those chosen in use
+		self.assertEqual((config["hotplug"], config["numa"], config["cores"], config["vcpus"]), ("network,disk,usb,cpu,memory", 1, 24, 16))
 		# Its own MAC address kept, on the bridge and VLAN chosen
 		self.assertEqual(config["net0"], "virtio=BC:24:11:00:00:05,bridge=vmbr1,tag=3,firewall=1")
 		keys = urllib.parse.unquote(config["sshkeys"]).splitlines()
@@ -108,6 +118,24 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertLess([i for i, (m, path, _) in enumerate(fake.calls) if m == "PUT" and path == "/nodes/pve02/qemu/205/config"][0],
 			order.index("/nodes/pve02/qemu/205/cloudinit"))
 		self.assertEqual(fake.calls[-2][1], "/nodes/pve02/qemu/205/status/start")
+
+	def test_a_vms_hardware_and_what_waits_for_its_restart(self):
+		"""More memory given in Proxmox to a VM without hotplug waits for its restart: said so, and hotplug turned on"""
+		guest = {"kind": "qemu", "node": "pve03", "vmid": 201, "name": "web-01"}
+		found = proxmox.hardware(SETTINGS, guest, FakeProxmox())
+		self.assertEqual((found["cpu_hotplug"], found["memory_hotplug"], found["vcpus"], found["max_cpus"]), (False, False, 20, 20))
+		self.assertEqual(found["waiting"], {"memory": {"now": "32768", "then": "49152"}})
+		fake = FakeProxmox()
+		proxmox.enable_hotplug(SETTINGS, guest, fake)
+		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "cores": 16, "vcpus": 20}), fake.calls)
+		# Hotplug without NUMA adds nothing while it runs; "1" is Proxmox's default, "0" none
+		self.assertEqual(proxmox.hotplugged({"hotplug": "cpu,memory"}), set())
+		self.assertEqual(proxmox.hotplugged({"hotplug": "1", "numa": 1}), {"network", "disk", "usb"})
+		self.assertEqual(proxmox.hotplugged({"hotplug": "0", "numa": 1}), set())
+		# A container takes it all while it runs
+		self.assertEqual(proxmox.hardware(SETTINGS, {"kind": "lxc", "node": "pve02", "vmid": 300}, FakeProxmox())["kind"], "lxc")
+		with self.assertRaises(proxmox.ProxmoxError):
+			proxmox.enable_hotplug(SETTINGS, {"kind": "lxc", "node": "pve02", "vmid": 300}, FakeProxmox())
 
 	def test_a_template_without_cloud_init_is_refused(self):
 		fake = FakeProxmox({**TEMPLATE, "ide2": "none,media=cdrom"})

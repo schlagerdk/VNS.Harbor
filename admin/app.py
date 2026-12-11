@@ -8040,6 +8040,56 @@ def api_proxmox_guest():
     return jsonify(found)
 
 
+def proxmox_guest_of(server):
+    """The VM or container in Proxmox of this server ("") or of one in Servers, by its address; or an error's answer"""
+    from harbor.server import proxmox
+    settings = proxmox.load()
+    if not settings:
+        return None, None, error("No Proxmox cluster is connected.", 404)
+    if server:
+        entry = learnt_servers().get(server) if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", server) else None
+        if not entry or entry.get("kind") == "windows" or not entry.get("host"):
+            return None, None, error("Not a Linux server in Servers.", 404)
+        host = entry["host"]
+    else:
+        try:
+            host = (subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=10).stdout.split() or [""])[0]
+        except (OSError, subprocess.SubprocessError):
+            host = ""
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
+        try:
+            host = socket.gethostbyname(host)
+        except (OSError, UnicodeError):
+            return None, None, error(f"{host or 'This server'} is not found by its name here.")
+    try:
+        guest = proxmox.find_guest(settings, host)
+    except proxmox.ProxmoxError as exc:
+        return None, None, error(f"Proxmox: {exc}", 502)
+    if not guest:
+        return None, None, error(f"Proxmox gives no VM or container the address {host}.", 404)
+    return settings, guest, None
+
+
+@app.route("/api/proxmox/hardware", methods=["GET", "POST"])
+def api_proxmox_hardware():
+    """A server's VM in Proxmox: whether CPUs and memory can be added while it runs, and what waits for its restart (GET);
+    hotplug of both turned on (POST), in effect after its next restart"""
+    require_admin()
+    from harbor.server import proxmox
+    server = str((request.get_json(silent=True) or {}).get("server") or "") if request.method == "POST" else request.args.get("server", "")
+    settings, guest, failed = proxmox_guest_of(server)
+    if failed:
+        return failed
+    try:
+        if request.method == "GET":
+            return jsonify(proxmox.hardware(settings, guest))
+        found = proxmox.enable_hotplug(settings, guest)
+    except proxmox.ProxmoxError as exc:
+        return error(f"Proxmox: {exc}", 502)
+    audit(f"Turned on hotplug of CPUs and memory for VM {guest['vmid']} ({server or 'this server'})")
+    return jsonify(found)
+
+
 @app.route("/api/proxmox/choices")
 def api_proxmox_choices():
     """What New VM chooses among: the templates, the nodes online, the bridges and the next free ID (nothing is chosen for
@@ -8520,6 +8570,18 @@ def api_health():
     except OSError:
         app.logger.exception("health")
         return error("The server's health could not be read.", 502)
+
+
+@app.route("/api/health/hardware")
+def api_health_hardware():
+    """A bigger disk, more CPUs or memory given while it runs and not in use yet (harbor server hardware)"""
+    require_admin()
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "hardware"], capture_output=True, text=True, timeout=60)
+        return jsonify(json.loads(result.stdout.strip().splitlines()[-1]))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        app.logger.exception("health hardware")
+        return error("The server's hardware could not be read.", 502)
 
 
 @app.route("/api/health/updates", methods=["GET", "POST"])
@@ -9036,6 +9098,8 @@ def server_tool_command(data):
         return "Set the sa password", harbor + ["sql", "set-sa-password"], env
     if tool == "sql_update":
         return "Update Microsoft SQL Server", harbor + ["sql", "update-server", "--yes"], env
+    if tool == "hardware":
+        return "Take new hardware in use", harbor + ["server", "hardware", "--apply"], env
     if tool == "sql_uninstall":
         delete = data.get("delete_data") is True
         if delete and data.get("confirmation") != "DELETE":
@@ -10794,7 +10858,7 @@ def terminal_scope(payload):
 
 def terminal_auto_close(payload):
     kind = payload.get("kind")
-    if kind in ("shell", "create_site", "setup_site", "copy_site", "register_env", "create_prod", "sync_env", "data_sync", "data_sync_settings", "move_env", "move_site", "adopt_site", "release_site", "delete_site", "delete_user_made", "change_binding", "prod_action", "dotnet_package", "fix_permissions", "publish_both", "bulk", "update_package", "sql_action", "install_sql_tools", "server_tool", "servers",
+    if kind in ("shell", "server_shell", "create_site", "setup_site", "copy_site", "register_env", "create_prod", "sync_env", "data_sync", "data_sync_settings", "move_env", "move_site", "adopt_site", "release_site", "delete_site", "delete_user_made", "change_binding", "prod_action", "dotnet_package", "fix_permissions", "publish_both", "bulk", "update_package", "sql_action", "install_sql_tools", "server_tool", "servers",
                 # Moving sites and environments from Windows: an action with its steps, not a terminal
                 "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
@@ -11660,7 +11724,8 @@ def build_command(data):
             if not is_admin():
                 return title, user_shell(site, cwd), cwd
             return title, [bash, "-l"], cwd
-        return "Shell: server", [bash, "-l"], "/"
+        # Named by the server, as a shell on another one is: several servers' shells are told apart
+        return "Shell: " + socket.gethostname().split(".")[0], [bash, "-l"], "/"
     if kind == "server_shell":
         # A shell on a Linux server in Servers (its card's More, Shell): over SSH with Harbor's own key, as its login
         # there, an administrator's alone
@@ -14378,6 +14443,61 @@ def windows_site_fs(name, folder, action):
         abort(502, message or "The Windows server refused the request")
     if action in ("save", "mkdir", "newfile", "rename", "delete", "upload"):
         audit(f"Windows site {folder} on {name}: {action} {data.get('path', '')}")
+    if action == "download":
+        return file_response(io.BytesIO(base64.b64decode(response["content"])), os.path.basename(data["path"]))
+    return jsonify(response)
+
+
+@app.route("/api/servers-fs")
+def servers_fs_list():
+    """The servers in Servers whose own files the header's Files open (Linux from /, Windows its share): no status asked"""
+    require_admin()
+    from harbor.core.system import System
+    from harbor.server import servers
+    found = [{"name": name, "kind": "windows" if entry.get("kind") == "windows" else "linux", "member": bool(entry.get("member")),
+              "label": entry.get("share", "") if entry.get("kind") == "windows" else entry.get("host", "")}
+             for name, entry in sorted(servers.servers(System()).items())
+             if entry.get("kind") == "windows" or entry.get("host")]
+    return jsonify(servers=found, name=socket.gethostname().split(".")[0])
+
+
+@app.route("/api/servers-fs/<name>/<action>", methods=["GET", "POST"])
+def servers_fs(name, action):
+    """A server in Servers' own files, from the header's Files: a Linux server's from / over SSH, a Windows server's share
+    over SMB (harbor servers files), answered as this server's own Files are"""
+    require_admin()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
+        abort(404)
+    if action not in ("list", "read", "download", "save", "mkdir", "newfile", "rename", "delete", "upload"):
+        abort(400, "Unknown file action")
+    if request.method == "GET":
+        if action not in ("list", "read", "download"):
+            abort(405)
+        data = {"path": request.args.get("path", "")}
+    elif action == "upload":
+        data = {"path": request.form.get("path", ""), "files": [
+            {"name": upload.filename or "", "content": base64.b64encode(upload.read()).decode("ascii")}
+            for upload in request.files.getlist("files")]}
+    else:
+        data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        abort(400, "Expected a file operation object")
+    data["action"] = action
+    try:
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "files", name],
+                                input=json.dumps(data).encode("utf-8"), capture_output=True, timeout=150)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        app.logger.error("Server file %s failed on %s: %s", action, name, exc)
+        abort(502, f"Could not reach {name}")
+    try:
+        response = json.loads(result.stdout)
+    except ValueError:
+        response = {"error": result.stderr.decode("utf-8", errors="replace").strip() or f"Invalid response from {name}"}
+    if result.returncode or not isinstance(response, dict) or "error" in response:
+        message = response.get("error") if isinstance(response, dict) else None
+        abort(502, message or f"{name} refused the request")
+    if action in ("save", "mkdir", "newfile", "rename", "delete", "upload"):
+        audit(f"Server files on {name}: {action} {data.get('path', '')}")
     if action == "download":
         return file_response(io.BytesIO(base64.b64decode(response["content"])), os.path.basename(data["path"]))
     return jsonify(response)

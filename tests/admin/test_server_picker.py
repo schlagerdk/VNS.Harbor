@@ -51,6 +51,76 @@ check(apiPath("/api/via/x/term", { server: "" }), "/api/via/x/term");
         result = subprocess.run(["node", "-e", master + paths + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_the_headers_files_on_any_server_in_servers(self):
+        """The header's Files chose their server at the top: a member through its own Harbor, any other server in Servers
+        (Linux or Windows) through this one's, wherever the page is"""
+        source = APP.read_text()
+        master = source[source.index("const MASTER_PATHS = "):source.index("// The SQL connection and engine chosen")]
+        paths = source[source.index("const viaPath = "):source.index("const PAGE_AS_LOADED")]
+        urls = source[source.index("const fsUrl = "):source.index("// Where a remote folder's files are")]
+        choices = source[source.index("const SERVER_KIND_LABELS"):source.index("async function showFilesServer")]
+        harness = """
+let serverContext = "test-01", actionServer = "", serverFilesOn = "", serverFilesOther = "", remoteFilesSite = "", serverFiles = true, localFilesRoot = "";
+let currentUser = { master: true };
+const ACTION_PATHS = [], userServerOf = () => "";
+const check = (got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(wanted)); };
+check(fsUrl("list"), "/api/server-fs/list");
+serverFilesOn = "sql-02";
+check(fsUrl("list"), "/api/via/sql-02/server-fs/list");
+serverFilesOn = ""; serverFilesOther = "win-01";
+check(fsUrl("upload"), "/api/servers-fs/win-01/upload");
+check(apiPath("/api/servers-fs", { server: "" }), "/api/servers-fs");
+const servers = [{ name: "sql-02", kind: "linux", member: true, label: "10.0.0.2" }, { name: "mail", kind: "linux", member: false, label: "10.0.0.3" },
+	{ name: "win-01", kind: "windows", member: false, label: "//win/sites" }];
+check(serverChoices(servers, "harbor").map((item) => [item.value, item.label, item.sub]),
+	[["", "harbor", "Harbor Master"], ["sql-02", "sql-02", "Member · 10.0.0.2"], ["mail", "mail", "Linux · 10.0.0.3"], ["win-01", "win-01", "Windows · //win/sites"]]);
+// A shell is never a Windows server's
+check(serverChoices(servers, "harbor", { windows: false }).map((item) => item.value), ["", "sql-02", "mail"]);
+"""
+        result = subprocess.run(["node", "-e", master + paths + urls + choices + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_server_chosen_for_a_shell_finds_its_open_tab(self):
+        """Choosing a server in the terminals opened a new shell each time, though one was open there: its tab is found"""
+        source = APP.read_text()
+        tabs = source[source.index("// The server a shell tab is of"):source.index("function openDockShell")]
+        harness = """
+const found = { name: "harbor", servers: [{ name: "sql-02", kind: "linux", member: true }, { name: "linux-02", kind: "linux", member: false },
+	{ name: "win-01", kind: "windows", member: false }] };
+let tabs = [];
+const terminalTabs = () => tabs;
+const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
+const here = { id: 1, taskTitle: "Shell: harbor", server: "" }, member = { id: 2, taskTitle: "Shell: sql-02", server: "sql-02" },
+	other = { id: 3, taskTitle: "Shell: linux-02", server: "" }, site = { id: 4, taskTitle: "Shell: example", server: "" },
+	gone = { id: 5, taskTitle: "Shell: linux-02", server: "", exited: true };
+check(shellServerOf(here, found), "");
+check(shellServerOf(member, found), "sql-02");
+check(shellServerOf(other, found), "linux-02");
+check(shellServerOf(site, found), null);
+check(shellServerOf({ taskTitle: "Remote shell: x", server: "" }, found), null);
+tabs = [site, gone];
+check(shellTabOf("linux-02", found), null);
+tabs = [site, gone, other, member, here];
+check(shellTabOf("linux-02", found).id, 3);
+check(shellTabOf("sql-02", found).id, 2);
+check(shellTabOf("", found).id, 1);
+"""
+        result = subprocess.run(["node", "-e", tabs + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
+        source = APP.read_text()
+        words = source[source.index("function hardwareText("):source.index("function healthHardware(")]
+        harness = """
+const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
+check(hardwareText({ disks: [{ mount: "/", now_gb: 39, new_gb: 59.9 }], cpus: 2, memory_gb: 16 }), "/ 39 → 59.9 GB · 2 CPUs · 16 GB memory");
+check(hardwareText({ disks: [], cpus: 1, memory_gb: 0 }), "1 CPU");
+check(waitingText({ memory: { now: "32768", then: "49152" }, vcpus: { now: 20, then: 24 } }), "memory 32 GB → 48 GB · vCPUs 20 → 24");
+check(waitingText({}), "");
+"""
+        result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_what_a_badge_is_about_keeps_whose_it_is(self):
         """On the master's Health and Usage every server is shown: what a badge is about is found in its server's section"""
         source = APP.read_text()

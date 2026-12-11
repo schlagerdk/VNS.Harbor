@@ -76,6 +76,8 @@ class TerminalCompletionTests(unittest.TestCase):
         for kind in ("unit_tool", "remote_tool"):
             self.assertFalse(auto_close({"kind": kind, "tool": "check_service"}))
         self.assertTrue(auto_close({"kind": "remote_tool", "tool": "shell"}))
+        # A shell on a server in Servers closes when it is left, as a shell here does
+        self.assertTrue(auto_close({"kind": "server_shell", "name": "linux-02"}))
         self.assertFalse(auto_close({"kind": "apache", "tool": "configtest"}))
         self.assertFalse(auto_close({"kind": "unknown"}))
 

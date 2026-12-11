@@ -25,6 +25,29 @@ def remove_default_page(system):
     system.run("systemctl", "reload", "apache2", check=False)
 
 
+# Ubuntu's apache2 package owns /var/www/html: dpkg makes it again (empty) each time the package is updated, and in
+# /var/www it looks like a site. dpkg is told to leave it out, and an empty one goes; one with files in it stays
+NO_WWW_HTML = "/etc/dpkg/dpkg.cfg.d/harbor-no-www-html"
+NO_WWW_HTML_RULES = ("# Harbor: Ubuntu's apache2 package does not make /var/www/html again (in /var/www it looks like a site)\n"
+                     "path-exclude=/var/www/html\npath-exclude=/var/www/html/*\n")
+
+
+def keep_www_html_out(system):
+    """dpkg told never to make /var/www/html again, and an empty one removed. Whether anything changed"""
+    changed = False
+    rules = system.path(NO_WWW_HTML)
+    if not rules.is_file() or rules.read_text() != NO_WWW_HTML_RULES:
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text(NO_WWW_HTML_RULES)
+        changed = True
+    folder = system.path("/var/www/html")
+    if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+        folder.rmdir()
+        system.say("Removed the empty /var/www/html that Ubuntu's apache2 package made again")
+        changed = True
+    return changed
+
+
 def init(system):
     from harbor.server.apache import install_apache_conf, install_restart, install_tls_policy, set_servername
     system.plan(["Install the packages Harbor needs", *([] if system.which("rclone") else ["Install rclone"]), "Set up Apache",
@@ -46,6 +69,7 @@ def init(system):
     install_apache_conf(system)
     install_restart(system)
     remove_default_page(system)
+    keep_www_html_out(system)
 
     if not system.path(ACME).is_file():
         system.step("Install acme.sh")

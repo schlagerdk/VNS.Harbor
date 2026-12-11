@@ -161,6 +161,12 @@ def after_update(system):
     worked.append(attempt(system, "The server-wide Apache configs were not installed.", "python3", harbor, "server", "install-apache-conf"))
     # Apache started again by systemd when it stops with an error (1.0.187: sites made at once took prod-01's down)
     worked.append(attempt(system, "Apache is not started again by systemd when it stops.", "python3", harbor, "server", "install-apache-restart"))
+    # /var/www/html, which each update of Ubuntu's apache2 package made again, left out by dpkg and an empty one removed
+    from harbor.server.init import keep_www_html_out
+    try:
+        keep_www_html_out(system)
+    except OSError as exc:
+        system.warn(f"/var/www/html was not kept out: {exc}")
     if system.path("/etc/cron.d/vns-keep-alive").is_file() or system.path(INITIALIZED).is_file():
         # The keep-alive job runs the release in use, no longer /vns
         worked.append(attempt(system, "The keep-alive job was not updated.", "python3", f"{LIB}/keep_alive.py", "--install"))

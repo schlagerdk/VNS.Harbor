@@ -567,6 +567,7 @@
     <div class="toolbar files-heading">
       <h2 id="files-title">Files</h2>
       <span class="spacer"></span>
+      <div id="files-server" class="files-server" hidden></div>
       <button id="files-filter" type="button" aria-pressed="true">Show all files</button>
       <button id="files-close" type="button">Close</button>
     </div>
@@ -588,8 +589,9 @@
   <div class="dock-window">
     <div class="dock-bar">
       <div id="tabs"></div>
-      <button id="dock-new" class="ghost small dock-new admin-only" type="button" title="A new shell on this server" aria-label="New shell">+</button>
+      <button id="dock-new" class="ghost small dock-new admin-only" type="button" title="A new shell on the server chosen" aria-label="New shell">+</button>
       <span class="spacer"></span>
+      <div id="dock-server" class="dock-server admin-only" hidden></div>
       <button id="dock-size" class="ghost small" title="Maximize / restore">⤢</button>
       <button id="dock-close" class="ghost small" title="Hide (processes keep running)">✕</button>
     </div>

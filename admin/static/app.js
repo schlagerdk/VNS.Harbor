@@ -878,7 +878,7 @@ const namesServers = () => Boolean(currentUser?.admin) || (currentUser?.create_o
 // Cloudflare's own (/api/dns/…) is the master's; a name's DNS checked for a site (/api/dns?name=) is the server's own
 // /api/attention: the master's own, beside each member's (asked of it by its via path), as the server picker shows them
 const MASTER_PATHS = ["/api/me", "/api/attention", "/api/domains", "/api/master/", "/api/via/", "/api/users", "/api/user-templates", "/api/dns/", "/api/profile", "/api/preferences",
-	"/api/sign-in", "/api/your-address", "/api/windows-sites", "/api/windows-fs/", "/api/mail/"];
+	"/api/sign-in", "/api/your-address", "/api/windows-sites", "/api/windows-fs/", "/api/servers-fs", "/api/mail/"];
 // The SQL connection and engine chosen, kept a server each: one of a member's is not this server's
 // A user's are one list, kept as one: their connections on every server are theirs alike
 const sqlKey = (part, server = "") => `vns-sql-${part}` + (server ? `@${server}` : "");
@@ -1348,6 +1348,8 @@ let remoteFilesSite = "";
 let serverFiles = false;
 // The server the header's Files shows, while it is open (null: closed, its calls go where the page is)
 let serverFilesOn = null;
+// The header's Files on a server in Servers that is no member (a Linux server over SSH, a Windows server's share): its name
+let serverFilesOther = "";
 let localFilesRoot = "";
 let currentView = "sites";
 const views = ["sites", "site", "sql", "server", "dns", "mail"];
@@ -1504,7 +1506,7 @@ window.addEventListener("hashchange", route);
 const go = (hash) => { location.hash = hash; };
 const siteLink = (name) => "#site/" + encodeURIComponent(name);
 const fsUrl = (action) => apiPath(fsUrlHere(action));
-const fsUrlHere = (action) => remoteFilesSite ? remoteFsBase(remoteFilesSite) + action : (serverFiles ? "/api/server-fs/" : "/api/site-fs/" + localFilesRoot.split("/").map(encodeURIComponent).join("/") + "/") + action;
+const fsUrlHere = (action) => remoteFilesSite ? remoteFsBase(remoteFilesSite) + action : (serverFiles ? (serverFilesOther ? `/api/servers-fs/${encodeURIComponent(serverFilesOther)}/` : "/api/server-fs/") : "/api/site-fs/" + localFilesRoot.split("/").map(encodeURIComponent).join("/") + "/") + action;
 // Where a remote folder's files are: an environment's (site@target), or a Windows server's listed site (windows:server/folder)
 function remoteFsBase(ref) {
 	if (ref.startsWith("windows:")) {
@@ -1977,7 +1979,7 @@ const ACTION_TONES = [
 	// Moves or copies data: purple (1.0.194; pink before)
 	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
 	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup)/],
-	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Turn on|Release|Send|Create|Update)(?!\w)/],
+	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Turn on|Release|Send|Create|Update|Take in use)(?!\w)/],
 	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed)(?!\w)/],
 ];
 function toneFor(label, fallback = "") {
@@ -7508,12 +7510,50 @@ async function openFiles(path, remoteSite = "", server = false) {
 	remoteFilesSite = remoteSite;
 	serverFiles = server && !remoteSite;
 	serverFilesOn = serverFiles ? headerServer() : null;
+	serverFilesOther = "";
 	localFilesRoot = remoteSite || serverFiles ? "" : path.replace(/^\/var\/www\//, "").replace(/\/+$/, "");
 	$("#files-search").value = "";
+	$("#files-server").replaceChildren();
+	$("#files-server").hidden = true;
 	await loadFiles(remoteSite || serverFiles ? path : "");
 	$("#files-title").textContent = remoteSite ? `${$("#files-title").dataset.windows ? "Windows" : "Remote"} files · ${remoteLabel(remoteSite)}` : serverFiles ? "Server files" : "Files";
 	if (!filesDialog.open) filesDialog.showModal();
 	focusFilesPath();
+	if (serverFiles) run(showFilesServer);
+}
+
+// The header's Files: the server they are of, chosen at the top of the window. This one, its members (their own
+// Files, through them), and every other server in Servers: a Linux server's from / over SSH, a Windows server's share
+const SERVER_KIND_LABELS = { member: "Member", linux: "Linux", windows: "Windows" };
+function serverChoices(servers, here, { windows = true } = {}) {
+	return [{ value: "", label: here || "This server", sub: currentUser?.master ? "Harbor Master" : "This server" },
+		...servers.filter((item) => windows || item.kind !== "windows").map((item) => ({ value: item.name, label: item.name,
+			sub: [SERVER_KIND_LABELS[item.member ? "member" : item.kind], item.label].filter(Boolean).join(" · ") }))];
+}
+async function showFilesServer() {
+	const box = $("#files-server");
+	if (!currentUser.admin || !serverFiles) return;
+	const { servers, name } = await api("/api/servers-fs", { server: "" });
+	// Closed, or opened on something else, while the list was asked for
+	if (!serverFiles || !filesDialog.open || !servers.length) return;
+	const pick = premiumSelect({ label: "Server", value: serverFilesOther || serverFilesOn || "", className: "files-server-select",
+		options: serverChoices(servers, name) });
+	pick.addEventListener("change", () => run(async () => {
+		const chosen = servers.find((item) => item.name === pick.value);
+		// A member through its own Harbor (as when chosen in Settings); any other over SSH or SMB from this one
+		serverFilesOn = chosen?.member ? chosen.name : "";
+		serverFilesOther = chosen && !chosen.member ? chosen.name : "";
+		$("#files-search").value = "";
+		try {
+			await loadFiles("");
+		} catch (error) {
+			listedFiles = [];
+			renderFiles();
+			throw error;
+		}
+	}));
+	box.replaceChildren(svgIcon("server"), pick);
+	box.hidden = false;
 }
 
 // Monaco is downloaded into static/vendor by harbor admin install/update; without it a plain textarea is used
@@ -8608,6 +8648,7 @@ document.addEventListener("dragend", resetFileDrag);
 filesDialog.addEventListener("close", () => {
 	resetFileDrag();
 	serverFilesOn = null;
+	serverFilesOther = "";
 });
 drop.addEventListener("drop", (event) => {
 	event.preventDefault();
@@ -8705,6 +8746,69 @@ setInterval(() => { if (!$("#processes-menu").hidden) updateProcesses(); }, 1000
 function showDock() {
 	$("#dock").hidden = false;
 	fitActive();
+	run(showDockServer);
+}
+
+// The server a new shell opens on, chosen at the top of the terminals: this one, its members (through their own Harbor)
+// and the other Linux servers in Servers (over SSH with Harbor's key). Until one is chosen there: the header's server
+let dockServer = null;
+let dockServers = null;
+let dockServerList = null;
+async function showDockServer() {
+	const box = $("#dock-server");
+	if (!currentUser.admin || box.childElementCount) return;
+	dockServers ??= api("/api/servers-fs", { server: "" }).catch(() => null);
+	const found = await dockServers;
+	if (!found) { dockServers = null; return; }
+	dockServerList = found;
+	const linux = found.servers.filter((item) => item.kind !== "windows");
+	if (!linux.length || box.childElementCount) return;
+	const pick = premiumSelect({ label: "Server", value: dockServer ?? headerServer(), className: "dock-server-select",
+		options: serverChoices(linux, found.name, { windows: false }) });
+	// Chosen: its shell open in the dock shown, or a new one there when it has none; + always opens another
+	pick.addEventListener("change", () => {
+		dockServer = pick.value;
+		const open = shellTabOf(pick.value, found);
+		if (open) activate(open.id);
+		else openDockShell();
+	});
+	box.replaceChildren(svgIcon("server"), pick);
+	box.title = "The server a new shell opens on";
+	box.hidden = false;
+	markDockServer(terminals[activeTerminal]);
+}
+// A server's shell made the active tab: the choice says that server, so + opens another there. Other tabs leave it be
+function markDockServer(t) {
+	const pick = $("#dock-server .pselect");
+	if (!pick || !t || !dockServerList) return;
+	const name = shellServerOf(t, dockServerList);
+	if (name === null) return;
+	dockServer = name;
+	pick.value = name;
+}
+// The server a shell tab is of ("" this one), or null when it is no server's shell (a site's, a task's)
+function shellServerOf(t, found) {
+	if (!t.taskTitle?.startsWith("Shell: ")) return null;
+	const named = t.taskTitle.slice(7);
+	if (t.server) return named === t.server ? t.server : null;
+	if (named === found.name) return "";
+	const item = found.servers.find((entry) => entry.name === named && entry.kind !== "windows" && !entry.member);
+	return item ? item.name : null;
+}
+// A server's shell open in the dock and still running: by the server it runs through (a member's own, else this one) and
+// its name in the title (Shell: <server>; this one by its own name)
+function shellTabOf(name, found) {
+	return terminalTabs().find((t) => !t.exited && shellServerOf(t, found) === name) || null;
+}
+function openDockShell() {
+	const name = dockServer ?? headerServer();
+	return run(async () => {
+		const found = name && dockServers ? await dockServers : null;
+		const item = found?.servers.find((entry) => entry.name === name);
+		// This one, or a member through its own Harbor; any other Linux server in Servers over SSH from this one
+		if (!name || !item || item.member) return openTask({ kind: "shell" }, { server: name, fixed: true });
+		return openTask({ kind: "server_shell", name }, { server: "", fixed: true });
+	});
 }
 
 function toggleDock() {
@@ -8715,7 +8819,7 @@ function toggleDock() {
 }
 // Terminal: the terminals open, or a new shell when there are none
 $("#btn-dock").onclick = () => terminalTabs().length ? toggleDock() : $("#btn-server-shell").click();
-$("#dock-new").onclick = () => $("#btn-server-shell").click();
+$("#dock-new").onclick = () => openDockShell();
 // Closing the window also removes the terminals whose process has finished; running ones keep going
 async function closeDock() {
 	for (const t of terminalTabs().filter((x) => x.exited)) await t.remove();
@@ -9064,6 +9168,7 @@ function activate(id) {
 		t.tab.classList.toggle("active", key === id);
 	}
 	fitActive();
+	markDockServer(terminals[id]);
 }
 
 function connectTerminal(t) {
@@ -12133,6 +12238,54 @@ function healthTiles(now, limits = {}, past = new Set()) {
 			el("small", { textContent: `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}: ${now.load / now.cpus >= 1 ? "busy" : "room to spare"}` })),
 	];
 }
+// Hardware given in Proxmox while the server runs: a bigger disk, more CPUs or memory, taken in use with a button and no
+// restart (harbor server hardware). Its VM in Proxmox (on the master, connected to it): a change that waits for its
+// restart because CPUs and memory cannot be added while it runs, and hotplug turned on for the next time
+const MB = 1024 * 1024;
+function hardwareText(found) {
+	return [...found.disks.map((item) => `${item.mount} ${item.now_gb} → ${item.new_gb} GB`),
+		...(found.cpus ? [`${found.cpus} CPU${found.cpus === 1 ? "" : "s"}`] : []), ...(found.memory_gb ? [`${found.memory_gb} GB memory`] : [])].join(" · ");
+}
+function waitingText(waiting) {
+	const part = (key, label, unit = (value) => value) => waiting[key] ? [`${label} ${unit(waiting[key].now)} → ${unit(waiting[key].then)}`] : [];
+	const gbOf = (value) => `${Math.round(Number(value) / 1024 * 10) / 10} GB`;
+	return [...part("memory", "memory", gbOf), ...part("vcpus", "vCPUs"), ...part("cores", "cores"), ...part("sockets", "sockets")].join(" · ");
+}
+function healthHardware(server) {
+	const list = el("ul", { className: "health-hardware", hidden: true });
+	const show = (...rows) => {
+		list.append(...rows);
+		list.hidden = !list.childElementCount;
+	};
+	const row = (icon, title, text, ...buttons) => el("li", {}, svgIcon(icon), el("strong", { textContent: title }), el("span", { textContent: text }), ...buttons);
+	api("/api/health/hardware", { server }).then((found) => {
+		if (!found?.any) return;
+		show(row("plus", "New hardware", hardwareText(found), tonedButton("Take in use", "play", "green", () => run(async () => {
+			await openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true });
+		}))));
+	}).catch(() => {});
+	// Proxmox is the master's: asked of it, about this server or the member
+	if (currentUser?.member_of) return list;
+	api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" }).then((vm) => {
+		if (vm?.kind !== "qemu") return;
+		const waiting = waitingText(vm.waiting || {});
+		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
+		const off = !vm.cpu_hotplug || !vm.memory_hotplug;
+		if (waiting) show(row("restart", "Waits for a restart", `${waiting} in Proxmox: ${off ? "hotplug of CPUs and memory is off" : "Proxmox could not add it while it runs"}`));
+		if (pending) show(row("restart", "Hotplug after a restart", "CPUs and memory can be added while it runs once the VM has restarted in Proxmox"));
+		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's restart",
+			tonedButton("Turn on hotplug…", "cpu", "green", () => run(() => askHotplug(server, vm)))));
+	}).catch(() => {});
+	return list;
+}
+async function askHotplug(server, vm) {
+	const name = server || PAGE_AS_LOADED.heading || "this server";
+	if (!(await ask({ title: `Turn on hotplug for ${name}?`, input: false, ok: "Turn on hotplug",
+		message: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs: hotplug of both, NUMA, and room for up to its node's CPUs, with the ${vm.vcpus} it has in use as now. It takes effect at the VM's next restart in Proxmox, which you choose.\nAfter that: give it more memory, or more vCPUs (Processors, VCPUs), in Proxmox, then Take in use here.` }))) return;
+	await api("/api/proxmox/hardware", { json: { server }, server: "" });
+	toast(`Hotplug is on for ${name} after its next restart.`);
+	if (typeof openHealth === "function") await openHealth();
+}
 // One server's health: its Now and its charts (server: the member's, on the master's own Health)
 function healthCards(data, server = "") {
 	const now = data.now, limits = data.alerts || data.settings || {};
@@ -12155,7 +12308,8 @@ function healthCards(data, server = "") {
 			el("strong", { textContent: HEALTH_NAMES[key.split(":")[0]] + (key.startsWith("disk:") ? " " + key.slice(5) : "") }),
 			el("span", { textContent: item.why }), el("small", { textContent: "since " + formatDate(item.since * 1000) }),
 			...(key === "updates" || key === "reboot" ? [tonedButton("Updates", "download", "amber", () => server ? chooseServer(server, "#server/updates") : go("#server/updates"))] : []))))] : []),
-		...(data.installed ? [] : [el("p", { className: "server-action-note", textContent: "Nothing samples it yet: Harbor's next update installs the job, or save Server health under Notifications." })]));
+		...(data.installed ? [] : [el("p", { className: "server-action-note", textContent: "Nothing samples it yet: Harbor's next update installs the job, or save Server health under Notifications." })]),
+		healthHardware(server || pickedServer || ""));
 	const charts = el("section", { className: "tool-card tool-card-wide tone-purple health-charts" },
 		el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("activity")),
 			el("div", { className: "tool-title" }, el("strong", { textContent: healthDays === 1 ? "The last 24 hours" : "The last 7 days" }),

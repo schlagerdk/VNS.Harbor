@@ -1,4 +1,5 @@
-"""File operations confined to one remote production directory; run over SSH."""
+"""File operations confined to one remote production directory; run over SSH. With SERVER_ROOT=1 the whole server's,
+from / (the header's Files on a server in Servers), as its own Files are: folders behind links opened, none searched."""
 import base64
 import json
 import os
@@ -54,26 +55,36 @@ def contains_editable_files(path):
     return False
 
 
-def handle(root, data):
+def handle(root, data, server=False):
     action = data["action"]
     relative = data.get("path", "")
-    path = root / relative
+    # A whole server's path may be given from / (as its Files show it)
+    path = root / (relative.lstrip("/") if server else relative)
     resolved = path.resolve()
     if not resolved.is_relative_to(root):
         raise ValueError("Path outside the remote site")
     if action in ("delete", "rename") and resolved == root:
-        raise ValueError("Use Delete production site to remove the site")
+        raise ValueError("The filesystem root cannot be changed." if server else "Use Delete production site to remove the site")
     if action == "list":
         items = []
         for entry in path.iterdir():
             info = entry.lstat()
-            is_dir = entry.is_dir() and not entry.is_symlink()
+            try:
+                is_dir = entry.is_dir() and (server or not entry.is_symlink())
+                editable = not is_dir and not entry.is_symlink() and entry.is_file() and editable_file(entry, info.st_size)
+                # A whole server's folders are not searched for something to edit (from / that is every file)
+                has_editable_files = (server or contains_editable_files(entry)) if is_dir else False
+            except OSError:
+                if not server:
+                    raise
+                is_dir, editable, has_editable_files = False, False, False
             items.append({"name": entry.name, "dir": is_dir, "size": 0 if is_dir else info.st_size,
-                          "modified": int(info.st_mtime), "editable": not is_dir and not entry.is_symlink()
-                          and entry.is_file() and editable_file(entry, info.st_size),
-                          "has_editable_files": contains_editable_files(entry) if is_dir else False,
+                          "modified": int(info.st_mtime), "editable": editable,
+                          "has_editable_files": has_editable_files,
                           **file_metadata(info)})
-        return {"path": relative, "items": sorted(items, key=lambda item: (item["name"].lower(), item["name"]))}
+        # A server's path as its own Files say it: from /, without a / first
+        shown = os.path.normpath("/" + relative).strip("/") if server else relative
+        return {"path": shown, "items": sorted(items, key=lambda item: (item["name"].lower(), item["name"]))}
     if action in ("read", "download"):
         if action == "read" and path.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("The file is too large to edit here. Download it instead.")
@@ -133,10 +144,11 @@ def handle(root, data):
 
 if __name__ == "__main__":
     try:
-        root = Path("/var/www", os.environ["SITE"])
+        server = os.environ.get("SERVER_ROOT") == "1"
+        root = Path("/") if server else Path("/var/www", os.environ["SITE"])
         if root.is_symlink() or root.resolve() != root:
             raise ValueError("The remote site root must not be a symbolic link")
-        result = handle(root, json.load(sys.stdin))
+        result = handle(root, json.load(sys.stdin), server=server)
     except (OSError, ValueError, KeyError) as exc:
         print(json.dumps({"error": str(exc)}))
         sys.exit(1)

@@ -704,8 +704,11 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 	step(f"Give {values['name']} its address, size and keys")
 	# Its network card as the clone has it (its model and its own MAC address), on the bridge and VLAN chosen
 	clone = vm_config(settings, node, vmid, connection)
+	# CPUs and memory can be added while it runs (hotplug_config): as many cores as its node has, those chosen in use
+	node_cpus = int(((call(settings, "GET", f"/nodes/{node}/status", connection=connection) or {}).get("cpuinfo") or {}).get("cpus") or 0)
+	cpus = hotplug_config({"sockets": values["sockets"], "cores": values["cores"]}, node_cpus)
 	call(settings, "PUT", f"/nodes/{node}/qemu/{vmid}/config", {
-		"sockets": values["sockets"], "cores": values["cores"], "memory": values["memory"] * 1024,
+		"sockets": values["sockets"], **cpus, "memory": values["memory"] * 1024,
 		"net0": network(clone.get("net0") or source.get("net0") or "virtio", values["bridge"], values["vlan"]),
 		"ipconfig0": f"ip={values['address']},gw={values['gateway']}",
 		# The API takes the keys URL-encoded, as they are kept
@@ -959,6 +962,61 @@ def health(settings, guest, connection=None):
 		"node": {"name": guest["node"], "cpu": round(float(node.get("cpu") or 0) * 100, 1), "mem": int(memory.get("used") or 0),
 			"maxmem": int(memory.get("total") or 0), "loadavg": node.get("loadavg") or []},
 		"history": history}
+
+
+# CPUs and memory added to a VM while it runs: hotplug of both, which needs NUMA. Network, disk and usb are Proxmox's own
+# default, kept
+HOTPLUG = "network,disk,usb,cpu,memory"
+DEFAULT_HOTPLUG = "network,disk,usb"
+# What a change to waits for the VM's restart unless hotplug takes it
+HARDWARE_KEYS = ("sockets", "cores", "vcpus", "memory", "numa", "hotplug")
+
+
+def hotplugged(config):
+	"""What can be added to the VM while it runs: {"cpu", "memory", ...} (none of them without NUMA)"""
+	value = str(config.get("hotplug", DEFAULT_HOTPLUG))
+	found = set() if value == "0" else set(DEFAULT_HOTPLUG.split(",")) if value == "1" else {item.strip() for item in value.split(",") if item.strip()}
+	return found if str(config.get("numa") or 0) == "1" else found - {"cpu", "memory"}
+
+
+def hardware(settings, guest, connection=None):
+	"""A VM's CPUs and memory as Proxmox has them, whether more can be added while it runs, and what waits for its
+	restart: {kind, vmid, node, name, cpu_hotplug, memory_hotplug, vcpus, max_cpus, memory_mb, waiting: {key: {now, then}}}.
+	A container takes all of it while it runs: {kind: "lxc"}"""
+	if guest["kind"] != "qemu":
+		return {"kind": guest["kind"], "vmid": guest["vmid"], "node": guest["node"], "name": guest.get("name", "")}
+	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
+	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
+	pending = call(settings, "GET", f"{path}/pending", connection=connection) or []
+	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
+	plugged = hotplugged(config)
+	waiting = {item["key"]: {"now": item.get("value"), "then": item.get("pending")} for item in pending
+		if isinstance(item, dict) and item.get("key") in HARDWARE_KEYS and "pending" in item}
+	return {"kind": "qemu", "vmid": guest["vmid"], "node": guest["node"], "name": guest.get("name", ""),
+		"cpu_hotplug": "cpu" in plugged, "memory_hotplug": "memory" in plugged,
+		"vcpus": int(config.get("vcpus") or sockets * cores), "max_cpus": sockets * cores,
+		"memory_mb": int(config.get("memory") or 0), "waiting": waiting}
+
+
+def hotplug_config(config, node_cpus):
+	"""What a VM's config gets for CPUs and memory to be added while it runs: hotplug and NUMA, and room for more CPUs
+	(as many cores as its node has, its CPUs in use as now, as vcpus). In effect after its next restart"""
+	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
+	vcpus = int(config.get("vcpus") or sockets * cores)
+	return {"hotplug": HOTPLUG, "numa": 1, "cores": max(cores, node_cpus // sockets), "vcpus": vcpus}
+
+
+def enable_hotplug(settings, guest, connection=None):
+	"""Hotplug of CPUs and memory turned on for a VM (hotplug_config): its config changed, its restart left to whoever
+	chooses when. Its hardware as it is then"""
+	if guest["kind"] != "qemu":
+		raise ProxmoxError("A container takes more CPUs and memory while it runs already.")
+	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
+	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
+	node = call(settings, "GET", f"/nodes/{guest['node']}/status", connection=connection) or {}
+	node_cpus = int((node.get("cpuinfo") or {}).get("cpus") or 0) or int(config.get("sockets") or 1) * int(config.get("cores") or 1)
+	call(settings, "PUT", f"{path}/config", hotplug_config(config, node_cpus), connection)
+	return hardware(settings, guest, connection)
 
 
 def migrate(system, name, node, connection=None):

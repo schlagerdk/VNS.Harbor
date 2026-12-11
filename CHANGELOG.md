@@ -2,6 +2,28 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.249] - Unreleased
+
+### Added
+- Files and Terminal in the header: the server is chosen at the top of the window. Files open on this server, a
+  member, or any other server in Servers (a Linux server's from / over SSH, a Windows server's share over SMB); a new
+  shell opens on this server, a member or another Linux server in Servers
+- `harbor servers files NAME`: one file operation on a server in Servers' own files, JSON on stdin and stdout
+- Health: hardware given in Proxmox while a server runs (a bigger disk, more CPUs or memory) is shown under Now with
+  Take in use, which grows the partition (or LVM volume) and its file system and sets new CPUs and memory online,
+  without a restart (`harbor server hardware [--apply]`)
+- Health on Harbor Master with Proxmox: a change to a VM that waits for its restart is said, and Turn on hotplug… gets
+  a VM ready for CPUs and memory added while it runs (hotplug, NUMA, room for more vCPUs; in effect after its next
+  restart). New VMs from Harbor have it from the start
+
+### Changed
+- Terminal: the shell on this server is named by the server (Shell: harbor), not Shell: server
+
+### Fixed
+- Terminal: a shell on another server in Servers closes when it is left (exit), as a shell on this server does
+- Servers: Ubuntu's apache2 package no longer makes /var/www/html again on each of its updates (a dpkg rule, put there
+  by init and update), and an empty one is removed: it was shown as a site
+
 ## [1.0.248] - 2026-12-10
 
 ### Fixed

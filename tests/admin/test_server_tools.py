@@ -44,6 +44,8 @@ class ServerToolCommandTests(unittest.TestCase):
         self.assertEqual(self.command(tool="dotnet_update", channel="10.0")[1][2:], ["server", "dotnet", "update", "10.0"])
         self.assertEqual(self.command(tool="node_install", major="22")[1][2:], ["server", "node", "install", "22"])
         self.assertEqual(self.command(tool="sa_password", sa_password="Secret-123")[1][2:], ["sql", "set-sa-password"])
+        # Hardware given in Proxmox, taken in use from Health
+        self.assertEqual(self.command(tool="hardware")[1][2:], ["server", "hardware", "--apply"])
         for data in ({"tool": "dotnet_install", "channel": "7.0"}, {"tool": "dotnet_install", "channel": "10.0 x"},
                      {"tool": "node_install", "major": "16"}, {"tool": "node_install", "major": "22;id"}, {"tool": "rm"}):
             with self.assertRaises(BadRequest):

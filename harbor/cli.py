@@ -379,6 +379,12 @@ def _windows_sites(args, system):
         windows_sites.configure(system, args.name, args.state == "on", args.exclude)
 
 
+def _server_files(args, system):
+    """A server in Servers' own files, one operation (harbor/server/server_files.py)"""
+    from harbor.server import server_files
+    server_files.files(system, args.name)
+
+
 def _windows(args, system):
     """Sites moved from a Windows server (harbor/sites/windows_import.py); the SMB password in VNS_SMB_PASSWORD"""
     import json
@@ -899,6 +905,16 @@ def _gate(args, system):
     gate.apply(system, args.site, on=not args.off)
 
 
+def _hardware(args, system):
+    """Hardware given to the server while it runs, taken in use (harbor/server/hardware.py)"""
+    import json
+    from harbor.server import hardware
+    if args.apply:
+        hardware.apply(system)
+    else:
+        print(json.dumps(hardware.check(system)))
+
+
 def _geoip(args, system):
     from harbor.server import geoip
     geoip.update(system, job=not args.off)
@@ -989,6 +1005,9 @@ def parser():
     command = server.add_parser("geoip", help="fetch the country database the admin keeps countries out with (DB-IP Lite), and each month after")
     command.add_argument("--off", action="store_true", help="no longer fetched each month (the database is kept)")
     command.set_defaults(handler=_geoip)
+    command = server.add_parser("hardware", help="a bigger disk, more CPUs or memory given while it runs: what there is (JSON), or with --apply taken in use without a restart")
+    command.add_argument("--apply", action="store_true")
+    command.set_defaults(handler=_hardware)
     command = server.add_parser("restart-apache", help="restart Apache (was a site's restart_apache.sh)")
     command.set_defaults(handler=_site_tool)
     command = server.add_parser("set-servername", help="give Apache a global ServerName (was set_servername.sh)")
@@ -1482,6 +1501,9 @@ def parser():
     command.set_defaults(handler=_servers)
     command = other.add_parser("list", help="the servers, as JSON")
     command.set_defaults(handler=_servers)
+    command = other.add_parser("files", help="one file operation on a server's own files (a Linux server's from /, a Windows server's share): JSON on stdin, the answer on stdout")
+    command.add_argument("name")
+    command.set_defaults(handler=_server_files)
     command = other.add_parser("proxmox-migrate", help="a server's VM moved to another Proxmox node while it runs (a container with a short restart)")
     command.add_argument("name", help="the server, as in Servers; this: this server")
     command.add_argument("--node", required=True)

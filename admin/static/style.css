@@ -793,6 +793,20 @@ dialog.editor, dialog.files-dialog, #dlg-logs { width: min(1100px, 94vw); height
 dialog.files-dialog { padding: 18px; }
 .files-dialog #view-files { display: flex; flex-direction: column; height: 100%; }
 .files-heading h2 { margin: 0; font-size: 18px; }
+/* The server the header's Files and a new shell are of: as Settings' server choice, a box with the server's icon */
+.files-server, .dock-server { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px 0 10px; border: 1px solid rgba(163, 113, 247, .45);
+	border-radius: 10px; background: rgba(163, 113, 247, .08); }
+.files-server[hidden], .dock-server[hidden] { display: none; }
+.files-server > .ico, .dock-server > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #d2a8ff; }
+.files-server .pselect, .dock-server .pselect { min-width: 0; }
+.files-server .pselect-trigger, .dock-server .pselect-trigger { width: auto; max-width: 240px; padding: 0 8px; border: 0; background: transparent; color: var(--text); font-weight: 600; }
+.files-server .pselect-trigger:hover:not(:where(:disabled, .disabled, .off)), .dock-server .pselect-trigger:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; }
+.files-server .pselect-trigger:focus-visible, .files-server .pselect-trigger[aria-expanded="true"],
+.dock-server .pselect-trigger:focus-visible, .dock-server .pselect-trigger[aria-expanded="true"] { box-shadow: none; }
+.files-server { flex: none; margin-right: 4px; }
+.files-server .pselect-trigger { height: 34px; font-size: 14px; }
+.dock-server { flex: none; margin-right: 6px; }
+.dock-server .pselect-trigger { height: 28px; font-size: 13px; }
 .files-dialog #drop { flex: 1; min-height: 0; overflow: auto; }
 @media (max-width: 800px) { .page-header .search-box { min-width: 0; width: 0; flex: 1; } .page-header:has(#search:not([hidden])) > .spacer { display: none; } .brand h1, .brand .host { display: none; } .envs { grid-template-columns: 1fr; } }
 @media (max-width: 800px) {
@@ -3894,6 +3908,14 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .health-open li > span { color: var(--text); opacity: .85; }
 .health-open small { margin-left: auto; color: var(--muted); font-size: 12px; }
 .health-open button { padding: 3px 10px; font-size: 12px; }
+/* Hardware given in Proxmox and not in use yet, or waiting for a restart: as what is past its limit, in blue */
+.health-hardware { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.health-hardware[hidden] { display: none; }
+.health-hardware li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 12px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 9px; background: rgba(88, 166, 255, .07); font-size: 13px; }
+.health-hardware .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #79c0ff; }
+.health-hardware li > span { color: var(--text); opacity: .85; }
+.health-hardware li > button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.health-hardware li > button .ico { color: inherit; }
 /* Needs attention, above the cards: what is wrong now, each with a way straight to it */
 .site-attention { margin: 0 0 14px; border: 1px solid rgba(248, 81, 73, .35); border-radius: 12px; overflow: hidden;
 	background: linear-gradient(110deg, rgba(248, 81, 73, .07), transparent 60%), var(--panel); }

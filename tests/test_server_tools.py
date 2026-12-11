@@ -792,6 +792,24 @@ class DefaultPageTests(Server):
         self.assertTrue((html / "index.html").is_file())
         self.assertEqual(system.commands, [])
 
+    def test_dpkg_makes_var_www_html_no_more_and_an_empty_one_goes(self):
+        """Each update of Ubuntu's apache2 package made an empty /var/www/html again, shown as a site"""
+        from harbor.server.init import NO_WWW_HTML, keep_www_html_out
+        html = self.root / "var/www/html"
+        html.mkdir(parents=True)
+        self.assertTrue(keep_www_html_out(self.system()))
+        self.assertFalse(html.exists())
+        rules = (self.root / NO_WWW_HTML.lstrip("/")).read_text()
+        self.assertIn("path-exclude=/var/www/html\n", rules)
+        self.assertIn("path-exclude=/var/www/html/*\n", rules)
+        # Again: nothing to do
+        self.assertFalse(keep_www_html_out(self.system()))
+        # One with files in it is someone's: it stays
+        html.mkdir()
+        (html / "index.html").write_text("<h1>Our own page</h1>")
+        keep_www_html_out(self.system())
+        self.assertTrue((html / "index.html").is_file())
+
 
 class SambaTests(Server):
     def answers(self, **more):
