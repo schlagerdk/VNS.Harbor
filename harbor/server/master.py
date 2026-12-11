@@ -510,8 +510,9 @@ def users_for(users, name, no_web=(), closed=()):
     return found
 
 
-def push_users(system, users):
-    """The master's users sent to each member, each with what it may there: {member: {users, skipped} or {error}}"""
+def push_users(system, users, tones=None):
+    """The master's users sent to each member, each with what it may there, and each server's colour (tones, as the
+    master gives them): {member: {users, skipped} or {error}}"""
     found = members(system)
     no_web = {name for name, entry in found.items() if entry.get("no_web")}
     closed = {name for name, entry in found.items() if entry.get("closed")}
@@ -519,7 +520,7 @@ def push_users(system, users):
     def send(item):
         name, entry = item
         listed = users_for(users, name, no_web, closed)
-        raw = {"type": "application/json", "data": base64.b64encode(json.dumps({"users": listed}).encode()).decode()}
+        raw = {"type": "application/json", "data": base64.b64encode(json.dumps({"users": listed, **({"server_tones": tones} if tones else {})}).encode()).decode()}
         try:
             answer = ask(system, name, entry, "PUT", "/api/membership/users", raw=raw)
         except Stop as error:

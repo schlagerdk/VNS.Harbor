@@ -3906,9 +3906,19 @@ def api_membership_users():
     log in on the master; an administrator also here (with the master's password), should the master be down"""
     if not g.get("from_master") or not access.is_admin(me()):
         abort(403, "Only the master sends its users.")
-    given = (request.get_json(silent=True) or {}).get("users")
+    body = request.get_json(silent=True) or {}
+    given = body.get("users")
     if not isinstance(given, list) or len(given) > 2000:
         return error("Expected the users.")
+    # Each server's colour as the master gives it: this page shows them as the master's does (server_tones)
+    tones = body.get("server_tones")
+    if isinstance(tones, dict) and len(tones) <= 1000:
+        kept_tones = {str(name): slot for name, slot in tones.items() if isinstance(slot, int) and not isinstance(slot, bool)
+                      and 0 <= slot < 1000 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", str(name))}
+        if kept_tones:
+            with CONFIG_LOCK:
+                cfg["master_server_tones"] = kept_tones
+                save_config()
     skipped = []
     with CONFIG_LOCK:
         users = cfg.setdefault("users", [])
@@ -10381,20 +10391,34 @@ SERVER_TONE_COUNT = 8  # SERVER_TONES in app.js
 
 def server_tones(names=None):
     """Each server's colour (its place in SERVER_TONES in app.js), kept once given: a server added or removed never
-    changes another's colour, as the place in a list by name did. A new one gets the colour fewest have (the first of
-    them); the first time, each keeps the colour its place by name gave it"""
+    changes another's colour, as the place in a list by name did. A new one gets the colour fewest of the servers there
+    now have (the first of them); the first time, each keeps the colour its place by name gave it. A name once given keeps
+    its colour, also while Servers cannot be read. On a member the master's, as it sends them with its users (the same
+    colours on every server's page: test-01's own page gave it this server's, blue); a master sends them again when one
+    is added"""
     every = server_tone_names()
+    send = False
     with CONFIG_LOCK:
-        kept = cfg.get("server_tones")
-        given = {name: slot for name, slot in kept.items() if name in every and isinstance(slot, int)} if isinstance(kept, dict) else \
+        sent = cfg.get("master_server_tones")
+        master = isinstance(sent, dict) and bool(sent)
+        kept = sent if master else cfg.get("server_tones")
+        given = {name: slot for name, slot in kept.items() if isinstance(slot, int)} if isinstance(kept, dict) else \
             {name: index % SERVER_TONE_COUNT for index, name in enumerate(every)}
         for name in every:
             if name not in given:
-                used = [list(given.values()).count(slot) for slot in range(SERVER_TONE_COUNT)]
+                used = [sum(1 for other, slot in given.items() if slot == each and other in every) for each in range(SERVER_TONE_COUNT)]
                 given[name] = used.index(min(used))
-        if given != kept:
-            cfg["server_tones"] = given
-            save_config()
+        if not master:
+            if given != cfg.get("server_tones"):
+                cfg["server_tones"] = given
+                save_config()
+            # Its members told of them whenever they change, the first time too
+            if has_members() and cfg.get("server_tones_sent") != given:
+                cfg["server_tones_sent"] = given
+                save_config()
+                send = True
+    if send:
+        threading.Thread(target=push_master_users, daemon=True).start()
     return {name: slot for name, slot in given.items() if names is None or name in names}
 
 
@@ -10788,7 +10812,8 @@ def push_master_users():
     from harbor.core.system import System
     from harbor.server import master
     try:
-        return master.push_users(System(), cfg.get("users", []))
+        # With each server's colour, so a member's own page shows them as the master's does
+        return master.push_users(System(), cfg.get("users", []), tones=server_tones())
     except Exception as exc:  # noqa: BLE001  (a member that fails is said; the user is saved here)
         app.logger.exception("Could not send the users to the members")
         return {"members": {"error": str(exc)}}
