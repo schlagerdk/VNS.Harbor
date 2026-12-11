@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.268] - Unreleased
+## [1.0.268] - 2026-12-11
 
 ### Fixed
 - Harbor Master's page no longer stands on Loading… while a member restarts: each member is waited for 8 seconds at
