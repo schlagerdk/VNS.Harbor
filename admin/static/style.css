@@ -237,6 +237,9 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .site-server-state { display: inline-flex; align-items: center; gap: 6px; }
 .site-server-state .dot { width: 8px; height: 8px; box-shadow: none; }
 .site-server-state.down { color: var(--red); }
+/* A member's sites still read: a small ring and its words on the line of its name, as Health's list has it, not a block */
+.site-server-head .loading-state { display: inline-flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-height: 0; padding: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+.site-server-head .loading-ring { width: 14px; height: 14px; filter: none; }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; }
 .badge { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 6px; background: var(--hover); color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 .badge.umbraco { background: linear-gradient(135deg, #3544b1, #00bcd4); color: #fff; }
@@ -3812,6 +3815,8 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-line-measure .health-bar { grid-column: 1 / -1; height: 5px; }
 .health-line .loading-state { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 0; padding: 0; font-size: 13px; }
 .health-line .loading-ring { width: 16px; height: 16px; filter: none; }
+/* Its ring on the line of the measures' icons and the hardware's ring: inside their 1px border and 12px padding */
+.health-line-row > .loading-state { padding-left: 13px; }
 .health-line .health-hardware { margin-left: 322px; }
 /* Its size in Proxmox: a quiet line under its measures, Change… small at its end */
 .health-line .health-hardware li.health-hardware-size { padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 12.5px; }

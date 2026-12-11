@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.274] - Unreleased
+
+### Fixed
+- Overview: a server whose sites are still read shows a small ring and Reading its sites… on the line of its name, after
+  its count, not a large block under it
+- Health: Reading its health… has its ring on the line of the measures' icons and Asking about its hardware…, not at the
+  edge of their cards
+
 ## [1.0.273] - 2026-12-11
 
 ### Fixed
