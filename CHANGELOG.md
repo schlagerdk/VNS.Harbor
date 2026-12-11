@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.258] - Unreleased
+
+### Fixed
+- Health: a VM row's buttons (Reboot…, Change…, Turn on hotplug…) stand together at its end, with air above them where
+  they go under the text, in their full colour. Each was pushed right on its own, and two stood apart on two lines
+- Health: Hotplug is off says the VM's reboot, as the rest does, not its restart
+
 ## [1.0.257] - 2026-12-11
 
 ### Added

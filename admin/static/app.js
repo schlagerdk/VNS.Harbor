@@ -12363,7 +12363,9 @@ function healthHardware(server) {
 		list.append(...rows);
 		list.hidden = !list.childElementCount;
 	};
-	const row = (icon, title, text, ...buttons) => el("li", {}, svgIcon(icon), el("strong", { textContent: title }), el("span", { textContent: text }), ...buttons);
+	// Its buttons together at the row's end, side by side (each pushed right on its own, two stood apart on two lines)
+	const row = (icon, title, text, ...buttons) => el("li", {}, svgIcon(icon), el("strong", { textContent: title }), el("span", { textContent: text }),
+		...(buttons.length ? [el("span", { className: "health-hardware-actions" }, ...buttons)] : []));
 	api("/api/health/hardware", { server }).then((found) => {
 		if (!found?.any) return;
 		show(row("plus", "New hardware", hardwareText(found), tonedButton("Take in use", "play", "green", () => run(async () => {
@@ -12387,7 +12389,7 @@ function healthHardware(server) {
 			...(pending ? [] : [reboot()])));
 		if (pending) show(row("restart", "Hotplug after a reboot", "CPUs and memory can be added while it runs once the VM has rebooted in Proxmox", reboot(),
 			tonedButton("Change…", "pencil", "gray", () => run(() => askHotplug(server, vm)))));
-		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's restart",
+		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's reboot",
 			tonedButton("Turn on hotplug…", "cpu", "green", () => run(() => askHotplug(server, vm)))));
 	}).catch(() => {});
 	return list;

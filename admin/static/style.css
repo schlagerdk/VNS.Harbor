@@ -3924,8 +3924,10 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .health-hardware li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 12px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 9px; background: rgba(88, 166, 255, .07); font-size: 13px; }
 /* The row's own icon only: a button's keeps its own size and its space before the label */
 .health-hardware li > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #79c0ff; }
-.health-hardware li > span { color: var(--text); opacity: .85; }
-.health-hardware li > button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.health-hardware li > span:not(.health-hardware-actions) { color: var(--text); opacity: .85; }
+/* Air above them where they go under the text */
+.health-hardware-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 6px 0 0 auto; }
+.health-hardware-actions > button { padding: 3px 10px; font-size: 12px; }
 /* Needs attention, above the cards: what is wrong now, each with a way straight to it */
 .site-attention { margin: 0 0 14px; border: 1px solid rgba(248, 81, 73, .35); border-radius: 12px; overflow: hidden;
 	background: linear-gradient(110deg, rgba(248, 81, 73, .07), transparent 60%), var(--panel); }
