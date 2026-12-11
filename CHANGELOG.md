@@ -4,9 +4,18 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ## [1.0.250] - Unreleased
 
+### Added
+- `dev/affected_tests.py [--run]`: the test modules a change touches (a function, class or element id changed, a
+  module imported, a test changed), so a push does not fail on GitHub
+
 ### Fixed
 - Files and Terminal: the servers to choose among are in Servers' order (the members as ordered there, the other Linux
   servers by name, then Windows), not by name
+- Proxmox: New VM failed with "Permission check failed (VM.Config.HWType)": a new VM's hotplug is its template's again
+  (one that adds CPUs while it runs gives it room for more vCPUs), never set by New VM. A template Harbor makes has
+  hotplug of CPUs and memory; turned off on a template, its new VMs have it off too. Harbor's role in Proxmox gets
+  VM.Config.HWType (for Turn on hotplug…) when it is set up again with root's login, and Turn on hotplug… says so
+- Tests: the shell's new name (1.0.249) failed a test on GitHub
 
 ## [1.0.249] - 2026-12-11
 

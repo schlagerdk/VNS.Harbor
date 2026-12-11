@@ -104,8 +104,10 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(config["ipconfig0"], "ip=10.0.0.15/24,gw=10.0.0.1")
 		self.assertEqual(config["memory"], 16384)
 		self.assertEqual(config["sockets"], 2)
-		# CPUs and memory can be added while it runs: as many cores as its node has, those chosen in use
-		self.assertEqual((config["hotplug"], config["numa"], config["cores"], config["vcpus"]), ("network,disk,usb,cpu,memory", 1, 24, 16))
+		# Its hotplug is its template's, which has none: nothing of it set, its cores those chosen
+		self.assertEqual(config["cores"], 8)
+		self.assertNotIn("vcpus", config)
+		self.assertFalse(any("hotplug" in (body or {}) for _, _, body in fake.calls))
 		# Its own MAC address kept, on the bridge and VLAN chosen
 		self.assertEqual(config["net0"], "virtio=BC:24:11:00:00:05,bridge=vmbr1,tag=3,firewall=1")
 		keys = urllib.parse.unquote(config["sshkeys"]).splitlines()
@@ -118,6 +120,30 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertLess([i for i, (m, path, _) in enumerate(fake.calls) if m == "PUT" and path == "/nodes/pve02/qemu/205/config"][0],
 			order.index("/nodes/pve02/qemu/205/cloudinit"))
 		self.assertEqual(fake.calls[-2][1], "/nodes/pve02/qemu/205/status/start")
+		# A template that adds CPUs while they run: room for more, as many cores as its node has, those chosen in use
+		fake = FakeProxmox({**TEMPLATE, "hotplug": "network,disk,usb,cpu,memory", "numa": 1})
+		proxmox.create(SETTINGS, VALUES, [], connection=fake, sleep=lambda seconds: None)
+		config = next(body for method, path, body in fake.calls if method == "PUT" and path == "/nodes/pve02/qemu/205/config")
+		self.assertEqual((config["cores"], config["vcpus"]), (24, 16))
+		self.assertNotIn("hotplug", config)
+		# Turned off on the template (or on without NUMA, which adds nothing): its clones none
+		for template in ({**TEMPLATE, "hotplug": "network,disk,usb", "numa": 1}, {**TEMPLATE, "hotplug": "cpu,memory"}):
+			fake = FakeProxmox(template)
+			proxmox.create(SETTINGS, VALUES, [], connection=fake, sleep=lambda seconds: None)
+			config = next(body for method, path, body in fake.calls if method == "PUT" and path == "/nodes/pve02/qemu/205/config")
+			self.assertEqual(config["cores"], 8)
+
+	def test_a_role_that_may_not_set_hotplug_says_what_to_do(self):
+		"""Proxmox wants VM.Config.HWType for hotplug: a role made before 1.0.249 has it once set up again with root's login"""
+		class Refusing(FakeProxmox):
+			def request(self, method, path, body=None):
+				if method == "PUT" and path.endswith("/config") and "hotplug" in (body or {}):
+					self.calls.append((method, path, body))
+					return 403, "Permission check failed", json.dumps({"data": None, "message": "Permission check failed (/vms/201, VM.Config.HWType)\n"})
+				return super().request(method, path, body)
+		self.assertIn("VM.Config.HWType", proxmox.PRIVILEGES)
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "Root login"):
+			proxmox.enable_hotplug(SETTINGS, {"kind": "qemu", "node": "pve03", "vmid": 201}, Refusing())
 
 	def test_a_vms_hardware_and_what_waits_for_its_restart(self):
 		"""More memory given in Proxmox to a VM without hotplug waits for its restart: said so, and hotplug turned on"""
@@ -580,6 +606,8 @@ class TemplateTests(unittest.TestCase):
 		self.assertEqual((made["ciuser"], made["ipconfig0"], made["pool"]), ("root", "ip=192.168.0.11/24,gw=192.168.0.1", "harbor"))
 		self.assertIn("AAAAharbor", urllib.parse.unquote(made["sshkeys"]))
 		self.assertNotIn("cipassword", made, "no console password unless one is given")
+		# Its clones can be given CPUs and memory while they run: Harbor's own template has hotplug
+		self.assertEqual((made["hotplug"], made["numa"]), ("network,disk,usb,cpu,memory", 1))
 		# The image deleted once the VM is made, before it is started
 		deleted = next(index for index, (method, path) in enumerate(calls) if method == "DELETE" and "/content/" in path)
 		self.assertLess(deleted, calls.index(("POST", "/nodes/pve01/qemu/9000/status/start")))

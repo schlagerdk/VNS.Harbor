@@ -199,7 +199,8 @@ ROLE = "Harbor"
 USER = "harbor@pve"
 # The pool Harbor's new VMs go in, made where it is not there
 POOL_NAME = "harbor"
-PRIVILEGES = ("VM.Allocate", "VM.Audit", "VM.Clone", "VM.Config.CPU", "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.Memory",
+# VM.Config.HWType: a VM's hotplug (CPUs and memory added while it runs, 1.0.249)
+PRIVILEGES = ("VM.Allocate", "VM.Audit", "VM.Clone", "VM.Config.CPU", "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory",
 	"VM.Config.Network", "VM.Config.Options", "VM.GuestAgent.Unrestricted", "VM.Migrate", "VM.PowerMgmt", "Datastore.AllocateSpace",
 	"Datastore.Audit", "Pool.Audit", "Pool.Allocate", "SDN.Use", "Sys.Audit")
 LOGIN = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
@@ -556,7 +557,10 @@ def make_template(system, settings, values, login, password, connection=None, fe
 			body = {"vmid": vmid, "name": name, "memory": 2048, "cores": 2, "ostype": "l26", "scsihw": "virtio-scsi-single",
 				"scsi0": f"{disk_storage}:0,import-from={volume},discard=on", "ide2": f"{disk_storage}:cloudinit", "boot": "order=scsi0",
 				"agent": "enabled=1", "net0": f"virtio,bridge={bridge}", "ciuser": "root", "ipconfig0": f"ip={address},gw={gateway}",
-				"sshkeys": urllib.parse.quote(servers.key(system) + "\n", safe=""), "ciupgrade": 0}
+				"sshkeys": urllib.parse.quote(servers.key(system) + "\n", safe=""), "ciupgrade": 0,
+				# CPUs and memory added to its clones while they run (Health's Take in use); turned off on the template, its
+				# clones have it off too
+				"hotplug": HOTPLUG, "numa": 1}
 			if settings.get("pool"):
 				body["pool"] = settings["pool"]
 			# Root's password on the console, where one is given: kept by Proxmox (hashed) in its cloud-init, so each
@@ -687,7 +691,8 @@ def checked(data):
 
 
 def create(settings, values, keys, step=lambda text: None, connection=None, sleep=time.sleep):
-	"""A new VM cloned from a template, given its name, size, address and keys, and started. step(text) is told each part"""
+	"""A new VM cloned from a template, given its name, size, address and keys, and started. step(text) is told each part.
+	Its hotplug is the template's: one that adds CPUs while it runs gives it room for more than those chosen"""
 	template = next((item for item in templates(settings, connection) if item["vmid"] == values["template"]), None)
 	if not template:
 		raise ProxmoxError(f"There is no template {values['template']}.")
@@ -704,9 +709,11 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 	step(f"Give {values['name']} its address, size and keys")
 	# Its network card as the clone has it (its model and its own MAC address), on the bridge and VLAN chosen
 	clone = vm_config(settings, node, vmid, connection)
-	# CPUs and memory can be added while it runs (hotplug_config): as many cores as its node has, those chosen in use
-	node_cpus = int(((call(settings, "GET", f"/nodes/{node}/status", connection=connection) or {}).get("cpuinfo") or {}).get("cpus") or 0)
-	cpus = hotplug_config({"sockets": values["sockets"], "cores": values["cores"]}, node_cpus)
+	# CPUs added while it runs, where its template has hotplug of them: as many cores as its node has, those chosen in use
+	cpus = {"cores": values["cores"]}
+	if "cpu" in hotplugged(source):
+		node_cpus = int(((call(settings, "GET", f"/nodes/{node}/status", connection=connection) or {}).get("cpuinfo") or {}).get("cpus") or 0)
+		cpus = cpu_room(values["sockets"], values["cores"], values["sockets"] * values["cores"], node_cpus)
 	call(settings, "PUT", f"/nodes/{node}/qemu/{vmid}/config", {
 		"sockets": values["sockets"], **cpus, "memory": values["memory"] * 1024,
 		"net0": network(clone.get("net0") or source.get("net0") or "virtio", values["bridge"], values["vlan"]),
@@ -998,12 +1005,24 @@ def hardware(settings, guest, connection=None):
 		"memory_mb": int(config.get("memory") or 0), "waiting": waiting}
 
 
+def cpu_room(sockets, cores, vcpus, node_cpus):
+	"""Room for CPUs added while it runs: as many cores as its node has (never fewer than now), vcpus those in use"""
+	return {"cores": max(cores, node_cpus // max(1, sockets)), "vcpus": vcpus}
+
+
 def hotplug_config(config, node_cpus):
 	"""What a VM's config gets for CPUs and memory to be added while it runs: hotplug and NUMA, and room for more CPUs
-	(as many cores as its node has, its CPUs in use as now, as vcpus). In effect after its next restart"""
+	(cpu_room, its CPUs in use as now). In effect after its next restart"""
 	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
-	vcpus = int(config.get("vcpus") or sockets * cores)
-	return {"hotplug": HOTPLUG, "numa": 1, "cores": max(cores, node_cpus // sockets), "vcpus": vcpus}
+	return {"hotplug": HOTPLUG, "numa": 1, **cpu_room(sockets, cores, int(config.get("vcpus") or sockets * cores), node_cpus)}
+
+
+def hotplug_refused(error):
+	"""What to do when Proxmox would not set a VM's hotplug: Harbor's role there made before it needed VM.Config.HWType"""
+	if "HWType" in str(error):
+		return ("Hotplug was not turned on: Harbor's role in Proxmox may not set it yet. In Servers, Proxmox, Change…, choose "
+			"Root login and save: Harbor brings its role up to date.")
+	return f"Hotplug was not turned on: {error}"
 
 
 def enable_hotplug(settings, guest, connection=None):
@@ -1015,7 +1034,10 @@ def enable_hotplug(settings, guest, connection=None):
 	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
 	node = call(settings, "GET", f"/nodes/{guest['node']}/status", connection=connection) or {}
 	node_cpus = int((node.get("cpuinfo") or {}).get("cpus") or 0) or int(config.get("sockets") or 1) * int(config.get("cores") or 1)
-	call(settings, "PUT", f"{path}/config", hotplug_config(config, node_cpus), connection)
+	try:
+		call(settings, "PUT", f"{path}/config", hotplug_config(config, node_cpus), connection)
+	except ProxmoxError as error:
+		raise ProxmoxError(hotplug_refused(error).removeprefix("Hotplug was not turned on: ")) from None
 	return hardware(settings, guest, connection)
 
 

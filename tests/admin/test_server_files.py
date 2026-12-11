@@ -8,6 +8,7 @@ import stat
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -40,7 +41,7 @@ class ServerFilesTests(unittest.TestCase):
         self.app = Flask(__name__)
         self.app.secret_key = "test-only"
         self.app.config["TESTING"] = True
-        self.ns = dict(login_locked=lambda ip: False, client_ip=lambda: "192.0.2.1", never_blocked=lambda ip: True, app=self.app, os=os, Path=Path, io=io, shutil=shutil, re=re,
+        self.ns = dict(login_locked=lambda ip: False, client_ip=lambda: "192.0.2.1", never_blocked=lambda ip: True, app=self.app, os=os, Path=Path, io=io, shutil=shutil, re=re, socket=socket,
                        abort=abort, jsonify=jsonify, request=request, send_file=send_file,
                        session=session, hmac=hmac, urlparse=urlparse, redirect=redirect,
                        WEB_ROOT=str(self.web), MAX_EDIT_BYTES=2 * 1024 * 1024,
@@ -322,6 +323,8 @@ class ServerFilesTests(unittest.TestCase):
     def test_server_shell_starts_at_root_and_site_shell_is_unchanged(self):
         self.ns["site_arg"] = lambda data: data["site"]
         self.assertEqual(self.ns["build_command"]({"kind": "shell"})[2], "/")
+        # Named by the server, as a shell on another one is (Shell: linux-01, not Shell: server)
+        self.assertEqual(self.ns["build_command"]({"kind": "shell"})[0], "Shell: " + socket.gethostname().split(".")[0])
         self.assertEqual(self.ns["build_command"]({"kind": "shell", "site": "example.test"})[2],
                          str(self.web / "example.test"))
 
