@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.265] - Unreleased
+## [1.0.265] - 2026-12-11
 
 ### Fixed
 - Set up Harbor's mail took the other names off the mail server's line in /etc/hosts (mailserver.example.com mailserver
