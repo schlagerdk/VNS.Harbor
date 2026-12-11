@@ -12260,15 +12260,24 @@ function healthRange() {
 			ariaPressed: String(days === healthDays), onclick: () => { healthDays = days; drawHealth(); } }))));
 }
 
+// Health's parts apart, each under a heading as Servers' groups are: the servers now, over time, and their sites
+function healthGroup(icon, title, sub, count = null) {
+	return el("div", { className: "servers-group health-group" },
+		el("span", { className: "servers-group-icon" }, svgIcon(icon)),
+		el("span", { className: "servers-group-title", textContent: title }),
+		...(count === null ? [] : [el("span", { className: "servers-group-count", textContent: String(count) })]),
+		el("span", { className: "servers-group-sub", textContent: sub }));
+}
 function drawHealth() {
 	// One server: its layout chosen, nothing to filter
 	$("#health-tools").hidden = false;
 	$("#health-filter-box").hidden = !healthOf;
 	if (!healthOf) {
 		$("#health-filter-none").hidden = true;
-		const [overview, ...rest] = healthCards(healthData);
+		const [overview, charts, sites] = healthCards(healthData);
 		const first = healthLayout === "list" ? el("section", { className: "tool-card tool-card-wide health-lines" }, healthLine(healthData, "", PAGE_AS_LOADED.heading || "This server")) : overview;
-		return $("#server-health-list").replaceChildren(first, ...rest);
+		return $("#server-health-list").replaceChildren(healthGroup("activity", "Now", "Sampled every 5 minutes"), first,
+			healthGroup("clock", "Over time", "Its memory, swap, CPU and disks"), charts, healthGroup("globe", "Sites", "What each takes of memory and CPU"), sites);
 	}
 	// Every server's Now, a section each (one not answering says so), then the charts of the one chosen
 	const names = Object.keys(healthOf);
@@ -12296,8 +12305,9 @@ function drawHealth() {
 	// As a list: a server a row, its tiles in one line
 	const servers = healthLayout === "list" ? el("section", { className: "tool-card tool-card-wide health-lines health-servers" }, ...nows)
 		: el("div", { className: "health-servers" + (nows.length % 2 ? " odd" : "") }, ...nows);
-	$("#server-health-list").replaceChildren(servers,
-		...(charts ? [el("section", { className: "member-pane" }, charts)] : []), el("section", { className: "member-pane" }, sitesCard));
+	$("#server-health-list").replaceChildren(healthGroup("server", "Servers", "Each as it is now, sampled every 5 minutes", names.length), servers,
+		...(charts ? [healthGroup("clock", "Over time", "One server's memory, swap, CPU and disks: chosen in its card"), el("section", { className: "member-pane" }, charts)] : []),
+		healthGroup("globe", "Sites", "What each takes of memory and CPU, on every server"), el("section", { className: "member-pane" }, sitesCard));
 	applyHealthFilter();
 }
 // Servers as cards or as a list, a line each (its name and state, what its card says in short, its buttons), the choice

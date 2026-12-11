@@ -3816,6 +3816,9 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-line .health-hardware li.health-hardware-size .health-hardware-actions > button { padding: 2px 9px; font-size: 11.5px; }
 @media (max-width: 900px) { .health-line .health-hardware { margin-left: 0; } .health-line-row { grid-template-columns: minmax(0, 1fr); gap: 10px; } .health-line-measures { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .health-tools { margin-left: auto; }
+/* Health's parts apart: air above each heading but the first */
+#server-health-list > .health-group { margin: 26px 0 0; }
+#server-health-list > .health-group:first-child { margin-top: 0; }
 .health-tools[hidden] { display: none; }
 #server-pane-health .health-tools .targets-search-box { flex: 0 1 300px; min-width: 180px; margin: 0; }
 @media (max-width: 560px) { .health-chart-grid { grid-template-columns: minmax(0, 1fr); } .health-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

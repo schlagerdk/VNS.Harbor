@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.262] - Unreleased
+
+### Changed
+- Health: its parts apart under headings, as Servers' groups are: the servers now, over time, and their sites
+
 ## [1.0.261] - 2026-12-11
 
 ### Added
