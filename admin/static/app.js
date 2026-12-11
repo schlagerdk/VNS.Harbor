@@ -11656,8 +11656,13 @@ $("#usage-filter-clear").onclick = () => { $("#usage-filter").value = ""; applyU
 new MutationObserver(() => { if (!usageFiltering) usageFiltering = requestAnimationFrame(applyUsageFilter); })
 	.observe($("#server-usage-list"), { childList: true, subtree: true });
 function applyConvertFilter() {
-	const words = searchWords($("#convert-filter").value);
-	const list = $("#server-convert-list");
+	applySitesFilter($("#server-convert-list"), $("#convert-filter").value, "convert-filter-none");
+}
+// A list of sites in groups (Convert DB, Export Site, Changes): every word typed is in a site's search text. While
+// searching nothing empty is shown: a card, and on Harbor Master a server with its heading, where none of its sites is
+// kept, nor a card that is no site's (Changes' history card); said when nothing is kept, under the list
+function applySitesFilter(list, typed, noneId) {
+	const words = searchWords(typed);
 	let kept = 0;
 	for (const group of list.querySelectorAll(".convert-group")) {
 		const shown = !words.length || matchesWords(words, (word) => group.dataset.search.includes(word));
@@ -11670,12 +11675,13 @@ function applyConvertFilter() {
 		card.classList.toggle("sql-filtered", Boolean(words.length && card.querySelector(".convert-group") && !anyShown(card)));
 	}
 	for (const pane of list.querySelectorAll(".member-pane")) {
-		pane.classList.toggle("sql-filtered", Boolean(words.length && pane.querySelector(".convert-group") && !anyShown(pane)));
+		pane.classList.toggle("sql-filtered", Boolean(words.length && !anyShown(pane)));
 	}
+	for (const card of list.querySelectorAll(".tool-card:not(.convert-card)")) card.classList.toggle("sql-filtered", words.length > 0);
 	// Said when nothing is kept, under the filter
-	let none = $("#convert-filter-none");
+	let none = $("#" + noneId);
 	if (!none) {
-		none = el("p", { id: "convert-filter-none", className: "muted usage-filter-none", textContent: "Nothing matches the filter.", hidden: true });
+		none = el("p", { id: noneId, className: "muted usage-filter-none", textContent: "Nothing matches the filter.", hidden: true });
 		list.after(none);
 	}
 	none.hidden = !words.length || kept > 0;
@@ -12155,7 +12161,9 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 						.map((total) => el("span", { className: "changes-total", title: "What its histories here take on the disk together (not what changed)", textContent: sizeText(total) })),
 						onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
-			node.dataset.search = [item.site, kindLabel[kind], item.on ? "on" : "off", ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
+			// "changes" finds those with something changed, here or in an environment on another server
+			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));
+			node.dataset.search = [item.site, kindLabel[kind], siteOn ? "on" : "off", ...(changed ? ["changes", "changed"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
 				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
@@ -12175,10 +12183,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 	}
 }
 function applyChangesFilter() {
-	const words = searchWords($("#changes-filter").value);
-	for (const group of document.querySelectorAll("#server-changes-list .convert-group")) {
-		group.classList.toggle("sql-filtered", words.length > 0 && !matchesWords(words, (word) => group.dataset.search.includes(word)));
-	}
+	applySitesFilter($("#server-changes-list"), $("#changes-filter").value, "changes-filter-none");
 }
 $("#changes-filter").addEventListener("input", applyChangesFilter);
 $("#changes-filter").addEventListener("keydown", (event) => {
@@ -12187,10 +12192,7 @@ $("#changes-filter").addEventListener("keydown", (event) => {
 $("#changes-filter-clear").onclick = () => { $("#changes-filter").value = ""; applyChangesFilter(); $("#changes-filter").focus(); };
 // As Convert DB's filter: every word typed is in the site's name, kind, environments or exports
 function applyExportFilter() {
-	const words = searchWords($("#export-filter").value);
-	for (const group of document.querySelectorAll("#server-export-list .convert-group")) {
-		group.classList.toggle("sql-filtered", words.length > 0 && !matchesWords(words, (word) => group.dataset.search.includes(word)));
-	}
+	applySitesFilter($("#server-export-list"), $("#export-filter").value, "export-filter-none");
 }
 $("#export-filter").addEventListener("input", applyExportFilter);
 $("#export-filter").addEventListener("keydown", (event) => {
@@ -12853,6 +12855,20 @@ function menuCard() {
 // A dialog of fields for a setting saved straight away (not a task): submit(form) saves, and closes it when it went well.
 // Without ok it only shows (a log): its one button closes it.
 const formDialog = $("#dlg-form");
+// While a dialog works (mailcow and Cloudflare can take a while, a user's deletion tells every member): its body covered,
+// a spinner in its middle saying what is done, over what is in view of it; nothing in it to click until it is done.
+// What it gives back ends it
+function dialogWorking(dialog, text) {
+	const working = el("div", { className: "dialog-working", style: `top: ${dialog.scrollTop}px; height: ${dialog.clientHeight}px` }, loadingState(text));
+	dialog.append(working);
+	dialog.classList.add("working");
+	dialog.setAttribute("aria-busy", "true");
+	return () => {
+		working.remove();
+		dialog.classList.remove("working");
+		dialog.removeAttribute("aria-busy");
+	};
+}
 function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "check", submit = null, extra = [], wide = false, narrow = false, danger = false, closeOnly = false }) {
 	showFormError("");
 	formDialog.classList.toggle("wide", wide);
@@ -12890,13 +12906,7 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "che
 		if (!submit) return formDialog.close();
 		const button = $("#form-dialog-ok");
 		button.disabled = true;
-		// While it works (mailcow and Cloudflare can take a while): the dialog's body covered, a spinner in its middle
-		// saying what is done, over what is in view of it; nothing in it to click until it is done
-		const working = el("div", { className: "dialog-working", style: `top: ${formDialog.scrollTop}px; height: ${formDialog.clientHeight}px` },
-			loadingState(`${(ok || title).replace(/…$/, "")}…`));
-		formDialog.append(working);
-		formDialog.classList.add("working");
-		formDialog.setAttribute("aria-busy", "true");
+		const done = dialogWorking(formDialog, `${(ok || title).replace(/…$/, "")}…`);
 		showFormError("");
 		run(async () => {
 			try {
@@ -12905,9 +12915,7 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "che
 				// Said in the dialog, by what was typed, not in a toast away from it: it stays open to be put right
 				showFormError(failure.message || "It did not go through.");
 			} finally {
-				working.remove();
-				formDialog.classList.remove("working");
-				formDialog.removeAttribute("aria-busy");
+				done();
 				syncConfirm();
 			}
 		});
@@ -21878,7 +21886,13 @@ $("#user-delete").onclick = () => run(async () => {
 		} });
 });
 async function deleteUser(id) {
-	await api("/api/users/" + encodeURIComponent(id), { method: "DELETE" });
+	// Its window covered with a spinner while the members are told: it was clicked again, as if nothing happened
+	const done = dialogWorking(userDialog, "Deleting the user…");
+	try {
+		await api("/api/users/" + encodeURIComponent(id), { method: "DELETE" });
+	} finally {
+		done();
+	}
 	userDialog.close();
 	toast("User deleted", "ok");
 	await openUsers();

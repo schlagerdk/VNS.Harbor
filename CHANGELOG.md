@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.284] - 2026-12-11
+
+### Fixed
+- Delete user shows a spinner over the user's window while the user is deleted and the members are told: it showed nothing, and was clicked again as if it hung.
+- Settings, Changes counts what changed as its Changes does: a history left from before an update that leaves out more starts again when it is listed too (it said 3 changed, and its Changes nothing).
+- Settings, Changes' search finds the sites with something changed by "changes". Changes and Export Site search as Convert DB does: no empty card or server is shown while searching, and "Nothing matches the filter." is said when nothing does.
+
 ## [1.0.283] - 2026-12-11
 
 ### Added

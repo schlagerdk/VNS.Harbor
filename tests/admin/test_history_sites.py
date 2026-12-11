@@ -35,7 +35,7 @@ class HistorySitesTests(unittest.TestCase):
 		self.request = types.SimpleNamespace(method="GET", args={}, get_json=lambda silent=True: {})
 		self.namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda **data: data, "request": self.request,
 			"site_history": site_history, "site_dirs": lambda: ["shop.example.com"], "ADMIN_SITE": "admin.example.com",
-			"history_folders": lambda site: {"main": str(self.site)}}
+			"history_folders": lambda site: {"main": str(self.site)}, "history_ready": lambda site, folder: site_history.ensure(folder)}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), "history_sites", "exec"), self.namespace)
 
 	def folder(self):
@@ -81,6 +81,15 @@ class HistorySitesTests(unittest.TestCase):
 		self.namespace["api_history_sites"]()
 		self.assertTrue(site_history.tracked("shop.example.com", "staging"))
 		self.assertFalse(site_history.tracked("shop.example.com", "main"))
+
+	def test_a_history_left_from_an_older_harbor_is_counted_as_its_changes_says(self):
+		"""After an update that left out more, the list said 3 changed and Changes said nothing: it started again there"""
+		site_history.ensure(str(self.site))
+		(self.site / "app.py").write_text("print('changed')\n")
+		exclude = Path(site_history.git_dir(str(self.site)), "info", "exclude")
+		exclude.write_text("# an older Harbor's list\n")
+		self.assertEqual(self.folder()["changed"], 0)
+		self.assertEqual(self.folder()["snapshots"], 1)
 
 if __name__ == "__main__":
 	unittest.main()

@@ -8112,6 +8112,11 @@ def api_history_sites():
         if site == ADMIN_SITE or (only and site != only):
             continue
         folders = history_folders(site)
+        # Brought up to date first, as its Changes is when opened (one Harbor's update left out more of it: started again):
+        # it said 3 changed, and its Changes nothing. One not started is not started by being listed
+        for key, folder in folders.items():
+            if site not in off and f"{site}|{key}" not in off and site_history.started(folder):
+                history_ready(site, folder)
         listed.append({"site": site, "on": site not in off, "folders": [
             {"env": key, "folder": folder, "on": f"{site}|{key}" not in off, "started": site_history.started(folder),
              "snapshots": site_history.count(folder), "size": site_history.folder_size(folder),
