@@ -61,7 +61,8 @@ check(apiPath("/api/via/x/term", { server: "" }), "/api/via/x/term");
         choices = source[source.index("const SERVER_KIND_LABELS"):source.index("async function showFilesServer")]
         harness = """
 let serverContext = "test-01", actionServer = "", serverFilesOn = "", serverFilesOther = "", remoteFilesSite = "", serverFiles = true, localFilesRoot = "";
-let currentUser = { master: true };
+let currentUser = { master: true, members: ["sql-02"] };
+const joinedMembers = () => currentUser.members;
 const ACTION_PATHS = [], userServerOf = () => "";
 const check = (got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(wanted)); };
 check(fsUrl("list"), "/api/server-fs/list");
@@ -76,6 +77,11 @@ check(serverChoices(servers, "harbor").map((item) => [item.value, item.label, it
 	[["", "harbor", "Harbor Master"], ["sql-02", "sql-02", "Member · 10.0.0.2"], ["mail", "mail", "Linux · 10.0.0.3"], ["win-01", "win-01", "Windows · //win/sites"]]);
 // A shell is never a Windows server's
 check(serverChoices(servers, "harbor", { windows: false }).map((item) => item.value), ["", "sql-02", "mail"]);
+// In Servers' order: the members as ordered there, the other Linux servers by name, Windows last
+currentUser.members = ["prod-01", "kikayo", "sql-02"];
+const many = [{ name: "win-01", kind: "windows" }, { name: "kikayo", kind: "linux", member: true }, { name: "mail", kind: "linux" },
+	{ name: "sql-02", kind: "linux", member: true }, { name: "alpha", kind: "linux" }, { name: "prod-01", kind: "linux", member: true }];
+check(serverChoices(many, "harbor").map((item) => item.value), ["", "prod-01", "kikayo", "sql-02", "alpha", "mail", "win-01"]);
 """
         result = subprocess.run(["node", "-e", master + paths + urls + choices + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

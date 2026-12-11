@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.250] - Unreleased
+
+### Fixed
+- Files and Terminal: the servers to choose among are in Servers' order (the members as ordered there, the other Linux
+  servers by name, then Windows), not by name
+
 ## [1.0.249] - 2026-12-11
 
 ### Added

@@ -7525,9 +7525,13 @@ async function openFiles(path, remoteSite = "", server = false) {
 // The header's Files: the server they are of, chosen at the top of the window. This one, its members (their own
 // Files, through them), and every other server in Servers: a Linux server's from / over SSH, a Windows server's share
 const SERVER_KIND_LABELS = { member: "Member", linux: "Linux", windows: "Windows" };
+// In Servers' order: this one first, the members as ordered there (Order…), the other Linux servers by name, then Windows
 function serverChoices(servers, here, { windows = true } = {}) {
+	const order = joinedMembers();
+	const rank = (item) => item.kind === "windows" ? 2000 : order.includes(item.name) ? order.indexOf(item.name) : 1000;
+	const sorted = [...servers].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 	return [{ value: "", label: here || "This server", sub: currentUser?.master ? "Harbor Master" : "This server" },
-		...servers.filter((item) => windows || item.kind !== "windows").map((item) => ({ value: item.name, label: item.name,
+		...sorted.filter((item) => windows || item.kind !== "windows").map((item) => ({ value: item.name, label: item.name,
 			sub: [SERVER_KIND_LABELS[item.member ? "member" : item.kind], item.label].filter(Boolean).join(" · ") }))];
 }
 async function showFilesServer() {
