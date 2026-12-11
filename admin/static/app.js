@@ -21959,8 +21959,9 @@ const serverTabOpen = (tab) => currentView === "server" && paneOf(serverTab) ===
 let toolsDrawn = false;
 // What the master shows of every member at once, and what is the master's alone (its Cloudflare, top menu, users and
 // templates): not a member's tab, so a member chosen there opens on General
-// The network too: the master's is its members'
-const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "dns", "mail", "menu", "users", "templates", "network"];
+// The network too: the master's is its members'. Servers too: each member's card there has what a member's own Servers
+// had (Roll back…), and servers are added on the master
+const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "dns", "mail", "menu", "users", "templates", "network", "servers"];
 // On a master: the software still installed from before it became one (.NET, Node.js, SQL Server), each a part of
 // Software until it is removed; null until read
 let masterLeftovers = null;

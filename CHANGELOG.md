@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.286] - 2026-12-11
+
+### Fixed
+- Settings with a member chosen at the top has no Changes, as it has no Convert DB or Export Site: they show every server at once, from the master. It stood under Monitoring, and could not be opened. Nor Mail, the master's mailcow: it opened General. Nor Servers: servers are added on the master, and each member's card there has Roll back….
+- Settings, Changes lists an environment in a folder of its own under its site alone, as Convert DB and Export Site do: each of kikayo's was listed again as a site.
+
 ## [1.0.285] - 2026-12-11
 
 ### Fixed

@@ -8108,8 +8108,12 @@ def api_history_sites():
     # ?site=: that site alone (an environment's own site here, asked by the server its main site is on)
     only = request.args.get("site") or ""
     listed = []
-    for site in site_dirs():
-        if site == ADMIN_SITE or (only and site != only):
+    names = site_dirs()
+    # An environment in a folder of its own here is listed under its site, as Convert DB and Export Site list it: not
+    # again as a site of its own (asked for by name, as its main site's server does, it is)
+    adopted = adopted_sites(names)
+    for site in names:
+        if site == ADMIN_SITE or (only and site != only) or (site in adopted and not only):
             continue
         folders = history_folders(site)
         # Brought up to date first, as its Changes is when opened (one Harbor's update left out more of it: started again):

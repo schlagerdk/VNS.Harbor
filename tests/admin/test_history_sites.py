@@ -35,7 +35,7 @@ class HistorySitesTests(unittest.TestCase):
 		self.request = types.SimpleNamespace(method="GET", args={}, get_json=lambda silent=True: {})
 		self.namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda **data: data, "request": self.request,
 			"site_history": site_history, "site_dirs": lambda: ["shop.example.com"], "ADMIN_SITE": "admin.example.com",
-			"history_folders": lambda site: {"main": str(self.site)}, "history_ready": lambda site, folder: site_history.ensure(folder)}
+			"history_folders": lambda site: {"main": str(self.site)}, "history_ready": lambda site, folder: site_history.ensure(folder), "adopted_sites": lambda names: set()}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), "history_sites", "exec"), self.namespace)
 
 	def folder(self):
@@ -90,6 +90,16 @@ class HistorySitesTests(unittest.TestCase):
 		exclude.write_text("# an older Harbor's list\n")
 		self.assertEqual(self.folder()["changed"], 0)
 		self.assertEqual(self.folder()["snapshots"], 1)
+
+	def test_an_environment_in_a_folder_of_its_own_is_listed_under_its_site_alone(self):
+		"""kikayo's environments (help.kikayo.dk in its own folder) were listed again as sites of their own"""
+		self.namespace["site_dirs"] = lambda: ["shop.example.com", "help.example.com"]
+		self.namespace["adopted_sites"] = lambda names: {"help.example.com"}
+		listed = [item["site"] for item in self.namespace["api_history_sites"]()["sites"]]
+		self.assertEqual(listed, ["shop.example.com"])
+		# Asked for by name (its main site's server asks for it so): still there
+		self.request.args = {"site": "help.example.com"}
+		self.assertEqual([item["site"] for item in self.namespace["api_history_sites"]()["sites"]], ["help.example.com"])
 
 if __name__ == "__main__":
 	unittest.main()

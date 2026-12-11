@@ -4691,13 +4691,16 @@ a.member-site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba
 @media (max-width: 1100px) { .user-line { grid-template-columns: 34px minmax(0, 1fr) auto minmax(0, 1fr) auto; } .user-line-login, .user-line-linux { display: none; } }
 @media (max-width: 640px) { .user-line { grid-template-columns: 34px minmax(0, 1fr) auto; } .user-line .tool-state, .user-line-access { display: none; } .users-tools { flex-wrap: wrap; } }
 /* On a member, from the master: the master's own settings are not shown as if they were the member's */
-body.on-member #server-tab-dns, body.on-member #server-tab-menu, body.on-member #server-tab-users, body.on-member #server-tab-templates,
+body.on-member #server-tab-dns, body.on-member #server-tab-mail, body.on-member #server-tab-menu, body.on-member #server-tab-users, body.on-member #server-tab-templates,
 body.on-member #server-group-users,
 /* Nor what the master shows of every member at once (Health, Usage, Convert DB, Export Site): a member's Settings have
    only what is its own, and what it may override (Notifications) */
 body.on-member #server-tab-network,
-body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export,
-body.on-member #server-group-sites { display: none; }
+body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export, body.on-member #server-tab-changes,
+body.on-member #server-group-sites,
+body.on-member #server-tab-servers { display: none; }
+/* The heading too, unless Windows (a member's imports) stands under it */
+body.on-member #server-group-servers:not(:has(~ #server-tab-windows:not([hidden]))) { display: none; }
 /* With the server picker the header has one more part: the search gives way first, then the addresses, so Files and
    Terminal stay on the line */
 /* A master's SQL page: its members' connections under its own */
