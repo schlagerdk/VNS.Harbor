@@ -2,13 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.281] - 2026-12-11
+
+### Fixed
+- Solution AI makes a new site where the one chatting may make sites, as New site does: a user who may make them only on a member was refused, as it was made on the master. harbor-ai sites lists a user's members' sites too.
+- Users shows a green dot by one who has signed in: it was gray, as for one who never had.
+
 ## [1.0.280] - 2026-12-11
 
 ### Fixed
 - Changes shows what is changed in Umbraco's backoffice (views, templates, uSync): the main site's `_publish`, where Umbraco runs, was left out of its history. Logs, databases, media and binaries there are still left out, and a history kept before starts again from what it takes in now, so those files are not listed as changed.
 - A site's page reloaded on Harbor Master stays on the site when it is a member's: it went to All sites before the member's sites had come.
-- Solution AI makes a new site where the one chatting may make sites, as New site does: a user who may make them only on a member was refused, as it was made on the master. harbor-ai sites lists a user's members' sites too.
-- Users shows a green dot by one who has signed in: it was gray, as for one who never had.
 
 ## [1.0.279] - 2026-12-11
 
