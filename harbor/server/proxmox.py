@@ -199,7 +199,7 @@ ROLE = "Harbor"
 USER = "harbor@pve"
 # The pool Harbor's new VMs go in, made where it is not there
 POOL_NAME = "harbor"
-# VM.Config.HWType: a VM's hotplug (CPUs and memory added while it runs, 1.0.249)
+# VM.Config.HWType: a VM's hotplug, which Harbor turns off where it finds CPUs and memory in it (1.0.267)
 PRIVILEGES = ("VM.Allocate", "VM.Audit", "VM.Clone", "VM.Config.CPU", "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory",
 	"VM.Config.Network", "VM.Config.Options", "VM.GuestAgent.Unrestricted", "VM.Migrate", "VM.PowerMgmt", "Datastore.AllocateSpace",
 	"Datastore.Audit", "Pool.Audit", "Pool.Allocate", "SDN.Use", "Sys.Audit")
@@ -557,10 +557,7 @@ def make_template(system, settings, values, login, password, connection=None, fe
 			body = {"vmid": vmid, "name": name, "memory": 2048, "cores": 2, "ostype": "l26", "scsihw": "virtio-scsi-single",
 				"scsi0": f"{disk_storage}:0,import-from={volume},discard=on", "ide2": f"{disk_storage}:cloudinit", "boot": "order=scsi0",
 				"agent": "enabled=1", "net0": f"virtio,bridge={bridge}", "ciuser": "root", "ipconfig0": f"ip={address},gw={gateway}",
-				"sshkeys": urllib.parse.quote(servers.key(system) + "\n", safe=""), "ciupgrade": 0,
-				# CPUs and memory added to its clones while they run (Health's Take in use); turned off on the template, its
-				# clones have it off too
-				"hotplug": HOTPLUG, "numa": 1}
+				"sshkeys": urllib.parse.quote(servers.key(system) + "\n", safe=""), "ciupgrade": 0}
 			if settings.get("pool"):
 				body["pool"] = settings["pool"]
 			# Root's password on the console, where one is given: kept by Proxmox (hashed) in its cloud-init, so each
@@ -692,14 +689,11 @@ def checked(data):
 
 def create(settings, values, keys, step=lambda text: None, connection=None, sleep=time.sleep):
 	"""A new VM cloned from a template, given its name, size, address and keys, and started. step(text) is told each part.
-	Its hotplug is the template's: one that adds CPUs while it runs gives it room for more than those chosen"""
+	No hotplug of CPUs or memory, whatever its template has (hotplug_off): its size changes at a reboot"""
 	template = next((item for item in templates(settings, connection) if item["vmid"] == values["template"]), None)
 	if not template:
 		raise ProxmoxError(f"There is no template {values['template']}.")
 	source = vm_config(settings, template["node"], template["vmid"], connection)
-	# Its template adds memory while it runs: only a size Proxmox can start it with, said before anything is made
-	if "memory" in hotplugged(source) and hotplug_memory_problem(values["memory"] * 1024):
-		raise ProxmoxError(hotplug_memory_problem(values["memory"] * 1024))
 	if not any(str(value).endswith(":cloudinit") or "cloudinit" in str(value) for key, value in source.items() if re.fullmatch(r"(ide|scsi|sata)\d+", key)):
 		raise ProxmoxError(f"{template['name']} has no cloud-init drive: its clones could not be given an address or keys.")
 	step(f"Clone {template['name']} as {values['name']}")
@@ -712,15 +706,10 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 	step(f"Give {values['name']} its address, size and keys")
 	# Its network card as the clone has it (its model and its own MAC address), on the bridge and VLAN chosen
 	clone = vm_config(settings, node, vmid, connection)
-	# CPUs added while it runs, where its template has hotplug of them: room for twice those chosen (suggested_room), those
-	# chosen in use
-	cpus = {"cores": values["cores"]}
-	if "cpu" in hotplugged(source):
-		in_use = values["sockets"] * values["cores"]
-		topology = node_topology(settings, node, connection)
-		cpus = cpu_room(in_use, suggested_room(in_use, topology["cpus"]), topology)
 	call(settings, "PUT", f"/nodes/{node}/qemu/{vmid}/config", {
-		"sockets": values["sockets"], **cpus, "memory": values["memory"] * 1024,
+		"sockets": values["sockets"], "cores": values["cores"], "memory": values["memory"] * 1024,
+		# Its template's hotplug of CPUs and memory (the clone has it as its template has) turned off
+		**{key: value for key, value in hotplug_off({**source, **clone}).items() if key not in ("cores",)},
 		"net0": network(clone.get("net0") or source.get("net0") or "virtio", values["bridge"], values["vlan"]),
 		"ipconfig0": f"ip={values['address']},gw={values['gateway']}",
 		# The API takes the keys URL-encoded, as they are kept
@@ -1005,11 +994,11 @@ def health(settings, guest, connection=None):
 		"history": history}
 
 
-# CPUs and memory added to a VM while it runs: hotplug of both, which needs NUMA. Network, disk and usb are Proxmox's own
-# default, kept
-HOTPLUG = "network,disk,usb,cpu,memory"
+# Proxmox's own hotplug: network, disk and usb. Hotplug of CPUs and memory is not used (1.0.267): it did not work well
+# (memory not given back, ~1 GB at boot so the kernel allowed too few threads for the sites, sizes it would not start
+# with). CPUs and memory change at a reboot, disks grow at once
 DEFAULT_HOTPLUG = "network,disk,usb"
-# What a change to waits for the VM's restart unless hotplug takes it
+# What a change to waits for the VM's restart
 HARDWARE_KEYS = ("sockets", "cores", "vcpus", "memory", "numa", "hotplug")
 
 
@@ -1018,6 +1007,18 @@ def hotplugged(config):
 	value = str(config.get("hotplug", DEFAULT_HOTPLUG))
 	found = set() if value == "0" else set(DEFAULT_HOTPLUG.split(",")) if value == "1" else {item.strip() for item in value.split(",") if item.strip()}
 	return found if str(config.get("numa") or 0) == "1" else found - {"cpu", "memory"}
+
+
+def hotplug_off(config):
+	"""What turns a VM's hotplug of CPUs and memory off, where it has it: Proxmox's own hotplug and no NUMA, and its CPUs
+	as cores (vcpus, those in use of its room, taken away so its cores are what it has). {} where it is off"""
+	value = str(config.get("hotplug", DEFAULT_HOTPLUG))
+	items = {item.strip() for item in value.split(",")} if value not in ("0", "1") else set()
+	body = {"hotplug": DEFAULT_HOTPLUG, "numa": 0} if items & {"cpu", "memory"} else {}
+	if config.get("vcpus"):
+		sockets = int(config.get("sockets") or 1)
+		body.update({"cores": max(1, int(config["vcpus"]) // sockets), "delete": "vcpus"})
+	return body
 
 
 def hardware(settings, guest, connection=None):
@@ -1074,32 +1075,25 @@ def guest_disks(config):
 
 
 def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, swap_mb=None, patience=5, sleep=time.sleep):
-	"""A VM's or container's CPUs, memory and disks changed from Harbor (harbor's Change… on Health): what hotplug takes
-	while it runs at once, the rest at its restart. Disks only grow. Less memory is given back while it runs, which takes
-	Proxmox a while: waited for a few seconds (`patience`), what it says at once taken in, then left to it in the
-	background (busy). Its hardware as it is then"""
+	"""A VM's or container's CPUs, memory and disks changed from Harbor (harbor's Change… on Health). A VM's CPUs and
+	memory wait for its reboot (its hotplug of them turned off with them, where it still has it); a container takes all of
+	it while it runs. Disks only grow, at once. A VM that still hotplugs memory tries to give it back while it runs: waited
+	for a few seconds (`patience`), then left to Proxmox in the background (busy). Its hardware as it is then"""
 	found = hardware(settings, guest, connection)
 	kind, path = guest["kind"], f"/nodes/{guest['node']}/{guest['kind']}/{guest['vmid']}"
 	body = {}
 	if kind == "qemu":
 		config = call(settings, "GET", f"{path}/config", connection=connection) or {}
 		sockets = int(config.get("sockets") or 1)
+		changed = bool(cpus and cpus != found["vcpus"]) or bool(memory_mb and memory_mb != found["memory_mb"])
+		# Hotplug of CPUs and memory turned off with the change, where the VM still has it
+		if changed:
+			body.update(hotplug_off(config))
 		if cpus and cpus != found["vcpus"]:
-			if found["cpu_hotplug"]:
-				# Past its room: room made for them, laid out as its node's, in use at its restart (Health says it waits)
-				if cpus > found["max_cpus"]:
-					body.update(cpu_room(cpus, cpus, node_topology(settings, guest["node"], connection)))
-				else:
-					body["vcpus"] = cpus
-			else:
-				if cpus % sockets:
-					raise ProxmoxError(f"It has {sockets} sockets: give a number of CPUs they share evenly.")
-				body["cores"] = cpus // sockets
-				if config.get("vcpus"):
-					body["vcpus"] = cpus
+			if cpus % sockets:
+				raise ProxmoxError(f"It has {sockets} sockets: give a number of CPUs they share evenly.")
+			body["cores"] = cpus // sockets
 		if memory_mb and memory_mb != found["memory_mb"]:
-			if found["memory_hotplug"] and hotplug_memory_problem(memory_mb):
-				raise ProxmoxError(hotplug_memory_problem(memory_mb))
 			body["memory"] = memory_mb
 	else:
 		# A container's CPUs as it has them: its CPU time limit while it sees all its node's (cores unlimited, kept so), else
@@ -1140,8 +1134,8 @@ def resize(settings, guest, cpus=0, memory_mb=0, disks=None, connection=None, sw
 			# Still emptying: Proxmox goes on with it in the background, and Health shows it when it is done
 			if "did not end in time" in str(error):
 				busy = True
-			# What it could not take while it runs (CPUs past its room) Proxmox keeps in its pending config, and says as a
-			# hotplug problem: it waits for its reboot, which Health then offers
+			# What it could not take while it runs Proxmox keeps in its pending config, and says as a hotplug problem: it waits
+			# for its reboot, which Health then offers
 			elif not waits_for_reboot(body, settings, path, connection):
 				raise
 	elif body:
@@ -1160,7 +1154,7 @@ def waits_for_reboot(body, settings, path, connection=None):
 	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
 	pending = {item["key"]: item.get("pending") for item in call(settings, "GET", f"{path}/pending", connection=connection) or []
 		if isinstance(item, dict) and "pending" in item}
-	return all(str(pending.get(key, config.get(key))) == str(value) for key, value in body.items())
+	return all(str(pending.get(key, config.get(key))) == str(value) for key, value in body.items() if key != "delete")
 
 
 def restart(settings, guest, connection=None):
@@ -1179,92 +1173,6 @@ def node_topology(settings, node, connection=None):
 def node_cpus_of(settings, node, connection=None):
 	"""The CPUs a node has (0: not known)"""
 	return node_topology(settings, node, connection)["cpus"]
-
-
-def suggested_room(in_use, node_cpus):
-	"""The most CPUs a VM gets room for, when none is chosen: twice those in use, no more than its node has"""
-	return max(in_use, min(in_use * 2, node_cpus or in_use * 2))
-
-
-def cpu_room(vcpus, max_cpus, node):
-	"""Room for up to max_cpus CPUs added while it runs, laid out as its node's are: in one socket while they fit in one
-	of the node's, else over as many of its sockets as they need (128 on a node of 2 × 64: 2 sockets of 64), so NUMA
-	keeps a VM's memory by the CPUs that use it. vcpus those in use. {sockets, cores, vcpus}"""
-	per_socket = node["cpus"] // node["sockets"] if node.get("cpus") and node.get("sockets") else 0
-	sockets = min(node["sockets"], -(-max_cpus // per_socket)) if per_socket and max_cpus > per_socket else 1
-	return {"sockets": sockets, "cores": -(-max_cpus // sockets), "vcpus": vcpus}
-
-
-def hotplug_memory(memory_mb):
-	"""The memory a VM with memory hotplug can be started with, at or above memory_mb (MB). Proxmox gives it 1 GB at
-	start and the rest as DIMMs: 32 of 512 MB, then 32 of 1 GB, 2 GB, 4 GB and so on, each band after the one before. So
-	up to 17 GB any 512 MB, up to 49 GB any GB, up to 113 GB odd GB only (51, 53 … 65), then 4 GB apart. Any other size
-	and it is refused at its start: "memory size (65536) must be aligned to 2048 for hotplugging", as prod-01 was"""
-	total, dimm = 1024, 512
-	if memory_mb <= total:
-		return total
-	for _ in range(8):
-		for _ in range(32):
-			total += dimm
-			if total >= memory_mb:
-				return total
-		dimm *= 2
-	return total
-
-
-def hotplug_memory_problem(memory_mb):
-	"""What is wrong with a VM's memory under memory hotplug: "" where Proxmox can start it with it"""
-	if hotplug_memory(memory_mb) == memory_mb:
-		return ""
-	above = hotplug_memory(memory_mb)
-	below = max((size for size in (hotplug_memory(each) for each in range(1024, memory_mb, 512)) if size < memory_mb), default=1024)
-	gb = lambda mb: f"{mb / 1024:g}"
-	return f"With memory hotplug Proxmox starts it with {gb(below)} or {gb(above)} GB, not {gb(memory_mb)}."
-
-
-def hotplug_config(config, max_cpus, node):
-	"""What a VM's config gets for CPUs and memory to be added while it runs: hotplug and NUMA, and room for up to max_cpus
-	CPUs laid out as its node's (cpu_room), its CPUs in use as now. In effect after its next restart"""
-	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
-	body = {"hotplug": HOTPLUG, "numa": 1, **cpu_room(int(config.get("vcpus") or sockets * cores), max_cpus, node)}
-	# Its memory as hotplug can start it with: raised to the next size it takes (64 GB to 65), else it would not start
-	memory = int(str(config.get("memory") or 0).split(",")[0].removeprefix("current=") or 0)
-	if memory and hotplug_memory(memory) != memory:
-		body["memory"] = hotplug_memory(memory)
-	return body
-
-
-def hotplug_refused(error):
-	"""What to do when Proxmox would not set a VM's hotplug: Harbor's role there made before it needed VM.Config.HWType"""
-	if "HWType" in str(error):
-		return ("Hotplug was not turned on: Harbor's role in Proxmox may not set it yet. In Servers, Proxmox, Change…, choose "
-			"Root login and save: Harbor brings its role up to date.")
-	return f"Hotplug was not turned on: {error}"
-
-
-def enable_hotplug(settings, guest, connection=None, max_cpus=0):
-	"""Hotplug of CPUs and memory turned on for a VM (hotplug_config): its config changed, its restart left to whoever
-	chooses when. Its hardware as it is then"""
-	if guest["kind"] != "qemu":
-		raise ProxmoxError("A container takes more CPUs and memory while it runs already.")
-	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
-	config = call(settings, "GET", f"{path}/config", connection=connection) or {}
-	# The most it may get: as chosen (no more than its node has), else suggested_room
-	sockets, cores = int(config.get("sockets") or 1), int(config.get("cores") or 1)
-	in_use = int(config.get("vcpus") or sockets * cores)
-	node = node_topology(settings, guest["node"], connection)
-	node_cpus = node["cpus"]
-	if max_cpus and node_cpus and max_cpus > node_cpus:
-		raise ProxmoxError(f"Its node has {node_cpus} CPUs: room for more is not possible.")
-	if max_cpus and max_cpus < in_use:
-		raise ProxmoxError(f"It has {in_use} CPUs in use: room for fewer is not possible.")
-	body = hotplug_config(config, max_cpus or suggested_room(in_use, node_cpus), node)
-	try:
-		call(settings, "PUT", f"{path}/config", body, connection)
-	except ProxmoxError as error:
-		raise ProxmoxError(hotplug_refused(error).removeprefix("Hotplug was not turned on: ")) from None
-	# Its memory raised to a size hotplug starts it with (64 GB to 65): said
-	return {**hardware(settings, guest, connection), **({"memory_raised_to": body["memory"]} if "memory" in body else {})}
 
 
 def migrate(system, name, node, connection=None):

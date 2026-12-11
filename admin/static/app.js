@@ -12517,9 +12517,9 @@ function healthLine(data, server, label) {
 			el("div", { className: "health-line-measures", style: `--measures:${measures.length}` }, ...measures)),
 		healthHardware(server || pickedServer || ""));
 }
-// Hardware given in Proxmox while the server runs: a bigger disk, more CPUs or memory, taken in use with a button and no
-// restart (harbor server hardware). Its VM in Proxmox (on the master, connected to it): a change that waits for its
-// restart because CPUs and memory cannot be added while it runs, and hotplug turned on for the next time
+// Hardware given in Proxmox while the server runs: a bigger disk, taken in use with a button and no restart (harbor server
+// hardware). Its VM in Proxmox (on the master, connected to it): CPUs and memory changed there wait for its reboot, which
+// is offered beside them (hotplug of them is not used: 1.0.267)
 const MB = 1024 * 1024;
 function hardwareText(found) {
 	return [...found.disks.map((item) => `${item.mount} ${item.now_gb} → ${item.new_gb} GB`),
@@ -12533,7 +12533,6 @@ function waitingText(vm) {
 	// Memory being given back in the background is not waiting for the reboot: said on its VM's row
 	const parts = waiting.memory && !vm.changing ? [`memory ${gbOf(waiting.memory.now)} → ${gbOf(waiting.memory.then)}`] : [];
 	if (vm.vcpus_then !== vm.vcpus) parts.push(`CPUs ${vm.vcpus} → ${vm.vcpus_then}`);
-	if (vm.max_cpus_then !== vm.max_cpus) parts.push(`room for up to ${vm.max_cpus_then} CPUs (now ${vm.max_cpus})`);
 	return parts.join(" · ");
 }
 // Health read again in half a minute while Proxmox gives a VM's memory back in the background, once however many ask
@@ -12587,16 +12586,12 @@ function healthHardware(server) {
 		show(size);
 		if (vm.kind !== "qemu") return;
 		const waiting = waitingText(vm);
-		const pending = vm.waiting?.hotplug || vm.waiting?.numa;
-		const off = !vm.cpu_hotplug || !vm.memory_hotplug;
 		// Rebooted from here when something waits for it (through Proxmox, which takes it in), not only from Servers
 		const reboot = () => tonedButton("Reboot…", "restart", "orange", () => run(() => server && server !== serverContext ? restartListedServer({ name: server }) : restartServer()));
-		if (waiting) show(row("restart", "Waits for a reboot", `${waiting} in Proxmox: ${off ? "hotplug of CPUs and memory is off" : "Proxmox could not add it while it runs"}`,
-			...(pending ? [] : [reboot()])));
-		if (pending) show(row("restart", "Hotplug after a reboot", "CPUs and memory can be added while it runs once the VM has rebooted in Proxmox", reboot(),
-			tonedButton("Change…", "pencil", "gray", () => run(() => askHotplug(server, vm)))));
-		else if (off) show(row("cpu", "Hotplug is off", "CPUs and memory added in Proxmox wait for the VM's reboot",
-			tonedButton("Turn on hotplug…", "cpu", "green", () => run(() => askHotplug(server, vm)))));
+		if (waiting) show(row("restart", "Waits for a reboot", `${waiting} in Proxmox: in use after its reboot`, reboot()));
+		// Hotplug of CPUs and memory still on until its reboot (turned off in Proxmox): the reboot offered too
+		else if (vm.waiting?.hotplug || vm.waiting?.numa || vm.waiting?.cores || vm.waiting?.vcpus) show(row("restart", "Waits for a reboot",
+			"Hotplug of CPUs and memory goes off in Proxmox at its reboot", reboot()));
 	};
 	// Read already: drawn at once. Else a row saying it is asked, in their place until they come
 	const asked = healthHardwareOf(server);
@@ -12606,10 +12601,6 @@ function healthHardware(server) {
 		asked.both.then(() => draw(asked));
 	}
 	return list;
-}
-// The most CPUs a VM gets room for, offered: twice those in use, no more than its node has
-function hotplugRoom(vm) {
-	return Math.max(vm.vcpus, Math.min(vm.vcpus * 2, vm.node_cpus || vm.vcpus * 2));
 }
 // Its CPUs as Proxmox gives them: a VM's in use; a container's it sees, else its CPU limit (0: all its node's, unlimited)
 function proxmoxCpus(vm) {
@@ -12634,31 +12625,15 @@ function proxmoxSizeText(vm) {
 	return [vm.kind !== "qemu" && !vm.cores && vm.cpulimit ? `limited to ${cpuText}` : cpuText, `${gb(vm.memory_mb / 1024)} memory`,
 		...(vm.swap_mb ? [`${gb(vm.swap_mb / 1024)} swap`] : []), ...proxmoxDisks(vm).map((disk) => `${diskName(vm, disk).toLowerCase()} ${gb(disk.size_gb)}`)].join(" · ");
 }
-// What waits for a VM's restart of what is typed (CPUs past the room hotplug has for them while it runs), and less
-// memory, given back while it runs but slowly ("": none)
+// What waits for a VM's reboot of what is typed: its CPUs and memory ("": none)
 function resizeWaits(values, vm) {
 	if (vm.kind !== "qemu") return "";
-	const said = [];
-	if (vm.cpu_hotplug && Number(values.cpus) > vm.max_cpus) said.push(`More than ${vm.max_cpus} CPUs waits for its reboot: Harbor makes room for them in Proxmox.`);
-	if (said.length) said.push("Health offers the reboot.");
-	if (vm.memory_hotplug && Number(values.memory) < vm.memory_mb / 1024) said.push("Less memory is given back while it runs, in the background: Proxmox empties it out first, which takes a while.");
-	return said.join(" ");
-}
-// The memory (MB) a VM with memory hotplug can be started with, at or above memory_mb: 1 GB, then 32 DIMMs of 512 MB, 32
-// of 1 GB, 2 GB and so on (proxmox.hotplug_memory). Up to 49 GB any GB, then odd GB only up to 113 (64 GB would not start)
-function hotplugMemory(memoryMb) {
-	let total = 1024, dimm = 512;
-	if (memoryMb <= total) return total;
-	for (let band = 0; band < 8; band += 1, dimm *= 2) {
-		for (let index = 0; index < 32; index += 1) {
-			total += dimm;
-			if (total >= memoryMb) return total;
-		}
-	}
-	return total;
+	const cpus = Number(values.cpus) !== proxmoxCpus(vm), memory = Number(values.memory) !== Math.ceil(vm.memory_mb / 1024);
+	if (!cpus && !memory) return "";
+	return `${cpus && memory ? "Its CPUs and memory change" : cpus ? "Its CPUs change" : "Its memory changes"} at its reboot: Health offers it.`;
 }
 // What is wrong with a size typed for a VM or container, by field ("cpus", "memory", a disk's key): said as it is typed.
-// As Proxmox takes it: disks only grown (CPUs past the room wait for the reboot, less memory takes a while: resizeWaits)
+// As Proxmox takes it: disks only grown (a VM's CPUs and memory wait for its reboot: resizeWaits)
 function resizeProblems(values, vm) {
 	const problems = {};
 	const whole = (value) => String(value).trim() !== "" && Number.isInteger(Number(value));
@@ -12668,12 +12643,6 @@ function resizeProblems(values, vm) {
 	else if (most && cpus > most) problems.cpus = `Its node has ${most}.`;
 	if (vm.kind !== "qemu" && (!whole(values.swap) || Number(values.swap) < 0)) problems.swap = "Give whole GB, 0 for none.";
 	if (!whole(values.memory) || memory < 1) problems.memory = "Give whole GB.";
-	else if (vm.kind === "qemu" && vm.memory_hotplug && hotplugMemory(memory * 1024) !== memory * 1024) {
-		// Proxmox would not start it with it: the sizes beside it that it takes
-		let below = memory - 1;
-		while (below > 1 && hotplugMemory(below * 1024) !== below * 1024) below -= 1;
-		problems.memory = `With memory hotplug: ${below} or ${hotplugMemory(memory * 1024) / 1024} GB, not ${memory}.`;
-	}
 	for (const disk of vm.disks || []) {
 		const value = values.disks?.[disk.key];
 		if (!whole(value)) problems[disk.key] = "Give whole GB.";
@@ -12681,8 +12650,8 @@ function resizeProblems(values, vm) {
 	}
 	return problems;
 }
-// A VM's or container's CPUs, memory and disks changed in Proxmox from here; then the server takes them in use. Hotplug
-// takes CPUs and memory while it runs, else they wait for its restart; disks grow at once
+// A VM's or container's CPUs, memory and disks changed in Proxmox from here. A VM's CPUs and memory wait for its reboot
+// (Health offers it); disks grow at once, and the server takes them in use
 async function askResize(server, vm) {
 	const name = server || PAGE_AS_LOADED.heading || "this server";
 	const qemu = vm.kind === "qemu";
@@ -12717,8 +12686,7 @@ async function askResize(server, vm) {
 		$("#form-dialog-ok").disabled = Object.keys(problems).length > 0;
 	};
 	const live = !qemu ? `All of it is taken while it runs. CPUs: ${vm.cores ? `those it sees${vm.cpulimit ? ", and its CPU limit with them" : ""}` : "its CPU limit; it sees all its node's, as now"}.`
-		: vm.cpu_hotplug && vm.memory_hotplug ? "CPUs and memory are added while it runs, and disks grow at once; the server then takes them in use."
-		: "Disks grow at once and the server takes them in use; CPUs and memory wait for its reboot, as hotplug is off.";
+		: "Disks grow at once and the server takes them in use; CPUs and memory change at its reboot.";
 	const locked = vm.changing ? " Its memory is changed again once Proxmox has given it back." : "";
 	const hint = el("p", { className: "hint", textContent: live + locked });
 	openFormDialog({ icon: "server", title: `Change ${name}`, ok: "Save",
@@ -12739,11 +12707,14 @@ async function askResize(server, vm) {
 			if (Object.keys(body).length === 1) return;
 			const changed = await api("/api/proxmox/resize", { json: body, server: "" });
 			if (changed?.busy) toast(`Proxmox gives ${name}'s memory back in the background: Health shows it when it is done.`);
-			// A VM's new disk, CPUs and memory taken in use on it (a container has them already): here when it is this server or
-			// a member, else on its own Health, where New hardware shows it
+			// A VM's bigger disk taken in use on it (a container has it already): here when it is this server or a member, else
+			// on its own Health, where New hardware shows it. Its CPUs and memory wait for its reboot, offered on Health
 			const reached = !server || joinedMembers().includes(server);
-			if (qemu && reached) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
-			else toast(qemu ? `${name} has its new size in Proxmox: take it in use on its own Health (Take in use).` : `${name} has its new size.`);
+			const resized = "cpus" in body || "memory_gb" in body;
+			if (qemu && body.disks && reached) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
+			if (qemu && resized) toast(`${name}'s ${"cpus" in body && "memory_gb" in body ? "CPUs and memory change" : "cpus" in body ? "CPUs change" : "memory changes"} at its reboot: Reboot… on Health.`);
+			else if (qemu && body.disks && !reached) toast(`${name} has its bigger disk in Proxmox: take it in use on its own Health (Take in use).`);
+			else if (!qemu) toast(`${name} has its new size.`);
 			if (typeof openHealth === "function") {
 				await openHealth();
 				// A container shows its new CPUs and memory a moment after Proxmox gives them: Health read again then
@@ -12751,49 +12722,6 @@ async function askResize(server, vm) {
 			}
 		} });
 	for (const input of Object.values(fields)) input.addEventListener("input", judge);
-	judge();
-}
-// What is wrong with the most CPUs typed for a VM, said as it is typed ("": nothing)
-function hotplugRoomProblem(typed, vm) {
-	const value = Number(String(typed).trim());
-	if (String(typed).trim() === "" || !Number.isInteger(value)) return "Give a whole number of CPUs.";
-	if (value < vm.vcpus) return `It has ${vm.vcpus} in use: no fewer.`;
-	if (vm.node_cpus && value > vm.node_cpus) return `Its node has ${vm.node_cpus} CPUs: no more.`;
-	if (value > 1024) return "No more than 1024.";
-	return "";
-}
-// Hotplug turned on for a VM, or its room for CPUs changed while it waits for its restart: how many CPUs it may get while
-// it runs, chosen here (Proxmox keeps room for them as cores; those in use stay as they are)
-async function askHotplug(server, vm) {
-	const name = server || PAGE_AS_LOADED.heading || "this server";
-	const pending = vm.waiting?.hotplug || vm.waiting?.numa;
-	const most = vm.node_cpus || 1024;
-	const room = el("input", { name: "max_cpus", type: "number", min: vm.vcpus, max: most, step: 1, required: true,
-		value: pending ? vm.max_cpus_then : hotplugRoom(vm) });
-	// Said under the field as it is typed, and the dialog's button off while it is wrong
-	const problem = el("small", { className: "field-error", role: "alert", hidden: true });
-	const judge = () => {
-		problem.textContent = hotplugRoomProblem(room.value, vm);
-		problem.hidden = !problem.textContent;
-		room.setAttribute("aria-invalid", String(!problem.hidden));
-		$("#form-dialog-ok").disabled = !problem.hidden;
-	};
-	room.addEventListener("input", judge);
-	openFormDialog({ icon: "cpu", title: pending ? `Room for CPUs on ${name}` : `Turn on hotplug for ${name}`, ok: pending ? "Save" : "Turn on hotplug",
-		text: `Proxmox gets VM ${vm.vmid} ready for CPUs and memory added while it runs. It takes effect at its next reboot, which you choose (Reboot… on Health or Servers).`,
-		fields: [el("div", { className: "ns-grid" },
-			el("label", {}, "CPUs in use", lockedValue(String(vm.vcpus))),
-			el("label", {}, "Up to", room, problem)),
-		el("p", { className: "hint", textContent: `Its node has ${vm.node_cpus || "an unknown number of"} CPUs. Later: raise its vCPUs (Processors, VCPUs) in Proxmox up to this, then Take in use here.` })],
-		submit: async () => {
-			const wrong = hotplugRoomProblem(room.value, vm);
-			if (wrong) throw new Error(wrong);
-			const value = Number(room.value);
-			const turned = await api("/api/proxmox/hardware", { json: { server, max_cpus: value }, server: "" });
-			toast(`Hotplug is on for ${name} after its next reboot, with room for up to ${value} CPUs` + (turned?.memory_raised_to
-				? `, and ${turned.memory_raised_to / 1024} GB memory: Proxmox starts it with memory hotplug only at sizes such as that.` : "."));
-			if (typeof openHealth === "function") await openHealth();
-		} });
 	judge();
 }
 // One server's health: its Now and its charts (server: the member's, on the master's own Health)
@@ -13079,7 +13007,11 @@ function askOsUpdate(updates, start = null, serves = "the sites") {
 // The server restarted, as an update asks: the page waits (the update's overlay) until it runs in a new boot, then reads
 // its updates again. A member chosen at the top is restarted through the master, which waits for it the same way
 async function restartListedServer(item) {
-	if (!await ask({ title: `Reboot ${item.name}?`, message: `${item.name} reboots: its sites, SQL Server and admin are away for the minute or two it takes, and start again by themselves. Type ${item.name} to confirm.`,
+	// The mail server (mailcow, no Harbor) has no sites or SQL Server: its mail waits, as Mail's own Reboot… says
+	const mail = item.mailcow ? !(item.harbor && item.harbor.name) : healthMail?.name === item.name;
+	const away = mail ? "mail waits at its senders for the minute or two it is away, and mailcow's containers start again with Docker"
+		: "its sites, SQL Server and admin are away for the minute or two it takes, and start again by themselves";
+	if (!await ask({ title: `Reboot ${item.name}?`, message: `${item.name} reboots: ${away}. Type ${item.name} to confirm.`,
 		match: item.name, ok: "Reboot" })) return;
 	// Run by the server whose page this is, which knows it: not by the member whose section on Health the button sits
 	// in, which does not know itself as a server

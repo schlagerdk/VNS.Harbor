@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.267] - Unreleased
+
+### Changed
+- No hotplug of CPUs and memory: it did not work well. Memory was not given back while a VM ran, a VM booted with ~1 GB
+  so the kernel allowed too few threads for its sites, and Proxmox would not start some sizes (64 GB). Change… on Health
+  sets a VM's CPUs and memory in Proxmox for its reboot, and offers it; disks still grow at once (Take in use). Where a
+  VM still has hotplug of CPUs or memory, Change… turns it off with its new size; New VM turns it off on its clone, and a
+  template Harbor makes has none. Turn on hotplug… is gone
+
+### Fixed
+- Reboot… of the mail server says that its mail waits, not that its sites and SQL Server go away, and Safari offers no
+  e-mail addresses in a field a name is typed in (it took the text by it, Type mail to confirm, for an e-mail field)
+
 ## [1.0.266] - 2026-12-11
 
 ### Added

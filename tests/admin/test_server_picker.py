@@ -116,26 +116,16 @@ check(shellTabOf("", found).id, 1);
 
     def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
         source = APP.read_text()
-        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function hotplugRoom("):source.index("// Hotplug turned on for a VM, or its room")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxCpus("):source.index("async function askResize(")]
+        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxCpus("):source.index("async function askResize(")]
         harness = """
 const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
 check(hardwareText({ disks: [{ mount: "/", now_gb: 39, new_gb: 59.9 }], cpus: 2, memory_gb: 16 }), "/ 39 → 59.9 GB · 2 CPUs · 16 GB memory");
 check(hardwareText({ disks: [], cpus: 1, memory_gb: 0 }), "1 CPU");
 check(waitingText({ waiting: { memory: { now: "32768", then: "49152" } }, vcpus: 20, vcpus_then: 24, max_cpus: 20, max_cpus_then: 24 }),
-	"memory 32 GB → 48 GB · CPUs 20 → 24 · room for up to 24 CPUs (now 20)");
-// Hotplug turned on: Proxmox's vcpus unset now (null) is all its CPUs, and the room said as room, not as cores
-check(waitingText({ waiting: { vcpus: { now: null, then: "4" }, cores: { now: "4", then: "8" } }, vcpus: 4, vcpus_then: 4, max_cpus: 4, max_cpus_then: 8 }),
-	"room for up to 8 CPUs (now 4)");
+	"memory 32 GB → 48 GB · CPUs 20 → 24");
+// Hotplug of CPUs turned off (its vcpus taken away, its cores those in use): no change of CPUs to say
+check(waitingText({ waiting: { vcpus: { now: "24", then: null }, cores: { now: "48", then: "24" } }, vcpus: 24, vcpus_then: 24, max_cpus: 48, max_cpus_then: 24 }), "");
 check(waitingText({ vcpus: 2, vcpus_then: 2, max_cpus: 2, max_cpus_then: 2 }), "");
-check(hotplugRoom({ vcpus: 4, node_cpus: 128 }), 8);
-check(hotplugRoom({ vcpus: 20, node_cpus: 32 }), 32);
-// Said as it is typed: 200 on a node with 128 was taken without a word until the button
-const vm = { vcpus: 4, node_cpus: 128 };
-check(hotplugRoomProblem("200", vm), "Its node has 128 CPUs: no more.");
-check(hotplugRoomProblem("2", vm), "It has 4 in use: no fewer.");
-check(hotplugRoomProblem("", vm), "Give a whole number of CPUs.");
-check(hotplugRoomProblem("8.5", vm), "Give a whole number of CPUs.");
-check(hotplugRoomProblem("8", vm), "");
 // CPU, memory, boot, data: the disks boot first, then /, then the rest
 check(healthDiskOrder(["/srv", "/", "/boot/efi", "/boot"]).join(" "), "/boot /boot/efi / /srv");
 // The CPU in % as the other tiles, not a load of 0.74 with no unit
@@ -146,7 +136,7 @@ check(cpuPercent(12, 8), 150);
 check(cpuDetail({ load: 0.02, cpus: 2, load_kind: "busy" }), "0.02 of 2 CPUs in use: room to spare");
 check(cpuDetail({ load: 0.74, cpus: 128 }), "Load 0.74 on 128 CPUs: room to spare");
 // Change… on Health: its size said, and what Proxmox would refuse said by its field as it is typed
-const sized = { kind: "qemu", vcpus: 4, max_cpus: 8, cpu_hotplug: true, memory_hotplug: true, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
+const sized = { kind: "qemu", vcpus: 4, max_cpus: 4, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
 check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · disk 40 GB");
 check(proxmoxSizeText({ kind: "lxc", cores: 0, memory_mb: 2048, disks: [] }), "all CPUs · 2 GB memory");
 // A container that sees all its node's CPUs, held to 24 by its CPU limit: not "all CPUs", and 24 offered, not its node's 128
@@ -161,19 +151,19 @@ const box = { kind: "lxc", cores: 4, memory_mb: 32768, swap_mb: 8192, node_cpus:
 check(JSON.stringify(resizeProblems({ cpus: "4", memory: "32", swap: "0", disks: {} }, box)), "{}");
 check(resizeProblems({ cpus: "4", memory: "32", swap: "", disks: {} }, box).swap, "Give whole GB, 0 for none.");
 check(JSON.stringify(resizeProblems({ cpus: "6", memory: "12", disks: { scsi0: "60" } }, sized)), "{}");
-// Past its room and less memory: not refused, but said to wait for its reboot (room is made for them in Proxmox)
+// More CPUs and less memory: not refused, said to change at its reboot (no hotplug: 1.0.267); disks only grow
 check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "30" } }, sized)),
 	JSON.stringify({ scsi0: "Only grows: 40 GB now." }));
-check(resizeWaits({ cpus: "9", memory: "8" }, sized), "More than 8 CPUs waits for its reboot: Harbor makes room for them in Proxmox. Health offers the reboot.");
-check(resizeWaits({ cpus: "8", memory: "4" }, sized), "Less memory is given back while it runs, in the background: Proxmox empties it out first, which takes a while.");
-check(resizeWaits({ cpus: "8", memory: "8" }, sized), "");
-// With memory hotplug only sizes Proxmox starts it with: 64 GB did not start prod-01
-check(resizeProblems({ cpus: "4", memory: "64", disks: { scsi0: "40" } }, sized).memory, "With memory hotplug: 63 or 65 GB, not 64.");
-check(resizeProblems({ cpus: "4", memory: "65", disks: { scsi0: "40" } }, sized).memory, undefined);
+check(resizeWaits({ cpus: "9", memory: "8" }, sized), "Its CPUs change at its reboot: Health offers it.");
+check(resizeWaits({ cpus: "4", memory: "4" }, sized), "Its memory changes at its reboot: Health offers it.");
+check(resizeWaits({ cpus: "8", memory: "16" }, sized), "Its CPUs and memory change at its reboot: Health offers it.");
+check(resizeWaits({ cpus: "4", memory: "8" }, sized), "");
+// Any size of memory: 64 GB is 64 GB without memory hotplug
+check(resizeProblems({ cpus: "4", memory: "64", disks: { scsi0: "40" } }, sized).memory, undefined);
 // Memory given back in the background is not said to wait for the reboot
 check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, changing: true, waiting: { memory: { now: "8192", then: "4096" } } }), "");
 check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, waiting: { memory: { now: "8192", then: "4096" } } }), "memory 8 GB → 4 GB");
-check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, cpu_hotplug: false, memory_hotplug: false, disks: [] }).cpus, "Its node has 128.");
+check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, disks: [] }).cpus, "Its node has 128.");
 """
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

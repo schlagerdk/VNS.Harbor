@@ -73,5 +73,18 @@ class ServerRestartTests(unittest.TestCase):
 		self.assertIn('else if (payload.action === "reboot" && serverTabOpen("health")) await openHealth();', source)
 
 
+	def test_rebooting_the_mail_server_says_what_its_reboot_does_and_offers_no_addresses(self):
+		"""Reboot mail? said its sites, SQL Server and admin go away, which it has none of, and Safari offered e-mail
+		addresses in the field to type its name in, as the text by it says mail"""
+		source = JS.read_text()
+		listed = source[source.index("async function restartListedServer(item) {"):source.index("async function restartServer() {")]
+		self.assertIn("mail waits at its senders", listed)
+		self.assertIn("item.mailcow", listed)
+		page = (ROOT / "admin/templates/index.html").read_text()
+		field = re.search(r'<input id="prompt-input"[^>]*>', page)[0]
+		self.assertIn('name="prompt-search"', field)
+		self.assertIn('autocomplete="off"', field)
+
+
 if __name__ == "__main__":
 	unittest.main()

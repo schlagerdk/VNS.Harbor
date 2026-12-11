@@ -120,89 +120,32 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertLess([i for i, (m, path, _) in enumerate(fake.calls) if m == "PUT" and path == "/nodes/pve02/qemu/205/config"][0],
 			order.index("/nodes/pve02/qemu/205/cloudinit"))
 		self.assertEqual(fake.calls[-2][1], "/nodes/pve02/qemu/205/status/start")
-		# A template that adds CPUs while they run: room for twice those chosen (not all its node's 48), those chosen in use
-		fake = FakeProxmox({**TEMPLATE, "hotplug": "network,disk,usb,cpu,memory", "numa": 1})
-		proxmox.create(SETTINGS, VALUES, [], connection=fake, sleep=lambda seconds: None)
+		# A template that adds CPUs and memory while they run (as 9000 did): its clone has none of it, its CPUs those chosen
+		# and any size of memory (64 GB did not start under memory hotplug)
+		fake = FakeProxmox({**TEMPLATE, "hotplug": "network,disk,usb,cpu,memory", "numa": 1, "vcpus": 8, "cores": 16})
+		proxmox.create(SETTINGS, {**VALUES, "memory": 64}, [], connection=fake, sleep=lambda seconds: None)
 		config = next(body for method, path, body in fake.calls if method == "PUT" and path == "/nodes/pve02/qemu/205/config")
-		self.assertEqual((config["sockets"], config["cores"], config["vcpus"]), (1, 32, 16))
-		self.assertNotIn("hotplug", config)
-		# Turned off on the template (or on without NUMA, which adds nothing): its clones none
-		for template in ({**TEMPLATE, "hotplug": "network,disk,usb", "numa": 1}, {**TEMPLATE, "hotplug": "cpu,memory"}):
-			fake = FakeProxmox(template)
-			proxmox.create(SETTINGS, VALUES, [], connection=fake, sleep=lambda seconds: None)
-			config = next(body for method, path, body in fake.calls if method == "PUT" and path == "/nodes/pve02/qemu/205/config")
-			self.assertEqual(config["cores"], 8)
-
-	def test_a_role_that_may_not_set_hotplug_says_what_to_do(self):
-		"""Proxmox wants VM.Config.HWType for hotplug: a role made before 1.0.249 has it once set up again with root's login"""
-		class Refusing(FakeProxmox):
-			def request(self, method, path, body=None):
-				if method == "PUT" and path.endswith("/config") and "hotplug" in (body or {}):
-					self.calls.append((method, path, body))
-					return 403, "Permission check failed", json.dumps({"data": None, "message": "Permission check failed (/vms/201, VM.Config.HWType)\n"})
-				return super().request(method, path, body)
-		self.assertIn("VM.Config.HWType", proxmox.PRIVILEGES)
-		with self.assertRaisesRegex(proxmox.ProxmoxError, "Root login"):
-			proxmox.enable_hotplug(SETTINGS, {"kind": "qemu", "node": "pve03", "vmid": 201}, Refusing())
-
-	def test_memory_hotplug_only_at_sizes_proxmox_starts_with(self):
-		"""prod-01 (64 GB) did not start after Turn on hotplug: "memory size (65536) must be aligned to 2048 for
-		hotplugging". 1 GB, then DIMMs of 512 MB, 1 GB, 2 GB … 32 of each: above 49 GB odd GB only"""
-		self.assertEqual([proxmox.hotplug_memory(gb * 1024) // 1024 for gb in (1, 2, 16, 17, 32, 49, 50, 51, 64, 65, 113, 114)],
-			[1, 2, 16, 17, 32, 49, 51, 51, 65, 65, 113, 117])
-		self.assertEqual(proxmox.hotplug_memory_problem(32768), "")
-		self.assertEqual(proxmox.hotplug_memory_problem(65536), "With memory hotplug Proxmox starts it with 63 or 65 GB, not 64.")
-		# Turned on for a VM of 64 GB: its memory raised to 65, which it starts with, and said
-		fake = FakeProxmox()
-		guest = {"kind": "qemu", "node": "pve03", "vmid": 201}
-		original = fake.request
-		fake.request = lambda method, path, body=None: (200, "OK", json.dumps({"data": {"sockets": 1, "cores": 24, "memory": "65536", "numa": 0}})) \
-			if method == "GET" and path == "/nodes/pve03/qemu/201/config" else original(method, path, body)
-		found = proxmox.enable_hotplug(SETTINGS, guest, fake, max_cpus=24)
-		put = next(body for method, path, body in fake.calls if method == "PUT")
-		self.assertEqual((put["memory"], put["numa"]), (66560, 1))
-		self.assertEqual(found["memory_raised_to"], 66560)
-		# Changed to 64 GB with memory hotplug on: refused, nothing changed
-		plugged = {"sockets": 1, "cores": 8, "vcpus": 4, "memory": "32768", "numa": 1, "hotplug": "network,disk,usb,cpu,memory"}
-		fake = FakeProxmox()
-		fake.request = lambda method, path, body=None: (200, "OK", json.dumps({"data": plugged})) if path == "/nodes/pve03/qemu/201/config" \
-			else (200, "OK", json.dumps({"data": []})) if path.endswith("/pending") else original(method, path, body)
-		with self.assertRaisesRegex(proxmox.ProxmoxError, "63 or 65 GB, not 64"):
-			proxmox.resize(SETTINGS, guest, memory_mb=65536, connection=fake)
+		self.assertEqual((config["sockets"], config["cores"], config["memory"]), (2, 8, 65536))
+		self.assertEqual((config["hotplug"], config["numa"], config["delete"]), ("network,disk,usb", 0, "vcpus"))
 
 	def test_a_vms_hardware_and_what_waits_for_its_restart(self):
-		"""More memory given in Proxmox to a VM without hotplug waits for its restart: said so, and hotplug turned on"""
+		"""More memory given in Proxmox to a VM waits for its restart: said so"""
 		guest = {"kind": "qemu", "node": "pve03", "vmid": 201, "name": "web-01"}
 		found = proxmox.hardware(SETTINGS, guest, FakeProxmox())
 		self.assertEqual((found["cpu_hotplug"], found["memory_hotplug"], found["vcpus"], found["max_cpus"]), (False, False, 20, 20))
 		self.assertEqual(found["waiting"], {"memory": {"now": "32768", "then": "49152"}})
-		fake = FakeProxmox()
-		proxmox.enable_hotplug(SETTINGS, guest, fake)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "sockets": 1, "cores": 32, "vcpus": 20}), fake.calls)
-		# Its room for CPUs as chosen: a VM with 4 got room for its node's 128 (cores 128), not chosen and not wanted
-		fake = FakeProxmox()
-		proxmox.enable_hotplug(SETTINGS, guest, fake, max_cpus=24)
-		self.assertIn(("PUT", "/nodes/pve03/qemu/201/config", {"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "sockets": 1, "cores": 24, "vcpus": 20}), fake.calls)
-		for wrong in (33, 19):
-			with self.assertRaises(proxmox.ProxmoxError):
-				proxmox.enable_hotplug(SETTINGS, guest, FakeProxmox(), max_cpus=wrong)
-		self.assertEqual((proxmox.suggested_room(4, 128), proxmox.suggested_room(20, 32), proxmox.suggested_room(4, 0)), (8, 32, 8))
-		# Laid out as its node's CPUs: in one socket while they fit in one of its, else over its sockets (2 × 64 for 128)
-		node = {"cpus": 128, "sockets": 2}
-		self.assertEqual(proxmox.cpu_room(4, 128, node), {"sockets": 2, "cores": 64, "vcpus": 4})
-		self.assertEqual(proxmox.cpu_room(4, 8, node), {"sockets": 1, "cores": 8, "vcpus": 4})
-		self.assertEqual(proxmox.cpu_room(4, 64, node), {"sockets": 1, "cores": 64, "vcpus": 4})
-		self.assertEqual(proxmox.cpu_room(4, 96, node), {"sockets": 2, "cores": 48, "vcpus": 4})
-		self.assertEqual(proxmox.cpu_room(4, 96, {"cpus": 0, "sockets": 0}), {"sockets": 1, "cores": 96, "vcpus": 4})
 		self.assertEqual((found["node_cpus"], found["vcpus_then"], found["max_cpus_then"]), (32, 20, 20))
 		# Hotplug without NUMA adds nothing while it runs; "1" is Proxmox's default, "0" none
 		self.assertEqual(proxmox.hotplugged({"hotplug": "cpu,memory"}), set())
 		self.assertEqual(proxmox.hotplugged({"hotplug": "1", "numa": 1}), {"network", "disk", "usb"})
 		self.assertEqual(proxmox.hotplugged({"hotplug": "0", "numa": 1}), set())
+		# What turns hotplug of CPUs and memory off where a VM has it: its CPUs those in use, as cores
+		self.assertEqual(proxmox.hotplug_off({"hotplug": "network,disk,usb,cpu,memory", "numa": 1, "sockets": 1, "cores": 48, "vcpus": 24}),
+			{"hotplug": "network,disk,usb", "numa": 0, "cores": 24, "delete": "vcpus"})
+		self.assertEqual(proxmox.hotplug_off({"hotplug": "network,disk,usb", "cores": 8}), {})
+		self.assertEqual(proxmox.hotplug_off({"cores": 8}), {})
 		# A container takes it all while it runs
 		self.assertEqual(proxmox.hardware(SETTINGS, {"kind": "lxc", "node": "pve02", "vmid": 300}, FakeProxmox())["kind"], "lxc")
-		with self.assertRaises(proxmox.ProxmoxError):
-			proxmox.enable_hotplug(SETTINGS, {"kind": "lxc", "node": "pve02", "vmid": 300}, FakeProxmox())
 
 	def test_an_addresss_vlan_from_the_guests_in_its_network(self):
 		"""New VM's address typed: the VLAN, bridge and gateway most guests in its network have, and the one that has it"""
@@ -229,7 +172,8 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(proxmox.address_neighbours(SETTINGS, "172.16.0.5", connection=Guests()), {"holder": None, "vlan": "", "bridge": "", "gateway": ""})
 
 	def test_a_vms_size_changed_from_harbor(self):
-		"""CPUs, memory and disks changed from Harbor, not in Proxmox: within its room while hotplug is on, disks only grown"""
+		"""CPUs, memory and disks changed from Harbor, not in Proxmox: CPUs and memory at its reboot, with hotplug of them
+		turned off where it is still on (1.0.267), disks only grown"""
 		class Sized(FakeProxmox):
 			def __init__(self, config):
 				super().__init__()
@@ -247,18 +191,18 @@ class ProxmoxTests(unittest.TestCase):
 		plugged = {"sockets": 1, "cores": 8, "vcpus": 4, "memory": "8192", "numa": 1, "hotplug": "network,disk,usb,cpu,memory",
 			"boot": "order=scsi0", "scsi0": "ceph-vm:vm-201-disk-0,size=40G", "ide2": "ceph-vm:vm-201-cloudinit,media=cdrom"}
 		fake = Sized(plugged)
+		off = {"hotplug": "network,disk,usb", "numa": 0, "delete": "vcpus"}
 		proxmox.resize(SETTINGS, guest, cpus=6, memory_mb=12288, disks={"scsi0": 60}, connection=fake)
-		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"vcpus": 6, "memory": 12288}), fake.calls)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {**off, "cores": 6, "memory": 12288}), fake.calls)
 		self.assertIn(("PUT", "/nodes/pve03/qemu/201/resize", {"disk": "scsi0", "size": "60G"}), fake.calls)
 		self.assertEqual(proxmox.guest_disks(plugged), [{"key": "scsi0", "size_gb": 40.0}])
-		# Past its room (8): room made for them, as its node's (pve03: 32 CPUs, sockets not known), at its restart
+		# A disk alone: grown, its hotplug left as it is
 		fake = Sized(plugged)
-		proxmox.resize(SETTINGS, guest, cpus=12, connection=fake)
-		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"sockets": 1, "cores": 12, "vcpus": 12}), fake.calls)
+		proxmox.resize(SETTINGS, guest, disks={"scsi0": 60}, connection=fake)
+		self.assertFalse([call for call in fake.calls if call[0] == "POST"])
 
-		# Proxmox keeps what it could not hotplug in its pending config, and says a hotplug problem: CPUs past its room
-		# (min-test could not take 32 on a VM of 16: "vcpus: hotplug problem - you can't add more vcpus than maxcpus").
-		# It waits for its reboot, not refused
+		# Proxmox keeps what it could not hotplug in its pending config, and says a hotplug problem (while hotplug is still
+		# on until the reboot). It waits for its reboot, not refused
 		class Pending(Sized):
 			def __init__(self, config, keeps=True, running=False):
 				super().__init__(config)
@@ -292,14 +236,14 @@ class ProxmoxTests(unittest.TestCase):
 				return super().request(method, path, body)
 		fake = Emptying(plugged, running=True)
 		found = proxmox.resize(SETTINGS, guest, memory_mb=4096, connection=fake, patience=0, sleep=lambda seconds: None)
-		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"memory": 4096}), fake.calls)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {**off, "cores": 4, "memory": 4096}), fake.calls)
 		self.assertTrue(found["busy"])
 		self.assertTrue(found["changing"])
 		with self.assertRaisesRegex(proxmox.ProxmoxError, "still giving its memory back"):
 			proxmox.resize(SETTINGS, guest, memory_mb=2048, connection=fake)
 		# Its CPUs still changed meanwhile
 		proxmox.resize(SETTINGS, guest, cpus=6, connection=fake, patience=0, sleep=lambda seconds: None)
-		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {"vcpus": 6}), fake.calls)
+		self.assertIn(("POST", "/nodes/pve03/qemu/201/config", {**off, "cores": 6}), fake.calls)
 		# Past its node, a disk shrunk or unknown: refused, nothing changed
 		for wrong in ({"cpus": 33}, {"disks": {"scsi0": 30}}, {"disks": {"scsi1": 30}}):
 			fake = Sized(plugged)
@@ -778,8 +722,9 @@ class TemplateTests(unittest.TestCase):
 		self.assertEqual((made["ciuser"], made["ipconfig0"], made["pool"]), ("root", "ip=192.168.0.11/24,gw=192.168.0.1", "harbor"))
 		self.assertIn("AAAAharbor", urllib.parse.unquote(made["sshkeys"]))
 		self.assertNotIn("cipassword", made, "no console password unless one is given")
-		# Its clones can be given CPUs and memory while they run: Harbor's own template has hotplug
-		self.assertEqual((made["hotplug"], made["numa"]), ("network,disk,usb,cpu,memory", 1))
+		# No hotplug of CPUs or memory (1.0.267): Proxmox's own
+		self.assertNotIn("hotplug", made)
+		self.assertNotIn("numa", made)
 		# The image deleted once the VM is made, before it is started
 		deleted = next(index for index, (method, path) in enumerate(calls) if method == "DELETE" and "/content/" in path)
 		self.assertLess(deleted, calls.index(("POST", "/nodes/pve01/qemu/9000/status/start")))

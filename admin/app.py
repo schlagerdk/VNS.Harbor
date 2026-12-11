@@ -8074,36 +8074,24 @@ def proxmox_guest_of(server):
     return settings, guest, None
 
 
-@app.route("/api/proxmox/hardware", methods=["GET", "POST"])
+@app.route("/api/proxmox/hardware")
 def api_proxmox_hardware():
-    """A server's VM in Proxmox: whether CPUs and memory can be added while it runs, and what waits for its restart (GET);
-    hotplug of both turned on (POST), in effect after its next restart"""
+    """A server's VM in Proxmox: its CPUs, memory and disks, and what waits for its restart"""
     require_admin()
     from harbor.server import proxmox
-    data = (request.get_json(silent=True) or {}) if request.method == "POST" else {}
-    server = str(data.get("server") or "") if request.method == "POST" else request.args.get("server", "")
-    # The most CPUs it gets room for, as chosen (0: twice those in use)
-    max_cpus = data.get("max_cpus") or 0
-    if not isinstance(max_cpus, int) or isinstance(max_cpus, bool) or not 0 <= max_cpus <= 1024:
-        abort(400, "Give the most CPUs it may get")
-    settings, guest, failed = proxmox_guest_of(server)
+    settings, guest, failed = proxmox_guest_of(request.args.get("server", ""))
     if failed:
         return failed
     try:
-        if request.method == "GET":
-            return jsonify(proxmox.hardware(settings, guest))
-        found = proxmox.enable_hotplug(settings, guest, max_cpus=max_cpus)
+        return jsonify(proxmox.hardware(settings, guest))
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
-    audit(f"Turned on hotplug of CPUs and memory for VM {guest['vmid']} ({server or 'this server'}), up to {found.get('max_cpus_then')} CPUs"
-          + (f", its memory raised to {found['memory_raised_to'] // 1024} GB" if found.get("memory_raised_to") else ""))
-    return jsonify(found)
 
 
 @app.route("/api/proxmox/resize", methods=["POST"])
 def api_proxmox_resize():
-    """A server's VM or container given other CPUs, memory or disks in Proxmox from Harbor: hotplug takes what it can
-    while it runs, the rest waits for its restart; the server then takes it in use (Take in use)"""
+    """A server's VM or container given other CPUs, memory or disks in Proxmox from Harbor: a VM's CPUs and memory at its
+    reboot, its disks at once; the server then takes them in use (Take in use)"""
     require_admin()
     from harbor.server import proxmox
     data = request.get_json(silent=True) or {}
