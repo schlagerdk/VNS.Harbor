@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.277] - Unreleased
+
+### Fixed
+- Health is read again when Take in use on New hardware is done: the disk grown showed as it was until the page was
+  reloaded
+- Overview: a server's static (HTML) sites are said as static beside its count (4 up · 15 static), not counted as up,
+  and as down when Apache does not run. A server with an older Harbor says them static by their kind
+- New site: a member that does not answer now (restarting) is shown, not chosen, under Where does it run?
+- The page's code indented as before 1.0.276, which moved much of it one step in by mistake (the tests failed on it)
+
 ## [1.0.276] - 2026-12-11
 
 ### Fixed

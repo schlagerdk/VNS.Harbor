@@ -114,6 +114,33 @@ check(shellTabOf("", found).id, 1);
         result = subprocess.run(["node", "-e", tabs + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_health_is_read_again_when_new_hardware_is_taken_in_use(self):
+        """Take in use ran and closed its window, and Health showed the disk as it was until the page was reloaded"""
+        source = APP.read_text()
+        start = source.index("function healthHardware(")
+        hardware = source[start:source.index("\n}\n", start) + 3]
+        harness = """
+const el = (tag, props = {}, ...children) => ({ tag, ...props, children, append(...more) { children.push(...more); }, replaceChildren() { children.length = 0; },
+	get childElementCount() { return children.length; }, classList: { add() {} } });
+const svgIcon = () => null, hardwareText = () => "/ 48.9 → 53.9 GB", loadingState = () => null;
+let clicked, task, healthRead = 0;
+const tonedButton = (text, icon, tone, onclick) => { if (text === "Take in use") clicked = onclick; return { text }; };
+const run = async (action) => action();
+const openTask = async () => (task = {});
+const serverTabOpen = (tab) => tab === "health";
+const openHealth = async () => { healthRead++; };
+const healthHardwareOf = () => ({ done: true, found: { any: true }, vm: null });
+(async () => {
+	healthHardware("test-01");
+	await clicked();
+	if (!task.afterTask) throw new Error("nothing done when it ends");
+	await task.afterTask();
+	if (healthRead !== 1) throw new Error("Health not read again");
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", hardware + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
         source = APP.read_text()
         words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxCpus("):source.index("async function askResize(")]
