@@ -98,6 +98,22 @@ def _convert_transfer(args, system):
     transfer_database(system, args.database, args.name, args.login, args.move)
 
 
+def _convert_database(args, system):
+    from harbor.sites.convert import convert_database
+    convert_database(system, args.database, args.to, args.name, args.login or "", args.id or "", args.by or "")
+
+
+def _convert_side(args, system):
+    from harbor.sites.convert import convert_side
+    convert_side(system, args.action, args.path, args.database or "", args.connection or "", args.engine or "", args.port or "", args.login or "")
+
+
+def _convert_across(args, system):
+    from harbor.sites.convert import convert_across
+    convert_across(system, args.database, args.source_server or "", args.source_connection, args.target_server or "", args.target_connection or "",
+                   args.target_engine or "", args.target_port or "", args.name, args.login or "")
+
+
 def _export(args, system):
     from harbor.sites import export
     if args.action == "site":
@@ -1149,6 +1165,38 @@ def parser():
     command.add_argument("--login", required=True, help="its own login there (the password in VNS_CONVERT_LOGIN_PASSWORD)")
     command.add_argument("--move", action="store_true", help="the old one deleted once the new one is there")
     command.set_defaults(handler=_convert_transfer)
+    command = site.add_parser("convert-database", help="a database no site runs on converted as it is: to SQLite in a zip to download (--id), or to "
+                                                       "the other kind of server with a login of its own (the old server in VNS_CONVERT_SOURCE, the new "
+                                                       "in VNS_CONVERT_CONNECTION)")
+    command.add_argument("database")
+    command.add_argument("--to", required=True, choices=("sqlite", "server"), help="SQLite, or the server in VNS_CONVERT_CONNECTION")
+    command.add_argument("--name", required=True, help="the SQLite file's name, or the new database's")
+    command.add_argument("--login", help="its own login on the new server (the password in VNS_CONVERT_LOGIN_PASSWORD)")
+    command.add_argument("--id", help="the conversion's id, which its zip is kept by")
+    command.add_argument("--by", help="who asked for it, shown with its zip")
+    command.set_defaults(handler=_convert_database)
+    command = site.add_parser("convert-side", help="(run by Harbor Master) one side of a conversion between servers: read a database here into "
+                                                   "SQLite, or load the SQLite file into a new database here")
+    command.add_argument("action", choices=("read", "load"))
+    command.add_argument("path", help="the SQLite file, under /var/lib/harbor/convert-incoming")
+    command.add_argument("--database", help="the database read, or the new one made")
+    command.add_argument("--connection", help="the admin's connection here, by its id")
+    command.add_argument("--engine", choices=("mssql", "postgres"), help="else this server's own database server of this kind")
+    command.add_argument("--port", help="and port")
+    command.add_argument("--login", help="the new database's own login (the password in VNS_CONVERT_LOGIN_PASSWORD)")
+    command.set_defaults(handler=_convert_side)
+    command = site.add_parser("convert-across", help="(on Harbor Master) a database on one server converted to another kind on another, each "
+                                                     "side by that server's Harbor with its own tools, the SQLite file carried between")
+    command.add_argument("database")
+    command.add_argument("--source-server", help="the server its connection is on (this one when left out)")
+    command.add_argument("--source-connection", required=True, help="that connection's id there")
+    command.add_argument("--target-server", help="the server the new database is made on (this one when left out)")
+    command.add_argument("--target-connection", help="the connection there, by its id")
+    command.add_argument("--target-engine", choices=("mssql", "postgres"), help="else that server's own database server of this kind")
+    command.add_argument("--target-port", help="and port")
+    command.add_argument("--name", required=True, help="the new database's name")
+    command.add_argument("--login", help="its own login (the password in VNS_CONVERT_LOGIN_PASSWORD)")
+    command.set_defaults(handler=_convert_across)
     for name, action, text in (("export", "site", "a site and its environments exported for a customer: builds for --os, its source and databases, "
                                                        "without VNS Harbor, in a zip (Settings, Export)"),
                                ("export-restore", "restore", "a site deleted with its export put back as it was"),

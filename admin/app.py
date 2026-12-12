@@ -7159,7 +7159,9 @@ def api_sql_status(connection_id):
                        given_to={name: users for name, users in given.items() if users},
                        user_made=sorted(name for name, who in made.items() if who and who["user"]),
                        local_backup_access=_sql_module.local_backup_access(settings),
-                       backup_file_access=_sql_module.backup_file_access(settings), keep=backup_keep_rules(settings))
+                       backup_file_access=_sql_module.backup_file_access(settings), keep=backup_keep_rules(settings),
+                       # Its databases converted to SQLite (Convert…), an administrator's: listed under each, to download or delete
+                       converted=sql_converted_items(connection_id) if is_admin() else [])
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         app.logger.error("SQL overview failed: %s", exc)
         return error(str(exc), 502)
@@ -11625,7 +11627,7 @@ def terminal_auto_close(payload):
                 "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
                 # A site's database converted (Settings, Convert); an HTML site made a Python or C# site
-                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "site_export", "export_restore", "convert_kind", "to_environment",
+                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "sql_convert", "sql_convert_across", "site_export", "export_restore", "convert_kind", "to_environment",
                 # A site or an environment here given a new name (harbor site rename, harbor env rename)
                 "rename_site", "rename_env",
                 # A domain's DNS moved between Simply.com and Cloudflare (harbor dns move)
@@ -13675,10 +13677,10 @@ def build_command(data):
             abort(500, "Harbor is missing. Update VNS first.")
         title, argv, _ = export_command(data)
         return title, argv, "/"
-    if kind == "sql_transfer":
+    if kind in ("sql_transfer", "sql_convert", "sql_convert_across"):
         if not os.path.isfile(HARBOR_COMMAND):
             abort(500, "Harbor is missing. Update VNS first.")
-        title, argv, _ = sql_transfer_command(data)
+        title, argv, _ = {"sql_transfer": sql_transfer_command, "sql_convert": sql_convert_command, "sql_convert_across": sql_convert_across_command}[kind](data)
         return title, argv, "/"
     if kind in ("convert_site", "convert_delete", "convert_rollback", "convert_move"):
         if not os.path.isfile(HARBOR_COMMAND):
@@ -14496,7 +14498,7 @@ def sees_session(s):
 ADMIN_TASKS = {"servers", "server_tool", "server_shell", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
                "setup_site", "convert_kind", "to_environment", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over", "convert_site", "convert_delete", "convert_rollback", "convert_move",
-               "sql_transfer", "site_export", "export_restore", "rename_site", "rename_env"}
+               "sql_transfer", "sql_convert", "sql_convert_across", "site_export", "export_restore", "rename_site", "rename_env"}
 
 
 def env_of(site, data, scope_key="scope"):
@@ -14874,6 +14876,10 @@ def api_term():
         extra_env = convert_command(payload)[2]
     if payload.get("kind") == "sql_transfer":
         extra_env = sql_transfer_command(payload)[2]
+    if payload.get("kind") == "sql_convert":
+        extra_env = sql_convert_command(payload)[2]
+    if payload.get("kind") == "sql_convert_across":
+        extra_env = sql_convert_across_command(payload)[2]
     if payload.get("kind") in ("site_export", "export_restore"):
         extra_env = export_command(payload)[2]
     if payload.get("kind") == "delete_site":
@@ -15877,8 +15883,12 @@ def convert_connections_public():
     # The database servers' own, lent by the servers in Servers (one this admin has a connection to is not twice): Move
     # carries a backup to them over SSH, as Harbor reaches that server
     for item in borrowed_connections():
-        if any((entry.get("engine") or "mssql") == item.get("engine", "mssql") and same_host(entry.get("host"), item["host"])
-               and str(entry.get("port") or "") == str(item.get("port") or "") for entry in found):
+        mine = [entry for entry in found if not entry.get("lent_by") and (entry.get("engine") or "mssql") == item.get("engine", "mssql")
+                and same_host(entry.get("host"), item["host"]) and str(entry.get("port") or "") == str(item.get("port") or "")]
+        if mine:
+            # Which server's own it is: Convert on Harbor Master has that server's Harbor load into it, with its tools
+            for entry in mine:
+                entry["server_of"] = item["lent_by"]
             continue
         found.append({**{key: item[key] for key in ("id", "name", "host", "port", "engine") if key in item}, "files": item.get("engine", "mssql") == "postgres" or bool(item.get("ssh_enabled")),
                       "lent_by": item["lent_by"],
@@ -15982,6 +15992,131 @@ def sql_transfer_command(data):
     env = {"VNS_CONVERT_SOURCE": json.dumps(source), "VNS_CONVERT_CONNECTION": json.dumps(target), "VNS_CONVERT_LOGIN_PASSWORD": password,
            **({"VNS_CONVERT_WITH_BACKUPS": "1"} if move and data.get("with_backups") is True else {})}
     return f"{'Move' if move else 'Copy'} {database} to {target.get('name') or target['host']}", argv, env
+
+
+def sql_convert_across_command(data):
+    """harbor site convert-across, on Harbor Master: a member's database to another kind on another server (a member, or
+    this one), each side converted by that server's Harbor with its own tools and connections. The master needs neither"""
+    source, target = data.get("source") or {}, data.get("target") or {}
+    for side in (source, target):
+        if not isinstance(side, dict):
+            abort(400, "Choose the servers")
+        if side.get("server"):
+            member_entry(side["server"])
+    connection_id = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+    if not connection_id.fullmatch(str(source.get("connection") or "")):
+        abort(400, "Choose the database's connection")
+    if target.get("connection"):
+        if not connection_id.fullmatch(str(target["connection"])):
+            abort(400, "Choose the server to convert it to")
+        to = ["--target-connection", target["connection"]]
+    elif target.get("engine") in ("mssql", "postgres") and str(target.get("port") or "").isdigit():
+        to = ["--target-engine", target["engine"], "--target-port", str(target["port"])]
+    else:
+        abort(400, "Choose the server to convert it to")
+    database, name, login, password = data.get("database"), data.get("name"), data.get("login") or "", data.get("password")
+    try:
+        _sql_module.identifier(database or "")
+    except ValueError as exc:
+        abort(400, str(exc))
+    if not isinstance(name, str) or not CONVERT_NAME.fullmatch(name):
+        abort(400, "A database's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit")
+    env = {}
+    if login:
+        if not isinstance(login, str) or not CONVERT_NAME.fullmatch(login):
+            abort(400, "A login's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit")
+        if not isinstance(password, str) or not 8 <= len(password) <= 128 or any(char in password for char in "\0\r\n"):
+            abort(400, "The login's password must be 8-128 characters without line breaks")
+        env["VNS_CONVERT_LOGIN_PASSWORD"] = password
+    argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "convert-across", database, "--source-connection", source["connection"],
+            *(["--source-server", source["server"]] if source.get("server") else []), *(["--target-server", target["server"]] if target.get("server") else []),
+            *to, "--name", name, *(["--login", login] if login else [])]
+    return f"Convert {database} to {target.get('server') or 'this server'}", argv, env
+
+
+def sql_convert_command(data):
+    """harbor site convert-database: a database converted as it is, with no site (the SQL Server page's Convert…, for a
+    Windows site's database too): to SQLite, a zip downloaded when it is done; or to the other kind of server, a new
+    database there with a login of its own. The database itself is left as it is"""
+    source = convert_settings(data.get("connection"))
+    if not source:
+        abort(400, "Choose the database's connection")
+    database, name = data.get("database"), data.get("name")
+    try:
+        _sql_module.identifier(database or "")
+    except ValueError as exc:
+        abort(400, str(exc))
+    env = {"VNS_CONVERT_SOURCE": json.dumps(source)}
+    if data.get("to") == "sqlite":
+        identifier = data.get("id")
+        if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{16}", identifier):
+            abort(400, "That is not a conversion")
+        if not isinstance(name, str) or not CONVERT_FILE.fullmatch(name):
+            abort(400, "A SQLite file's name has letters, digits, . _ and -, and ends in .sqlite.db, .sqlite, .sqlite3 or .db")
+        user = me() or {}
+        argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "convert-database", database, "--to", "sqlite", "--name", name, "--id", identifier,
+                "--by", (user.get("name") or user.get("username") or "")[:120]]
+        return f"Convert {database} to SQLite", argv, env
+    target = convert_settings(data.get("target"))
+    if not target:
+        abort(400, "Choose the server to convert it to")
+    refuse_closed(target, "convert it")
+    if _sql_module.engine(source) == _sql_module.engine(target):
+        abort(400, "Convert it to another kind of server: Copy puts it on one of its own kind")
+    login, password = data.get("login") or "", data.get("password")
+    if not isinstance(name, str) or not CONVERT_NAME.fullmatch(name):
+        abort(400, "A database's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit")
+    # A login of its own is a choice, as Create database has it: without, the connection's own login owns it
+    if login:
+        if not isinstance(login, str) or not CONVERT_NAME.fullmatch(login):
+            abort(400, "A login's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit")
+        if not isinstance(password, str) or not 8 <= len(password) <= 128 or any(char in password for char in "\0\r\n"):
+            abort(400, "The login's password must be 8-128 characters without line breaks")
+        env["VNS_CONVERT_LOGIN_PASSWORD"] = password
+    argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "convert-database", database, "--to", "server", "--name", name, *(["--login", login] if login else [])]
+    env["VNS_CONVERT_CONNECTION"] = json.dumps(target)
+    return f"Convert {database} to {target.get('name') or target['host']}", argv, env
+
+
+def sql_converted_items(connection_id):
+    """The databases of a connection converted to SQLite (the SQL Server page's Convert…), newest first: each kept until
+    it is deleted, listed under the database it was made from"""
+    found = []
+    for path in glob.glob(os.path.join(SQL_CONVERTED, "*", "meta.json")):
+        identifier = os.path.basename(os.path.dirname(path))
+        try:
+            with open(path, encoding="utf-8") as stream:
+                item = json.load(stream)
+        except (OSError, ValueError):
+            continue
+        if not re.fullmatch(r"[0-9a-f]{16}", identifier) or not isinstance(item, dict) or item.get("connection") != connection_id:
+            continue
+        if not os.path.isfile(os.path.join(SQL_CONVERTED, identifier, item.get("file") or "")):
+            continue
+        found.append({"id": identifier, **{key: item.get(key) for key in ("database", "file", "sqlite", "at", "by", "size", "tables", "rows")}})
+    return sorted(found, key=lambda item: item.get("at") or 0, reverse=True)
+
+
+@app.route("/api/sql/converted/<identifier>", methods=["GET", "DELETE"])
+def api_sql_converted(identifier):
+    """A database converted to SQLite on the SQL Server page: its zip downloaded, or deleted (it is kept until then)"""
+    require_admin()
+    if not re.fullmatch(r"[0-9a-f]{16}", identifier):
+        abort(400, "That is not a conversion")
+    folder = os.path.join(SQL_CONVERTED, identifier)
+    if request.method == "DELETE":
+        if not os.path.isdir(folder):
+            abort(404)
+        shutil.rmtree(folder)
+        return jsonify(ok=True)
+    found = glob.glob(os.path.join(folder, "*.zip"))
+    if not found:
+        abort(404)
+    return send_file(found[0], as_attachment=True, download_name=os.path.basename(found[0]), mimetype="application/zip", conditional=True)
+
+
+# Its own folder: /var/lib/harbor/converted is what convert-kind and to-environment keep of a site
+SQL_CONVERTED = "/var/lib/harbor/sql-converted"
 
 
 # ---- Settings, Export: a site and its environments for a customer, without VNS Harbor (harbor site export)
@@ -16395,11 +16530,15 @@ def api_master_sql_usage():
 @app.route("/api/convert/connections")
 def api_convert_connections():
     require_admin()
-    return jsonify(connections=convert_connections_public())
+    # Which engines' tools this server has: it converts what its SQL Server page's Convert… asks for, and says before
+    # what it lacks
+    return jsonify(connections=convert_connections_public(), tools={kind: bool(_sql_module.tools_path(kind)) for kind in _sql_module.ENGINES})
 
 
 # A database's and login's name as a site's: letters, digits, . _ and - (a PostgreSQL name has 63 bytes at most)
 CONVERT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+# A SQLite file's name, as harbor site convert takes it
+CONVERT_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(?:sqlite\.db|sqlite|sqlite3|db)")
 
 
 def convert_remote_unit(data):

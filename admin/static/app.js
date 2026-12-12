@@ -1094,8 +1094,11 @@ async function openOnMembers(list, count, open, withSelf = false) {
 	const summary = (index) => {
 		let names = [];
 		try { names = JSON.parse(parts[index].dataset.sites || "[]"); } catch (error) { names = []; }
-		// None said, or none there (Usage of a server with databases alone, sql-02): no count of sites by its name
-		if (!names.length) return [];
+		// None there: a server with databases alone (Usage of sql-02) says how many it holds; else nothing by its name
+		if (!names.length) {
+			const databases = Number(parts[index].dataset.databases) || 0;
+			return databases ? [el("span", { className: "site-server-count", textContent: countOf(databases, "database") })] : [];
+		}
 		// Each as the overview knows it (its environments and whether they run); one it does not know counts as a site alone
 		const sites = names.map((name) => listedSite(name, members[index]) || { name, environments: [] });
 		return [serverSiteCount(sites), ...serverSiteStates(sites.flatMap((site) => site.environments.map((env) => envUpState(env, site))))];
@@ -2373,6 +2376,8 @@ function serverFold(key, section, head, searching = !!query.trim()) {
 		// Its name, icon and count fold it, as the chevron does; not the empty room beside them, nor its own buttons
 		head.onclick = (event) => {
 			if (event.target === head || event.target.closest("a, button, input, label, .site-server-layout")) return;
+			// Held open while words are typed in a panel's filter: nothing to fold then
+			if (section.classList.contains("fold-open")) return;
 			flip();
 		};
 	}
@@ -10488,8 +10493,10 @@ async function refreshSql() {
 			if (database.id > 4) {
 				// Backup, Copy and Delete are seldom used: in More (the cards' menu), Delete last and apart, so the name and its
 				// badges keep the room. Copy opens on a copy, Move beside it in the same dialog for an administrator
-				const rare = [["Backup", "backup", "backup", "download", "blue"], ["Copy", "copy", "copy", "sync", "pink"], ["Delete", "drop", "delete", "trash", "red"]]
-					.filter(([, , need]) => canSql(id, database.name, need))
+				// Convert… (an administrator's): the database as it is, to SQLite in a zip or to the other kind of server, a
+				// site on Windows's too, which Settings, Convert DB does not reach
+				const rare = [["Backup", "backup", "backup", "download", "blue"], ["Copy", "copy", "copy", "copy", "pink"], ["Convert", "convert", "admin", "sync", "pink"], ["Delete", "drop", "delete", "trash", "red"]]
+					.filter(([, , need]) => need === "admin" ? currentUser.admin : canSql(id, database.name, need))
 					.map(([label, action, , icon, tone]) => {
 						const button = el("button", { type: "button", className: action === "drop" ? "tool-danger" : "", onclick: () => run(() => sqlDatabaseAction(action, database)) },
 							svgIcon(icon), el("span", { textContent: label }));
@@ -10528,7 +10535,9 @@ async function refreshSql() {
 				}),
 				sqlCell("Actions", {}, actions));
 			// SQL Server's own apart, and those users made apart (an administrator's view), each folded
-			$(database.id <= 4 ? "#sql-system-rows" : (data.user_made || []).includes(database.name) ? "#sql-users-rows" : "#sql-databases").append(row);
+			// Under it, what it was converted to (Convert… to SQLite): a line each, to download or delete
+			$(database.id <= 4 ? "#sql-system-rows" : (data.user_made || []).includes(database.name) ? "#sql-users-rows" : "#sql-databases")
+				.append(row, ...[(data.converted || []).filter((item) => item.database === database.name)].filter((items) => items.length).map((items) => sqlConvertedRow(items, database)));
 		}
 		// The latest backup of each database, its older ones folded under it behind Older
 		$("#sql-backups-count").textContent = String(data.backups.length);
@@ -10567,6 +10576,7 @@ async function sqlDatabaseAction(action, database) {
 	const payload = { kind: "sql_action", connection, action, database: database.name };
 	// An administrator copies here or to another server, and moves: one dialog for both
 	if (action === "copy" && currentUser.admin) return askSqlTransfer(database, "copy");
+	if (action === "convert") return askSqlConvert(database);
 	if (action === "copy") {
 		const values = await askSqlDatabase(database.name);
 		if (!values) return;
@@ -10829,6 +10839,227 @@ let sqlTransferInfo = null;
 // Copy or Move a database from the SQL Server page (an administrator's): here or to another server of its kind, with a
 // login of its own. One a site runs on is moved with its site (Settings, Convert's Move: its connection string follows);
 // one no site runs on is copied there and, moved, deleted here once it is
+// What a database was converted to (Convert… to SQLite), under it in one box: a line each with the file, its size,
+// when and by whom, and Download and Delete (kept until it is deleted)
+function sqlConvertedRow(items, database) {
+	const line = (item) => el("li", { className: "sql-converted-line" },
+		el("span", { className: "sql-converted-text" },
+			el("span", { className: "sql-converted-name" }, el("span", { className: "badge engine-badge engine-sqlite", textContent: "SQLite" }),
+				el("strong", { textContent: item.file, title: `${item.sqlite} in a zip, converted from ${database.name}` })),
+			el("small", { textContent: [bytesText(item.size), item.at ? formatDate(item.at * 1000) : "", item.by].filter(Boolean).join(" · ") })),
+		el("span", { className: "sql-converted-actions" },
+			tonedButton("Download", "download", "blue", () => el("a", { href: apiPath(`/api/sql/converted/${item.id}`), download: item.file }).click()),
+			tonedButton("Delete", "trash", "red", () => run(async () => {
+				if (!(await ask({ title: `Delete ${item.file}?`, message: `The SQLite file converted from ${database.name} is deleted from the server. ${database.name} itself is not touched.`, input: false, ok: "Delete", danger: true }))) return;
+				await api(`/api/sql/converted/${item.id}`, { method: "DELETE" });
+				toast(`${item.file} is deleted.`, "ok");
+				await refreshSql();
+			}))));
+	const row = el("tr", { className: "sql-converted-row" }, el("td", { colSpan: 4 },
+		el("div", { className: "sql-converted" },
+			el("span", { className: "sql-converted-icon", ariaHidden: "true" }, svgIcon("corner")),
+			el("ul", { className: "sql-converted-list", ariaLabel: `Converted from ${database.name}` }, ...items.map(line)))));
+	row.dataset.search = [database.name, ...items.map((item) => item.file), "sqlite"].join(" ").toLowerCase();
+	return row;
+}
+let sqlConvertTools = null;
+// On Harbor Master: the master's database servers (its own, each member's lent) and which tools each server has
+let sqlConvertMaster = { connections: [], toolsOf: {} };
+async function askSqlConvert(database, to = "sqlite") {
+	const connection = sqlSelected();
+	const current = sqlConnections.find((item) => item.id === connection);
+	const engine = engineOf(current);
+	const other = engine === "postgres" ? "mssql" : "postgres";
+	// Read from the server that converts it (as its task goes): its connections and which tools it has. Read anew each
+	// time it opens; switching between SQLite and a server keeps what was read
+	// On Harbor Master, a member's database to another kind: any database server the master reaches (its own, each
+	// member's), the master's task having each side done by that server's Harbor with its own tools: read here to
+	// SQLite, carried, loaded there. The master needs no tools of its own
+	// (Also its own database, on the master's own page: "" is the master)
+	const viaMaster = Boolean(currentUser?.master);
+	const here = serverContext || "";
+	if (!formDialog.open || !sqlConvertTools) {
+		const [found, master] = await Promise.all([api("/api/convert/connections"), viaMaster ? api("/api/convert/connections", { server: "" }).catch(() => null) : null]);
+		convertConnectionsOf[actionServer || serverContext || ""] = found.connections || [];
+		sqlConvertTools = found.tools || {};
+		sqlConvertMaster = { connections: master?.connections || [], toolsOf: { [here]: sqlConvertTools, ...(master ? { "": master.tools || {} } : {}) } };
+		formDialog.addEventListener("close", () => { sqlConvertTools = null; }, { once: true });
+	}
+	const users = sqlSnapshot.usage?.[database.name.toLowerCase()] || [];
+	// Umbraco runs only on Microsoft SQL Server: not to PostgreSQL
+	const noServer = database.umbraco && other === "postgres";
+	// Each choice with the server whose Harbor makes the new database, and its connection there: by its id, or (one a
+	// member lends the master) that member's own database server by engine and port
+	// A member's own database server, also when this server has a connection to it or borrows it (the master's own
+	// page lists the members' own too): that member's Harbor loads it, with its tools
+	const sideOf = (item, server) => {
+		const of = item.lent_by || item.server_of;
+		return viaMaster && of && of !== here ? { server: of, engine: other, port: String(item.port || "") } : { server, connection: item.id };
+	};
+	const own = convertConns().filter((item) => engineOf(item) === other && !item.closed).map((item) => ({ ...item, side: sideOf(item, here) }));
+	const same = (one, two) => String(one.host).toLowerCase() === String(two.host).toLowerCase() && String(one.port) === String(two.port);
+	const masters = viaMaster ? sqlConvertMaster.connections.filter((item) => engineOf(item) === other && !item.closed && item.lent_by !== here && !own.some((mine) => same(mine, item)))
+		.map((item) => ({ ...item, side: sideOf(item, "") })).filter((item) => !here || item.side.server !== here) : [];
+	const choices = inConnectionOrder([...own, ...masters]);
+	const keyOf = (item) => `${item.side.server}|${item.side.connection || `${item.side.engine}:${item.side.port}`}`;
+	const modes = el("div", { className: "connect-kinds convert-modes", role: "radiogroup", ariaLabel: "To" },
+		...[["sqlite", "SQLite", "A file in a zip, listed under the database to download", "download"],
+			["server", DATABASE_ENGINES[other], noServer ? "Umbraco runs only on Microsoft SQL Server" : "A new database there, with a login of its own", "database"]]
+			.map(([value, title, line, icon]) => el("label", { className: "connect-kind convert-mode" + (value === "server" && noServer ? " disabled" : "") },
+				el("span", { className: "convert-mode-icon", ariaHidden: "true" }, svgIcon(icon)),
+				el("input", { type: "radio", name: "convert_to", value, checked: value === to, disabled: value === "server" && noServer,
+					onchange: () => run(() => askSqlConvert(database, value)) }),
+				el("strong", { textContent: title }), el("small", { textContent: line }))));
+	// A site runs on it: it goes on doing so, the conversion is a database of its own
+	const used = users.length ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing convert-used" },
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("globe")),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: `Used by ${users.map((item) => item.unit).join(", ")}` }),
+			el("span", { className: "sync-option-sub", textContent: "It goes on running on this one: to move a site with its database, use Settings, Convert DB" }))) : null;
+	const note = el("p", { className: "server-action-note" });
+	const error = el("p", { className: "error", role: "alert" });
+	const title = `Convert ${database.name}`;
+	const text = `${DATABASE_ENGINES[engine]} · ${current?.name || ""}`;
+	// It is converted by this server's Harbor: the tools of both kinds it reads and writes are needed here. Said before,
+	// with Install, not as the task's failure
+	// (On Harbor Master the new database's side is that server's: said by the card chosen, below)
+	const missing = [engine, ...(to === "server" && !viaMaster ? [other] : [])].filter((kind) => !sqlConvertTools[kind]);
+	const toolsNote = missing.length ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("package")),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: `The ${missing.map((kind) => DATABASE_ENGINES[kind]).join(" and ")} tools are not on this server` }),
+			el("span", { className: "sync-option-sub", textContent: "This server converts it: install them here, then convert" })),
+		tonedButton("Install", "plus", "green", () => run(async () => {
+			formDialog.close();
+			for (const kind of missing) {
+				const t = await openTask(kind === "postgres" ? { kind: "server_tool", tool: "pg_tools_install" } : { kind: "install_sql_tools" });
+				if (!t) return;
+				await new Promise((resolve) => { t.afterTask = resolve; });
+				if (t.taskState === "failed") return;
+			}
+			await loadSqlConnections();
+			await askSqlConvert(database, to);
+		}))) : null;
+	// Convert held back while they are missing, by the form dialog's own check (data-blocked): it runs again on every
+	// change in the form, and set the button on again when a card was clicked
+	if (toolsNote) toolsNote.dataset.blocked = "";
+	// Nothing to fill in before they are there: the choice of what it becomes, and what is missing with Install, alone
+	if (toolsNote) {
+		openFormDialog({ icon: "sync", title, text, ok: "Convert", fields: [el("div", { className: "convert-form" }, modes, ...(used ? [used] : []), toolsNote)] });
+		return;
+	}
+	if (to === "sqlite") {
+		const file = el("label", {}, "File name", el("input", { name: "file", required: true, maxLength: 130, autocomplete: "off", spellcheck: false,
+			pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*\\.(sqlite\\.db|sqlite|sqlite3|db)", value: `${convertName(database.name) || "database"}.sqlite.db` }));
+		note.textContent = `${database.name} is read as it is and written to a SQLite file, and zipped. It is listed under the database, to download or delete. ${database.name} itself is not changed.`;
+		openFormDialog({ icon: "sync", title, text, ok: "Convert", fields: [el("div", { className: "convert-form" }, modes, ...(used ? [used] : []), file, note, error)],
+			submit: async (form) => {
+				const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+				const name = form.elements.file.value.trim();
+				const t = await openTask({ kind: "sql_convert", connection, database: database.name, to: "sqlite", name, id });
+				// Not downloaded by itself: listed under the database, with Download and Delete
+				if (t) t.afterTask = () => { if (currentView === "sql") return refreshSql(); };
+			} });
+		return;
+	}
+	if (!choices.length) {
+		// Held back by the form dialog's own check (data-blocked): a click on a card runs it again, and set Convert on
+		openFormDialog({ icon: "sync", title, text, ok: "Convert", fields: [el("div", { className: "convert-form" }, modes,
+			el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing", "data-blocked": "" },
+				el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("database")),
+				el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: `No ${DATABASE_ENGINES[other]} here` }),
+					el("span", { className: "sync-option-sub", textContent: `Add a connection to the one to convert ${database.name} to` })),
+				tonedButton("Add connection…", "plus", "amber", () => addConvertConnection({}, other, null, () => askSqlConvert(database, "server")))))] });
+		return;
+	}
+	const chosen = el("input", { type: "hidden", name: "target", value: choices.length === 1 ? keyOf(choices[0]) : "" });
+	const cards = el("div", { className: "server-cards convert-servers", role: "radiogroup", ariaLabel: "To" });
+	// Where it is: on Harbor Master the server by its name ("this server" is the member here)
+	const address = (item) => `${LOCAL_DATABASE_HOSTS.includes(String(item.host).toLowerCase()) ? (viaMaster ? item.side.server || "Harbor Master" : "this server") : item.host}:${item.port}`;
+	const drawCards = () => cards.replaceChildren(...choices.map((item) => {
+		const on = keyOf(item) === chosen.value;
+		return el("button", { type: "button", className: "server-card" + (on ? " chosen" : ""), role: "radio", ariaChecked: String(on),
+			onclick: () => { chosen.value = keyOf(item); drawCards(); ready(); } },
+			el("span", { className: "server-card-icon engine-" + other }, svgIcon("database")),
+			el("span", { className: "server-card-text" }, el("strong", { textContent: item.name }),
+				el("small", { textContent: DATABASE_ENGINES[other] }), el("small", { textContent: address(item) })),
+			el("span", { className: "server-card-check" }, svgIcon("check")));
+	}));
+	const nameField = el("label", {}, "Database name", el("input", { name: "name", required: true, maxLength: 63, pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", autocomplete: "off", spellcheck: false,
+		value: convertName(database.name) }));
+	const loginFields = el("div", { className: "convert-server-fields" },
+		el("label", {}, "Username", el("input", { name: "login", required: true, maxLength: 63, pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", autocomplete: "off", spellcheck: false,
+			value: convertName(database.name) })),
+		el("div", { className: "ns-grid" },
+			el("label", {}, "Password", el("input", { name: "password", type: "password", required: true, minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" })),
+			el("label", {}, "Repeat password", el("input", { name: "confirmation", type: "password", required: true, minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" }))),
+		el("p", { className: "hint", textContent: "What a site logs in with to reach the new database (its connection string's User Id), owner of it." }));
+	note.textContent = `${database.name} is read as it is and loaded into a new, empty database on ${DATABASE_ENGINES[other]}. ${database.name} itself is not changed, and no site is moved to the new one.`;
+	// A login of its own is a choice, as Create database has it (on until it is turned off): without, the connection's
+	// own login owns the new database
+	const makeLogin = checkOption("make_login", "Also make a login for it", "Its own login, owner of the database: what a site uses to reach it", true, "user", "purple");
+	// On Harbor Master: the tools the chosen server lacks to make the new database, with Install there; Convert waits
+	const targetTools = el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing", hidden: true },
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("package")),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title" }),
+			el("span", { className: "sync-option-sub", textContent: "That server makes the new database: install them there, then convert" })));
+	const box = el("div", { className: "convert-form" }, modes, ...(used ? [used] : []),
+		el("div", { className: "convert-server-choice" }, el("div", { className: "ns-section", textContent: "To" }), cards, chosen), targetTools, nameField,
+		makeLogin, loginFields, note, error);
+	openFormDialog({ icon: "sync", title, text, ok: "Convert", fields: [box], submit: async (form) => {
+		const value = (name) => form.elements[name]?.value || "";
+		const withLogin = form.elements.make_login.checked;
+		if (withLogin && value("password") !== value("confirmation")) { error.textContent = "Passwords do not match."; return false; }
+		const target = choices.find((item) => keyOf(item) === value("target"));
+		const login = withLogin ? { login: value("login").trim(), password: value("password") } : {};
+		// On Harbor Master: the master's task, each side on its server; else this server converts it
+		const t = viaMaster
+			? await openTask({ kind: "sql_convert_across", database: database.name, source: { server: here, connection }, target: target.side, name: value("name").trim(), ...login },
+				{ server: "", fixed: true })
+			: await openTask({ kind: "sql_convert", connection, database: database.name, to: "server", target: target.id, name: value("name").trim(), ...login });
+		if (t) t.afterTask = () => { if (currentView === "sql") return refreshSql(); };
+	} });
+	const ready = () => {
+		if (!box.isConnected) return;
+		// Its fields only while a login is made: hidden and not asked for without
+		const withLogin = makeLogin.querySelector("input").checked;
+		loginFields.hidden = !withLogin;
+		for (const input of loginFields.querySelectorAll("input")) { input.disabled = !withLogin; input.required = withLogin; }
+		// No server chosen yet: held back the same way
+		if (chosen.value) delete chosen.dataset.blocked; else chosen.dataset.blocked = "";
+		showTargetTools();
+		$("#form-dialog-ok").disabled = Boolean($("#form-dialog [data-blocked]"));
+		error.textContent = "";
+	};
+	// The chosen server's tools, read from it once (Harbor Master): lacking them it is said, with Install there
+	const showTargetTools = () => {
+		const target = viaMaster ? choices.find((item) => keyOf(item) === chosen.value) : null;
+		const server = target?.side.server;
+		const tools = target ? sqlConvertMaster.toolsOf[server] : null;
+		if (target && !tools && !sqlConvertMaster.asking?.has(server)) {
+			(sqlConvertMaster.asking ||= new Set()).add(server);
+			api("/api/convert/connections", { server }).then((found) => { sqlConvertMaster.toolsOf[server] = found.tools || {}; ready(); })
+				.catch(() => { sqlConvertMaster.toolsOf[server] = { [other]: true }; ready(); });
+		}
+		const lacking = Boolean(tools) && !tools[other];
+		targetTools.hidden = !lacking;
+		if (lacking) targetTools.dataset.blocked = ""; else delete targetTools.dataset.blocked;
+		if (!target) return;
+		// Not known yet: held back until it is
+		if (!tools) chosen.dataset.blocked = "";
+		targetTools.querySelector(".sync-option-title").textContent = `The ${DATABASE_ENGINES[other]} tools are not on ${server || "Harbor Master"}`;
+		targetTools.querySelector(":scope > button")?.remove();
+		if (lacking) targetTools.append(tonedButton("Install", "plus", "green", () => run(async () => {
+			formDialog.close();
+			const t = await openTask(other === "postgres" ? { kind: "server_tool", tool: "pg_tools_install" } : { kind: "install_sql_tools" }, { server, fixed: true });
+			if (!t) return;
+			await new Promise((resolve) => { t.afterTask = resolve; });
+			if (t.taskState === "failed") return;
+			await askSqlConvert(database, to);
+		})));
+	};
+	box.addEventListener("change", ready);
+	drawCards();
+	ready();
+}
 async function askSqlTransfer(database, mode) {
 	const connection = sqlSelected();
 	const current = sqlConnections.find((item) => item.id === connection);
@@ -11539,7 +11770,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 					// on a locked site or environment: Harbor changes nothing of it until it is unlocked
 					...(locked ? [] : item.can_rollback ? [tonedButton("Roll back…", "undo", "teal", () => rollbackConverted(item, name))]
 						: item.rollback && item.exists && item.rollback_needs ? [tonedButton("Roll back…", "undo", "teal", () => needConnection(item.rollback_needs, `roll ${item.unit} back`, () => openConvertSettings()))] : []),
-					tonedButton("Delete…", "trash", "red", () => item.can_delete ? deleteConverted(item, name) : needConnection(item.delete_needs, `delete ${name}`, () => openConvertSettings()))));
+					tonedButton("Delete", "trash", "red", () => item.can_delete ? deleteConverted(item, name) : needConnection(item.delete_needs, `delete ${name}`, () => openConvertSettings()))));
 		};
 		// An environment's row: its service, its badge in the environment's colour, its database, what it kept and
 		// Convert… (or why it cannot be)
@@ -11759,8 +11990,14 @@ function applySitesFilter(list, typed, noneId, chosen = null) {
 	}
 	for (const pane of list.querySelectorAll(".member-pane")) {
 		pane.classList.toggle("sql-filtered", Boolean(filtering && !anyShown(pane)));
-		// A folded server's sites shown while filtering, as the overview's search shows them
-		pane.classList.toggle("fold-open", filtering || pane.classList.contains("only-empty"));
+		// A folded server's sites shown while words are typed, as the overview's search shows them (its chevron hidden
+		// then, as there); a chip chosen leaves each server folded or not, as the user has it
+		const open = words.length > 0 || pane.classList.contains("only-empty");
+		pane.classList.toggle("fold-open", open);
+		const head = pane.querySelector(":scope > .site-server-head");
+		const fold = head?.querySelector(":scope > .site-server-fold");
+		if (fold) fold.hidden = open;
+		head?.classList.toggle("foldable", Boolean(fold) && !open);
 	}
 	for (const card of list.querySelectorAll(".tool-card:not(.convert-card)")) card.classList.toggle("sql-filtered", words.length > 0);
 	// Said when nothing is kept, under the filter
@@ -12380,7 +12617,7 @@ function exportLine(item) {
 			}),
 				tonedButton("Copy link", "copy", "blue", copyLink)] : []),
 			...(item.restorable ? [tonedButton("Restore…", "undo", "teal", () => restoreExport(item))] : []),
-			tonedButton("Delete…", "trash", "red", () => deleteExport(item))));
+			tonedButton("Delete", "trash", "red", () => deleteExport(item))));
 }
 async function deleteExport(item) {
 	if (!(await ask({ title: `Delete the export of ${item.site}?`, input: false, danger: true, ok: "Delete",
@@ -14781,6 +15018,8 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 		// Its sites, for the count by its server's name on Harbor Master (sites, environments and how many are up), as
 		// Convert DB, Export Site and Changes have it
 		list.dataset.sites = JSON.stringify(all.sites.map((item) => item.name));
+		// A server with databases alone (sql-02): how many it holds, by its name in their place
+		list.dataset.databases = String(all.connections.reduce((sum, connection) => sum + connection.databases.length, 0));
 		return all;
 	} catch (error) {
 		// Measured again behind what is shown: that stays, and the error is told as any other
@@ -16890,10 +17129,10 @@ function drawMailDomain() {
 				...(relayAll ? [] : [chip("mail", `${mailboxes.length} of ${allowed} mailbox${allowed === 1 ? "" : "es"}`, limit != null ? "As many as you may have here" : "As many as the domain may have", full ? "full" : ""),
 					...(domain.relay === "relay" ? [] : [chip("archive", `${mailSize(domain.used_mb)} used of ${mailSize(domain.quota_mb)}`, `Each mailbox up to ${mailSize(domain.mailbox_quota_mb)}`)]),
 					chip("link", `${aliases.length} of ${domain.max_aliases} alias${domain.max_aliases === 1 ? "" : "es"}`)]))),
-		// Settings… for an administrator and a user given them; Delete… an administrator's alone
+		// Settings… for an administrator and a user given them; Delete an administrator's alone
 		...(mailAdmin || mailData.settings ? [el("div", { className: "mail-head-actions" },
 			tonedButton("Settings…", "sliders", "teal", () => editMailDomain(domain)),
-			...(mailAdmin ? [tonedButton("Delete…", "trash", "red", () => run(() => deleteMailDomain(domain)))] : []))] : []));
+			...(mailAdmin ? [tonedButton("Delete", "trash", "red", () => run(() => deleteMailDomain(domain)))] : []))] : []));
 	const group = (icon, title, text, count, action, rows, rowsClass = "") => el("section", { className: "dns-group mail-group" },
 		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon(icon)), el("strong", { textContent: title }), el("small", { textContent: text }),
 			el("span", { className: "dns-group-count", textContent: String(count) }), ...(action ? [action] : [])),
@@ -16922,7 +17161,7 @@ function drawMailDomain() {
 		el("div", { className: "dns-record-content mail-alias-goto" }, ...alias.goto.map((address) => el("span", { className: "email-chip shown", title: address },
 			el("span", { textContent: address })))),
 		el("div", { className: "dns-record-actions" }, tonedButton("Edit…", "pencil", "amber", () => newMailAlias(alias)),
-			tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAlias(alias))))))
+			tonedButton("Delete", "trash", "red", () => run(() => deleteMailAlias(alias))))))
 		: [el("p", { className: "muted mail-none", textContent: "No aliases: mail to another address of the domain is not delivered." })];
 	const dns = el("div", { className: "mail-dns" });
 	// Loop protection, an administrator's, for a domain this server sends back to Google part of: Relay Non-Local (what
@@ -16945,7 +17184,7 @@ function drawMailDomain() {
 				el("small", { textContent: `Mail to any address of it comes to the same address of ${domain.name}` })),
 			el("span", { className: "dns-record-arrow", ariaHidden: "true", textContent: "→" }),
 			el("code", { className: "dns-record-content", textContent: `*@${domain.name}` }),
-			el("div", { className: "dns-record-actions" }, ...(mailAdmin ? [tonedButton("Delete…", "trash", "red", () => run(() => deleteMailAliasDomain(domain, item.domain)))] : []))),
+			el("div", { className: "dns-record-actions" }, ...(mailAdmin ? [tonedButton("Delete", "trash", "red", () => run(() => deleteMailAliasDomain(domain, item.domain)))] : []))),
 			...(item.dns ? [box] : [])];
 	}).flat() : [el("p", { className: "muted mail-none", textContent: `No other names: mail comes only to addresses of ${domain.name}.` })];
 	const aliasDomainGroup = !domain.relay && (mailAdmin || aliasDomains.length)
@@ -17254,7 +17493,7 @@ async function drawMailSync(box, quiet = false) {
 			...(ready ? [keep(tonedButton("Start sync…", "play", "green", () => changeMailSync(job, { dry: false, active: true, run: true }, again)))] : []),
 			...(runNow ? [ready ? runNow : keep(runNow)] : []),
 			tonedButton(job.active ? "Turn off" : "Turn on", job.active ? "stop" : "play", job.active ? "red" : "green", () => changeMailSync(job, { active: !job.active }, again)),
-			Object.assign(tonedButton("Delete…", "trash", "red", () => changeMailSync(job, null, again)), { className: "tool-danger" })];
+			Object.assign(tonedButton("Delete", "trash", "red", () => changeMailSync(job, null, again)), { className: "tool-danger" })];
 		return el("div", { className: "mail-sync-row" + (job.active ? "" : " off") },
 			el("div", { className: "dns-record-name" }, el("strong", { textContent: job.mailbox, title: job.mailbox }),
 				el("small", { textContent: `From ${job.user1} on ${from}`, title: `From ${job.user1} on ${from}` }),
@@ -18419,7 +18658,7 @@ function editMailbox(box) {
 	};
 	sendSwitch.addEventListener("change", syncPassword);
 	syncPassword();
-	const extra = box ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
+	const extra = box ? [tonedButton("Delete", "trash", "red", () => run(async () => {
 		if (!await ask({ title: `Delete ${box.address}?`, danger: true, ok: "Delete", match: box.address,
 			message: `The mailbox and all its mail are deleted in mailcow, and the aliases that only go to it. It cannot be undone. Type ${box.address} to confirm.` })) return;
 		await api(`/api/mail/mailboxes/${mailPath(box.address)}`, { method: "DELETE", json: { confirmation: box.address } });
@@ -19710,7 +19949,7 @@ function editDnsRecord(record = null) {
 			el("div", { className: "dns-dialog-main" }, typeHead,
 				el("div", { className: "ns-grid dns-name-row" }, nameField, el("label", { className: "dns-field" }, "TTL", ttlPick)), typeFields,
 				el("div", { className: "cf-options" }, proxyRow, lockRow)))],
-		extra: record ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
+		extra: record ? [tonedButton("Delete", "trash", "red", () => run(async () => {
 			formDialog.close();
 			if (!await ask({ title: `Delete ${record.type} ${dnsShortName(record.name)}?`, message: `${record.name} → ${record.content}. It is deleted in ${dnsKeeper()} at once.`, input: false, danger: true, ok: "Delete" })) return;
 			await api(`${dnsBase()}/records/${record.id}`, { method: "DELETE" });
@@ -20239,7 +20478,7 @@ function cfPageRulesSection(box, rules, limit = null, converted = new Set()) {
 		el("div", { className: "dns-record-chips" }, ...(rule.forward ? [el("span", { className: "dns-chip", textContent: String(rule.forward.status) })] : []),
 			...(converted.has(`From page rule ${rule.pattern}`) ? [el("span", { className: "dns-chip converted", title: "The newer rules above do what it did: delete it when they work", textContent: "Converted" })]
 				: [el("span", { className: "dns-chip" + (rule.enabled ? " on" : ""), textContent: rule.enabled ? "On" : "Off" })])),
-		el("div", { className: "dns-record-actions" }, ...(converted.has(`From page rule ${rule.pattern}`) ? [tonedButton("Delete…", "trash", "red", () => run(() => deleteCfPageRule(rule, reload)))]
+		el("div", { className: "dns-record-actions" }, ...(converted.has(`From page rule ${rule.pattern}`) ? [tonedButton("Delete", "trash", "red", () => run(() => deleteCfPageRule(rule, reload)))]
 			: [tonedButton("Convert…", "sync", "purple", () => run(() => convertCfPageRule(rule, rules.length, reload))),
 				tonedButton("Edit…", "pencil", "blue", () => editCfPageRule(rule, reload))])))) });
 }
@@ -20372,7 +20611,7 @@ function editCfPageRule(rule, reload) {
 		text: "For the addresses that match its pattern, Cloudflare does what the rule says: forward them, or change its settings there.",
 		fields: [field("URL pattern", pattern, `Such as www.${dnsZone.name}/* or ${dnsZone.name}/images/*`), example,
 			el("div", { className: "ns-section", textContent: "Then the settings are" }), cards.lines, cards.adder, enabledRow],
-		extra: rule ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
+		extra: rule ? [tonedButton("Delete", "trash", "red", () => run(async () => {
 			formDialog.close();
 			await deleteCfPageRule(rule, reload);
 		}))] : [],
@@ -20436,7 +20675,7 @@ function editCfRedirect(index, save) {
 			el("div", { className: "ns-grid dns-grid-narrow" }, field("Target URL", target, "${1}, ${2} for what each * of the pattern took"), el("label", { className: "dns-field" }, "Kind", status)),
 			...(ownTarget ? [ownTarget] : []), example,
 			el("div", { className: "cf-options" }, keepRow, enabledRow)],
-		extra: rule ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
+		extra: rule ? [tonedButton("Delete", "trash", "red", () => run(async () => {
 			formDialog.close();
 			if (!await ask({ title: `Delete the redirect ${rule.description || rule.pattern || ""}?`, message: `${rule.pattern || rule.expression} → ${rule.target || rule.target_expression}`, input: false, danger: true, ok: "Delete" })) return;
 			await save(cfRules.filter((_, at) => at !== index), "The redirect is deleted.");
@@ -20513,7 +20752,7 @@ function editCfSettingsRule(kind, index, rules, save) {
 		text: look.text,
 		fields: [field("Name", description), el("div", { className: "ns-section", textContent: "If the request matches" }), match.modes, match.patternField, match.expressionField, exampleBox,
 			el("div", { className: "ns-section", textContent: "Then the settings are" }), cards.lines, cards.adder, ...(kept ? [kept] : []), enabledRow],
-		extra: rule ? [tonedButton("Delete…", "trash", "red", () => run(async () => {
+		extra: rule ? [tonedButton("Delete", "trash", "red", () => run(async () => {
 			formDialog.close();
 			if (!await ask({ title: `Delete the ${look.title.toLowerCase()} ${rule.description || rule.pattern || ""}?`, message: rule.actions.map(cfPageSaid).join(" · "), input: false, danger: true, ok: "Delete" })) return;
 			await save(rules.filter((_, at) => at !== index), `The ${look.title.toLowerCase()} is deleted.`);
@@ -23954,7 +24193,7 @@ function aiDrawHead(chat) {
 	if (ready && !chat.busy && (chat.earlier?.length || chat.events)) {
 		// Deleting in red, apart at the end: chats take room on the server (Claude's own conversations too)
 		const danger = [
-			...(chat.events ? [tonedButton("Delete this chat…", "trash", "red", () => run(() => aiDeleteChat(chat)))] : []),
+			...(chat.events ? [tonedButton("Delete this chat", "trash", "red", () => run(() => aiDeleteChat(chat)))] : []),
 			...(chat.earlier?.length ? [tonedButton("Clear earlier chats…", "trash", "red", () => run(() => aiClearEarlier(chat)))] : [])];
 		danger.forEach((button) => button.classList.add("tool-danger"));
 		const menu = moreMenu(danger);

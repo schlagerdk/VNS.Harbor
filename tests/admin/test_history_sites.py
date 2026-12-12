@@ -156,6 +156,12 @@ class ChangesChipsTests(unittest.TestCase):
 		sites = text[text.index("function applySitesFilter("):]
 		sites = sites[:sites.index("\n}\n")]
 		self.assertIn("&& (!chosen || chosen(group))", sites)
+		# A chip chosen leaves each server foldable (it held every one open, its chevron doing nothing); typed words open them
+		self.assertIn('const open = words.length > 0 || pane.classList.contains("only-empty");', sites)
+		self.assertNotIn('toggle("fold-open", filtering', sites)
+		self.assertIn("if (fold) fold.hidden = open;", sites)
+		fold = text[text.index("function serverFold("):]
+		self.assertIn('if (section.classList.contains("fold-open")) return;', fold[:fold.index("\n}\n")])
 		self.assertIn('id="changes-chips" class="stats changes-chips" hidden', (ROOT / "admin/templates/index.html").read_text())
 
 

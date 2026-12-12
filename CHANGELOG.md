@@ -2,6 +2,21 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.291] - Unreleased
+
+### Added
+- Convert in a database's More menu on the SQL Server and PostgreSQL pages (administrators): the database as it is, with no site, to SQLite in a zip listed under the database it was made from, with Download and Delete (kept until it is deleted), or to the other kind of server as a new database, with a login of its own if chosen (as Create database). The database itself is not changed. It reaches the databases of sites on Windows, which Convert DB does not; an Umbraco database is not put on PostgreSQL. The tools it needs on the server that converts it are said in the dialog, with Install, before Convert can be pressed. On Harbor Master a member's database can go to any database server the master reaches (its own, each member's): the master's task has each side done by that server's own Harbor, with its own tools and connections (read to SQLite where it is, the file carried over SSH, loaded where the new one is made), so the master needs neither.
+- Copy in a database's More menu has the copy icon, apart from Convert's arrows; Delete and Convert there have no ….
+- The line over Delete in a card's More menu has room on both sides.
+- Changes' history card on Harbor Master stands as far from the first server as the servers stand from each other.
+- The line over System databases on the SQL Server and PostgreSQL pages sits right under the last database, without a gap under its row.
+
+### Changed
+- Usage on Harbor Master says how many databases a server with databases alone (as sql-02) holds, by its name, where the others count their sites.
+
+### Fixed
+- A server in Convert DB or Changes folds away while a chip is chosen (the chip held every server open); while words are typed in the filter they stay open, as the overview's search has them.
+
 ## [1.0.290] - 2026-12-12
 
 ### Changed

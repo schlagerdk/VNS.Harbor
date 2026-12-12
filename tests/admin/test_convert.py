@@ -246,6 +246,189 @@ class SqlTransferTests(unittest.TestCase):
 			                                                                     "login": "shop", "password": "long enough", "move": True})
 
 
+class SqlConvertTests(unittest.TestCase):
+	"""The SQL Server page's Convert…: a database as it is, to SQLite or the other kind of server, passwords never on its command line"""
+	def lifted(self):
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("sql_convert_command", "convert_settings", "borrowed_connection")
+		         or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("CONVERT_NAME", "CONVERT_FILE")]
+		found = {"a": {"id": "a", "name": "Here", "host": "localhost", "username": "sa", "password": "one secret"},
+		         "p": {"id": "p", "name": "Postgres", "host": "10.0.0.3", "username": "postgres", "password": "pg secret", "engine": "postgres"}}
+		sql = mock.Mock(connection=lambda store, identifier: found[identifier] if identifier in found else (_ for _ in ()).throw(ValueError("Unknown")),
+		                engine=lambda item: item.get("engine", "mssql"), identifier=lambda name: name)
+		ns = {"re": re, "json": json, "abort": flask.abort, "HARBOR_COMMAND": "/opt/harbor/current/bin/harbor", "SQL_LOCK": mock.MagicMock(),
+		      "SQL_CONNECTIONS": "/x", "_sql_module": sql, "refuse_closed": lambda connection, what: None,
+		      "borrowed_connections": lambda: [], "CONVERT_LOCAL_HOSTS": ("localhost", "127.0.0.1", "."), "me": lambda: {"name": "Anna"}}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
+		return ns["sql_convert_command"]
+
+	def test_to_sqlite_by_its_id(self):
+		title, argv, env = self.lifted()({"connection": "a", "database": "shop", "to": "sqlite", "name": "shop.sqlite.db", "id": "0123456789abcdef"})
+		self.assertEqual(title, "Convert shop to SQLite")
+		self.assertEqual(argv[2:], ["site", "convert-database", "shop", "--to", "sqlite", "--name", "shop.sqlite.db", "--id", "0123456789abcdef", "--by", "Anna"])
+		self.assertEqual(json.loads(env["VNS_CONVERT_SOURCE"])["id"], "a")
+		self.assertNotIn("secret", " ".join(argv))
+
+	def test_to_the_other_kind_of_server(self):
+		title, argv, env = self.lifted()({"connection": "a", "target": "p", "database": "shop", "to": "server", "name": "shop", "login": "shop", "password": "long enough"})
+		self.assertEqual(title, "Convert shop to Postgres")
+		self.assertEqual(argv[2:], ["site", "convert-database", "shop", "--to", "server", "--name", "shop", "--login", "shop"])
+		self.assertEqual(env["VNS_CONVERT_LOGIN_PASSWORD"], "long enough")
+		self.assertNotIn("long enough", " ".join(argv))
+
+	def test_in_the_database_s_more_menu_for_an_administrator(self):
+		text = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('["Convert", "convert", "admin", "sync", "pink"]', text)
+		# Each its own icon: Copy two sheets, Convert the arrows Convert DB has (both had the arrows)
+		# Copy as the other Copy buttons, Delete with no … (anywhere)
+		self.assertIn('["Copy", "copy", "copy", "copy", "pink"], ["Convert", "convert", "admin", "sync", "pink"], ["Delete", "drop", "delete", "trash", "red"]]', text)
+		self.assertIn('need === "admin" ? currentUser.admin : canSql(id, database.name, need)', text)
+		self.assertIn('if (action === "convert") return askSqlConvert(database);', text)
+		self.assertIn('kind: "sql_convert"', text)
+		# Listed under the database, not downloaded by itself as well
+		self.assertNotIn('el("a", { href, download: `${name}.zip` }).click()', text)
+		# The tools it needs on this server are said in the dialog, with Install, and Convert waits for them (it failed as a task)
+		# Read from the server that converts it, not the page's own word (it said nothing and the task failed)
+		self.assertIn('const missing = [engine, ...(to === "server" && !viaMaster ? [other] : [])].filter((kind) => !sqlConvertTools[kind]);', text)
+		self.assertIn('sqlConvertTools = found.tools || {};', text)
+		self.assertIn('tools={kind: bool(_sql_module.tools_path(kind)) for kind in _sql_module.ENGINES})', APP.read_text())
+		# Held back by the form dialog's own check, which runs on every change (a click on the login card set Convert on again)
+		self.assertIn('if (toolsNote) toolsNote.dataset.blocked = "";', text)
+		# Without them, only what it becomes and the note with Install: no fields to fill in that cannot be used yet
+		self.assertIn('fields: [el("div", { className: "convert-form" }, modes, ...(used ? [used] : []), toolsNote)] });', text)
+		self.assertIn('if (chosen.value) delete chosen.dataset.blocked; else chosen.dataset.blocked = "";', text)
+		self.assertIn('{ kind: "server_tool", tool: "pg_tools_install" } : { kind: "install_sql_tools" }', text)
+
+	def test_without_a_login_of_its_own(self):
+		title, argv, env = self.lifted()({"connection": "a", "target": "p", "database": "shop", "to": "server", "name": "shop"})
+		self.assertEqual(argv[2:], ["site", "convert-database", "shop", "--to", "server", "--name", "shop"])
+		self.assertNotIn("VNS_CONVERT_LOGIN_PASSWORD", env)
+
+	def test_delete_has_no_ellipsis_anywhere(self):
+		import re as pattern
+		text = (ROOT / "admin/static/app.js").read_text() + (ROOT / "admin/templates/index.html").read_text()
+		self.assertEqual(pattern.findall(r'["`>]Delete[^"`<]{0,40}…["`<]', text), [])
+
+	def test_refused(self):
+		command = self.lifted()
+		for data in ({"connection": "a", "database": "shop", "to": "sqlite", "name": "shop.sqlite.db", "id": "../x"},
+		             {"connection": "a", "database": "shop", "to": "sqlite", "name": "../shop.db", "id": "0123456789abcdef"},
+		             {"connection": "a", "target": "a", "database": "shop", "to": "server", "name": "shop", "login": "shop", "password": "long enough"}):
+			with self.subTest(data=data), flask.Flask(__name__).app_context(), self.assertRaises(BadRequest):
+				command(data)
+
+
+class SqlConvertedTests(unittest.TestCase):
+	"""A database converted to SQLite is listed under its connection's database, downloaded, and kept until it is deleted"""
+	def setUp(self):
+		import tempfile
+		self.temp = tempfile.TemporaryDirectory()
+		self.addCleanup(self.temp.cleanup)
+		root = Path(self.temp.name)
+		for identifier, connection, at in (("0123456789abcdef", "c1", 2), ("00000000000000aa", "c2", 1)):
+			(root / identifier).mkdir()
+			(root / identifier / "shop.sqlite.db.zip").write_bytes(b"zip")
+			(root / identifier / "meta.json").write_text(json.dumps({"connection": connection, "database": "shop", "file": "shop.sqlite.db.zip", "at": at}))
+		# A folder that is not a conversion's, and one whose zip is gone: not listed
+		(root / "shop.example.com").mkdir()
+		(root / "shop.example.com" / "meta.json").write_text(json.dumps({"connection": "c1", "file": "x.zip"}))
+		(root / "0000000000000bad").mkdir()
+		(root / "0000000000000bad" / "meta.json").write_text(json.dumps({"connection": "c1", "file": "gone.zip"}))
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("api_sql_converted", "sql_converted_items")]
+		for node in nodes:
+			node.decorator_list = []
+		import glob, os, shutil
+		self.request = mock.Mock(method="GET")
+		ns = {"re": re, "os": os, "glob": glob, "shutil": shutil, "json": json, "abort": flask.abort, "jsonify": lambda **kwargs: kwargs,
+		      "send_file": lambda path, **kwargs: path, "request": self.request, "require_admin": lambda: None, "SQL_CONVERTED": self.temp.name}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
+		self.ns, self.root = ns, root
+
+	def test_listed_by_its_connection(self):
+		self.assertEqual([item["id"] for item in self.ns["sql_converted_items"]("c1")], ["0123456789abcdef"])
+
+	def test_kept_when_downloaded(self):
+		self.assertTrue(self.ns["api_sql_converted"]("0123456789abcdef").endswith("shop.sqlite.db.zip"))
+		self.assertTrue((self.root / "0123456789abcdef").exists())
+
+	def test_deleted(self):
+		self.request.method = "DELETE"
+		self.assertEqual(self.ns["api_sql_converted"]("0123456789abcdef"), {"ok": True})
+		self.assertFalse((self.root / "0123456789abcdef").exists())
+		self.assertTrue((self.root / "00000000000000aa").exists())
+
+	def test_an_id_that_is_not_one(self):
+		with flask.Flask(__name__).app_context(), self.assertRaises(BadRequest):
+			self.ns["api_sql_converted"]("../shop.example.com")
+
+	def test_drawn_under_its_database(self):
+		text = (ROOT / "admin/static/app.js").read_text()
+		# All of a database's in one box under it, a line each (a box each, with lines between, looked wrong)
+		self.assertIn('...[(data.converted || []).filter((item) => item.database === database.name)].filter((items) => items.length).map((items) => sqlConvertedRow(items, database))', text)
+		self.assertIn('converted=sql_converted_items(connection_id) if is_admin() else []', APP.read_text())
+
+
+class SqlConvertAcrossTests(unittest.TestCase):
+	"""Harbor Master's Convert of a member's database to another server: each side named, the master's task runs it"""
+	def lifted(self):
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "sql_convert_across_command"
+		         or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "CONVERT_NAME"]
+		members = {"linux-01", "linux-02"}
+		ns = {"re": re, "abort": flask.abort, "HARBOR_COMMAND": "/opt/harbor/current/bin/harbor", "_sql_module": mock.Mock(identifier=lambda name: name),
+		      "member_entry": lambda name: {} if name in members else flask.abort(404, "Not a member")}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
+		return ns["sql_convert_across_command"]
+
+	def test_from_a_member_to_another_s_own_server(self):
+		title, argv, env = self.lifted()({"database": "posttest", "source": {"server": "linux-02", "connection": "abc123"},
+		                                  "target": {"server": "linux-01", "engine": "mssql", "port": "1433"}, "name": "posttest", "login": "posttest", "password": "long enough"})
+		self.assertEqual(title, "Convert posttest to linux-01")
+		self.assertEqual(argv[2:], ["site", "convert-across", "posttest", "--source-connection", "abc123", "--source-server", "linux-02", "--target-server", "linux-01",
+		                            "--target-engine", "mssql", "--target-port", "1433", "--name", "posttest", "--login", "posttest"])
+		self.assertEqual(env, {"VNS_CONVERT_LOGIN_PASSWORD": "long enough"})
+
+	def test_to_the_master_s_own_connection_without_a_login(self):
+		title, argv, env = self.lifted()({"database": "posttest", "source": {"server": "linux-02", "connection": "abc123"},
+		                                  "target": {"server": "", "connection": "def456"}, "name": "posttest"})
+		self.assertEqual(argv[-4:], ["--target-connection", "def456", "--name", "posttest"])
+		self.assertEqual(env, {})
+
+	def test_refused(self):
+		command = self.lifted()
+		for data in ({"database": "x", "source": {"server": "elsewhere", "connection": "abc"}, "target": {"server": "", "connection": "d"}, "name": "x"},
+		             {"database": "x", "source": {"server": "linux-02", "connection": "../a"}, "target": {"server": "", "connection": "d"}, "name": "x"},
+		             {"database": "x", "source": {"server": "linux-02", "connection": "abc"}, "target": {"server": "linux-01"}, "name": "x"}):
+			with self.subTest(data=data), flask.Flask(__name__).app_context(), self.assertRaises(Exception):
+				command(data)
+
+	def test_the_dialog_runs_it_on_the_master(self):
+		text = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('kind: "sql_convert_across", database: database.name, source: { server: here, connection }, target: target.side', text)
+		self.assertIn('{ server: "", fixed: true })', text)
+		# On the master's own page too (linux-01 is a master: its own SQL Server to a member's PostgreSQL)
+		self.assertIn('const viaMaster = Boolean(currentUser?.master);', text)
+		# The new database's tools are the chosen server's, said with Install there
+		self.assertIn('`The ${DATABASE_ENGINES[other]} tools are not on ${server || "Harbor Master"}`', text)
+		# A member's own database server the master also has a connection to is loaded by that member, not the master
+		self.assertIn("const of = item.lent_by || item.server_of;", text)
+		# Also on the master's own page, where the members' own are among its connections
+		self.assertIn("map((item) => ({ ...item, side: sideOf(item, here) }))", text)
+
+	def test_the_master_s_connection_to_a_member_s_own_server_is_named_by_it(self):
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "convert_connections_public"]
+		ns = {"sql_connections_public": lambda: [{"id": "abc123", "name": "linux-02", "host": "10.0.0.16", "port": 5432, "engine": "postgres"}],
+		      "_sql_module": mock.Mock(), "keeps_its_databases": lambda item: False, "same_host": lambda one, two: one == two,
+		      "borrowed_connections": lambda: [{"id": "lent:linux-02:postgres:5432", "name": "PostgreSQL", "host": "10.0.0.16", "port": 5432,
+		                                        "engine": "postgres", "lent_by": "linux-02"}]}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
+		found = ns["convert_connections_public"]()
+		self.assertEqual([item["id"] for item in found], ["abc123"])
+		self.assertEqual(found[0]["server_of"], "linux-02")
+
+
 class DeleteSiteDatabaseTests(unittest.TestCase):
 	def test_the_server_a_connection_string_names(self):
 		tree = ast.parse(APP.read_text())

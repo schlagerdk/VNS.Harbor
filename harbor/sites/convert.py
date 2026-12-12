@@ -394,10 +394,12 @@ def tools(system):
 	return {"mssql": bool(convert.sql_admin().sqlcmd_path()), "postgres": bool(convert.pg_admin().tool("psql") and convert.pg_admin().tool("pg_dump"))}
 
 
-def need_tools(system, engine):
+def need_tools(system, engine, site=True):
 	if not tools(system).get(engine):
+		# A database converted with no site (the SQL Server page's Convert…) is converted by the Harbor of that page
 		raise Stop(f"{TOOLS[engine][0].upper()}{TOOLS[engine][1:]} are not installed on this server, where the site runs: "
-		           "install them in Settings, SQL Server, or convert it from a Harbor that has them.")
+		           "install them in Settings, SQL Server, or convert it from a Harbor that has them." if site else
+		           f"{TOOLS[engine][0].upper()}{TOOLS[engine][1:]} are not installed on this server, which converts it: install them on the SQL Server page here.")
 
 
 # ---- the conversions
@@ -449,7 +451,8 @@ def _plan(system, steps):
 
 
 def create_database(system, engine, settings, database, login, password):
-	"""The new database and its own login on the server; the settings its tables are loaded with"""
+	"""The new database and its own login on the server; the settings its tables are loaded with. With no login (the
+	SQL Server page's Convert…, as Create database there): the database alone, the connection's own login its owner"""
 	convert = converter()
 	sql = convert.sql_admin()
 	created = False
@@ -457,16 +460,21 @@ def create_database(system, engine, settings, database, login, password):
 		if engine == "mssql":
 			if sql.query_json(settings, "SELECT name FROM sys.databases WHERE name=" + sql.literal(database)):
 				raise Stop(f"There is a database {database} already. Choose another name.")
-			if sql.query_json(settings, "SELECT name FROM sys.server_principals WHERE name=" + sql.literal(login)):
+			if login and sql.query_json(settings, "SELECT name FROM sys.server_principals WHERE name=" + sql.literal(login)):
 				raise Stop(f"There is a SQL login {login} already. Choose another name.")
 			sql.execute(settings, f"CREATE DATABASE {sql.identifier(database)};")
 			created = True
-			sql.create_restore_login(settings, database, login, password)
+			if login:
+				sql.create_restore_login(settings, database, login, password)
 			load = settings
 		else:
 			pg = convert.pg_admin()
 			if pg.query_json(settings, f"SELECT 1 AS found FROM pg_database WHERE datname = {pg.literal(database)}"):
 				raise Stop(f"There is a database {database} already. Choose another name.")
+			if not login:
+				pg.create_database(settings, database)
+				created = True
+				return settings
 			if pg.role_exists(settings, login):
 				raise Stop(f"There is a login {login} already. Choose another name.")
 			pg.create_login(settings, login, password)
@@ -1762,3 +1770,256 @@ def transfer_database(system, old, new, login, move=False):
 		except Stop as error:
 			system.warn(f"{old} could not be deleted on {source['host']}: {error}. Delete it on the SQL Server page.")
 	system.say(f"{new} is on {target['host']}" + (f"; {old} is deleted from {source['host']}." if move else "."))
+
+
+# ---- a database no site runs on converted as it is (the SQL Server page's Convert…): Windows sites' databases too
+# Its own folder: /var/lib/harbor/converted is what convert-kind and to-environment keep of a site
+CONVERTED = "/var/lib/harbor/sql-converted"
+# Each a folder of its own by its id: the zip and meta.json (the connection and database it was made from, when and by
+# whom), listed under that database on the SQL Server page and kept until it is deleted there
+
+
+def converted_path(identifier):
+	"""Where a conversion's zip is kept: its own folder, by the id the admin gave it"""
+	if not re.fullmatch(r"[0-9a-f]{16}", identifier or ""):
+		raise Stop("That is not a conversion.")
+	return os.path.join(CONVERTED, identifier)
+
+
+def _is_umbraco(path):
+	import sqlite3
+	connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+	try:
+		return bool(connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND lower(name)='umbraconode'").fetchone())
+	finally:
+		connection.close()
+
+
+def convert_database(system, database, to, name="", login="", identifier="", by=""):
+	"""harbor site convert-database: a database on a server converted as it is, the database itself left as it was. To
+	SQLite: a file (name) in a zip kept under its id, listed under the database until it is deleted. To the other kind of server: a new database (name) there
+	with a login of its own. Its server in VNS_CONVERT_SOURCE, the new one's in VNS_CONVERT_CONNECTION, the login's
+	password in VNS_CONVERT_LOGIN_PASSWORD"""
+	import tempfile
+	import zipfile
+	source = _server_settings("VNS_CONVERT_SOURCE")
+	engine = "postgres" if source.get("engine") == "postgres" else "mssql"
+	convert = converter()
+	need_tools(system, engine, site=False)
+	if to == "sqlite":
+		if not FILE_NAME.fullmatch(name or ""):
+			raise Stop("A SQLite file's name has letters, digits, . _ and -, and ends in .sqlite.db, .sqlite, .sqlite3 or .db.")
+		folder = system.path(converted_path(identifier))
+		steps = _plan(system, [f"Convert {database} to SQLite", f"Put {name} in a zip"])
+		system.step(steps[0])
+		with tempfile.TemporaryDirectory(prefix="vns-convert-") as work:
+			path = os.path.join(work, name)
+			try:
+				result = convert.to_sqlite(engine, source, database, path, log=system.say)
+			except (RuntimeError, ValueError, OSError) as error:
+				raise Stop(str(error)) from None
+			system.say(f"{result['tables']} tables, {result['rows']} rows")
+			system.step(steps[1])
+			folder.mkdir(parents=True, exist_ok=True)
+			os.chmod(folder, 0o700)
+			target = folder / (name + ".zip")
+			partial = folder / (name + ".zip.part")
+			with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+				archive.write(path, name)
+			os.replace(partial, target)
+		write_json(folder / "meta.json", {"connection": source.get("id", ""), "database": database, "file": target.name, "sqlite": name,
+		                                  "at": int(time.time()), "by": by, "size": target.stat().st_size, "tables": result["tables"], "rows": result["rows"]})
+		system.say(f"{name}.zip is ready: it is listed under {database} on the SQL Server page, to download or delete. {database} is as it was.")
+		return
+	target = _server_settings("VNS_CONVERT_CONNECTION")
+	to_engine = "postgres" if target.get("engine") == "postgres" else "mssql"
+	if to_engine == engine:
+		raise Stop("Convert it to another kind of server: Copy puts it on one of its own kind.")
+	need_tools(system, to_engine, site=False)
+	password = os.environ.pop("VNS_CONVERT_LOGIN_PASSWORD", "")
+	# A login of its own is a choice, as Create database has it: without, the connection's own login owns it
+	if login:
+		_move_names(name, login, password)
+	elif not DATABASE_NAME.fullmatch(name or ""):
+		raise Stop("A database's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit.")
+	steps = _plan(system, [f"Read {database} from {ENGINES[engine]}", f"Create the database {name}" + (f" and its login {login}" if login else "") + f" on {target['host']}",
+	                       f"Load it into {name} on {ENGINES[to_engine]}"])
+	with tempfile.TemporaryDirectory(prefix="vns-convert-") as work:
+		path = os.path.join(work, "database.sqlite.db")
+		system.step(steps[0])
+		try:
+			convert.to_sqlite(engine, source, database, path, log=system.say)
+			umbraco = _is_umbraco(path)
+		except (RuntimeError, ValueError, OSError) as error:
+			raise Stop(str(error)) from None
+		if umbraco and to_engine == "postgres":
+			raise Stop(f"{database} is an Umbraco site's database: Umbraco does not run on PostgreSQL.")
+		system.step(steps[1])
+		load = create_database(system, to_engine, target, name, login, password)
+		system.step(steps[2])
+		try:
+			result = convert.from_sqlite(path, to_engine, load, name, log=system.say, umbraco=umbraco)
+		except BaseException as error:
+			drop_server(system, to_engine, target, name, login)
+			if isinstance(error, (RuntimeError, ValueError, OSError)):
+				raise Stop(str(error)) from None
+			raise
+	system.say(f"{result['tables']} tables, {result['rows']} rows")
+	system.say(f"{name} is on {target['host']}" + (f" with its login {login}" if login else "") + f". {database} is as it was.")
+
+
+# ---- Convert on Harbor Master: a database on one server to another kind on another server, each side by its own
+# Harbor with its own tools and connections (the master needs neither), the SQLite file between them carried over SSH
+SIDE_DEFAULT_PORTS = {"mssql": "1433", "postgres": "5432"}
+SIDE_SCRIPT = r'''IFS= read -r a
+export VNS_CONVERT_LOGIN_PASSWORD="$a"
+h=/usr/local/bin/harbor; [ -x "$h" ] || h=/opt/harbor/current/bin/harbor
+if [ ! -x "$h" ]; then echo "Harbor is not installed on that server." >&2; exit 3; fi
+unset HARBOR_PROGRESS
+'''
+
+
+def side_connection(system, connection="", engine="", port=""):
+	"""This server's admin's connection: by its id, or this server's own database server by its engine and port (as
+	another server lends it: lent:<server>:<engine>:<port>)"""
+	from harbor.sql.server import admin_connections, own_connection_items
+	if connection:
+		for _site, _path, items in admin_connections(system):
+			for item in items:
+				if isinstance(item, dict) and item.get("id") == connection and item.get("password"):
+					return item
+		raise Stop("That connection is not on this server.")
+	for item in own_connection_items(system):
+		kind = item.get("engine") or "mssql"
+		if kind == engine and str(item.get("port") or SIDE_DEFAULT_PORTS[kind]) == str(port or SIDE_DEFAULT_PORTS.get(engine, "")):
+			return item
+	raise Stop(f"There is no connection to this server's own {ENGINES.get(engine, engine)} here.")
+
+
+def convert_side(system, action, path, database="", connection="", engine="", port="", login=""):
+	"""harbor site convert-side: one side of Convert on Harbor Master, run here by the master. read: the database into a
+	SQLite file at path. load: a new database (database) made here from the SQLite file, with its login (the password
+	in VNS_CONVERT_LOGIN_PASSWORD), and the file deleted"""
+	if not str(path).startswith(INCOMING + "/") or ".." in str(path):
+		raise Stop("That is not a conversion's file.")
+	settings = side_connection(system, connection, engine, port)
+	kind = "postgres" if settings.get("engine") == "postgres" else "mssql"
+	need_tools(system, kind, site=False)
+	convert = converter()
+	local = system.path(path)
+	if action == "read":
+		local.parent.mkdir(parents=True, exist_ok=True)
+		os.chmod(local.parent, 0o700)
+		try:
+			result = convert.to_sqlite(kind, settings, database, str(local), log=system.say)
+		except (RuntimeError, ValueError, OSError) as error:
+			raise Stop(str(error)) from None
+		system.say(f"{result['tables']} tables, {result['rows']} rows")
+		return
+	password = os.environ.pop("VNS_CONVERT_LOGIN_PASSWORD", "")
+	try:
+		if login:
+			_move_names(database, login, password)
+		elif not DATABASE_NAME.fullmatch(database or ""):
+			raise Stop("A database's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit.")
+		umbraco = _is_umbraco(str(local))
+		if umbraco and kind == "postgres":
+			raise Stop("It is an Umbraco site's database: Umbraco does not run on PostgreSQL.")
+		system.say(f"Create the database {database}" + (f" and its login {login}" if login else ""))
+		load = create_database(system, kind, settings, database, login, password)
+		try:
+			result = convert.from_sqlite(str(local), kind, load, database, log=system.say, umbraco=umbraco)
+		except BaseException as error:
+			drop_server(system, kind, settings, database, login)
+			if isinstance(error, (RuntimeError, ValueError, OSError)):
+				raise Stop(str(error)) from None
+			raise
+		system.say(f"{result['tables']} tables, {result['rows']} rows")
+	finally:
+		# With what SQLite left beside it when it was opened (its -wal and -shm)
+		for suffix in ("", "-wal", "-shm", "-journal"):
+			local.with_name(local.name + suffix).unlink(missing_ok=True)
+
+
+def _side_parts(connection, engine, port):
+	return ["--connection", connection] if connection else ["--engine", engine, "--port", str(port or SIDE_DEFAULT_PORTS.get(engine, ""))]
+
+
+def convert_across(system, database, source_server, source_connection, target_server, target_connection, target_engine, target_port,
+                   name, login=""):
+	"""harbor site convert-across, on Harbor Master: a database read to SQLite by the Harbor of the server its connection
+	is on (source_server, "" for this one), the file carried to the target's server, and loaded there into a new
+	database by that server's Harbor, with its own connection (its id, or its own database server by engine and port).
+	Each side uses its own tools; the database itself is left as it was"""
+	import shutil
+	import subprocess
+	import tempfile
+	from harbor.server import servers
+	password = os.environ.pop("VNS_CONVERT_LOGIN_PASSWORD", "")
+	if any(char in password for char in "\r\n"):
+		raise Stop("The login's password must be without line breaks.")
+	entries = {name_: servers.server(system, name_) for name_ in {source_server, target_server} if name_}
+	label = lambda server: server or "this server"
+	path = f"{INCOMING}/{uuid.uuid4().hex}.sqlite.db"
+	carried = source_server != target_server
+	steps = _plan(system, [f"Read {database} on {label(source_server)}", *([f"Carry it to {label(target_server)}"] if carried else []),
+	                       f"Load it into {name} on {label(target_server)}"])
+
+	def side(server, parts, secret=""):
+		argv = ["site", "convert-side", *parts]
+		if not server:
+			# Its own steps as lines of text: the master's steps are the window's
+			env = {"HARBOR_PROGRESS": "0", **({"VNS_CONVERT_LOGIN_PASSWORD": secret} if secret else {})}
+			return system.run("/usr/bin/python3", str(LIB.parent / "bin/harbor"), *argv, check=False, env=env)
+		script = SIDE_SCRIPT + 'exec "$h" ' + " ".join(shlex.quote(part) for part in argv) + "\n"
+		return servers.remote(system, entries[server], "bash -c " + shlex.quote(script), input=secret + "\n", check=False, capture=False)
+
+	def sudo(entry):
+		return "" if entry["user"] == "root" else "sudo -n "
+
+	def cleanup(server):
+		# With what SQLite left beside it (its -wal and -shm)
+		names = [path + suffix for suffix in ("", "-wal", "-shm", "-journal")]
+		if server:
+			servers.remote(system, entries[server], "rm -f " + " ".join(shlex.quote(name) for name in names), check=False)
+		else:
+			for name in names:
+				system.path(name).unlink(missing_ok=True)
+
+	with tempfile.TemporaryDirectory(prefix="vns-convert-") as work:
+		try:
+			system.step(steps[0])
+			if not side(source_server, ["read", path, "--database", database, *_side_parts(source_connection, "", "")]).ok:
+				raise Stop(f"{database} could not be read on {label(source_server)}: see above.")
+			if carried:
+				system.step(steps[1])
+				between = os.path.join(work, "database.sqlite.db")
+				# From the source to here, then on to the target: never held in memory
+				if source_server:
+					entry = entries[source_server]
+					with open(between, "wb") as stream:
+						got = subprocess.run([*servers.ssh(entry), f"{entry['user']}@{entry['host']}", f"{sudo(entry)}cat {shlex.quote(path)}"], stdout=stream, stderr=subprocess.PIPE)
+					if got.returncode:
+						raise Stop(f"The SQLite file could not be fetched from {source_server}: {got.stderr.decode(errors='replace').strip()[-300:]}")
+				else:
+					shutil.copyfile(system.path(path), between)
+				if target_server:
+					entry = entries[target_server]
+					command = sudo(entry) + "sh -c " + shlex.quote(f"mkdir -p {INCOMING} && chmod 700 {INCOMING} && cat > {shlex.quote(path)}")
+					with open(between, "rb") as stream:
+						sent = subprocess.run([*servers.ssh(entry), f"{entry['user']}@{entry['host']}", command], stdin=stream, stderr=subprocess.PIPE)
+					if sent.returncode:
+						raise Stop(f"The SQLite file could not be sent to {target_server}: {sent.stderr.decode(errors='replace').strip()[-300:]}")
+				else:
+					system.path(INCOMING).mkdir(parents=True, exist_ok=True)
+					shutil.copyfile(between, system.path(path))
+				system.say(f"{os.path.getsize(between) // 1024} KB carried")
+			system.step(steps[-1])
+			if not side(target_server, ["load", path, "--database", name, *_side_parts(target_connection, target_engine, target_port),
+			                            *(["--login", login] if login else [])], password).ok:
+				raise Stop(f"{name} could not be made on {label(target_server)}: see above.")
+		finally:
+			cleanup(source_server)
+			if carried:
+				cleanup(target_server)
+	system.say(f"{name} is on {label(target_server)}" + (f" with its login {login}" if login else "") + f". {database} is as it was.")

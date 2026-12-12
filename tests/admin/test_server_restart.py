@@ -133,6 +133,9 @@ memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
 		self.assertIn("await openUsageSettings(fresh, name, into); }, true);", usage)
 		# Its servers' heads counted as the other parts' (Usage had none)
 		self.assertIn("list.dataset.sites = JSON.stringify(all.sites.map((item) => item.name));", usage)
+		# A server with databases alone (sql-02) says how many by its name, not nothing
+		self.assertIn("list.dataset.databases = String(all.connections.reduce((sum, connection) => sum + connection.databases.length, 0));", usage)
+		self.assertIn('countOf(databases, "database")', members)
 		self.assertIn('const own = !server && !list.classList.contains("member-pane-list");', usage)
 		self.assertIn("if (own && masterSettings()) {", usage)
 		import re

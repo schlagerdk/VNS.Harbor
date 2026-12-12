@@ -221,6 +221,11 @@ def own_connections(system):
     server's admin that has no connection of its own to them reads them over root's SSH (harbor sql own-connections):
     a site there whose database is here is converted with them, and not with a second connection made to this server"""
     import json
+    print(json.dumps(own_connection_items(system)))
+
+
+def own_connection_items(system):
+    """own_connections' list: one an engine and port, with their passwords"""
     names = set(LOCAL_HOSTS)
     for argv in (("hostname",), ("hostname", "-f"), ("hostname", "-I")):
         names.update(name.lower() for name in system.output(*argv, check=False).split())
@@ -236,7 +241,7 @@ def own_connections(system):
             seen.add(key)
             # Its own SSH for backup files is this server's: another reaches it otherwise
             found.append({key: value for key, value in item.items() if not key.startswith("ssh")})
-    print(json.dumps(found))
+    return found
 
 
 def write_admin_connections(path, items):
