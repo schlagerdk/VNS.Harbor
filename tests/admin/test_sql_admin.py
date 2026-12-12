@@ -822,7 +822,9 @@ class SqlApiTests(unittest.TestCase):
                        error=lambda message, status=400: (jsonify(error=message), status),
                        cfg={"users": []}, CONFIG_LOCK=threading.Lock(), save_config=lambda: None, time=__import__("time"),
                        # Not a master: a master installs no SQL tools of its own (phase 13)
-                       has_members=lambda: False, master_hosts_nothing=lambda: False)
+                       has_members=lambda: False, master_hosts_nothing=lambda: False,
+                       # The SQLite zips Convert made from the connection's databases (none here)
+                       sql_converted_items=lambda connection_id: [])
         source = ROOT / "admin/app.py"
         names = {"api_sql_connections", "api_sql_connection_test", "local_sa_password", "api_sql_status", "backup_keep_rules", "build_command",
                  "note_made", "forget_made_by", "made_by", "maker", "given_to"}

@@ -290,7 +290,7 @@ class SqlConvertTests(unittest.TestCase):
 		# The tools it needs on this server are said in the dialog, with Install, and Convert waits for them (it failed as a task)
 		# Read from the server that converts it, not the page's own word (it said nothing and the task failed)
 		self.assertIn('const missing = [engine, ...(to === "server" && !viaMaster ? [other] : [])].filter((kind) => !sqlConvertTools[kind]);', text)
-		self.assertIn('sqlConvertTools = found.tools || {};', text)
+		self.assertIn('sqlConvertTools = found.tools || { older: true };', text)
 		self.assertIn('tools={kind: bool(_sql_module.tools_path(kind)) for kind in _sql_module.ENGINES})', APP.read_text())
 		# Held back by the form dialog's own check, which runs on every change (a click on the login card set Convert on again)
 		self.assertIn('if (toolsNote) toolsNote.dataset.blocked = "";', text)
@@ -427,6 +427,23 @@ class SqlConvertAcrossTests(unittest.TestCase):
 		found = ns["convert_connections_public"]()
 		self.assertEqual([item["id"] for item in found], ["abc123"])
 		self.assertEqual(found[0]["server_of"], "linux-02")
+
+
+class SqlConvertDialogTests(unittest.TestCase):
+	"""The dialog opens at once while a member answers through the master, and a member with an older Harbor is said as
+	that, not as missing tools (sql-02 on 1.0.290 said its SQL Server tools were missing though it had them)"""
+	def setUp(self):
+		self.text = (ROOT / "admin/static/app.js").read_text()
+
+	def test_it_opens_with_a_spinner_before_it_reads(self):
+		self.assertIn('className: "convert-form convert-reading", "data-blocked": "" }, loadingState(`Reading ', self.text)
+		self.assertIn("if (sqlConvertAsk !== ask || !formDialog.open) return;", self.text)
+
+	def test_an_older_harbor_is_said(self):
+		self.assertIn("sqlConvertTools = found.tools || { older: true };", self.text)
+		self.assertIn('`${here || "This server"} runs an older Harbor`', self.text)
+		self.assertIn("sqlConvertMaster.toolsOf[server] = found.tools || { older: true };", self.text)
+		self.assertIn("if (lacking && !tools.older) targetTools.append(", self.text)
 
 
 class DeleteSiteDatabaseTests(unittest.TestCase):

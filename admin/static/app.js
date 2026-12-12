@@ -10863,6 +10863,8 @@ function sqlConvertedRow(items, database) {
 	return row;
 }
 let sqlConvertTools = null;
+// The dialog's reading now: an answer that comes after it was closed or asked again is dropped
+let sqlConvertAsk = null;
 // On Harbor Master: the master's database servers (its own, each member's lent) and which tools each server has
 let sqlConvertMaster = { connections: [], toolsOf: {} };
 async function askSqlConvert(database, to = "sqlite") {
@@ -10879,11 +10881,19 @@ async function askSqlConvert(database, to = "sqlite") {
 	const viaMaster = Boolean(currentUser?.master);
 	const here = serverContext || "";
 	if (!formDialog.open || !sqlConvertTools) {
-		const [found, master] = await Promise.all([api("/api/convert/connections"), viaMaster ? api("/api/convert/connections", { server: "" }).catch(() => null) : null]);
+		// Open at once, saying what it reads (a member answers through the master, and that takes a moment)
+		const ask = sqlConvertAsk = {};
+		openFormDialog({ icon: "sync", title: `Convert ${database.name}`, text: `${DATABASE_ENGINES[engine]} · ${current?.name || ""}`, ok: "Convert",
+			fields: [el("div", { className: "convert-form convert-reading", "data-blocked": "" }, loadingState(`Reading ${here || (viaMaster ? "Harbor Master" : "this server")}…`))] });
+		formDialog.addEventListener("close", () => { sqlConvertTools = null; sqlConvertAsk = null; }, { once: true });
+		const [found, master] = await Promise.all([api("/api/convert/connections"), viaMaster ? api("/api/convert/connections", { server: "" }).catch(() => null) : null])
+			.catch((error) => { if (sqlConvertAsk === ask) formDialog.close(); throw error; });
 		convertConnectionsOf[actionServer || serverContext || ""] = found.connections || [];
-		sqlConvertTools = found.tools || {};
-		sqlConvertMaster = { connections: master?.connections || [], toolsOf: { [here]: sqlConvertTools, ...(master ? { "": master.tools || {} } : {}) } };
-		formDialog.addEventListener("close", () => { sqlConvertTools = null; }, { once: true });
+		// Closed meanwhile, or asked again: this answer is no one's
+		if (sqlConvertAsk !== ask || !formDialog.open) return;
+		// A Harbor before 1.0.291 does not say which tools it has, nor converts a database with no site: said as that
+		sqlConvertTools = found.tools || { older: true };
+		sqlConvertMaster = { connections: master?.connections || [], toolsOf: { [here]: sqlConvertTools, ...(master ? { "": master.tools || { older: true } } : {}) } };
 	}
 	const users = sqlSnapshot.usage?.[database.name.toLowerCase()] || [];
 	// Umbraco runs only on Microsoft SQL Server: not to PostgreSQL
@@ -10923,7 +10933,11 @@ async function askSqlConvert(database, to = "sqlite") {
 	// with Install, not as the task's failure
 	// (On Harbor Master the new database's side is that server's: said by the card chosen, below)
 	const missing = [engine, ...(to === "server" && !viaMaster ? [other] : [])].filter((kind) => !sqlConvertTools[kind]);
-	const toolsNote = missing.length ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
+	const older = sqlConvertTools.older ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("package")),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: `${here || "This server"} runs an older Harbor` }),
+			el("span", { className: "sync-option-sub", textContent: "Update Harbor there, then convert: it converts a database from 1.0.291" }))) : null;
+	const toolsNote = older || missing.length ? older || el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
 		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("package")),
 		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: `The ${missing.map((kind) => DATABASE_ENGINES[kind]).join(" and ")} tools are not on this server` }),
 			el("span", { className: "sync-option-sub", textContent: "This server converts it: install them here, then convert" })),
@@ -11036,7 +11050,7 @@ async function askSqlConvert(database, to = "sqlite") {
 		const tools = target ? sqlConvertMaster.toolsOf[server] : null;
 		if (target && !tools && !sqlConvertMaster.asking?.has(server)) {
 			(sqlConvertMaster.asking ||= new Set()).add(server);
-			api("/api/convert/connections", { server }).then((found) => { sqlConvertMaster.toolsOf[server] = found.tools || {}; ready(); })
+			api("/api/convert/connections", { server }).then((found) => { sqlConvertMaster.toolsOf[server] = found.tools || { older: true }; ready(); })
 				.catch(() => { sqlConvertMaster.toolsOf[server] = { [other]: true }; ready(); });
 		}
 		const lacking = Boolean(tools) && !tools[other];
@@ -11045,9 +11059,13 @@ async function askSqlConvert(database, to = "sqlite") {
 		if (!target) return;
 		// Not known yet: held back until it is
 		if (!tools) chosen.dataset.blocked = "";
-		targetTools.querySelector(".sync-option-title").textContent = `The ${DATABASE_ENGINES[other]} tools are not on ${server || "Harbor Master"}`;
+		// A Harbor before 1.0.291 there: updated first (it does not say its tools, nor loads a conversion)
+		targetTools.querySelector(".sync-option-title").textContent = tools?.older ? `${server || "Harbor Master"} runs an older Harbor`
+			: `The ${DATABASE_ENGINES[other]} tools are not on ${server || "Harbor Master"}`;
+		targetTools.querySelector(".sync-option-sub").textContent = tools?.older ? "Update Harbor there, then convert: it converts a database from 1.0.291"
+			: "That server makes the new database: install them there, then convert";
 		targetTools.querySelector(":scope > button")?.remove();
-		if (lacking) targetTools.append(tonedButton("Install", "plus", "green", () => run(async () => {
+		if (lacking && !tools.older) targetTools.append(tonedButton("Install", "plus", "green", () => run(async () => {
 			formDialog.close();
 			const t = await openTask(other === "postgres" ? { kind: "server_tool", tool: "pg_tools_install" } : { kind: "install_sql_tools" }, { server, fixed: true });
 			if (!t) return;

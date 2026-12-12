@@ -1307,7 +1307,6 @@ dialog#dlg-form { overflow-x: hidden; }
 .connect-kind:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(88, 166, 255, .25); }
 /* A choice that cannot be made here (Convert… of an Umbraco database to PostgreSQL): faded, and it does not react */
 .connect-kind.disabled { opacity: .5; cursor: not-allowed; }
-.connect-kind.disabled:hover { border-color: var(--line); }
 .connect-who { margin-bottom: 14px; }
 .connect-field { display: grid; gap: 6px; margin: 0; min-width: 0; }
 .connect-label { color: var(--muted); font-size: 12.5px; }
