@@ -1759,7 +1759,7 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 .chip-divider { align-self: stretch; width: 1px; margin: 4px 4px; background: var(--line); }
 .chip.attention b { color: #d29922; }
 /* Changes' chips under its head, over the history card and the sites */
-.stats.changes-chips { margin: 16px 0 0; }
+.stats.changes-chips { margin: 0 0 22px; }
 /* A major version under the Umbraco filter: smaller, with the colour its version badge has */
 .chip.version-chip { padding: 4px 10px; border-style: dashed; }
 .chip.version-chip.active { border-style: solid; }

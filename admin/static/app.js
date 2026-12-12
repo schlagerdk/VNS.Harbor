@@ -1094,7 +1094,8 @@ async function openOnMembers(list, count, open, withSelf = false) {
 	const summary = (index) => {
 		let names = [];
 		try { names = JSON.parse(parts[index].dataset.sites || "[]"); } catch (error) { names = []; }
-		if (!parts[index].dataset.sites) return [];
+		// None said, or none there (Usage of a server with databases alone, sql-02): no count of sites by its name
+		if (!names.length) return [];
 		// Each as the overview knows it (its environments and whether they run); one it does not know counts as a site alone
 		const sites = names.map((name) => listedSite(name, members[index]) || { name, environments: [] });
 		return [serverSiteCount(sites), ...serverSiteStates(sites.flatMap((site) => site.environments.map((env) => envUpState(env, site))))];
@@ -14777,6 +14778,9 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 				return part;
 			}), ...environmentsPart);
 		list.dataset.count = String(all.sites.length + orphans.length + all.connections.filter((connection) => connection.databases.length).length);
+		// Its sites, for the count by its server's name on Harbor Master (sites, environments and how many are up), as
+		// Convert DB, Export Site and Changes have it
+		list.dataset.sites = JSON.stringify(all.sites.map((item) => item.name));
 		return all;
 	} catch (error) {
 		// Measured again behind what is shown: that stays, and the error is told as any other

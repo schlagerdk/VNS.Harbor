@@ -131,6 +131,8 @@ memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
 		usage = source[source.index("async function openUsageSettings("):]
 		usage = usage[:usage.index("\n}\n")]
 		self.assertIn("await openUsageSettings(fresh, name, into); }, true);", usage)
+		# Its servers' heads counted as the other parts' (Usage had none)
+		self.assertIn("list.dataset.sites = JSON.stringify(all.sites.map((item) => item.name));", usage)
 		self.assertIn('const own = !server && !list.classList.contains("member-pane-list");', usage)
 		self.assertIn("if (own && masterSettings()) {", usage)
 		import re
