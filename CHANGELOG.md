@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.289] - Unreleased
+## [1.0.289] - 2026-12-12
 
 ### Changed
 - On Harbor Master, Settings' Convert DB, Export Site, Changes and Usage list each server as the overview does: a small ring by its name while it is read (not a large one in its place), its sites folded away under its name (kept in the browser, shown while filtering), and its sites and environments counted with how many are up. A server is shown once it has something there, not shown and then taken away; one that had something last time is there at once.
