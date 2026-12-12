@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.290] - Unreleased
+## [1.0.290] - 2026-12-12
 
 ### Changed
 - Usage on Harbor Master counts each server's sites and environments by its name, with how many are up, as Convert DB, Export Site and Changes do (a server with databases alone, as sql-02, has no count of sites).
