@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.291] - Unreleased
+## [1.0.291] - 2026-12-12
 
 ### Added
 - Convert in a database's More menu on the SQL Server and PostgreSQL pages (administrators): the database as it is, with no site, to SQLite in a zip listed under the database it was made from, with Download and Delete (kept until it is deleted), or to the other kind of server as a new database, with a login of its own if chosen (as Create database). The database itself is not changed. It reaches the databases of sites on Windows, which Convert DB does not; an Umbraco database is not put on PostgreSQL. The tools it needs on the server that converts it are said in the dialog, with Install, before Convert can be pressed. On Harbor Master a member's database can go to any database server the master reaches (its own, each member's): the master's task has each side done by that server's own Harbor, with its own tools and connections (read to SQLite where it is, the file carried over SSH, loaded where the new one is made), so the master needs neither.
