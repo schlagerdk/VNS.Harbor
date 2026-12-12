@@ -116,10 +116,38 @@ memberAnswer(never, "test-01").then(() => process.exit(2), (error) => {
 		render = source[source.index("function renderSites() {"):source.index("// A Windows server's sites, listed where they are")]
 		self.assertIn('"Reading its sites…"', render)
 		self.assertIn("does not answer: it may be restarting", render)
-		# Usage, Convert DB and Export Site: every member's section at once, each with its own ring
+		# Usage, Convert DB, Export Site and Changes: every member's section at once, each with its own small ring in its
+		# head, folded and counted as a server's group on the overview
 		members = source[source.index("async function openOnMembers("):source.index("async function apiCall(")]
-		self.assertIn("loadingState(`Asking ${nameOf(members[index])}…`)", members)
-		self.assertIn("list.replaceChildren(...sections);", members[:members.index("await Promise.all")])
+		self.assertIn('loadingState(same ? "Reading again…" : "Reading its sites…", "span")', members)
+		self.assertIn("serverFold(`${list.id}:${name}`", members)
+		# A server shown once it has something, not shown and then taken away (linux-02 in Convert DB): hidden at first
+		# unless it had something when last read, shown when it answers with something or with an error
+		self.assertIn("if (!same) sections.forEach((section, index) => { section.hidden = !had.has(members[index]); });", members)
+		self.assertIn('if (part.dataset.count !== "0") sections[index].hidden = false;', members)
+		self.assertIn("membersShown.set(list.id, new Set(members.filter((name, index) => !empty[index])));", members)
+		# Usage on Harbor Master has the master's own sites too, as Convert DB, Export Site and Changes (linux-01 was not
+		# there); its own part is not taken for the whole page (no master's sections in it again)
+		usage = source[source.index("async function openUsageSettings("):]
+		usage = usage[:usage.index("\n}\n")]
+		self.assertIn("await openUsageSettings(fresh, name, into); }, true);", usage)
+		self.assertIn('const own = !server && !list.classList.contains("member-pane-list");', usage)
+		self.assertIn("if (own && masterSettings()) {", usage)
+		import re
+		self.assertEqual(re.findall(r"!server\b", usage.replace("const own = !server &&", "")), [])
+		self.assertIn("serverSiteCount(sites)", members)
+		self.assertIn('list.replaceChildren(...list.querySelectorAll(":scope > .member-keep"), ...sections);', members[:members.index("await Promise.all")])
+		# Changes' history card there at once (as last read, or waiting), above the sites, not after them, and kept while
+		# they are read again
+		changes = source[source.index("async function openChangesSettings("):]
+		changes = changes[:changes.index("\n}\n")]
+		self.assertIn("readHistoryCard(list, servers)", changes)
+		self.assertIn("const history = section ? null : readHistoryCard(list, [server]);", changes)
+		self.assertLess(changes.index("readHistoryCard(list, [server])"), changes.index('api(viaPath(server, "/api/history-sites"))'))
+		place = source[source.index("function placeHistoryCard("):]
+		place = place[:place.index("\n}\n")]
+		self.assertIn("histories ? historyCard(histories, servers) : historyWaiting()", place)
+		self.assertIn('card.classList.add("history-all", "member-keep");', place)
 
 
 if __name__ == "__main__":

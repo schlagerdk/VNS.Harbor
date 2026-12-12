@@ -35,11 +35,19 @@ class HistorySitesTests(unittest.TestCase):
 		self.request = types.SimpleNamespace(method="GET", args={}, get_json=lambda silent=True: {})
 		self.namespace = {"app": FakeApp(), "require_admin": lambda: None, "jsonify": lambda **data: data, "request": self.request,
 			"site_history": site_history, "site_dirs": lambda: ["shop.example.com"], "ADMIN_SITE": "admin.example.com",
-			"history_folders": lambda site: {"main": str(self.site)}, "history_ready": lambda site, folder: site_history.ensure(folder), "adopted_sites": lambda names: set()}
+			"history_folders": lambda site: {"main": str(self.site)}, "history_ready": lambda site, folder: site_history.ensure(folder), "adopted_sites": lambda names: set(),
+			"managed_by": lambda site: self.managed.get(site)}
+		self.managed = {}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), "history_sites", "exec"), self.namespace)
 
 	def folder(self):
 		return self.namespace["api_history_sites"]()["sites"][0]["folders"][0]
+
+	def test_an_environment_of_a_site_elsewhere_says_whose_it_is(self):
+		"""Harbor Master left it out only once the overview had read every member: linux-02's environment came and went"""
+		self.assertEqual(self.namespace["api_history_sites"]()["sites"][0]["managed"], "")
+		self.managed["shop.example.com"] = {"site": "shop", "host": "Linux-01.example.com"}
+		self.assertEqual(self.namespace["api_history_sites"]()["sites"][0]["managed"], "linux-01")
 
 	def test_files_changed_while_it_is_off_are_no_history(self):
 		"""Turned off, 111 said 39 KB and Clear history… with its start alone: its files had changed since"""
@@ -100,6 +108,56 @@ class HistorySitesTests(unittest.TestCase):
 		# Asked for by name (its main site's server asks for it so): still there
 		self.request.args = {"site": "help.example.com"}
 		self.assertEqual([item["site"] for item in self.namespace["api_history_sites"]()["sites"]], ["help.example.com"])
+
+
+class ManagedOnListedTests(unittest.TestCase):
+	def test_a_member_s_environment_is_left_out_before_the_overview_has_read_it(self):
+		"""Convert DB, Export Site and Changes on Harbor Master: linux-02's one site, an environment of a site on linux-01,
+		was shown or not as the overview had read the members yet (managedElsewhere): its own answer says it now"""
+		import json
+		import subprocess
+		text = (ROOT / "admin/static/app.js").read_text()
+		start = text.index("\nfunction managedOnListed(") + 1
+		source = text[start:text.index("\n}\n", start) + 2]
+		harness = """
+let master = true;
+const masterSettings = () => master;
+const $ = () => ({ content: "harbor.example.com" });
+const joinedMembers = () => ["linux-01", "Linux-02"];
+%s
+const out = [managedOnListed("linux-01"), managedOnListed("linux-02"), managedOnListed("harbor"), managedOnListed("elsewhere"), managedOnListed("")];
+master = false;
+out.push(managedOnListed("linux-01"));
+console.log(JSON.stringify(out));
+""" % source
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [True, True, True, False, False, False])
+		for panel in ("async function openConvertSettings(", "async function openExportSettings(", "async function openChangesSettings("):
+			body = text[text.index(panel):]
+			self.assertIn("managedOnListed(item.managed)", body[:body.index("\n}\n")], panel)
+
+
+
+class ChangesChipsTests(unittest.TestCase):
+	def test_chips_count_and_filter_the_sites(self):
+		"""Changes has the overview's chips: how many sites have changes, a history, are on or off; one chosen filters"""
+		text = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "" });', text)
+		chips = text[text.index("function sitesChips("):]
+		chips = chips[:chips.index("\n}\n")]
+		self.assertIn("(chip.always ? chip.n > 0 : chip.n > 0 && chip.n < groups.length)", chips)
+		self.assertIn('key === "all" ? null : chips.find((chip) => chip.key === key).test', chips)
+		self.assertIn('sitesChips($("#server-changes-list"), $("#changes-filter"), $("#changes-chips")', text)
+		# Convert DB: a chip a database engine, where the sites run on more than one
+		self.assertIn('node.dataset.engines = [...new Set(items.map((item) => item.unreached ? "" : item.engine).filter(Boolean))].join(" ");', text)
+		self.assertIn('sitesChips($("#server-convert-list"), $("#convert-filter"), $("#convert-chips")', text)
+		self.assertIn('id="convert-chips" class="stats changes-chips" hidden', (ROOT / "admin/templates/index.html").read_text())
+		sites = text[text.index("function applySitesFilter("):]
+		sites = sites[:sites.index("\n}\n")]
+		self.assertIn("&& (!chosen || chosen(group))", sites)
+		self.assertIn('id="changes-chips" class="stats changes-chips" hidden', (ROOT / "admin/templates/index.html").read_text())
+
 
 if __name__ == "__main__":
 	unittest.main()

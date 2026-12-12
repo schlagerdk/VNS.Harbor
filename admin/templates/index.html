@@ -159,6 +159,7 @@
         </div>
         <div id="server-pane-convert" class="server-pane" role="tabpanel" aria-labelledby="server-tab-convert" hidden>
           <div class="server-pane-head"><div><h3>Convert DB <span id="convert-count" class="server-pane-count"></span></h3><p>Each site's database here, moved between SQLite and Microsoft SQL Server or PostgreSQL</p></div><div id="convert-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="convert-filter" class="sql-filter" type="search" placeholder="Filter by site, database, owner, server…" autocomplete="off" spellcheck="false" aria-label="Filter by site, database, owner or server"><button type="button" id="convert-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div></div>
+          <div id="convert-chips" class="stats changes-chips" hidden></div>
           <div id="server-convert-list" class="server-tools convert-list" aria-busy="true"></div>
         </div>
         <div id="server-pane-export" class="server-pane" role="tabpanel" aria-labelledby="server-tab-export" hidden>
@@ -167,6 +168,7 @@
         </div>
         <div id="server-pane-changes" class="server-pane" role="tabpanel" aria-labelledby="server-tab-changes" hidden>
           <div class="server-pane-head"><div><h3>Changes <span id="changes-count" class="server-pane-count"></span></h3><p>Which sites keep a history of their files (Changes on their cards), and what each history takes</p></div><div id="changes-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="changes-filter" class="sql-filter" type="search" placeholder="Filter sites, environments…" autocomplete="off" spellcheck="false" aria-label="Filter sites and environments" data-1p-ignore data-lpignore="true"><button type="button" id="changes-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div></div>
+          <div id="changes-chips" class="stats changes-chips" hidden></div>
           <div id="server-changes-list" class="server-tools convert-list" aria-busy="true"></div>
         </div>
         <div id="server-pane-settings" class="server-pane" role="tabpanel" aria-labelledby="server-tab-settings" hidden>
@@ -233,7 +235,9 @@
           </div>
         </div>
         <div id="server-pane-templates" class="server-pane" role="tabpanel" aria-labelledby="server-tab-templates" hidden>
-          <div class="server-pane-head"><div><h3>Templates <span id="templates-count" class="server-pane-count"></span></h3><p>Rules for new users: what they may do on each site and SQL connection you give them. A new user starts from one with a click.</p></div></div>
+          <div class="server-pane-head"><div><h3>Templates <span id="templates-count" class="server-pane-count"></span></h3><p>Rules for new users: what they may do on each site and SQL connection you give them. A new user starts from one with a click.</p></div>
+          <div class="users-tools"><div id="templates-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="templates-filter" class="sql-filter" type="search" placeholder="Filter by name, access…" autocomplete="off" spellcheck="false" aria-label="Filter the templates" data-1p-ignore data-lpignore="true"><button type="button" id="templates-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+          <div id="templates-layout-toggle" class="layout-toggle" role="group" aria-label="Template layout" hidden><button id="templates-layout-grid" type="button" title="Grid" aria-label="Grid" aria-pressed="true"></button><button id="templates-layout-list" type="button" title="List" aria-label="List" aria-pressed="false"></button></div></div></div>
           <div id="templates-list" class="server-tools users-list"></div>
         </div>
       </div>

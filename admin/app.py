@@ -600,6 +600,11 @@ def api_mail_rspamd():
         public = detected_public_address()
         if public and names.get(public) not in (None, "", me):
             names[public] = ""
+        # An address none of that names (several servers go out through it, a NAT) by what Network says it is: written
+        # there by a name, or forwarded to one server it knows
+        for ip, name in network_names().items():
+            if not names.get(ip):
+                names[ip] = name
         others = reverse_names({item.get("ip") or "" for item in found["history"]} - set(names))
         systems = server_systems()
         known = harbor_senders(me)
@@ -8121,7 +8126,10 @@ def api_history_sites():
         for key, folder in folders.items():
             if site not in off and f"{site}|{key}" not in off and site_history.started(folder):
                 history_ready(site, folder)
-        listed.append({"site": site, "on": site not in off, "folders": [
+        # An environment of a main site on another server: that server's short name, as Convert DB and Export Site say it, so
+        # Harbor Master lists it under its main site there and not as a site here as well
+        managed = managed_by(site)
+        listed.append({"site": site, "on": site not in off, "managed": (managed.get("host") or "").split(".")[0].lower() if managed else "", "folders": [
             {"env": key, "folder": folder, "on": f"{site}|{key}" not in off, "started": site_history.started(folder),
              "snapshots": site_history.count(folder), "size": site_history.folder_size(folder),
              # What changed since its start, taken as a snapshot yet or not (every ten minutes). Off, nothing is taken: what
@@ -12065,6 +12073,28 @@ def network_known():
     # The public address set under Preferences, else the one found, as the header's External says
     public = cfg.get("public_address") or detected_public_address() or ""
     return _network.known_servers(kept, socket.gethostname().split(".")[0], server_addresses(), public, host_address)
+
+
+def network_names():
+    """{public or internal address: name} as Network has it: an address written there with a name (old-prod-01), or
+    without one forwarded to a server it knows (linux-02 for its LXC's address). One with more than one name (several
+    forwards on it, a NAT) names none: the address is shown, not a guess. Ranges are no one server's"""
+    try:
+        store = _network.load(NETWORK)
+    except (OSError, ValueError):
+        return {}
+    known = network_known()
+    found = {}
+    for item in store["addresses"]:
+        if item.get("last"):
+            continue
+        name = item.get("name") or ""
+        if not name and item.get("forward"):
+            there = {server["name"] for server in known.get(item["forward"], [])}
+            name = next(iter(there)) if len(there) == 1 else ""
+        if name:
+            found.setdefault(item["ip"], set()).add(name)
+    return {ip: next(iter(names)) for ip, names in found.items() if len(names) == 1}
 
 
 def network_answer():

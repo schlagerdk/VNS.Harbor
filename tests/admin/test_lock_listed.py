@@ -123,13 +123,15 @@ console.log(JSON.stringify(found));
 		self.assertIn(": [remove, warning, databases]), ...notes]", dialog)
 
 	def test_convert_says_it_once_in_convert_s_place(self):
-		"""Harbor changes nothing of it until it is unlocked: no Convert… or Roll back…, and Locked, a button as large as
-		Convert…, in its place; not by the site's name as well. Clicked, it unlocks it on its own server and the list is
+		"""Harbor changes nothing of it until it is unlocked: no Convert… or Roll back…. An environment locked alone has
+		Locked, a button as large as Convert…, in its place; a whole site locked has it once, by its name, not on each row. Clicked, it unlocks it on its own server and the list is
 		drawn again"""
 		text = APP_JS.read_text()
 		convert = body(text, "async function openConvertSettings(")
-		self.assertIn("siteHere?.locked ? lockToggle(siteHere, null, redraw, { action: true }) : lockToggle(siteHere, listedEnv(item), redraw, { action: true })", convert)
-		self.assertIn("lockButton) : lockButton)", convert)
+		# An environment locked alone: Locked on its row; the whole site: once, by its name, not on every row
+		self.assertIn("const lockButton = siteLocked ? null : lockToggle(siteHere, listedEnv(item), redraw, { action: true });", convert)
+		self.assertIn("const locked = siteLocked || Boolean(lockButton);", convert)
+		self.assertIn("...[lockToggle(listedSite(site, server), null, redraw, { action: true })].filter(Boolean)", convert)
 		self.assertIn("...(locked ? [] : item.can_rollback ?", convert)
 		# Faded as a locked site's card, all but Locked
 		self.assertIn('className: "convert-entry" + (locked ? " is-locked" : "")', convert)
@@ -137,8 +139,7 @@ console.log(JSON.stringify(found));
 		self.assertIn(".convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end)", STYLE.read_text())
 		# Faded, not lighter under the pointer
 		self.assertNotIn(".convert-entry.is-locked:hover", STYLE.read_text())
-		head = convert[convert.index('className: "convert-group-head"'):convert.index('className: "convert-rows"')]
-		self.assertNotIn("lock", head.lower())
+		self.assertIn(".convert-group.is-locked > .convert-group-head > :not(.export-site-action)", STYLE.read_text())
 		toggle = body(text, "function lockToggle(")
 		self.assertIn("env ? toggleEnvLock(site, env, true, server) : toggleSiteLock(site, true, server)", toggle)
 		self.assertIn("!currentUser?.admin) return null", toggle)

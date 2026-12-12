@@ -315,9 +315,13 @@ def known_servers(servers, own_name="", own_addresses=(), own_public="", resolve
 			if match:
 				put(match.group(1), {"name": name, "source": "servers", "windows": True})
 			continue
-		put(entry.get("host") or "", {"name": name, "source": "servers"})
+		# Its host too where it is a name (mailserver.example.com for one Servers calls mail): an address written in by that
+		# name is that server
+		host = entry.get("host") or ""
+		named = {"host": host} if host and not re.fullmatch(r"[0-9.]+|[0-9a-fA-F:]+", host) else {}
+		put(host, {"name": name, "source": "servers", **named})
 		if entry.get("public"):
-			put(entry["public"], {"name": name, "source": "servers", "public": True})
+			put(entry["public"], {"name": name, "source": "servers", "public": True, **named})
 	return found
 
 

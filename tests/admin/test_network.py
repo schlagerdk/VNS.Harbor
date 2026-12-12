@@ -283,6 +283,41 @@ const toneServer = (node, name) => Object.assign(node, { tone: name });
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(json.loads(result.stdout), [["linux-02", "server"]])
 
+	def test_a_name_written_as_a_server_s_host_is_that_server(self):
+		"""185.150.199.46 said mailserver.vns.dk and mail: written in by the host of the server Servers calls mail"""
+		import json
+		import re
+		import subprocess
+		known = network.known_servers({"mail": {"host": "mailserver.example.com", "public": "192.0.2.46"}})
+		self.assertEqual(known["192.0.2.46"][0]["host"], "mailserver.example.com")
+		source = (ROOT / "admin/static/app.js").read_text()
+		lift = lambda name: re.search(r"\n(function " + name + r"\(.*?\n\}\n)", source, re.S).group(1)
+		item = {"ip": "192.0.2.46", "role": "", "servers": known["192.0.2.46"], "written": {"ip": "192.0.2.46", "name": "MailServer.example.com", "forward": "10.0.0.100"}}
+		harness = """const el = (tag, props = {}, ...children) => ({ tag, ...props, children, textContent: props.textContent ?? children.filter((part) => typeof part === "string").join("") });
+const svgIcon = (name) => ({ tag: "svg", name });
+const toneServer = (node, name) => Object.assign(node, { tone: name });
+""" + lift("networkUsedBy") + f"console.log(JSON.stringify(networkUsedBy({json.dumps(item)}).map((part) => [part.textContent, part.tone || '', part.title])))"
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["MailServer.example.com", "mail", "In Servers as mail"]])
+
+	def test_a_name_servers_does_not_have_is_grey(self):
+		"""Every name written in coloured made a rainbow on linux-01, two alike: only a server Harbor knows is coloured"""
+		import json
+		import re
+		import subprocess
+		source = (ROOT / "admin/static/app.js").read_text()
+		lift = lambda name: re.search(r"\n(function " + name + r"\(.*?\n\}\n)", source, re.S).group(1)
+		item = {"ip": "192.0.2.37", "role": "", "servers": [], "written": {"ip": "192.0.2.37", "name": "old-prod-01", "forward": "10.0.0.10"}}
+		harness = """const el = (tag, props = {}, ...children) => ({ tag, ...props, children, textContent: props.textContent ?? children.filter((part) => typeof part === "string").join("") });
+const svgIcon = (name) => ({ tag: "svg", name });
+const toneServer = (node, name) => Object.assign(node, { tone: name });
+""" + lift("networkUsedBy") + f"console.log(JSON.stringify(networkUsedBy({json.dumps(item)}).map((part) => [part.textContent, part.tone || ''])))"
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["old-prod-01", ""]])
+
+
 
 class PortTagTests(unittest.TestCase):
 	"""Each port a tag in the colour of its kind, what it is said under the pointer, so an open port is seen at a glance"""

@@ -2,6 +2,28 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.289] - Unreleased
+
+### Changed
+- On Harbor Master, Settings' Convert DB, Export Site, Changes and Usage list each server as the overview does: a small ring by its name while it is read (not a large one in its place), its sites folded away under its name (kept in the browser, shown while filtering), and its sites and environments counted with how many are up. A server is shown once it has something there, not shown and then taken away; one that had something last time is there at once.
+- Settings' Templates has grid or list (a line each, as Users has it) and a filter once there are more than four, as Users.
+- Users and Templates as a list: a click anywhere on a line opens its editor, as Edit… does.
+- Changes has chips as the overview has: how many sites have changes, a history kept, Changes on or off; one chosen shows those sites alone.
+- Convert DB has a chip a database engine (SQLite, Microsoft SQL Server, PostgreSQL) where the sites run on more than one: one chosen shows those sites alone.
+- Changes' history card is there at once, as last read (or waiting for it, as tall as it will be), not put in over the sites when every server has answered.
+- Convert DB: a whole site locked has one Locked by its name, not one on each of its environments; an environment locked alone has it on its own row.
+
+### Fixed
+- A server's name that has no colour of its own (one only Network, Mail or Cloudflare knows) gets one no server here has, by its name: the same on every page, never a server's own (old-prod-01 had linux-01's blue).
+- Mail's senders are coloured as Network's names are: a server of this Harbor's in its colour, one known only by name (old-prod-01 on a Harbor without it in Servers) grey, as Network shows it.
+- Network: an address written in by a server's host (mailserver.vns.dk for the one Servers calls mail) is that server, said once: it said both names.
+- Rspamd's latest messages name a sender's address by what Network says it is (written there with a name, or forwarded to one server it knows) where none of Harbor's servers names it: 185.150.199.37 was shown, not old-prod-01.
+- Usage's Measure now is there from the start, with when it was measured under it: it no longer moves the filter as it comes.
+- Mail's list of domains: a domain with no owner set says No owner in gray where its owner would be, its relay at the right as on every row.
+- Health, Usage and Templates give their filter the focus when opened, as Users, Convert DB, Export Site and Changes do.
+- Usage on Harbor Master shows the master's own sites and databases too, first, as Convert DB, Export Site and Changes do: only its members' were there.
+- On Harbor Master, Convert DB, Export Site and Changes left out a member's environment of a main site on another server only once the overview had read every member: a member with nothing else (linux-02) came and went. The site's own answer says whose it is now.
+
 ## [1.0.288] - 2026-12-12
 
 ### Fixed

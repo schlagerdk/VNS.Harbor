@@ -243,6 +243,9 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 /* A member's sites still read: a small ring and its words on the line of its name, as Health's list has it, not a block */
 .site-server-head .loading-state { display: inline-flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-height: 0; padding: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
 .site-server-head .loading-ring { width: 14px; height: 14px; filter: none; }
+/* A card waiting for what it says (Changes' history): a small ring in its line under the title, as tall as the text */
+.tool-title .loading-state { display: inline-flex; flex-direction: row; align-items: center; gap: 7px; min-height: 0; padding: 0; color: var(--muted); }
+.tool-title .loading-ring { width: 12px; height: 12px; filter: none; }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; }
 .badge { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 6px; background: var(--hover); color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 .badge.umbraco { background: linear-gradient(135deg, #3544b1, #00bcd4); color: #fff; }
@@ -700,8 +703,9 @@ button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, but
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-head > .dot,
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-identity > :not(.site-title-row),
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-title-row > :not(.lock-info) { opacity: .8; }
-/* Convert's locked rows (and a locked site's head): faded as its card, all but Locked in Convert…'s place */
-.convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end),
+/* Convert's locked rows (and a locked site's head): faded as its card, all but Locked (in Convert…'s place, or by a
+   locked site's name) */
+.convert-group.is-locked > .convert-group-head > :not(.export-site-action), .convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end),
 .convert-entry.is-locked > .convert-row > .convert-end > :not(.lock-toggle) { opacity: .55; filter: saturate(.25); }
 /* A locked site's page: faded as its card, all but its padlock beside the title */
 .detail-title.is-locked > :not(.site-lock), #site-layout.is-locked, #site-targets.is-locked { opacity: .55; filter: saturate(.25); }
@@ -1754,6 +1758,8 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 /* Sites with something waiting: after the other filters, in amber */
 .chip-divider { align-self: stretch; width: 1px; margin: 4px 4px; background: var(--line); }
 .chip.attention b { color: #d29922; }
+/* Changes' chips under its head, over the history card and the sites */
+.stats.changes-chips { margin: 16px 0 0; }
 /* A major version under the Umbraco filter: smaller, with the colour its version badge has */
 .chip.version-chip { padding: 4px 10px; border-style: dashed; }
 .chip.version-chip.active { border-style: solid; }
@@ -2008,7 +2014,8 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 	.usage-overview .usage-meter-head strong > .usage-open { flex-basis: 100%; }
 	.usage-overview .usage-env .usage-meter-head strong { position: relative; padding-left: 22px; }
 	.usage-env-bend { position: absolute; left: 0; top: 1px; margin: 0; }
-	.server-pane-head .usage-measured { width: 100%; justify-content: space-between; }
+	.server-pane-head .usage-measured { width: 100%; flex-direction: row-reverse; justify-content: space-between; }
+	.server-pane-head .usage-measured-when { position: static; }
 }
 .usage-bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .07); overflow: hidden; }
 .usage-bar span { display: block; height: 100%; border-radius: inherit; background: var(--green); }
@@ -2190,7 +2197,9 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-owner.in-limit, .usage-overview .usage-owner.none.in-limit { background: rgba(210, 153, 34, .12); color: #e3b341; }
 @media (max-width: 640px) { .usage-site-line > .usage-parts-bar, .usage-site-line > .usage-parts-wrap, .usage-site-line > .usage-parts { margin-left: 0; } }
 /* When the sizes were measured, and Measure now: at the right of the page's head */
-.usage-measured { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* Measure now, and when it was measured under it at its right: out of the row, so it never moves the filter beside it */
+.usage-measured { position: relative; display: flex; align-items: center; gap: 12px; }
+.server-pane-head .usage-measured-when { position: absolute; top: calc(100% + 6px); right: 2px; }
 .usage-measured[hidden] { display: none; }
 .usage-measured-when { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .usage-measured-when .ico { width: 14px; height: 14px; margin: 0; }
@@ -3671,6 +3680,8 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 #server-pane-usage .server-pane-head > div:first-child { flex: 1 1 360px; min-width: 0; }
 #server-pane-usage .usage-filter-box { flex: 0 1 320px; min-width: 200px; margin-left: auto; }
 #server-pane-usage .usage-filter-box + .usage-measured { margin-left: 0; }
+/* Room for when it was measured, under Measure now */
+#server-pane-usage .server-pane-head { padding-bottom: 14px; }
 .usage-filter-none { margin: 12px 0 0; }
 .convert-filter-box:has(.sql-filter:not(:placeholder-shown)) .search-clear { display: grid; }
 @media (max-width: 800px) { #server-pane-convert .server-pane-head, #server-pane-export .server-pane-head { flex-wrap: wrap; } .convert-filter-box { flex: 1 1 100%; margin-left: 0; } }
@@ -4664,6 +4675,8 @@ a.member-site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba
 	padding: 9px 12px 9px 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .02); min-width: 0; transition: border-color .15s; }
 .user-line:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(88, 166, 255, .3); }
 .user-line.user-locked { opacity: .6; }
+/* The whole line opens its editor, as its Edit… does */
+.user-line.editable-line { cursor: pointer; }
 .user-line-initial { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: #fff; font-weight: 700;
 	background: linear-gradient(135deg, #7c3aed, #6366f1); }
 .user-line-who { display: grid; gap: 1px; min-width: 0; }
@@ -4687,9 +4700,14 @@ a.member-site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba
 .user-line-linux .ico { flex: none; width: 13px; height: 13px; margin: 0; }
 .user-line-linux code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .users-none { margin: 4px 0; }
+/* Templates as a list: a line each as a user's, its icon, its name, what it gives and Edit; the add card a low row */
+#server-pane-templates .users-list.as-list > .add-first-card { width: 100%; min-height: 0; margin-top: 6px; }
+.user-line.template-line { grid-template-columns: 34px minmax(180px, 1fr) minmax(0, 2.4fr) auto; }
+.template-line-icon { color: #d2a8ff; background: rgba(163, 113, 247, .14); }
+.template-line-icon .ico { width: 16px; height: 16px; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .user-line { transition: none; } }
 @media (max-width: 1100px) { .user-line { grid-template-columns: 34px minmax(0, 1fr) auto minmax(0, 1fr) auto; } .user-line-login, .user-line-linux { display: none; } }
-@media (max-width: 640px) { .user-line { grid-template-columns: 34px minmax(0, 1fr) auto; } .user-line .tool-state, .user-line-access { display: none; } .users-tools { flex-wrap: wrap; } }
+@media (max-width: 640px) { .user-line, .user-line.template-line { grid-template-columns: 34px minmax(0, 1fr) auto; } .user-line .tool-state, .user-line-access { display: none; } .users-tools { flex-wrap: wrap; } }
 /* On a member, from the master: the master's own settings are not shown as if they were the member's */
 body.on-member #server-tab-dns, body.on-member #server-tab-mail, body.on-member #server-tab-menu, body.on-member #server-tab-users, body.on-member #server-tab-templates,
 body.on-member #server-group-users,
@@ -4772,8 +4790,9 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 /* Only what is there is clicked: its name, icon and count, not the empty room beside them */
 .site-server-head.foldable > :not(.site-server-layout, button, a, input, label) { cursor: pointer; }
 .site-server-fold { flex: none; width: 26px; height: 26px; margin-right: -4px; }
-.site-server-group.folded { gap: 0; }
-.site-server-group.folded > :not(.site-server-head) { display: none; }
+/* A panel's filter shows a folded server's sites (fold-open), as the overview's search does */
+.site-server-group.folded:not(.fold-open) { gap: 0; }
+.site-server-group.folded:not(.fold-open) > :not(.site-server-head) { display: none; }
 /* Its grid-or-list choice hidden, its room kept: the head is as tall folded as open, so it does not jump (1.0.234) */
 .site-server-group.folded :is(.site-server-layout, .winlist-reread) { visibility: hidden; }
 /* Folded, it is dimmed; lit when the pointer is on what folds it (its chevron, icon, name and count), not on the empty
@@ -4800,9 +4819,18 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 /* A Windows site's card is not clicked (Files is its button): no pointer, and no hover where a click does nothing (1.0.237) */
 .winlist-site { cursor: default; }
 /* A master's own Usage, Convert DB and Export Site: a section a member, its head over that member's part, the whole row */
-.member-pane { grid-column: 1 / -1; display: grid; gap: 12px; min-width: 0; }
+.member-pane { grid-column: 1 / -1; display: grid; align-content: start; gap: 12px; min-width: 0; }
+/* Its sections at the top of the list, as tall as they are: the list's room kept for a ring of its own (min-height) put a
+   folded server's head in the middle of it, and made it jump as it was read; a section's part has no room of its own */
+.server-tools:has(> .member-pane) { min-height: 0; align-content: start; }
+.server-tools.member-pane-list { margin-top: 0; min-height: 0; }
+.server-tools.member-pane-list:empty { display: none; }
 .member-pane + .member-pane { margin-top: 14px; }
 .member-pane.only-empty > .site-server-head { display: none; }
+/* While no server is shown yet: a small ring where they will come, as a server's head has it */
+.member-pane-waiting { grid-column: 1 / -1; }
+.member-pane-waiting .loading-state { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; min-height: 0; padding: 4px 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+.member-pane-waiting .loading-ring { width: 14px; height: 14px; filter: none; }
 .server-tools.member-pane-list { grid-template-columns: minmax(0, 1fr); }
 .member-pane-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
 /* A server that hosts no sites has no .NET or Node.js, one that hosts no databases no SQL Server (the master and a member
@@ -5020,6 +5048,8 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .dns-zone .dns-zone-meta > .dns-zone-owner > span { overflow: hidden; text-overflow: ellipsis; }
 .dns-zone .dns-zone-relay { display: flex; flex: none; align-items: center; gap: 5px; margin-left: auto; font-size: 11.5px; font-weight: 500; white-space: nowrap; color: #79c0ff; }
 .dns-zone .dns-zone-relay .ico { width: 11px; height: 11px; color: currentColor; }
+/* No owner set, said in gray where it would be: what else is said (a relay) stays at the right, as on every row */
+.dns-zone-owner.none { color: var(--muted); font-weight: 400; }
 .dns-zone-relay.tone-amber { color: #e3b341; }
 .dns-zone-relay.tone-purple { color: #d2a8ff; }
 .dns-zone-relay.tone-teal { color: #39c5cf; }

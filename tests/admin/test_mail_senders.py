@@ -203,3 +203,32 @@ class SubjectSenderTests(unittest.TestCase):
 		self.assertEqual(named({"subject": "[shop] Order 12", "from": "harbor@example.com"}, known), "")
 		self.assertEqual(named({"subject": "Order 12", "from": "harbor@example.com"}, known), "")
 		self.assertEqual(named({"subject": "[harbor] x", "from": "harbor@example.com"}, {**known, "sender": ""}), "")
+
+
+class NetworkNameTests(unittest.TestCase):
+	def test_an_address_by_what_network_says_it_is(self):
+		"""Rspamd showed 185.150.199.37 as an address, though Network has it as old-prod-01: what Network writes (or
+		forwards to one server it knows) names an address none of Harbor's servers does"""
+		with tempfile.TemporaryDirectory() as folder:
+			path = Path(folder) / "network.json"
+			path.write_text(json.dumps({"networks": [], "addresses": [
+				{"ip": "203.0.113.37", "name": "old-prod-01", "forward": "10.0.0.10"},
+				{"ip": "203.0.113.41", "name": "", "forward": "10.0.0.16"},
+				# Several forwards with their names on one address (a NAT): none of them
+				{"ip": "203.0.113.34", "name": "harbor", "forward": "10.0.0.5"},
+				{"ip": "203.0.113.34", "name": "pve01", "forward": "10.0.0.110"},
+				{"ip": "203.0.113.42", "name": "", "forward": "10.0.0.99"},
+				{"ip": "203.0.113.50", "last": "203.0.113.52", "name": "spare"}]}))
+			import importlib.util
+			spec = importlib.util.spec_from_file_location("vns_network", APP.parents[1] / "lib/network.py")
+			network = importlib.util.module_from_spec(spec)
+			spec.loader.exec_module(network)
+			tree = ast.parse(APP.read_text())
+			nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "network_names"]
+			ns = {"_network": network, "NETWORK": str(path), "network_known": lambda: {"10.0.0.16": [{"name": "linux-02", "source": "servers"}]}}
+			exec(compile(ast.Module(body=nodes, type_ignores=[]), "network_names", "exec"), ns)
+			self.assertEqual(ns["network_names"](), {"203.0.113.37": "old-prod-01", "203.0.113.41": "linux-02"})
+		# Rspamd's answer takes them, after Harbor's own names
+		source = APP.read_text()
+		answer = source[source.index("def api_mail_rspamd("):] if "def api_mail_rspamd(" in source else source
+		self.assertIn("for ip, name in network_names().items():\n            if not names.get(ip):\n                names[ip] = name", answer)
