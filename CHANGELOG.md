@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.292] - Unreleased
+## [1.0.292] - 2026-12-12
 
 ### Fixed
 - Convert on the SQL Server and PostgreSQL pages opens at once with a spinner while it reads the server (a member answers through Harbor Master, which takes a moment), instead of after.
