@@ -174,6 +174,57 @@ def activation_check(settings, zone, opener=None):
     call(settings, "PUT", f"/zones/{zone}/activation_check", opener=opener)
 
 
+def delegation(name, run=None, parents=None):
+    """The name servers a domain is delegated to now, as its parent's servers (its registry's) say it, sorted: not a
+    resolver's copy, which may keep the old ones for a day. Cloudflare notices a domain moved away only after a while
+    (then its status is "moved"); this tells at once. None where dig cannot be run or no parent answers. parents: a
+    dict kept between calls, so the servers of dk are asked once for many domains"""
+    import subprocess
+
+    def dig(*args):
+        try:
+            result = (run or subprocess.run)(["dig", "+time=3", "+tries=1", *args], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return [line.split() for line in result.stdout.splitlines() if line.strip() and not line.startswith(";")]
+    domain = zone_name(name)
+    labels = domain.split(".")
+    # The nearest parent with servers of its own (dk for example.dk, co.uk for example.co.uk)
+    for at in range(1, len(labels)):
+        parent = ".".join(labels[at:])
+        servers = (parents or {}).get(parent)
+        if servers is None:
+            lines = dig("+short", "NS", parent)
+            if lines is None:
+                return None
+            servers = [line[0].rstrip(".") for line in lines if line]
+            if parents is not None:
+                parents[parent] = servers
+        if not servers:
+            continue
+        for server in servers[:3]:
+            lines = dig("+norecurse", "+noall", "+authority", "+answer", f"@{server}", "NS", domain)
+            if lines is None:
+                return None
+            found = sorted({line[4].lower().rstrip(".") for line in lines
+                            if len(line) >= 5 and line[3].upper() == "NS" and line[0].lower().rstrip(".") == domain})
+            if found:
+                return found
+        return None
+    return None
+
+
+def serves(zone, servers):
+    """Whether a domain delegated to these name servers is answered by this zone: its own pair of Cloudflare's (another
+    account's pair is not this zone). None when the servers are not known"""
+    if servers is None:
+        return None
+    own = sorted(str(item).lower().rstrip(".") for item in zone.get("name_servers") or [])
+    if own:
+        return sorted(servers) == own
+    return bool(servers) and all(item.endswith(".ns.cloudflare.com") for item in servers)
+
+
 def dnssec(settings, zone, opener=None):
     """The zone's DNSSEC in Cloudflare: {status, ds}: ds the DS record to put at its registrar ("key_tag algorithm
     digest_type digest"), once Cloudflare has made its key"""

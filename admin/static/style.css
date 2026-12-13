@@ -5212,6 +5212,19 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .dns-ns-mark .ico { width: 12px; height: 12px; margin: 0; }
 .dns-ns-row.add .dns-ns-mark { color: #3fb950; background: rgba(63, 185, 80, .15); }
 .dns-ns-row.remove .dns-ns-mark { color: #ff7b72; background: rgba(248, 81, 73, .15); }
+/* A domain in Cloudflare whose name servers are elsewhere: said in red, with Move back and Remove… */
+.dns-away-panel { border-color: rgba(248, 81, 73, .38); background: linear-gradient(135deg, rgba(248, 81, 73, .1), rgba(248, 81, 73, .03) 60%, transparent), var(--panel); }
+.dns-away-panel .dns-pending-icon { color: #ff7b72; background: rgba(248, 81, 73, .15); }
+.dns-away-steps { display: grid; gap: 8px; margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid rgba(248, 81, 73, .2); }
+.dns-away-steps small { color: var(--muted); font-size: 12.5px; }
+.dns-zone-status.away { color: #ff7b72; }
+/* Its name servers on one line, wrapping; and none of the domain's tabs or records while it is not in use */
+.dns-away-steps .dns-ns-list { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+#dns-panel.zone-away #cf-tabs, #dns-panel.zone-away .cf-part { display: none !important; }
+/* Nothing under it then: the panel ends the card, with the card's own padding under it as at its sides */
+#dns-panel.zone-away #dns-zone-pending { margin-bottom: 0; }
+.dns-chip.away { background: rgba(248, 81, 73, .14); color: #ffa198; }
+.dns-chip.away .ico { color: #ff7b72; }
 /* A pending domain whose DNS is at Simply.com: Harbor moves it, offered over the steps done by hand */
 .dns-simply { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 12px 14px; border: 1px solid rgba(57, 197, 207, .35);
 	border-radius: 11px; background: rgba(57, 197, 207, .08); }

@@ -194,6 +194,9 @@ def after_update(system):
                           "python3", harbor, "server", "adopt-certificates"))
     # Harbor's image signing key (1.0.46) taken off every service: it broke sites' images made by hand. Not restarted
     attempt(system, "Harbor's image signing key was not taken off every site's service.", "python3", f"{LIB}/harden_service.py", "--all")
+    # Every site's service its own process space (1.0.293), as new ones get it: a drop-in, from each one's next start
+    attempt(system, "Not every site's service got its own process space: sudo python3 /opt/harbor/current/lib/private_pids.py --dry-run tells which.",
+            "python3", f"{LIB}/private_pids.py")
     # Every server an environment runs on is in Servers: one made before that was needed is added (its own step, as
     # it must not hold the rest of the update)
     attempt(system, "The servers the environments run on were not all put in Servers: sudo harbor servers adopt tells why.", "python3", harbor, "servers", "adopt")

@@ -1070,8 +1070,9 @@ def api_mail_rspamd_clear():
 def mail_zone(name):
     """Where a mail domain's records go: (settings, zone {id, name}) of its Cloudflare zone, or of its domain at Simply.com
     when its DNS is kept there (the zone marked simply, the settings Simply.com's with the domain's name: dns_keeper
-    writes them as Cloudflare's are written), or (settings, None): no account, or not in one. Cloudflare's active zone
-    comes first; one still pending there is used only when Simply.com does not keep its DNS"""
+    writes them as Cloudflare's are written), or (settings, None): no account, or not in one. Where Simply.com keeps its
+    DNS (its name servers Simply.com's at the registry) the records go there, also when a zone of it is left active in
+    Cloudflare (moved back, Cloudflare not noticing yet): written there they would make no difference"""
     settings = _cloudflare.load()
     # Cloudflare names a zone with æ, ø and å as they read, mailcow in punycode: compared as DNS does
     name = _mailcow.ascii_host(name)
@@ -1083,8 +1084,6 @@ def mail_zone(name):
             zone = max(found, key=lambda item: len(item["name"])) if found else None
         except _cloudflare.CloudflareError:
             zone = None
-    if zone and zone.get("status", "active") == "active":
-        return settings, zone
     simply = _simply.load()
     if simply:
         try:
@@ -2302,6 +2301,61 @@ def api_dns_zone_activation(zone):
     return jsonify(zone=found)
 
 
+# Where each domain's name servers point at its registry, by name, kept a few minutes: asked each time a domain is opened
+DELEGATIONS = {}
+DELEGATION_KEPT = 5 * 60
+
+
+def zone_delegation(zone, parents=None):
+    """Where a Cloudflare zone's domain is delegated now: {name_servers (None when not known), cloudflare (whether it
+    is this zone that answers; None when not known)}. Its registry is asked (dig); where dig cannot tell, Simply.com's
+    registry for a domain registered there"""
+    name = zone["name"].lower()
+    kept = DELEGATIONS.get(name)
+    if kept and time.time() - kept[0] < DELEGATION_KEPT:
+        servers = kept[1]
+    else:
+        try:
+            servers = _cloudflare.delegation(name, parents=parents)
+        except ValueError:
+            servers = None
+        if servers is None:
+            simply = _simply.load()
+            try:
+                product = simply and _simply.product_of(simply, name)
+                servers = sorted(_simply.name_servers(simply, product["object"])) if product else None
+            except (_simply.SimplyError, UnicodeError):
+                servers = None
+        if servers is not None:
+            DELEGATIONS[name] = (time.time(), servers)
+    return {"name_servers": servers, "cloudflare": _cloudflare.serves(zone, servers)}
+
+
+@app.route("/api/dns/zones/delegations")
+def api_dns_zone_delegations():
+    """Where each active (or moved) domain the user keeps is delegated now, by zone id, for DNS's list to mark those not
+    in use without each being opened: the registries asked side by side, their own servers once each"""
+    import concurrent.futures
+    settings = dns_account()
+    try:
+        zones = [item for item in cloudflare_zones(settings) if access.dns_zone(me(), item["name"]) and item.get("status", "active") in ("active", "moved")]
+    except _cloudflare.CloudflareError as exc:
+        return error(str(exc), 502)
+    parents = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        found = dict(zip((item["id"] for item in zones), pool.map(lambda item: zone_delegation(item, parents), zones)))
+    return jsonify(delegations=found)
+
+
+@app.route("/api/dns/zones/<zone>/delegation")
+def api_dns_zone_delegation(zone):
+    """Where the domain's name servers point at its registry now: Cloudflare marks one moved away only after a while,
+    and until then what is changed in it makes no difference"""
+    settings = dns_account()
+    found = dns_zone_of(settings, zone)
+    return jsonify(zone_delegation(found))
+
+
 @app.route("/api/dns/zones/<zone>/dnssec", methods=["GET", "PUT"])
 def api_dns_zone_dnssec(zone):
     """A Cloudflare zone's DNSSEC (its DNSSEC tab, for one given it): its state and the DS record to give its registrar;
@@ -2715,6 +2769,8 @@ def api_dns_zones_refresh():
         return error("No Cloudflare account is set up.", 404)
     try:
         kept = _cloudflare.kept_zones(settings, CLOUDFLARE_ZONES, fresh=True)
+        # Where their name servers point is asked again too
+        DELEGATIONS.clear()
     except _cloudflare.CloudflareError as exc:
         return error(str(exc), 502)
     audit(f"Refreshed the Cloudflare domains: {len(kept['zones'])}")

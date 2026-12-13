@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.293] - Unreleased
+
+### Changed
+- A new site's or environment's service gets its own process space (PrivatePIDs): it is PID 1 there and cannot see or signal other sites' processes, which also run as www-data. The update gives every site's service made before it too, as a drop-in (vns-pids.conf) that counts from its next start: no site is restarted by the update, and deleting the file takes it off. A server whose systemd is older than 257 is left as it is.
+
+### Fixed
+- A domain in Cloudflare whose name servers point elsewhere at its registry (moved back to Simply.com, say) is said to be not in use in DNS's list as soon as it is read (every domain's registry asked beside, side by side) and on its page, before Cloudflare notices and marks it moved: its registry is asked, not a resolver that may keep the old name servers for a day. Its page says in red that what is changed there would make no difference, and shows only that and Remove… by its name: none of its tabs, records or Add to mail…; Move to Cloudflare… for one registered at Simply.com (else the name servers to give its registrar, on one line). DNS's list marks it not in use (one Cloudflare has marked moved, moved), and the welcome counts them apart from the active ones; a moved domain is no longer shown as waiting for its name servers.
+- Mail DNS for a domain whose DNS Simply.com keeps is made there, also when a zone of it is still active in Cloudflare, where it made no difference.
+
 ## [1.0.292] - 2026-12-12
 
 ### Fixed

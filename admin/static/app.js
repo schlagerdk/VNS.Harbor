@@ -18912,6 +18912,9 @@ async function openDns(zone = "") {
 	// Without a Cloudflare account (Simply.com alone), none of its domains
 	const reading = currentUser.cloudflare ? api("/api/dns/zones") : Promise.resolve({ zones: [] });
 	readSimplyDomains();
+	// Where each one's name servers point, asked of the registries beside: the list marks those not in use without each
+	// being opened
+	if (currentUser.cloudflare) reading.then((found) => readDnsDelegations(found.zones || [])).catch(() => {});
 	// A domain at Simply.com asked for (its link): opened once Cloudflare's domains are read, to say whether it is there
 	if (zone.startsWith("simply/")) {
 		$("#dns-zone-filter").value = "";
@@ -19109,6 +19112,35 @@ async function readSimplyDomains() {
 }
 // A domain's Simply.com entry, by its name as Cloudflare or Simply.com writes it
 const simplyOf = (name) => simplyDomains.find((item) => dnsAscii(item.ascii) === dnsAscii(String(name || "").toLowerCase()) || item.name === name);
+// A Cloudflare zone whose domain is not answered from it: Cloudflare has marked it moved, or its registry (asked when it
+// is opened) or Simply.com's (for one registered there, known from the list) names other name servers. Cloudflare sees
+// a move only after a while, and until then what is changed in the zone makes no difference
+const cloudflareServer = (server) => /\.ns\.cloudflare\.com\.?$/i.test(server);
+function dnsZoneAway(zone) {
+	if (zone.status === "moved") return true;
+	if (zone.status && zone.status !== "active") return false;
+	if (zone.delegation?.name_servers) return zone.delegation.cloudflare === false;
+	const servers = simplyOf(zone.name)?.name_servers || [];
+	return servers.length > 0 && !servers.every(cloudflareServer);
+}
+// The registries asked where every zone of the list is delegated (an active or moved one): each one's delegation kept on
+// it, the list and the open domain drawn again
+async function readDnsDelegations(zones) {
+	if (!zones.some((zone) => !zone.status || zone.status === "active" || zone.status === "moved")) return;
+	const { delegations } = await api("/api/dns/zones/delegations");
+	for (const zone of zones) {
+		if (!delegations[zone.id]) continue;
+		zone.delegation = delegations[zone.id];
+		zone.delegationAsked = true;
+	}
+	if (dnsZones !== zones) return;
+	drawDnsZones();
+	if (dnsZone && zones.includes(dnsZone)) drawDnsZoneState();
+	// The welcome counts them too
+	else if (!dnsZone && !simplyShown && $("#dns-records .cf-welcome-stats")) drawCfWelcome();
+}
+// What a zone's row says in small: its status in Cloudflare when not active, not in use when its DNS is elsewhere
+const dnsZoneMark = (zone) => zone.status === "moved" ? "moved" : dnsZoneAway(zone) ? "not in use" : zone.status && zone.status !== "active" ? zone.status : "";
 // Every domain, Cloudflare's and Simply.com's, as one list: a domain in both is one row (Cloudflare's, opened there), one at
 // Simply.com alone is marked so
 function drawDnsZones() {
@@ -19123,7 +19155,7 @@ function drawDnsZones() {
 	// Simply.com alone every domain is there, and nothing is said
 	const markSimply = currentUser.cloudflare && currentUser.simply;
 	// What its row says in small is found too: Simply.com (where its DNS still is), pending
-	const said = (item) => item.zone ? (item.zone.status && item.zone.status !== "active" ? item.zone.status : "") : markSimply && item.simply?.at_simply ? "simply.com" : "";
+	const said = (item) => item.zone ? dnsZoneMark(item.zone) : markSimply && item.simply?.at_simply ? "simply.com" : "";
 	const shown = every.filter((item) => matchesWords(words, (word) => `${item.name} ${dnsOwnerWords(item.zone || item.simply || {})} ${said(item)}`.toLowerCase().includes(word))).sort((a, b) => byName(a.name, b.name));
 	$("#dns-zones-count").textContent = every.length ? String(every.length) : "";
 	$("#dns-zones").replaceChildren(...(shown.length ? shown.map((item) => {
@@ -19131,7 +19163,7 @@ function drawDnsZones() {
 		return el("button", { type: "button", className: "dns-zone" + (active ? " active" : "") + (item.zone ? "" : " at-simply"),
 			ariaCurrent: active ? "true" : "false", onclick: () => run(() => item.zone ? showDnsZone(item.zone.id) : showSimplyDomain(item.simply.ascii)) }, svgIcon("globe"),
 			domainRowText(item.zone || item.simply, item.name),
-			...(item.zone ? (item.zone.status && item.zone.status !== "active" ? [el("small", { className: "dns-zone-status", textContent: item.zone.status })] : [])
+			...(item.zone ? (dnsZoneMark(item.zone) ? [el("small", { className: "dns-zone-status" + (dnsZoneAway(item.zone) ? " away" : ""), textContent: dnsZoneMark(item.zone) })] : [])
 				: markSimply && item.simply?.at_simply ? [el("small", { className: "dns-zone-status simply", textContent: "Simply.com" })] : []));
 	}) : [el("p", { className: "muted dns-zones-none", textContent: every.length ? "No domain matches." : "No domains." })]));
 }
@@ -19141,6 +19173,7 @@ async function showSimplyDomain(name) {
 	clearCfParts();
 	dnsZone = null;
 	simplyShown = name;
+	$("#dns-panel").classList.remove("zone-away");
 	if (location.hash !== "#dns/simply/" + encodeURIComponent(name)) history.replaceState(null, "", "#dns/simply/" + encodeURIComponent(name));
 	drawDnsZones();
 	$("#dns-zone-pending").hidden = true;
@@ -19272,11 +19305,7 @@ function registrarCards(found, after, only = "") {
 			disabled: !active && !work, title: why || "", textContent: label, onclick: (event) => !active && work && run(() => segmentBusy(event.currentTarget, work)) })));
 	const card = (title, text, control, ...more) => el("section", { className: "cf-setting" },
 		el("div", { className: "cf-setting-text" }, el("strong", { textContent: title }), el("small", { textContent: text }), ...more), control);
-	const toCloudflare = may && currentUser.cloudflare ? async () => {
-		if (!await ask({ title: `Move ${found.name} to Cloudflare?`, ok: "Move", match: found.name,
-			message: `It is added to Cloudflare if it is not there, every record Simply.com has is made there (DNS only), DNSSEC is taken off (Simply.com's key does not fit Cloudflare's signing) and its name servers become Cloudflare's. It stays registered at Simply.com. Once Cloudflare has it, DNSSEC is turned on again here, with Cloudflare's key. Type ${found.name} to confirm.` })) return;
-		await moveDnsTask(found.ascii, "cloudflare");
-	} : null;
+	const toCloudflare = may && currentUser.cloudflare ? () => askMoveToCloudflare(found) : null;
 	const toSimply = may && found.zone ? () => moveToSimply({ name: found.name }, found) : null;
 	const dnssec = async (on) => {
 		if (!on && !await ask({ title: `Turn DNSSEC off for ${found.name}?`, input: false, ok: "Turn off",
@@ -19298,6 +19327,12 @@ function registrarCards(found, after, only = "") {
 			: dnssecOn ? "Signed by Simply.com: answers can be checked to be the domain's own." : "Turned on in Simply.com's control panel, which signs the zone: its API cannot.",
 			segments("DNSSEC", [["Off", !dnssecOn, dnssecOn ? () => dnssec(false) : null], ["On", dnssecOn, !dnssecOn && found.served === "cloudflare" ? () => dnssec(true) : null,
 				found.served === "cloudflare" ? "" : "Turned on in Simply.com's control panel"]]))])];
+}
+// A domain registered at Simply.com moved to Cloudflare, records and all, once said ({name, ascii})
+async function askMoveToCloudflare(found) {
+	if (!await ask({ title: `Move ${found.name} to Cloudflare?`, ok: "Move", match: found.name,
+		message: `It is added to Cloudflare if it is not there, every record Simply.com has is made there (DNS only), DNSSEC is taken off (Simply.com's key does not fit Cloudflare's signing) and its name servers become Cloudflare's. It stays registered at Simply.com. Once Cloudflare has it, DNSSEC is turned on again here, with Cloudflare's key. Type ${found.name} to confirm.` })) return;
+	await moveDnsTask(found.ascii, "cloudflare");
 }
 // Under a domain's NS records, where it is registered at Simply.com and moving it is theirs: where its name servers are,
 // Simply.com or Cloudflare, chosen (the other moves it, records and all). Read for a domain in Cloudflare, known for one
@@ -19371,6 +19406,7 @@ function cfPartsWords() {
 	return "its " + (words.length === 1 ? words[0] : words.slice(0, -1).join(", ") + " and " + words.at(-1));
 }
 function drawCfWelcome() {
+	$("#dns-panel").classList.remove("zone-away");
 	$("#dns-zone-pending").hidden = true;
 	$("#simply-domain").hidden = true;
 	simplyShown = null;
@@ -19380,7 +19416,8 @@ function drawCfWelcome() {
 	let recent = [];
 	try { recent = JSON.parse(localStorage.getItem("vns-cf-recent") || "[]"); } catch (error) { /* none */ }
 	const shown = recent.map((id) => dnsZones.find((item) => item.id === id)).filter(Boolean).slice(0, 6);
-	const pending = dnsZones.filter((item) => item.status && item.status !== "active").length;
+	const away = dnsZones.filter(dnsZoneAway).length;
+	const pending = dnsZones.filter((item) => item.status && item.status !== "active" && item.status !== "moved").length;
 	const atSimply = simplyDomains.filter((item) => item.at_simply && !item.zone).length;
 	const card = (zone) => el("button", { type: "button", className: "cf-recent", onclick: () => run(() => showDnsZone(zone.id)) },
 		el("span", { className: "cf-recent-icon", ariaHidden: "true" }, svgIcon("globe")), el("span", { className: "cf-recent-name", textContent: zone.name }), svgIcon("chevron"));
@@ -19392,8 +19429,9 @@ function drawCfWelcome() {
 			: `Find a domain on the left, or start typing, for ${cfPartsWords()}.` }),
 		...(dnsZones.length || simplyDomains.length ? [el("div", { className: "cf-welcome-stats" },
 			el("span", { className: "dns-chip" }, svgIcon("globe"), `${dnsZones.length} domain${dnsZones.length === 1 ? "" : "s"}`),
-			el("span", { className: "dns-chip on" }, svgIcon("check"), `${dnsZones.length - pending} active`),
+			el("span", { className: "dns-chip on" }, svgIcon("check"), `${dnsZones.length - pending - away} active`),
 			...(pending ? [el("span", { className: "dns-chip proxied" }, svgIcon("clock"), `${pending} pending`)] : []),
+			...(away ? [el("span", { className: "dns-chip away" }, svgIcon("alert"), `${away} not in use`)] : []),
 			...(atSimply ? [el("span", { className: "dns-chip simply" }, svgIcon("globe"), `${atSimply} at Simply.com`)] : []))] : []),
 		...(shown.length ? [el("div", { className: "cf-recent-head", textContent: "Opened last" }), el("div", { className: "cf-recent-list" }, ...shown.map(card))] : []));
 	$("#dns-records").replaceChildren(welcome);
@@ -19561,15 +19599,59 @@ function drawDnsZoneState() {
 	const zone = dnsZone;
 	// Whose it is is changed from its chip beside the name (drawDnsZoneName), not a button of its own here
 	$("#dns-zone-actions").replaceChildren(...(currentUser.admin && zone?.id ? [tonedButton("Remove…", "trash", "red", () => removeDnsZone(zone))] : []));
-	drawDnsMailAction(zone);
-	const pending = zone?.status && zone.status !== "active";
+	const pending = zone?.status && zone.status !== "active" && zone.status !== "moved";
+	const away = !pending && zone?.id && dnsZoneAway(zone);
+	// Not answered from Cloudflare: only what is said of that and Remove…, none of its tabs, records or Add to mail…,
+	// where a change would make no difference
+	$("#dns-panel").classList.toggle("zone-away", Boolean(away));
+	if (!away) drawDnsMailAction(zone);
 	const box = $("#dns-zone-pending");
-	box.hidden = !pending;
-	if (!pending) return box.replaceChildren();
-	box.replaceChildren(dnsPendingPanel(zone, () => {
-		drawDnsZones();
-		drawDnsZoneState();
-	}));
+	if (pending) {
+		box.hidden = false;
+		return box.replaceChildren(dnsPendingPanel(zone, () => {
+			drawDnsZones();
+			drawDnsZoneState();
+		}));
+	}
+	// Active (or moved): where its name servers point is asked of its registry, once each time it is opened
+	box.hidden = !away;
+	box.replaceChildren(...(away ? [dnsAwayPanel(zone)] : []));
+	if (zone?.id && !zone.delegationAsked) {
+		zone.delegationAsked = true;
+		api(`/api/dns/zones/${zone.id}/delegation`).then((found) => {
+			zone.delegation = found;
+			if (dnsZone !== zone) return;
+			drawDnsZones();
+			drawDnsZoneState();
+		}).catch(() => {});
+	}
+}
+// A domain in Cloudflare not answered from there: its name servers elsewhere at its registry. What is changed here makes
+// no difference: Remove… takes it out of Cloudflare, or it is moved back (Harbor does it for one registered at Simply.com,
+// else Cloudflare's name servers are put in at its registrar)
+function dnsAwayPanel(zone) {
+	const servers = zone.delegation?.name_servers || simplyOf(zone.name)?.name_servers || [];
+	const ours = zone.name_servers || [];
+	const simply = simplyOf(zone.name);
+	const keeper = servers.length ? [...new Set(servers.map(nameServerKeeper))].join(" and ") : "";
+	const seen = zone.status === "moved" ? "Cloudflare has marked it moved too." : "Cloudflare has not noticed yet: it looks by itself now and then, and then marks it moved.";
+	const back = simply && simplyMay("move") && currentUser.cloudflare
+		? tonedButton("Move to Cloudflare…", "send", "purple", () => run(() => askMoveToCloudflare({ name: simply.name, ascii: simply.ascii }))) : null;
+	const row = (server, kind) => el("li", { className: "dns-ns-row " + kind }, el("span", { className: "dns-ns-mark", ariaHidden: "true" }, svgIcon(kind === "add" ? "plus" : "x")),
+		el("code", { textContent: server }));
+	// Not at Simply.com (or not theirs to move): what to do at its registrar to use Cloudflare again
+	const steps = !back && ours.length ? [el("div", { className: "dns-away-steps" },
+		el("small", { textContent: "To use Cloudflare again, its registrar is given Cloudflare's name servers in place of the ones it has:" }),
+		el("ul", { className: "dns-ns-list" }, ...ours.map((server) => row(server, "add")), ...servers.filter((server) => !ours.includes(server)).map((server) => row(server, "remove"))))] : [];
+	return el("section", { className: "dns-pending-panel dns-away-panel" },
+		el("div", { className: "dns-pending-head" },
+			el("span", { className: "dns-pending-icon", ariaHidden: "true" }, svgIcon("alert")),
+			el("span", { className: "dns-pending-text" },
+				el("strong", { textContent: `${zone.name} is not answered from Cloudflare` }),
+				el("small", { textContent: (servers.length ? `Its name servers at the registry are ${keeper}'s (${servers.join(", ")})` : "Its name servers no longer point at Cloudflare")
+					+ `: what is changed here makes no difference. ${seen}` + (currentUser.admin ? ` Remove… takes it out of Cloudflare once its DNS is seen to work where it is${back ? "; Move to Cloudflare… moves it back" : ""}.` : "") })),
+			...(back ? [el("span", { className: "dns-pending-actions" }, back)] : [])),
+		...steps);
 }
 // The steps of a pending domain, as Cloudflare's own page says them. after: what is drawn again once Check now has read it
 function dnsPendingPanel(zone, after) {

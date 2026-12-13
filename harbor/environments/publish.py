@@ -96,6 +96,8 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 ProtectProc=invisible
 ProcSubset=pid
+# Its own process space: it is PID 1 there and cannot see or signal other sites' processes, which run as www-data too
+PrivatePIDs=yes
 RootDirectory=/var/lib/vns-roots/${SITE}
 BindReadOnlyPaths=/usr/lib/dotnet /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu /lib64 /usr/lib/ssl -/usr/share/zoneinfo -/usr/share/ca-certificates /etc/ssl /etc/ld.so.cache /etc/resolv.conf /etc/hosts /etc/nsswitch.conf /etc/passwd /etc/group /etc/localtime /etc/os-release
 BindPaths=${root}
