@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.293] - Unreleased
+## [1.0.293] - 2026-12-13
 
 ### Changed
 - A new site's or environment's service gets its own process space (PrivatePIDs): it is PID 1 there and cannot see or signal other sites' processes, which also run as www-data. The update gives every site's service made before it too, as a drop-in (vns-pids.conf) that counts from its next start: no site is restarted by the update, and deleting the file takes it off. A server whose systemd is older than 257 is left as it is.
