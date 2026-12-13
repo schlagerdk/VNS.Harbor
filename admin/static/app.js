@@ -19167,14 +19167,17 @@ async function readSimplyDomains() {
 }
 // A domain's Simply.com entry, by its name as Cloudflare or Simply.com writes it
 const simplyOf = (name) => simplyDomains.find((item) => dnsAscii(item.ascii) === dnsAscii(String(name || "").toLowerCase()) || item.name === name);
-// A Cloudflare zone whose domain is not answered from it: Cloudflare has marked it moved, or its registry (asked when it
-// is opened) or Simply.com's (for one registered there, known from the list) names other name servers. Cloudflare sees
-// a move only after a while, and until then what is changed in the zone makes no difference
+// A Cloudflare zone whose domain is not answered from it: Cloudflare has marked it moved, or its registry (asked for the
+// whole list, and again when it is opened) names other name servers; where the registry could not tell, Simply.com's list
+// for one registered there. Never guessed before the registry has answered: Simply.com's list can be behind, and a domain
+// marked from it flashed not in use until the answer came. Cloudflare sees a move only after a while, and until then what
+// is changed in the zone makes no difference
 const cloudflareServer = (server) => /\.ns\.cloudflare\.com\.?$/i.test(server);
 function dnsZoneAway(zone) {
 	if (zone.status === "moved") return true;
 	if (zone.status && zone.status !== "active") return false;
-	if (zone.delegation?.name_servers) return zone.delegation.cloudflare === false;
+	if (!zone.delegation) return false;
+	if (zone.delegation.name_servers) return zone.delegation.cloudflare === false;
 	const servers = simplyOf(zone.name)?.name_servers || [];
 	return servers.length > 0 && !servers.every(cloudflareServer);
 }

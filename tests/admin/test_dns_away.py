@@ -101,10 +101,14 @@ assert.equal(dnsZoneMark({ name: "a.dk", status: "moved" }), "moved");
 // Its registry asked when opened: elsewhere is not in use, its own pair is fine
 assert.equal(dnsZoneMark({ name: "a.dk", status: "active", delegation: { name_servers: ["ns1.simply.com"], cloudflare: false } }), "not in use");
 assert.equal(dnsZoneMark({ name: "a.dk", status: "active", delegation: { name_servers: ["woz.ns.cloudflare.com"], cloudflare: true } }), "");
-// Not asked yet: Simply.com's list tells for one registered there
+// Not answered yet: never guessed from Simply.com's list, which flashed not in use until the registry answered
 simplyDomains = [{ ascii: "b.dk", name_servers: ["ns1.simply.com", "ns2.simply.com"] }, { ascii: "c.dk", name_servers: ["woz.ns.cloudflare.com"] }];
-assert.equal(dnsZoneAway({ name: "b.dk", status: "active" }), true);
-assert.equal(dnsZoneAway({ name: "c.dk", status: "active" }), false);
+assert.equal(dnsZoneAway({ name: "b.dk", status: "active" }), false);
+assert.equal(dnsZoneMark({ name: "b.dk", status: "active" }), "");
+// The registry answered without knowing: Simply.com's list tells for one registered there
+const unknown = { name_servers: null, cloudflare: null };
+assert.equal(dnsZoneAway({ name: "b.dk", status: "active", delegation: unknown }), true);
+assert.equal(dnsZoneAway({ name: "c.dk", status: "active", delegation: unknown }), false);
 assert.equal(dnsZoneAway({ name: "b.dk", status: "pending" }), false);
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)

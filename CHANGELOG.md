@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.296] - 2026-12-13
+
+### Fixed
+- DNS's list no longer flashes "not in use" on many domains while it opens: a domain is marked only once its registry has answered where it is delegated, not guessed first from Simply.com's list of name servers, which can be behind.
+
 ## [1.0.295] - 2026-12-13
 
 ### Added
