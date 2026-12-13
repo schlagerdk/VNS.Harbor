@@ -359,6 +359,15 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertIn("...choices.map((version) =>", body)
 		self.assertNotIn("disabled: !choosable", body)
 
+	def test_now_chosen_keeps_roll_backs_place(self):
+		"""Roll back… was hidden when Now was chosen, so the diff jumped up and down between Now and a version: it keeps
+		its place unseen, and is gone only where rolling back is not allowed"""
+		js = (Path(__file__).resolve().parents[2] / "admin/static/app.js").read_text()
+		body = js[js.index("async function changesCompare("):js.index("async function changesRollback(")]
+		self.assertIn("rollback.hidden = !changesMayRollBack(view);", body)
+		self.assertIn('rollback.style.visibility = chosen?.id ? "" : "hidden";', body)
+		self.assertNotIn("rollback.hidden = !chosen?.id", body)
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -8114,8 +8114,12 @@ async function changesCompare(view, file) {
 	const timeline = el("ol", { className: "changes-versions", ariaLabel: "Versions" });
 	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare" }, timeline, box));
 	let chosen = choices[0] || now || null;
-	// Now is shown as it is (nothing to go back to from it): Roll back… is for an older version
-	const showRollback = () => { rollback.hidden = !chosen?.id || !changesMayRollBack(view); };
+	// Now is shown as it is (nothing to go back to from it): Roll back… is for an older version. Now chosen keeps its
+	// place, unseen, so the diff below does not jump up and down; it is gone only where rolling back is not allowed
+	const showRollback = () => {
+		rollback.hidden = !changesMayRollBack(view);
+		rollback.style.visibility = chosen?.id ? "" : "hidden";
+	};
 	showRollback();
 	const lines = (version) => version.added === null ? "" : `+${version.added} −${version.removed}`;
 	const drawTimeline = () => timeline.replaceChildren(
