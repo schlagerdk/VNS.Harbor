@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.300] - 2026-12-13
+
+### Fixed
+- Profile, AI calls the master's card by the master's name also while the page is on a site of a member (it was called by the member's, and the member stood twice), and the token's line tells the members, which have a card, from servers without Harbor (a mail server), which have it for their terminal only.
+- A site's AI chat stays at its end while Claude works: opened, or a message sent, it showed Claude is working… only just at the bottom edge. Scrolled up to read, it stays where it is.
+
 ## [1.0.299] - 2026-12-13
 
 ### Fixed

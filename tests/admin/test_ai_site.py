@@ -96,6 +96,37 @@ if (failed.className !== "ai-tool error") throw new Error(JSON.stringify(failed)
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_the_chat_follows_its_end_while_claude_works(self):
+		"""The bug: opened while Claude worked, or a message sent, the chat stopped just short of its end (Claude is
+		working… is moved last after the scroll), so it had to be scrolled down to be seen. Scrolled up, it stays"""
+		source = (APP.parent / "static/app.js").read_text()
+		start = source.index("const aiAtEnd = ")
+		end = source.index("\n}\n", source.index("function aiShow(chat, events) {")) + 3
+		harness = r"""
+let onScroll = null;
+const list = { scrollHeight: 400, scrollTop: 0, clientHeight: 300, children: 0,
+	append() { this.scrollHeight += 50; }, querySelector: () => null,
+	addEventListener(kind, handler) { if (kind === "scroll") onScroll = handler; } };
+const $ = () => list;
+const aiEvent = () => ({});
+let aiChat = { after: 0, follow: true };
+""" + source[start:end] + r"""
+aiShow(aiChat, [{ kind: "tool", seq: 1 }]);
+if (list.scrollTop !== list.scrollHeight) throw new Error("not at its end: " + list.scrollTop);
+// Scrolled up to read: new words do not pull it down
+list.scrollTop = 0; onScroll({ currentTarget: list });
+aiShow(aiChat, [{ kind: "text", seq: 2 }]);
+if (list.scrollTop !== 0) throw new Error("pulled down while read");
+// A message sent: followed again
+aiShow(aiChat, [{ kind: "user", seq: 3 }]);
+if (list.scrollTop !== list.scrollHeight) throw new Error("a sent message not followed");
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		draw = source[source.index("function aiDraw(chat) {"):source.index("const ready = chat.installed && chat.signed_in;")]
+		self.assertLess(draw.index('"Claude is working…"'), draw.index("aiFollow();"))
+
 	def test_a_chat_goes_on_where_it_was_when_opened_again(self):
 		"""Closed and opened again, or the admin restarted: its words, and its session to resume with"""
 		import hashlib
@@ -746,6 +777,29 @@ if (onSite !== got) throw new Error(onSite);
 
 
 class AiSpreadTests(unittest.TestCase):
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_profile_names_the_master_and_tells_servers_without_harbor_apart(self):
+		"""The bugs: on a site of prod-01 the master's card was called prod-01 (the member's own name, as /me there says it),
+		and the token's line named the mail server, which has no card in Profile (no Harbor there to ask)"""
+		source = (APP.parent / "static/app.js").read_text()
+		start = source.index("function aiSpreadState(sent) {")
+		harness = r"""
+const el = (tag, props, ...children) => ({ className: props.className, text: children.filter((child) => typeof child === "string").join("") });
+const svgIcon = () => ({});
+const formatDate = () => "now";
+const joinedMembers = () => ["prod-01", "test-01"];
+""" + source[start:source.index("\n}\n", start) + 3] + r"""
+const said = aiSpreadState({ at: 1, servers: [{ server: "mail", ok: true }, { server: "prod-01", ok: true }, { server: "test-01", ok: true }] }).text;
+if (said !== "On prod-01, test-01; also on mail, for its terminal (no Harbor there, so no card below) · now") throw new Error(said);
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		# This server's own name kept while the page is on a member, and the master's card called by it
+		me = source[source.index('	if (url === "/api/me") {'):source.index("function memberAnswer(")]
+		self.assertIn("mine.server_home = mine.server_me;", me)
+		self.assertIn("server_home: mine.server_me,", me)
+		self.assertIn('const where = server || currentUser.server_home || currentUser.server_me || "this server";', source)
+
 	def test_the_token_is_written_as_the_login_on_every_server_and_taken_off_again(self):
 		"""Use on every server…: Claude's year-long token written as the same administrator's login on each Linux server in
 		Servers (root's folder around it, www-data's file, where it came from noted); Sign out here takes off only those"""

@@ -1004,13 +1004,15 @@ async function api(url, options = {}) {
 	// servers they have the master's
 	if (url === "/api/me") {
 		const mine = await apiCall("/api/me", options);
+		// This server's own name ("" in api's server), also while the page is on a member, whose server_me is its own
+		mine.server_home = mine.server_me;
 		currentUser = { ...currentUser, members: mine.members };
 		// An administrator on a member (chosen at the top): what that member says, who they are the master's
 		if (mine.admin && serverContext) {
 			const there = await apiCall(`/api/via/${encodeURIComponent(serverContext)}/me`, {});
 			return { ...there, id: mine.id, username: mine.username, name: mine.name, master: mine.master, members: mine.members, member_hosts: mine.member_hosts,
 				// The member's own: it is a member (Servers there makes no members)
-				member_of: there.member_of,
+				member_of: there.member_of, server_home: mine.server_me,
 				header: mine.header, dns: mine.dns, dns_account: mine.dns_account, dns_domains: mine.dns_domains, cloudflare_parts: mine.cloudflare_parts,
 				simply: mine.simply, simply_parts: mine.simply_parts, cloudflare: mine.cloudflare,
 				mail: mine.mail, mail_server: mine.mail_server };
@@ -24323,6 +24325,7 @@ function aiDraw(chat) {
 	const list = $("#ai-messages");
 	list.querySelector(".ai-working")?.remove();
 	if (chat.busy) list.append(el("div", { className: "ai-working", role: "status" }, el("span", { className: "loading-ring small" }), "Claude is working…"));
+	aiFollow();
 	const ready = chat.installed && chat.signed_in;
 	$("#ai-status").textContent = chat.error ? chat.error : !chat.read ? "Opening…" : !ready ? `Sign in to Claude${chat.where || chat.server ? ` on ${chat.where || chat.server}` : ""} first: once, and it is kept`
 		: chat.busy ? "Claude is working on it…" : chat.top ? `Every site${chat.server ? ` on ${chat.server}` : ""}: Claude uses Harbor's own actions`
@@ -24436,9 +24439,17 @@ async function aiOpenEarlier(chat, kept) {
 	await aiCall(chat, "/api/ai/chats", { json: { ...aiWhat(chat), id: kept.id } });
 	chat.reopen();
 }
+// The chat kept at its end while it is followed: opened, a message sent, or scrolled down to the end; scrolled up to
+// read, it stays where it is. Claude is working… (moved last after each answer) and images that load late follow too
+const aiAtEnd = (list) => list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+function aiFollow() {
+	const list = $("#ai-messages");
+	if (aiChat?.follow) list.scrollTop = list.scrollHeight;
+}
+$("#ai-messages").addEventListener("scroll", (event) => { if (aiChat) aiChat.follow = aiAtEnd(event.currentTarget); });
+$("#ai-messages").addEventListener("load", aiFollow, true);
 function aiShow(chat, events) {
 	const list = $("#ai-messages");
-	const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
 	for (const event of events) {
 		chat.after = Math.max(chat.after, event.seq || 0);
 		const node = aiEvent(event);
@@ -24448,7 +24459,8 @@ function aiShow(chat, events) {
 			chat.events = true;
 		}
 	}
-	if (atEnd || events.some((event) => event.kind === "user")) list.scrollTop = list.scrollHeight;
+	if (events.some((event) => event.kind === "user")) chat.follow = true;
+	aiFollow();
 }
 // Asked until Claude is done: each answer waits on the server a while for more
 async function aiPoll(chat) {
@@ -24486,6 +24498,7 @@ async function aiSend(chat) {
 	chat.refs = [];
 	aiDrawRefs(chat);
 	chat.busy = true;
+	chat.follow = true;
 	aiDraw(chat);
 	updateSiteActivity();
 	aiPoll(chat);
@@ -24548,8 +24561,10 @@ function aiOpen(chat, title, emptyTitle, emptyText) {
 		el("strong", { textContent: emptyTitle }), el("span", { textContent: emptyText })));
 	$("#ai-input").value = "";
 	$("#ai-input").placeholder = `${chat.top ? "What should Claude do across the sites?" : "What should Claude do on this site?"} Enter sends, Shift+Enter makes a new line. Paste or drop images in`;
+	chat.follow = true;
 	aiDraw(chat);
 	aiDialog.showModal();
+	aiFollow();
 	$("#ai-input").focus();
 	aiPoll(chat);
 }
@@ -24890,7 +24905,11 @@ function aiSpreadState(sent) {
 	if (sent.running) return el("p", { className: "ai-spread-state" }, el("span", { className: "activity-spinner", ariaHidden: "true" }), "Sending the token to every server…");
 	if (sent.error) return el("p", { className: "ai-spread-state bad" }, svgIcon("alert"), sent.error);
 	const done = sent.servers.filter((item) => item.ok), failed = sent.servers.filter((item) => !item.ok);
-	const said = [done.length ? `On ${done.map((item) => item.server).join(", ")}` : "", ...failed.map((item) => `not on ${item.server || "the servers"}: ${item.error}`)]
+	// A server without Harbor (a mail server) has it for its terminal, but no card below: said apart, so the two agree
+	const members = joinedMembers(), listed = done.filter((item) => members.includes(item.server)), bare = done.filter((item) => !members.includes(item.server));
+	const names = (items) => items.map((item) => item.server).join(", ");
+	const on = [listed.length ? `On ${names(listed)}` : "", bare.length ? `${listed.length ? "also on" : "On"} ${names(bare)}, for its terminal (no Harbor there, so no card below)` : ""];
+	const said = [on.filter(Boolean).join("; "), ...failed.map((item) => `not on ${item.server || "the servers"}: ${item.error}`)]
 		.filter(Boolean).join("; ");
 	return el("p", { className: "ai-spread-state" + (failed.length || !said ? " bad" : "") }, svgIcon(failed.length || !said ? "alert" : "check"),
 		(said || "There is no Linux server in Servers to send it to") + ` · ${formatDate(sent.at * 1000)}`);
@@ -24904,7 +24923,7 @@ async function loadAiAccounts() {
 		.then((found) => box.children[index]?.replaceWith(aiAccountCard(server, found))));
 }
 function aiAccountCard(server, found) {
-	const where = server || currentUser.server_me || "this server";
+	const where = server || currentUser.server_home || currentUser.server_me || "this server";
 	// Harbor's Claude: used, or not on that server yet; nothing to sign in or out of, nothing of the token shown
 	if (found.harbor) {
 		const card = twoFactorCard("sparkle", "purple", `Claude on ${where}`, Boolean(found.signed_in),
@@ -24926,7 +24945,7 @@ function aiAccountCard(server, found) {
 	const spread = !server ? aiSpreadState(found.sent) : null;
 	// A copy of the token from another server: Anthropic does not tell its use to it, the account's is seen there
 	if (found.signed_in && found.from) usage.push(el("p", { className: "ai-spread-state note" }, svgIcon("info"),
-		found.from === currentUser.server_me ? `The same account as on ${found.from}: its use is shown there`
+		found.from === (currentUser.server_home || currentUser.server_me) ? `The same account as on ${found.from}: its use is shown there`
 			: `Its use is the account's: seen in Profile on ${found.from}, where the login is`));
 	// Read again while it is being sent, as long as Profile shows it
 	if (found.sent?.running) setTimeout(() => { if (profileDialog.open) loadAiAccounts(); }, 5000);
