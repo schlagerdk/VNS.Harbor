@@ -671,7 +671,46 @@ class MikrotikTests(unittest.TestCase):
 
 	def test_network_shows_it_and_changes_nothing_on_the_router(self):
 		source = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn('iconAction("terminal", "blue", `MikroTik script for ${item.ip} to ${written.forward}`', source)
-		self.assertIn("/api/network/mikrotik?", source)
+		self.assertIn('iconAction(unifi ? "sliders" : "terminal", "blue", `${unifi ? "UniFi port forward" : "MikroTik script"} for ${item.ip} to ${written.forward}`', source)
+		self.assertIn("/api/network/router?", source)
 		app = (ROOT / "admin/app.py").read_text()
-		self.assertIn("text = _network.mikrotik(_network.load(NETWORK)", app)
+		self.assertIn("found = (_network.unifi if router == \"unifi\" else _network.mikrotik)(store", app)
+
+	def test_one_address_with_the_providers_gateway(self):
+		"""One public address at home (93.161.56.227/32 from the provider) could not be added: its gateway is outside it"""
+		network.edit_network(self.found, {"name": "Home", "cidr": "203.0.113.227/32", "gateway": "203.0.113.1", "router": "unifi"})
+		home = next(item for item in self.found["networks"] if item["name"] == "Home")
+		self.assertEqual((home["cidr"], home["gateway"], home["router"]), ("203.0.113.227/32", "203.0.113.1", "unifi"))
+		# A bigger network still keeps its gateway in it
+		with self.assertRaisesRegex(ValueError, "not in"):
+			network.edit_network(self.found, {"name": "Other", "cidr": "203.0.113.64/28", "gateway": "203.0.113.1"})
+		with self.assertRaisesRegex(ValueError, "/32"):
+			network.edit_network(self.found, {"name": "Other", "cidr": "203.0.113.227/34"})
+		# Its list on a MikroTik: its name alone, nothing to count from
+		self.assertEqual(network.wan_prefix(home, "203.0.113.227"), "HOME")
+		listed = next(item for item in network.overview(self.found)["networks"] if item["name"] == "Home")
+		self.assertEqual(listed["next_free"], "203.0.113.227")
+
+	def test_a_unifi_network_gets_the_fields_of_a_port_forward(self):
+		network.edit_network(self.found, {"name": "Home", "cidr": "203.0.113.227/32", "gateway": "203.0.113.1", "router": "unifi"})
+		network.edit_address(self.found, {"ip": "203.0.113.227", "name": "homer", "forward": "192.168.88.200", "ports": "80,443"})
+		self.assertEqual(network.router_of(self.found, "203.0.113.227"), "unifi")
+		self.assertEqual(network.router_of(self.found, "192.0.2.41"), "mikrotik")
+		fields = dict(network.unifi(self.found, "203.0.113.227", "192.168.88.200", "80,443"))
+		self.assertEqual(fields["Name"], "homer")
+		self.assertEqual((fields["Port"], fields["Forward IP"], fields["Forward Port"], fields["Protocol"]), ("80,443", "192.168.88.200", "80,443", "TCP"))
+		# Another forward from the one address, on its own port
+		network.edit_address(self.found, {"ip": "203.0.113.227", "name": "nas", "forward": "192.168.88.201", "ports": "5000"})
+		self.assertEqual(dict(network.unifi(self.found, "203.0.113.227", "192.168.88.201", "5000"))["Port"], "5000")
+
+	def test_the_router_is_kept_and_checked(self):
+		network.edit_network(self.found, {"name": "Home", "cidr": "203.0.113.0/28", "router": "unifi"})
+		home = next(item for item in self.found["networks"] if item["name"] == "Home")
+		# Changed without saying its router (an older page): kept
+		network.edit_network(self.found, {"name": "Home", "cidr": "203.0.113.0/28", "note": "x"}, home["id"])
+		self.assertEqual(next(item for item in self.found["networks"] if item["id"] == home["id"])["router"], "unifi")
+		with self.assertRaisesRegex(ValueError, "MikroTik or UniFi"):
+			network.edit_network(self.found, {"name": "Home", "cidr": "203.0.113.0/28", "router": "cisco"}, home["id"])
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('router: values.router.value', source)
+		self.assertIn("router.hidden = !match || ipNumber(match[1]) === null || ipInternal(match[1]);", source)

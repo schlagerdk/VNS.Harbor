@@ -4,10 +4,14 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ## [1.0.297] - 2026-12-13
 
+### Added
+- A public network in Network has a router, MikroTik or UniFi (chosen in Add network and Edit, for a public network only). A forward on a UniFi network shows the fields of a Port Forwarding rule to type into UniFi Network, each with Copy, in place of the MikroTik script; Harbor changes nothing on the router.
+
 ### Fixed
 - Network's MikroTik script makes VLAN loopback only from the server's own network (VLAN-3 for a server in VLAN-3, the DMZ for the mail server), not from every network Harbor's servers are on: another network reaches it through the router without one, and the mail server sees the VLANs' own addresses, which it relays for.
 - Network's MikroTik script names a public address's list by its network (ADEODC-8 -> LINUX-01 for the 9th address of AdeoDC), not WAN-8 for every public network: a /24 and a /28 each had a WAN-3, and a server with an address on both got one list and one forward for both. A list the address is in already, the router's old WAN-8 -> LINUX-01 too, is kept.
 - A changed file's versions no longer jump up and down when Now and an older version are chosen in turn: Roll back… keeps its place, unseen while Now is chosen.
+- One public address can be added as a network of its own (203.0.113.15/32) with the provider's gateway outside it, as a home connection has: the gateway was refused as not in the network, and the error now says a single address is a /32.
 
 ## [1.0.296] - 2026-12-13
 

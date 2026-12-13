@@ -61,6 +61,10 @@ def _text(data, key, pattern=None, limit=NOTE_MAX, what=""):
 INTERNAL = [ipaddress.ip_network(item) for item in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16")]
 
 
+# The routers a public network's forwards are shown for
+ROUTERS = ("mikrotik", "unifi")
+
+
 def internal(address):
 	address = ipaddress.ip_address(address)
 	return any(address in item for item in INTERNAL)
@@ -71,7 +75,7 @@ def network_of(cidr):
 	try:
 		network = ipaddress.ip_network((cidr or "").strip(), strict=False)
 	except ValueError:
-		raise ValueError("Type the network with its prefix, such as 192.0.2.0/24") from None
+		raise ValueError("Type the network with its prefix, such as 192.0.2.0/24, or one address as 192.0.2.15/32") from None
 	if network.version != 4:
 		raise ValueError("Only IPv4 networks are kept here")
 	if network.prefixlen < 16:
@@ -126,9 +130,15 @@ def edit_network(store, data, network_id=None):
 		vlan = int(vlan)
 	gateway = _text(data, "gateway", what="gateway")
 	if gateway:
-		if address_of(gateway) not in network:
+		# One address (a /32 from the provider, say) has its gateway in the provider's network, outside it
+		if address_of(gateway) not in network and network.prefixlen < 31:
 			raise ValueError(f"The gateway {gateway} is not in {network}")
 		gateway = str(address_of(gateway))
+	# The router its public addresses are forwarded on: what Network shows for a forward (a MikroTik script, or the
+	# fields of UniFi's Port Forwarding)
+	router = data.get("router") or next((item.get("router") for item in store["networks"] if network_id and item.get("id") == network_id), None) or "mikrotik"
+	if router not in ROUTERS:
+		raise ValueError("The router is MikroTik or UniFi")
 	others = [item for item in store["networks"] if item.get("id") != network_id]
 	if network_id and len(others) == len(store["networks"]):
 		raise ValueError("Unknown network")
@@ -144,7 +154,7 @@ def edit_network(store, data, network_id=None):
 		if lost:
 			raise _held(lost, f"{network} would leave out an address a public one forwards to")
 	fields = {"id": network_id or secrets.token_hex(6), "name": name, "cidr": str(network), "vlan": vlan,
-			  "gateway": gateway, "note": _text(data, "note", what="note")}
+			  "gateway": gateway, "router": router, "note": _text(data, "note", what="note")}
 	store["networks"] = [fields if item.get("id") == network_id else item for item in store["networks"]] if network_id else store["networks"] + [fields]
 	return fields["id"]
 
@@ -480,7 +490,8 @@ def wan_prefix(network, address):
 		return "WAN"
 	prefix = list_prefix(network)
 	gateway = network.get("gateway")
-	if not gateway:
+	# None, or outside it (one address, its gateway the provider's): nothing to count from
+	if not gateway or ipaddress.ip_address(gateway) not in ipaddress.ip_network(network["cidr"]):
 		return prefix
 	number = int(ipaddress.ip_address(address)) - int(ipaddress.ip_address(gateway)) - 1
 	return f"{prefix}-{number}" if number >= 0 else prefix
@@ -490,12 +501,8 @@ def _quoted(text):
 	return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
 
 
-def mikrotik(store, ip, forward, ports="", known=None):
-	"""A forward of a public address as a RouterOS script, to paste into the MikroTik's terminal in safe mode: Harbor runs
-	nothing there. Its address lists as the router has them (VLAN-3 -> LINUX-02, ADEODC-7 -> LINUX-02; a public
-	address in a list of its own already, WAN-7 -> LINUX-02 or ADEODC-7 -> LINUX-02, keeps it), a 1:1 src-nat out on the public address when it forwards to this one
-	server alone, VLAN loopback (masquerade) so the servers in its own network reach it on its public address, and dst-nat of its
-	ports. Each step is skipped where it is there already, so it can be pasted again"""
+def _forward(store, ip, forward, ports, known, named):
+	"""A forward as written in, the public network and internal one it goes between, and what it is used by"""
 	written = _find(store, str(address_of(ip)), forward, ports)
 	if not written or not written.get("forward"):
 		raise ValueError("Unknown forward")
@@ -506,7 +513,34 @@ def mikrotik(store, ip, forward, ports="", known=None):
 	servers = (known or {}).get(written["forward"]) or (known or {}).get(written["ip"]) or []
 	name = written.get("name") or (servers[0]["name"] if len(servers) == 1 else "")
 	if not name:
-		raise ValueError(f"Say what {written['ip']} is used by first: its lists on MikroTik are named after it")
+		raise ValueError(f"Say what {written['ip']} is used by first: {named}")
+	return written, public, inside, name
+
+
+def router_of(store, ip):
+	"""The router a public address's forwards are on, as its network says: MikroTik unless it says UniFi"""
+	network = containing(store, address_of(ip))
+	return (network or {}).get("router") or "mikrotik"
+
+
+def unifi(store, ip, forward, ports="", known=None):
+	"""A forward of a public address as the fields of a Port Forwarding rule in UniFi Network (Settings, Routing, Port
+	Forwarding), to type in there: UniFi keeps its own rules, so there is no script, and it makes the loopback itself.
+	[(field, value)]"""
+	written, public, inside, name = _forward(store, ip, forward, ports, known, "the rule is named after it")
+	ports = written.get("ports") or ""
+	return [("Name", name), ("Interface", f"The WAN {written['ip']} is on"), ("From", "Any"),
+			("Port", ports or "1-65535"), ("Forward IP", written["forward"]), ("Forward Port", ports or "1-65535"),
+			("Protocol", "TCP" if ports else "Both")]
+
+
+def mikrotik(store, ip, forward, ports="", known=None):
+	"""A forward of a public address as a RouterOS script, to paste into the MikroTik's terminal in safe mode: Harbor runs
+	nothing there. Its address lists as the router has them (VLAN-3 -> LINUX-02, ADEODC-7 -> LINUX-02; a public
+	address in a list of its own already, WAN-7 -> LINUX-02 or ADEODC-7 -> LINUX-02, keeps it), a 1:1 src-nat out on the public address when it forwards to this one
+	server alone, VLAN loopback (masquerade) so the servers in its own network reach it on its public address, and dst-nat of its
+	ports. Each step is skipped where it is there already, so it can be pasted again"""
+	written, public, inside, name = _forward(store, ip, forward, ports, known, "its lists on MikroTik are named after it")
 	label = re.sub(r"\s+", "-", name.strip()).upper()
 	inner = list_prefix(inside)
 	inner_list = f"{inner} -> {label}"

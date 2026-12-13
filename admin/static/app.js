@@ -25353,8 +25353,11 @@ function networkRow(network, item) {
 	const iconAction = (icon, tone, title, onclick) => Object.assign(tonedButton("", icon, tone, onclick), { title, ariaLabel: title, className: "icon-action" });
 	// A public address that forwards: another forward from it, to another internal address on other ports, beside Edit
 	const another = kept && written.forward && !item.moreAfter ? iconAction("plus", "green", `Add another forward from ${item.ip}`, () => askNetworkAddress(network, { ip: item.ip })) : null;
-	// Its rules for the MikroTik, to paste there in safe mode: Harbor shows them, it changes nothing on the router
-	const script = kept && written.forward ? iconAction("terminal", "blue", `MikroTik script for ${item.ip} to ${written.forward}`, () => run(() => showMikrotikScript(written))) : null;
+	// Its rules for the network's router: a script to paste into the MikroTik in safe mode, or the fields of UniFi's Port
+	// Forwarding. Harbor shows them, it changes nothing on the router
+	const unifi = network.router === "unifi";
+	const script = kept && written.forward ? iconAction(unifi ? "sliders" : "terminal", "blue", `${unifi ? "UniFi port forward" : "MikroTik script"} for ${item.ip} to ${written.forward}`,
+		() => run(() => showRouterRules(written))) : null;
 	const edit = free || forwarded ? null : kept ? iconAction("pencil", "gray", `Edit ${networkSpan(item.ip, item.last)}${written.forward ? ` to ${written.forward}` : ""}`, () => askNetworkAddress(network, item.written, true))
 		: iconAction("plus", "green", `Write in ${item.ip}`, () => askNetworkAddress(network, { ip: item.ip, name: item.role === "suggested" ? "Gateway" : "" }));
 	const ports = written.ports || (item.forwarded_from || []).map((from) => from.ports).filter(Boolean).join(",");
@@ -25537,17 +25540,25 @@ function networkOutsideCard(outside) {
 // first address of the network while it is not typed
 function askNetwork(network = null, cidr = "") {
 	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, ...props }));
+	// The router its public addresses are forwarded on, which says what a forward's button shows: asked for a public
+	// network only (an internal one forwards nothing)
+	const chosenRouter = network?.router || "mikrotik";
+	const router = el("div", { className: "samba-field network-router" }, el("span", { className: "samba-field-label", textContent: "Router" }),
+		el("div", { className: "samba-segments two", role: "radiogroup", ariaLabel: "Router" },
+			...[["mikrotik", "MikroTik", "A script to paste"], ["unifi", "UniFi", "The fields to type in"]].map(([value, title, sub]) =>
+				el("label", { className: "samba-segment" }, el("input", { type: "radio", name: "router", value, checked: chosenRouter === value }),
+					el("strong", { textContent: title }), el("small", { textContent: sub })))));
 	openFormDialog({ icon: "network", title: network ? `Edit ${network.name}` : "Add network", ok: network ? "Save" : "Add",
 		text: "A network the servers here are on: its name (LAN, DMZ, VLAN3), its VLAN when it has one, and its prefix.",
 		fields: [el("div", { className: "ns-grid" }, field("Name", { name: "name", required: true, maxLength: 60, value: network?.name || "", placeholder: "Such as LAN", "data-focus": "" }),
 			field("VLAN", { name: "vlan", type: "number", min: 1, max: 4094, value: network?.vlan ?? "", placeholder: "None" })),
 			el("div", { className: "ns-grid" }, field("Network", { name: "cidr", required: true, value: network?.cidr || cidr, placeholder: "192.0.2.0/24", pattern: "\\d{1,3}(\\.\\d{1,3}){3}/\\d{1,2}" }),
 				field("Gateway", { name: "gateway", value: network?.gateway || "", placeholder: "None", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" })),
-			field("Note", { name: "note", maxLength: 300, value: network?.note || "", placeholder: "Optional" })],
+			router, field("Note", { name: "note", maxLength: 300, value: network?.note || "", placeholder: "Optional" })],
 		submit: async (form) => {
 			const values = form.elements;
 			drawNetwork(await api("/api/network/networks", { method: network ? "PUT" : "POST", json: { id: network?.id, name: values.name.value, vlan: values.vlan.value,
-				cidr: values.cidr.value, gateway: values.gateway.value, note: values.note.value } }));
+				cidr: values.cidr.value, gateway: values.gateway.value, router: values.router.value, note: values.note.value } }));
 			toast(network ? `${values.name.value} is saved.` : `${values.name.value} is added.`, "ok");
 		} });
 	const form = $("#form-dialog");
@@ -25566,8 +25577,15 @@ function askNetwork(network = null, cidr = "") {
 		offered = first;
 	};
 	gateway.addEventListener("input", () => { offered = null; });
+	// Its router asked for while the network typed is public
+	const routerShown = () => {
+		const match = form.elements.cidr.value.trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\//);
+		router.hidden = !match || ipNumber(match[1]) === null || ipInternal(match[1]);
+	};
 	form.elements.cidr.addEventListener("input", offer);
+	form.elements.cidr.addEventListener("input", routerShown);
 	offer();
+	routerShown();
 }
 // Remove…: what goes with the network said, its addresses written in and what they forward to (left free there unless a
 // server Harbor knows is on it)
@@ -25646,10 +25664,28 @@ function askNetworkAddress(network, address, kept = false) {
 	form.elements.forward.addEventListener("input", shown);
 	shown();
 }
-// A forward's rules as a RouterOS script, shown to copy: pasted into the MikroTik's terminal in safe mode (Ctrl+X), it
-// makes the address lists and NAT rules the router's other servers have, and skips what is there already
-async function showMikrotikScript(written) {
-	const found = await api(`/api/network/mikrotik?${new URLSearchParams({ ip: written.ip, forward: written.forward, ports: written.ports || "" })}`);
+// A forward's rules as its network's router takes them. A MikroTik: a RouterOS script, shown to copy, that pasted into its
+// terminal in safe mode (Ctrl+X) makes the address lists and NAT rules the router's other servers have, and skips what
+// is there already. UniFi: the fields of a Port Forwarding rule, each with Copy, to type in there
+async function showRouterRules(written) {
+	const found = await api(`/api/network/router?${new URLSearchParams({ ip: written.ip, forward: written.forward, ports: written.ports || "" })}`);
+	if (found.router === "unifi") {
+		const rows = el("div", { className: "cf-ds unifi-fields" });
+		const copyRow = (label, value) => {
+			const button = el("button", { type: "button", className: "dns-copy", title: `Copy ${label}`, ariaLabel: `Copy ${label}` }, svgIcon("copy"));
+			button.onclick = () => run(async () => {
+				await copyText(String(value), formDialog);
+				button.classList.add("copied");
+				setTimeout(() => button.classList.remove("copied"), 1200);
+			});
+			return el("div", { className: "cf-ds-row" }, el("span", { className: "cf-ds-label", textContent: label }), el("code", { textContent: String(value) }), button);
+		};
+		rows.append(...found.fields.map((field) => copyRow(field.label, field.value)));
+		openFormDialog({ icon: "sliders", title: "UniFi port forward", closeOnly: true,
+			text: `The rule for ${written.ip} to ${written.forward}, to make in UniFi Network under Settings, Routing, Port Forwarding. Harbor changes nothing on the router; UniFi lets the servers inside reach it on its public address by itself.`,
+			fields: [rows] });
+		return;
+	}
 	const area = el("textarea", { className: "dns-import-text mikrotik-script", readOnly: true, spellcheck: false, value: found.text });
 	openFormDialog({ icon: "terminal", title: "MikroTik script", ok: "Copy", okIcon: "copy",
 		text: `Its address lists and NAT rules for ${written.ip} to ${written.forward}. Harbor changes nothing on the router: turn on safe mode (Ctrl+X) in its terminal, paste it, check it, then Ctrl+X again to keep it.`,

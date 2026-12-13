@@ -12263,16 +12263,21 @@ def api_network_addresses():
     return jsonify(network_answer())
 
 
-@app.route("/api/network/mikrotik")
-def api_network_mikrotik():
-    """A public address's forward as a RouterOS script to paste into the MikroTik in safe mode: shown, never run"""
+@app.route("/api/network/router")
+def api_network_router():
+    """A public address's forward as its network's router takes it, shown and never run: a RouterOS script to paste into
+    the MikroTik in safe mode, or the fields of a Port Forwarding rule to type into UniFi"""
     require_admin()
     args = request.args
     try:
-        text = _network.mikrotik(_network.load(NETWORK), args.get("ip", ""), args.get("forward", ""), args.get("ports", ""), network_known())
+        store = _network.load(NETWORK)
+        router = _network.router_of(store, args.get("ip", ""))
+        found = (_network.unifi if router == "unifi" else _network.mikrotik)(store, args.get("ip", ""), args.get("forward", ""), args.get("ports", ""), network_known())
     except ValueError as exc:
         return error(str(exc))
-    return jsonify(text=text)
+    if router == "unifi":
+        return jsonify(router=router, fields=[{"label": label, "value": value} for label, value in found])
+    return jsonify(router=router, text=found)
 
 
 @app.route("/api/network/export")
