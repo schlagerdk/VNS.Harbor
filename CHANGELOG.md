@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.295] - Unreleased
+## [1.0.295] - 2026-12-13
 
 ### Added
 - Network shows a public address's forward as a MikroTik script (the terminal button on its row) to paste into the router's terminal in safe mode: its address lists named as the router's others are (VLAN-3 -> NAME, WAN-7 -> NAME, or the WAN list it is in already), a 1:1 src-nat when the address is the server's own, VLAN loopback from the networks Harbor's servers are on, and dst-nat of its ports. Each step is skipped where it is there already, so it can be pasted again; Harbor changes nothing on the router itself.
