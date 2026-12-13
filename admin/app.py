@@ -8015,6 +8015,9 @@ def history_ready(site, folder):
 def history_folder(name, env, action="changes"):
     """A site's environment folder whose history is read (Changes) or changed (Roll back: Files)"""
     site = site_arg({"site": name})
+    # The admin site's files are Harbor's own state: no history is kept of them (history_tracked)
+    if site == ADMIN_SITE:
+        abort(404, "The admin site has no Changes.")
     key = env or "main"
     folder = history_folders(site).get(key)
     if not folder:
@@ -8026,6 +8029,9 @@ def history_folder(name, env, action="changes"):
 def history_snapshot(site, folder, reason):
     """A snapshot taken by Harbor itself (before AI, after a publish): never in the way of what it is taken for. None of a
     site whose Changes are turned off"""
+    # The admin site's files are Harbor's own state: never a history of them (after its AI or an update, say)
+    if site == ADMIN_SITE:
+        return
     real = os.path.realpath(folder)
     env = next((key for key, found in history_folders(site).items() if os.path.realpath(found) == real), None)
     if not site_history.tracked(site, env):
@@ -8119,12 +8125,17 @@ def api_site_changes_rollback(name):
 
 @app.route("/api/sites/<name>/changes/accept", methods=["POST"])
 def api_site_changes_accept(name):
-    """What is there now becomes the new start: the changes listed go (they stay in the history)"""
+    """What is there now becomes the new start: the changes listed go (they stay in the history). With path, that one
+    file alone: it leaves the list while it holds what it holds now"""
     data = request.get_json(silent=True) or {}
     site, key, folder = history_folder(name, data.get("env", ""))
+    path = str(data.get("path") or "").strip().lstrip("/")
     history_ready(site, folder)
-    site_history.snapshot(folder, "accept", force=True)
-    audit(f"Accepted the changes on {site}" + (f" · {key}" if key != "main" else ""))
+    try:
+        site_history.accept(folder, path)
+    except ValueError as exc:
+        return error(str(exc), 400)
+    audit(f"Accepted {'/' + path if path else 'the changes'} on {site}" + (f" · {key}" if key != "main" else ""))
     return jsonify(ok=True)
 
 
@@ -8220,6 +8231,11 @@ def api_history_clear():
 def history_nightly():
     """Every ten minutes, a snapshot of each site's folders where something changed (each change a version of its
     own); each night, the histories of folders that are gone go and those not started yet start"""
+    # One of the admin site's own, started before its Changes were refused (its card's count did it), goes at once
+    if ADMIN_SITE:
+        for folder in history_folders(ADMIN_SITE).values():
+            if site_history.started(folder):
+                site_history.remove(folder)
     while True:
         time.sleep(600)
         try:
@@ -9357,6 +9373,9 @@ def api_health_reboot():
             proxmox.restart(settings, guest)
             audit(f"Rebooted the server through Proxmox ({guest['kind']} {guest['vmid']})")
             return jsonify(boot=booted)
+        except proxmox.Busy as exc:
+            # Locked by a backup or the like: not rebooted at all, never by a restart inside it in its place
+            return error(str(exc), 409)
         except proxmox.ProxmoxError:
             app.logger.exception("reboot through Proxmox")
     try:
@@ -11252,7 +11271,9 @@ SHELL_ETC = ("passwd", "group", "nsswitch.conf", "profile", "profile.d", "bash.b
              "ld.so.cache", "ld.so.conf", "ld.so.conf.d", "localtime", "timezone", "hosts", "host.conf", "resolv.conf", "inputrc",
              "terminfo", "environment", "ssl/certs", "ca-certificates", "alternatives", "vim", "nanorc", "mime.types", "magic",
              "locale.alias", "default/locale", "lsb-release", "os-release", "debian_version", "gitconfig")
-SHELL_HIDDEN = ("/srv", "/opt", "/vns", "/root", "/mnt", "/media", "/boot", "/snap")
+# /run/lock and /run/screen are the server's own and open to all (1777): a user could make Harbor's lock file there
+# first (harbor-apache.lock) and hold it, and Harbor would wait for it
+SHELL_HIDDEN = ("/srv", "/opt", "/vns", "/root", "/mnt", "/media", "/boot", "/snap", "/run/lock", "/run/screen")
 
 
 def local_environment_folders(root):
@@ -11294,6 +11315,32 @@ def shell_folders(user, action="terminal", only=""):
     return folders, hidden
 
 
+# What a user's shell says to a command that is not theirs (No access), in /etc/profile.d, which their shell reads: it
+# does anything only where HARBOR_SHELL is set, so root's and every other shell on the server are left alone
+SHELL_PROFILE = os.path.join(os.path.dirname(BASE), "templates/shell/harbor-shell.sh")
+SHELL_PROFILE_AT = "/etc/profile.d/harbor-shell.sh"
+
+
+def shell_profile():
+    """The release's harbor-shell.sh in /etc/profile.d, where it is not as the release has it"""
+    try:
+        with open(SHELL_PROFILE, encoding="utf-8") as stream:
+            wanted = stream.read()
+        try:
+            with open(SHELL_PROFILE_AT, encoding="utf-8") as stream:
+                if stream.read() == wanted:
+                    return
+        except OSError:
+            pass
+        temporary = SHELL_PROFILE_AT + ".new"
+        with open(temporary, "w", encoding="utf-8") as stream:
+            stream.write(wanted)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, SHELL_PROFILE_AT)
+    except OSError:
+        app.logger.exception("The users' shell profile was not put in /etc/profile.d")
+
+
 def user_shell(site, cwd):
     """A shell as the user's own Linux user, locked to their sites (phase 8c): a systemd sandbox where /var/www holds
     only the sites they have Terminal on, /home only their own, /etc only what a shell needs, the rest of the system
@@ -11323,10 +11370,12 @@ def user_shell(site, cwd):
                   *("BindReadOnlyPaths=-/etc/" + item for item in SHELL_ETC),
                   "BindPaths=/home/" + name, *("BindPaths=" + folder for folder in folders),
                   *("InaccessiblePaths=-" + item for item in (*SHELL_HIDDEN, *hidden)), "WorkingDirectory=" + cwd]
+    shell_profile()
     argv = ["/usr/bin/systemd-run", "--quiet", "--pty", "--wait", "--collect", "--uid=" + name, "--gid=" + name]
     for item in properties:
         argv += ["-p", item]
-    for item in ("HOME=/home/" + name, "USER=" + name, "LOGNAME=" + name, "SHELL=/bin/bash", "TERM=xterm-256color", "LANG=C.UTF-8",
+    # HARBOR_SHELL: harbor-shell.sh says No access to what is not theirs
+    for item in ("HARBOR_SHELL=1", "HOME=/home/" + name, "USER=" + name, "LOGNAME=" + name, "SHELL=/bin/bash", "TERM=xterm-256color", "LANG=C.UTF-8",
                  "PATH=/usr/local/bin:/usr/bin:/bin", "DOTNET_ROOT=/usr/lib/dotnet", "DOTNET_CLI_TELEMETRY_OPTOUT=1"):
         argv += ["-E", item]
     return argv + ["/bin/bash", "-l"]

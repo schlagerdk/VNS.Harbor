@@ -4205,8 +4205,9 @@ function envPanel(site, env) {
 		addWork("Shell", () => openTask({ kind: "shell", site: site.name, path: env.path, scope: isTarget(env) ? "prod" : "main", ...(isTarget(env) ? targetFields(env) : {}) }), "desktop-only");
 		addWork("Files", () => openFiles(env.path), "desktop-only");
 		// What changed in its folder since a snapshot, whoever changed it, and each file back on its own (phase 19)
-		// Not where an administrator turned it off (Settings, Changes)
-		if ((!isTarget(env) || env.path) && !site.changes_off && !(site.changes_off_envs || []).includes(changesKey(env))) {
+		// Not where an administrator turned it off (Settings, Changes), nor on the admin site: its files are Harbor's own
+		// state, written all the time, whose history is never kept
+		if ((!isTarget(env) || env.path) && !site.admin && !site.changes_off && !(site.changes_off_envs || []).includes(changesKey(env))) {
 			addWork("Changes", () => openChanges(site, env), "group-start changes-button");
 			const changes = work.lastElementChild;
 			Object.assign(changes.dataset, { site: site.name, env: changesKey(env) });
@@ -8017,32 +8018,72 @@ function changesDraw(view) {
 	// Always since the start: a file's own versions are where an older one is seen and gone back to
 	const rows = view.files.map((file) => {
 		const [said, tone] = CHANGE_STATES[file.state] || CHANGE_STATES.modified;
-		// Rolled back from its versions, the one to go back to chosen there: never straight to the start
-		const back = tonedButton("Roll back…", "undo", "red", () => run(() => changesCompare(view, file)));
-		// Roll back changes the file: Files' (Changes alone sees them, and accepts them)
-		back.hidden = !changesMayRollBack(view);
-		back.classList.add("small");
-		back.title = `Choose the version of ${file.path} to go back to`;
-		// The whole row opens it, its time and state too
+		// The whole row opens its diff, its time and state too: Roll back… is there, beside the version it brings back
+		// (never straight to the start), so the row needs no button of its own
 		return el("div", { className: "changes-row" },
-			el("button", { type: "button", className: "changes-file", title: `The versions of ${file.path}`, onclick: () => run(() => changesCompare(view, file)) },
+			el("button", { type: "button", className: "changes-file", title: `The versions of /${file.path}`, onclick: () => run(() => changesCompare(view, file)) },
 				svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: file.path.split("/").pop() }),
 					// Its path in the site's folder, so it is known which of the files of that name it is (the whole path on
 					// the server on hover: the folder itself is the site's, known already)
 					el("small", { textContent: `/${file.path}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path })),
 				// When it was changed last, as its time on the disk says (a deleted file has none)
 				file.changed ? el("time", { className: "changes-when", dateTime: new Date(file.changed * 1000).toISOString(), textContent: formatDate(file.changed * 1000) }) : "",
-				el("span", { className: `changes-state tone-${tone}`, textContent: said })), back);
+				el("span", { className: `changes-state tone-${tone}`, textContent: said })));
 	});
 	$("#changes-body").replaceChildren(rows.length ? el("div", { className: "changes-list" }, ...rows)
 		: el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon changes-empty-icon" }, svgIcon("history")),
 			el("strong", { textContent: "Nothing has changed" }),
 			el("span", { textContent: "Every file is as it was at the snapshot. A change made anywhere (Umbraco, SFTP, Files, AI) shows here." })));
-	const accept = tonedButton("Accept changes", "check", "green", () => run(() => changesAccept(view)));
+	// All of them at once, said so: a file's own Accept is in its diff
+	const accept = tonedButton("Accept all changes", "check", "green", () => run(() => changesAccept(view)));
 	accept.classList.add("primary");
 	accept.title = "What is there now becomes the start: the changes are kept in the history, and the list is empty";
+	// An administrator's, as Settings, Changes has them, here where the changes are seen: Clear history… and Turn off
+	// Clear history… only where there is something to clear: more than its start, or files changed since it
+	const clearable = view.snapshots.length > 1 || count > 0;
+	const admin = currentUser.admin && !view.since ? [...(clearable ? [el("li", {}, changesClearButton(view))] : []), el("li", {}, changesOffButton(view))] : [];
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })),
-		...(count && !view.since ? [el("li", {}, accept)] : []));
+		...admin, ...(count && !view.since ? [el("li", {}, accept)] : []));
+}
+// The folder's history cleared, asked as Settings, Changes asks it: it starts again from its files as they are now
+function changesClearButton(view) {
+	const name = bindingLabel(view.env) || view.site.name;
+	const button = tonedButton("Clear history…", "trash", "red", () => run(async () => {
+		if (!(await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history",
+			message: "Every snapshot of its files goes, and with them each file's versions and what Changes lists. It starts again from its files as they are now. It cannot be undone." }))) return;
+		await api("/api/history-sites/clear", { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server });
+		toast(`The history of ${name} is cleared.`, "ok");
+		await changesLoad();
+		changesRecount(view);
+	}));
+	button.title = "Every snapshot goes, and the history starts again from the files as they are now";
+	return button;
+}
+// Changes turned off for the folder, as Settings, Changes does: nothing more is kept (what it has stays, turned on again
+// there), and its card's button goes
+function changesOffButton(view) {
+	const name = bindingLabel(view.env) || view.site.name;
+	const button = tonedButton("Turn off", "x", "red", () => run(async () => {
+		if (!(await ask({ title: `Turn Changes off for ${name}?`, input: false, ok: "Turn off",
+			message: "No more snapshots are taken of its files, and its card has no Changes. What its history holds is kept: Settings, Changes turns it on again." }))) return;
+		await api("/api/history-sites", { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server });
+		changesDialog.close();
+		toast(`Changes is off for ${name}.`, "ok");
+		(view.site.changes_off_envs ||= []).push(view.key);
+		for (const button of document.querySelectorAll(".changes-button")) {
+			if (button.dataset.site === view.site.name && button.dataset.env === view.key || button === view.env.button) button.remove();
+		}
+	}));
+	button.title = "No more snapshots of its files; what its history holds is kept";
+	return button;
+}
+// Its card's count as the list now says, after its history was cleared
+function changesRecount(view) {
+	for (const button of document.querySelectorAll(".changes-button")) {
+		if (!(button.dataset.site === view.site.name && button.dataset.env === view.key || button === view.env.button)) continue;
+		button.querySelector(".count")?.remove();
+		if (view.files.length) button.append(el("span", { className: "count changes-count", textContent: String(view.files.length), title: `${view.files.length} changed` }));
+	}
 }
 // A file's versions (each snapshot it changed in) beside Monaco's diff of the one chosen and now, as Files shows code:
 // the one chosen is what Roll back… brings back. The newest before now is chosen first, never the start by itself
@@ -8058,10 +8099,17 @@ async function changesCompare(view, file) {
 	// (when and why it was made under it), and the one before it is the first to go back to
 	const now = changedNow || (older[0] ? { ...older[0], id: "", same: true } : null);
 	const choices = changedNow ? older : older.slice(1);
-	const back = tonedButton("Back", "back", "gray", () => changesDraw(view));
+	// Close goes back to the list, as Esc does: the file's view has no Back of its own
 	view.back = () => changesDraw(view);
 	const rollback = tonedButton("Roll back…", "undo", "red", () => run(() => changesRollback(view, file, chosen)));
-	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"), el("code", { textContent: file.path })), el("span", { className: "ai-picker-actions" }, rollback, back));
+	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"), el("code", { textContent: `/${file.path}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path })), el("span", { className: "ai-picker-actions" }, rollback));
+	// This file alone accepted here, never the others not seen yet: listed changed (since the start), it leaves the list
+	const listedNow = !view.since && view.files.some((item) => item.path === file.path);
+	const acceptFile = tonedButton("Accept file", "check", "green", () => run(() => changesAccept(view, file)));
+	acceptFile.classList.add("primary");
+	acceptFile.title = `What /${file.path} holds now is accepted: it leaves the list, the other files stay in it`;
+	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", title: "Back to the list of changed files", onclick: () => view.back() })),
+		...(listedNow ? [el("li", {}, acceptFile)] : []));
 	const box = el("div", { className: "changes-diff" });
 	const timeline = el("ol", { className: "changes-versions", ariaLabel: "Versions" });
 	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare" }, timeline, box));
@@ -8095,7 +8143,6 @@ async function changesCompare(view, file) {
 	if (changesView !== view) return;
 	let editor = null, original = null, modified = null, plain = false;
 	const dispose = () => { editor?.dispose(); original?.dispose(); modified?.dispose(); editor = null; original = null; };
-	back.addEventListener("click", dispose);
 	changesDialog.addEventListener("close", dispose, { once: true });
 	view.back = () => { dispose(); changesDraw(view); };
 	const showDiff = async () => {
@@ -8136,17 +8183,25 @@ async function changesRollback(view, file, version) {
 	if (!version) return;
 	const name = file.path.split("/").pop();
 	const when = `${formatDate(version.at * 1000)} (${version.said.replace(/^./, (first) => first.toLowerCase())})`;
-	const what = version.state === "deleted" ? `${file.path} was not there ${when}: it is deleted.` : `${file.path} goes back to how it was ${when}.`;
-	if (!await ask({ title: `Roll back ${name}?`, message: `${what} What it is now is kept as a version first, to go back to. Type ${name} to confirm.`, match: name, danger: true, ok: "Roll back" })) return;
+	const what = version.state === "deleted" ? `/${file.path} was not there ${when}: it is deleted.` : `/${file.path} goes back to how it was ${when}.`;
+	if (!await ask({ title: `Roll back ${name}?`, message: `${what} What it is now is kept as a version first, to go back to, and it leaves the list of changes. Type ${name} to confirm.`, match: name, danger: true, ok: "Roll back" })) return;
 	await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/rollback`, { server: view.server, json: { env: view.key, path: file.path, since: version.id } });
 	toast(`${name} is rolled back.`, "ok");
 	await changesLoad();
 	changesCount(view.site, view.env);
 }
-async function changesAccept(view) {
-	if (!await ask({ title: "Accept the changes?", message: "What is there now becomes the start, and the list is emptied. The changes stay in the history, to compare with and go back to.", input: false, ok: "Accept changes" })) return;
-	await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/accept`, { server: view.server, json: { env: view.key } });
-	toast("The changes are accepted.", "ok");
+async function changesAccept(view, file = null) {
+	if (file) {
+		// One file, seen in its diff: it leaves the list, asked for nothing more (it is kept in the history as it is)
+		await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/accept`, { server: view.server, json: { env: view.key, path: file.path } });
+		toast(`/${file.path} is accepted.`, "ok");
+	} else {
+		const count = view.files.length;
+		if (!await ask({ title: count > 1 ? `Accept all ${count} changed files?` : "Accept all changes?", input: false, ok: "Accept all changes",
+			message: `What is there now becomes the start, and the list is emptied${count > 1 ? `: all ${count} files, also those not looked at` : ""}. The changes stay in the history, to compare with and go back to.` })) return;
+		await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/accept`, { server: view.server, json: { env: view.key } });
+		toast("The changes are accepted.", "ok");
+	}
 	await changesLoad();
 	changesCount(view.site, view.env);
 }

@@ -43,6 +43,69 @@ class HistorySitesTests(unittest.TestCase):
 	def folder(self):
 		return self.namespace["api_history_sites"]()["sites"][0]["folders"][0]
 
+	def test_the_admin_site_has_no_changes(self):
+		"""Its files are Harbor's own state, written all the time: its card showed Changes with them (1.0.294)"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn("(!isTarget(env) || env.path) && !site.admin && !site.changes_off", source)
+		node = next(item for item in ast.parse(APP.read_text()).body if isinstance(item, ast.FunctionDef) and item.name == "history_folder")
+
+		class Refused(Exception):
+			pass
+
+		def abort(code, text=""):
+			raise Refused(code)
+		namespace = {"site_arg": lambda data: data["site"], "ADMIN_SITE": "admin.example.com", "abort": abort,
+			"history_folders": lambda site: {"main": "/var/www/" + site}, "require_site": lambda site, key, action: None}
+		exec(compile(ast.Module(body=[node], type_ignores=[]), "history_folder", "exec"), namespace)
+		with self.assertRaises(Refused):
+			namespace["history_folder"]("admin.example.com", "")
+		self.assertEqual(namespace["history_folder"]("shop.example.com", ""), ("shop.example.com", "main", "/var/www/shop.example.com"))
+
+	def test_a_changed_file_opens_its_diff_and_rolls_back_there(self):
+		"""A changed file's row opens its diff, and has no button of its own: Roll back… is in the diff, beside the version
+		it brings back, not on the row where it only opened the diff anyway (1.0.294)"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		start = source.index("function changesDraw(view)")
+		draw = source[start:source.index("function changesClearButton(view)", start)]
+		self.assertIn('className: "changes-file", title: `The versions of /${file.path}`, onclick: () => run(() => changesCompare(view, file))', draw)
+		rows = draw[draw.index("const rows = view.files.map("):draw.index("$(\"#changes-body\")")]
+		self.assertNotIn("tonedButton(", rows)
+		start = source.index("async function changesCompare(view, file)")
+		# Its path as the list says it, from the site's folder: /Views/Website.cshtml in both
+		self.assertIn("el(\"small\", { textContent: `/${file.path}`", draw)
+		self.assertIn("el(\"code\", { textContent: `/${file.path}`", source[start:start + 3000])
+		self.assertIn('tonedButton("Roll back…", "undo", "red", () => run(() => changesRollback(view, file, chosen)))', source[start:start + 3000])
+
+	def test_accept_in_a_files_diff_accepts_that_file_alone(self):
+		"""Accept in a file's diff accepts that file, never the others not seen yet; the list's says how many it takes
+		(1.0.294)"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		start = source.index("async function changesCompare(view, file)")
+		compare = source[start:source.index("async function changesRollback(", start)]
+		self.assertIn('tonedButton("Accept file", "check", "green", () => run(() => changesAccept(view, file)))', compare)
+		self.assertIn("const listedNow = !view.since && view.files.some((item) => item.path === file.path);", compare)
+		# Close goes back to the list (Esc too), and there is no Back beside Roll back…
+		self.assertIn('textContent: "Close", title: "Back to the list of changed files", onclick: () => view.back()', compare)
+		self.assertNotIn('tonedButton("Back"', compare)
+		self.assertIn("json: { env: view.key, path: file.path }", source)
+		self.assertIn('tonedButton("Accept all changes", "check", "green", () => run(() => changesAccept(view)))', source)
+		app = (ROOT / "admin/app.py").read_text()
+		self.assertIn("site_history.accept(folder, path)", app)
+
+	def test_changes_can_be_cleared_and_turned_off_where_they_are_seen(self):
+		"""An administrator clears a folder's history and turns its Changes off from Changes itself, as Settings does it,
+		through the same calls: never offered to a user (1.0.294)"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn("const admin = currentUser.admin && !view.since ? [...(clearable ? [el(\"li\", {}, changesClearButton(view))] : []), el(\"li\", {}, changesOffButton(view))] : [];", source)
+		# Not left after it was cleared: its start alone with nothing changed has nothing to clear
+		self.assertIn("const clearable = view.snapshots.length > 1 || count > 0;", source)
+		start = source.index("function changesClearButton(view)")
+		body = source[start:source.index("function changesRecount(view)", start)]
+		self.assertIn('api("/api/history-sites/clear", { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server })', body)
+		self.assertIn('api("/api/history-sites", { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server })', body)
+		self.assertIn('tonedButton("Clear history…", "trash", "red"', body)
+		self.assertIn('tonedButton("Turn off", "x", "red"', body)
+
 	def test_an_environment_of_a_site_elsewhere_says_whose_it_is(self):
 		"""Harbor Master left it out only once the overview had read every member: linux-02's environment came and went"""
 		self.assertEqual(self.namespace["api_history_sites"]()["sites"][0]["managed"], "")

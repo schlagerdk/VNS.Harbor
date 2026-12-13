@@ -190,6 +190,85 @@ class KeepAliveTests(unittest.TestCase):
         self.assertIn('* * * * * root /usr/bin/python3 "/vns/apache/lib/keep_alive.py"', cron.read_text())
         self.assertEqual(cron.stat().st_mode & 0o777, 0o644)
 
+    def test_after_a_reboot_each_site_is_asked_until_it_answers(self):
+        """The sites woken as soon as the server is up (harbor-wake.service), each asked again while its app starts:
+        not refused, not a 5xx; a redirect or login is an answer. One that never answers is given up on (1.0.294)"""
+        self.site("slow.test", "/usr/lib/dotnet/dotnet app.dll --urls http://127.0.0.1:4001")
+        self.site("login.test", "/var/www/login.test/venv/bin/gunicorn --bind 127.0.0.1:4002 app:app")
+        self.site("html.test")
+        # An environment in its site's folder: its own sandboxed service and Apache configuration, by its name
+        (self.units / "production-login.test.service").write_text(
+            "RootDirectory=/var/lib/vns-roots/production-login.test\nExecStart=/usr/lib/dotnet/dotnet x.dll --urls http://localhost:4005\n")
+        (self.configs / "production-login.test.conf").write_text("<VirtualHost *:80>\nServerName production-login.test\n")
+        (self.units / "other.service").write_text("ExecStart=/usr/bin/python3 -m http.server 127.0.0.1:4006\n")
+        tries = {}
+        now = [0.0]
+        lock = threading.Lock()
+
+        def answer(request, timeout=None):
+            port = request.full_url.split(":")[2].rstrip("/")
+            with lock:
+                tries[port] = tries.get(port, 0) + 1
+                count = tries[port]
+            if port == "4001" and count == 1:
+                raise ConnectionRefusedError("starting")
+            if port == "4001" and count == 2:
+                raise helper.urllib.error.HTTPError(request.full_url, 503, "starting", {}, io.BytesIO())
+            if port == "4002":
+                raise helper.urllib.error.HTTPError(request.full_url, 302, "login", {}, io.BytesIO())
+            if port == "4003":
+                raise ConnectionRefusedError("never")
+            response = Mock()
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            return response
+
+        def pause(seconds):
+            with lock:
+                now[0] += seconds
+        opener = Mock()
+        opener.open.side_effect = answer
+        output = io.StringIO()
+        with patch("sys.stdout", output):
+            self.assertTrue(helper.wake(self.web, self.units, self.configs, config=self.root / "none.json", opener=opener,
+                                        clock=lambda: now[0], pause=pause))
+        self.assertEqual(tries["4001"], 3)
+        self.assertEqual(tries["4002"], 1)
+        self.assertNotIn("html.test", output.getvalue())
+        self.assertIn("production-login.test: awake after 0s", output.getvalue())
+        self.assertEqual(tries.get("4005"), 1)
+        self.assertNotIn("4006", tries)
+        self.assertIn("slow.test: awake after 6s", output.getvalue())
+        # One that never answers is asked until the deadline, then given up on
+        dead = helper.urllib.request.Request("http://127.0.0.1:4003/")
+        now[0] = 0.0
+        self.assertIsNone(helper.wake_one("dead.test", dead, opener, helper.WAKE_FOR, clock=lambda: now[0], pause=pause))
+        # Every 3 seconds from the start to the deadline, both asked
+        self.assertEqual(tries["4003"], helper.WAKE_FOR // 3 + 1)
+
+    def test_the_sites_are_not_woken_while_keep_alive_is_off(self):
+        config = self.root / "settings.json"
+        helper.save({"enabled": False, "interval_minutes": 5}, config)
+        self.site("app.test", "/usr/lib/dotnet/dotnet app.dll --urls http://127.0.0.1:4001")
+        opener = Mock()
+        with patch("sys.stdout", io.StringIO()):
+            self.assertTrue(helper.wake(self.web, self.units, self.configs, config=config, opener=opener))
+        opener.open.assert_not_called()
+
+    def test_the_wake_service_starts_with_the_server_without_holding_up_its_boot(self):
+        unit = self.root / "harbor-wake.service"
+        asked = []
+        helper.install_wake("/opt/harbor/current/lib/keep_alive.py", unit, run=lambda command, **kwargs: asked.append(command))
+        text = unit.read_text()
+        self.assertIn("ExecStart=/usr/bin/python3 /opt/harbor/current/lib/keep_alive.py --wake", text)
+        self.assertIn("Type=exec", text)
+        self.assertIn("WantedBy=multi-user.target", text)
+        self.assertEqual(asked, [["systemctl", "daemon-reload"], ["systemctl", "enable", "harbor-wake.service"]])
+        # Again unchanged: only enabled, no reload
+        asked.clear()
+        helper.install_wake("/opt/harbor/current/lib/keep_alive.py", unit, run=lambda command, **kwargs: asked.append(command))
+        self.assertEqual(asked, [["systemctl", "enable", "harbor-wake.service"]])
+
     def test_ambiguous_port_is_reported_not_silently_skipped(self):
         self.site("broken.test", "/usr/lib/dotnet/dotnet app.dll")
         output = io.StringIO()

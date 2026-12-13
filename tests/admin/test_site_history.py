@@ -218,6 +218,57 @@ class SiteHistoryTests(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			site_history.versions(self.site, "../outside.txt")
 
+	def test_a_file_accepted_on_its_own_leaves_the_list_and_the_others_stay(self):
+		"""Accept in a file's diff accepts that file alone: the others, not looked at yet, stay listed. Changed again it
+		is listed again; a whole Accept (a new start) forgets it (1.0.294)"""
+		site_history.ensure(self.site)
+		home = self.site / "Views" / "Home.cshtml"
+		home.write_text("<h1>Changed</h1>\n")
+		(self.site / "appsettings.json").write_text('{"a": 2}\n')
+		site_history.accept(self.site, "Views/Home.cshtml")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		# Its change kept in the history: its versions have it
+		self.assertEqual(site_history.versions(self.site, "Views/Home.cshtml")[0]["reason"], "accept-file")
+		home.write_text("<h1>Again</h1>\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json", "Views/Home.cshtml"])
+		site_history.accept(self.site, "Views/Home.cshtml")
+		# Changed back to what the start had: a change from what was accepted, so it is listed (1.0.294)
+		home.write_text("<h1>Hello</h1>\n")
+		self.assertEqual(site_history.changes(self.site)[-1], {"path": "Views/Home.cshtml", "state": "modified", "changed": int(home.stat().st_mtime)})
+		site_history.accept(self.site, "Views/Home.cshtml")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		# Accepted deleted, then made again: new since it was accepted
+		(self.site / "appsettings.json").unlink()
+		site_history.accept(self.site, "appsettings.json")
+		self.assertEqual(site_history.changes(self.site), [])
+		(self.site / "appsettings.json").write_text('{"a": 1}\n')
+		self.assertEqual([(item["path"], item["state"]) for item in site_history.changes(self.site)], [("appsettings.json", "added")])
+		site_history.accept(self.site)
+		self.assertEqual(site_history.changes(self.site), [])
+		self.assertEqual(site_history.accepted(self.site), {})
+		# Accepted deleted: gone from the list while it stays gone
+		(self.site / "appsettings.json").unlink()
+		site_history.accept(self.site, "appsettings.json")
+		self.assertEqual(site_history.changes(self.site), [])
+		with self.assertRaises(ValueError):
+			site_history.accept(self.site, "../outside.txt")
+
+	def test_a_file_rolled_back_to_an_older_version_is_accepted(self):
+		"""Rolled back to a version before the start, the file holds what was chosen: it leaves the list, the others
+		stay, and what it was is a version to go back to (1.0.294)"""
+		site_history.ensure(self.site)
+		home = self.site / "Views" / "Home.cshtml"
+		home.write_text("<h1>One</h1>\n")
+		older = site_history.snapshot(self.site, "auto")
+		home.write_text("<h1>Two</h1>\n")
+		site_history.accept(self.site)
+		home.write_text("<h1>Three</h1>\n")
+		(self.site / "appsettings.json").write_text('{"a": 2}\n')
+		self.assertEqual(site_history.rollback(self.site, "Views/Home.cshtml", older), "restored")
+		self.assertEqual(home.read_text(), "<h1>One</h1>\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		self.assertIn("rollback", [version["reason"] for version in site_history.versions(self.site, "Views/Home.cshtml")])
+
 	def test_snapshots_older_than_the_months_kept_go_and_the_one_at_the_limit_is_the_first(self):
 		"""Settings' cleanup: the snapshots before the limit go, the one at the limit stays as the history's first (the
 		folder as it was then), nothing after it changes, the files only they held are packed away, and the history goes

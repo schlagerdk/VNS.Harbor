@@ -2,6 +2,23 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.294] - Unreleased
+
+### Added
+- Every .NET and Python site, and each environment of one on this server (in its site's folder, or one of a site on another server), is woken as soon as the server has started (harbor-wake.service, installed and turned on by the update), not when the keep-alive job comes round: each is asked every 3 seconds until its app answers (a redirect or a login counts, a 5xx does not yet), a few side by side, for at most 10 minutes. It does not hold up the boot, reports nothing (keep-alive does that, as always), and does nothing while keep-alive is turned off. `keep_alive.py --wake` does the same by hand.
+
+### Fixed
+- Reboot… (Health, and a server's on Servers) does not reboot a server Proxmox has locked, a backup above all: it says what Proxmox is doing and to reboot when that is done. A container stopped during its backup cannot start again until the backup is over, and stayed down for its length. The admin no longer falls back to a reboot inside the server then.
+- A user's shell (Terminal, as their own Linux user) says No access to what is not theirs: an administrator's command (reboot, shutdown and the rest of sbin), sudo, su, and systemctl's changes to the server (reboot, restart, enable and the like; status and the logs still answer). A command that is not there is said as bash says it, without Ubuntu's command-not-found, which could not read apt in the shell's sandbox and printed its warnings. rm of the whole system (rm -rf / and --no-preserve-root), a folder right under it, /var/www or a site's own folder says No access too; files in their sites are still theirs to remove. These are messages, not the guard: the shell's sandbox is (the system read-only, only their own sites and home theirs). An administrator's shell and root's on the server are left as they are.
+- The admin site's card no longer has Changes: its files are Harbor's own state (its settings, logins, usage), written all the time, and their history is not kept; it is refused there too.
+- Changes has Clear history… and Turn off for an administrator, beside Accept changes: the folder's history cleared, or its Changes turned off (its card's button goes; what its history holds is kept), as Settings, Changes does it, without going there. Clear history… is shown only when there is something to clear (more than its start, or files changed), so it is gone once cleared.
+- A user's shell and their AI no longer reach the server's shared /run/lock and /run/screen: a user could make Harbor's lock file there first and hold it, and Harbor would have waited for it before changing Apache.
+- A changed file in Changes has no Roll back… on its row, which only opened its diff as a click on the row does: Roll back… is in the diff, beside the version it brings back.
+- A file's diff in Changes says its path as the list does, from the site's folder (/Views/Website.cshtml, not Views/Website.cshtml).
+- Accept in a file's diff in Changes accepts that file alone, not every changed file at once before the others were seen: it leaves the list, kept in the history, until it changes again. The list's is Accept all changes, and asks with how many it takes. A file rolled back is accepted too: the version gone back to was chosen, so it leaves the list. A file accepted alone is compared with what it held then, so a change back to what the start had is listed too.
+- In a file's diff in Changes, Close goes back to the list, as Esc does, and the Back button beside Roll back… is gone.
+- The Made by chip beside a site's name is as tall as the badges beside it, so their tops and bottoms line up.
+
 ## [1.0.293] - 2026-12-13
 
 ### Changed

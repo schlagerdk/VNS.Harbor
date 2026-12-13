@@ -77,6 +77,30 @@ def site_url(name, configs=Path("/etc/apache2/sites-available")):
     return f"{'https' if ':443>' in config else 'http'}://{binding[1]}/" if binding else None
 
 
+def dynamic_command(service):
+    """The command a site's service runs, when it is a site of its own here (.NET or Python): None for one that is not"""
+    if not service.is_file():
+        return None
+    command = re.search(r"(?m)^ExecStart=(.+)$", service.read_text(encoding="utf-8"))
+    return command[1] if command and re.search(r"(?:/dotnet\s|/gunicorn\s|/python3?\s)", command[1]) else None
+
+
+def local_request(name, command, configs):
+    """The request that reaches a site's own app on its loopback port, as Apache sends it on: (request, config)"""
+    ports = set(re.findall(r"(?:localhost|127\.0\.0\.1):(\d+)", command))
+    if len(ports) != 1 or not 1 <= int(next(iter(ports))) <= 65535:
+        raise ValueError("Active webservice has no unambiguous loopback HTTP port")
+    config = (configs / (name + ".conf")).read_text(encoding="utf-8")
+    binding = re.search(r"(?m)^\s*ServerName\s+(\S+)", config)
+    if not binding:
+        raise ValueError("Apache configuration has no binding")
+    request = urllib.request.Request(
+        "http://127.0.0.1:" + next(iter(ports)) + "/",
+        headers={"Host": binding[1], "X-Forwarded-Proto": "https" if ":443>" in config else "http",
+                 "User-Agent": "VNS-KeepAlive", "Cache-Control": "no-cache"})
+    return request, config
+
+
 def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                configs=Path("/etc/apache2/sites-available"), results=None, certificates=None):
     """Request each active site here. With results, what is wrong with each is added to it: {name, problems}."""
@@ -88,12 +112,8 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
             continue
         try:
             unit = service_name(folder.name) + ".service"
-            service = services / unit
-            if not service.is_file():
-                continue
-            text = service.read_text(encoding="utf-8")
-            command = re.search(r"(?m)^ExecStart=(.+)$", text)
-            if not command or not re.search(r"(?:/dotnet\s|/gunicorn\s|/python3?\s)", command[1]):
+            command = dynamic_command(services / unit)
+            if not command:
                 continue
             state = subprocess.run(["systemctl", "is-active", unit], capture_output=True,
                                    text=True, timeout=10)
@@ -109,17 +129,8 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                 continue
             if state.returncode != 0:
                 raise RuntimeError("Could not read service state")
-            ports = set(re.findall(r"(?:localhost|127\.0\.0\.1):(\d+)", command[1]))
-            if len(ports) != 1 or not 1 <= int(next(iter(ports))) <= 65535:
-                raise ValueError("Active webservice has no unambiguous loopback HTTP port")
-            config = (configs / (folder.name + ".conf")).read_text(encoding="utf-8")
+            request, config = local_request(folder.name, command, configs)
             binding = re.search(r"(?m)^\s*ServerName\s+(\S+)", config)
-            if not binding:
-                raise ValueError("Apache configuration has no binding")
-            request = urllib.request.Request(
-                "http://127.0.0.1:" + next(iter(ports)) + "/",
-                headers={"Host": binding[1], "X-Forwarded-Proto": "https" if ":443>" in config else "http",
-                         "User-Agent": "VNS-KeepAlive", "Cache-Control": "no-cache"})
             problems = {}
             try:
                 with opener.open(request, timeout=15) as response:
@@ -300,6 +311,95 @@ def environment_states(state=STATE, max_age=1800):
             and isinstance(value.get("checked"), int) and 0 <= now - value["checked"] <= max_age}
 
 
+# After the server starts: every site woken at once, each asked again until it answers (its app may still be starting),
+# a few side by side; given up on after WAKE_FOR. Nothing is reported: the keep-alive job does that, as always
+WAKE_FOR = 10 * 60
+WAKE_SIDE_BY_SIDE = 6
+
+
+def wake_one(name, request, opener, deadline, clock=time.monotonic, pause=time.sleep):
+    """One site asked until its app answers (a redirect or a login is an answer; a 5xx is not yet): seconds it took, or
+    None when it did not by the deadline"""
+    began = clock()
+    while True:
+        try:
+            with opener.open(request, timeout=60) as response:
+                response.read(1)
+            return clock() - began
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code < 500:
+                return clock() - began
+        except (OSError, urllib.error.URLError):
+            pass
+        if clock() + 3 > deadline:
+            return None
+        pause(3)
+
+
+def wake(web_root=Path("/var/www"), services=Path("/etc/systemd/system"), configs=Path("/etc/apache2/sites-available"),
+         config=CONFIG, opener=None, clock=time.monotonic, pause=time.sleep):
+    """Every .NET and Python site and environment here woken right after the server starts (harbor-wake.service), not when the
+    keep-alive job comes round: their first request is the slow one (Umbraco builds its caches and views). Not when
+    keep-alive is turned off. Whether every one answered"""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        if not load(config)["enabled"]:
+            print("Keep-alive is turned off: the sites are not woken.")
+            return True
+    except (OSError, ValueError):
+        pass
+    opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    sites = []
+    seen = set()
+    for folder in sorted(web_root.iterdir()) if web_root.is_dir() else []:
+        if not folder.is_dir() or folder.is_symlink():
+            continue
+        try:
+            unit = service_name(folder.name)
+            command = dynamic_command(services / (unit + ".service"))
+            if command:
+                seen.add(unit)
+                sites.append((folder.name, local_request(folder.name, command, configs)[0]))
+        except (OSError, ValueError) as exc:
+            print(f"{folder.name}: not woken: {exc}", file=sys.stderr)
+    # The environments here too, in a folder of their site's (mhs.dk/_production): each a sandboxed service of its own,
+    # with an Apache configuration by the service's name
+    for service in sorted(services.glob("*.service")) if services.is_dir() else []:
+        unit = service.name[:-len(".service")]
+        try:
+            if unit in seen or not re.search(r"(?m)^RootDirectory=/var/lib/vns-roots/", service.read_text(encoding="utf-8")):
+                continue
+            command = dynamic_command(service)
+            if command and (configs / (unit + ".conf")).is_file():
+                sites.append((unit, local_request(unit, command, configs)[0]))
+        except (OSError, ValueError) as exc:
+            print(f"{unit}: not woken: {exc}", file=sys.stderr)
+    deadline = clock() + WAKE_FOR
+    with ThreadPoolExecutor(max_workers=max(1, min(WAKE_SIDE_BY_SIDE, len(sites)))) as pool:
+        took = list(pool.map(lambda site: wake_one(site[0], site[1], opener, deadline, clock, pause), sites))
+    for (name, _), seconds in zip(sites, took):
+        print(f"{name}: {'awake after %ds' % seconds if seconds is not None else 'did not answer within %d minutes' % (WAKE_FOR // 60)}")
+    return all(seconds is not None for seconds in took)
+
+
+WAKE_UNIT = Path("/etc/systemd/system/harbor-wake.service")
+
+
+def install_wake(script, unit=WAKE_UNIT, run=subprocess.run):
+    """The service that wakes the sites each time the server starts. Started without holding up the boot (exec, not
+    oneshot): the sites' own services start as they always do, and are asked until they answer"""
+    text = ("[Unit]\nDescription=Harbor: wake every site as soon as the server has started\n"
+            "Wants=network-online.target\nAfter=network-online.target apache2.service\n\n"
+            f"[Service]\nType=exec\nExecStart=/usr/bin/python3 {script} --wake\nTimeoutStartSec=15min\n\n"
+            "[Install]\nWantedBy=multi-user.target\n")
+    if not unit.is_file() or unit.read_text(encoding="utf-8") != text:
+        unit.write_text(text, encoding="utf-8")
+        unit.chmod(0o644)
+        run(["systemctl", "daemon-reload"], check=False)
+    run(["systemctl", "enable", unit.name], check=False, capture_output=True)
+
+
 def run(config=CONFIG, state=STATE):
     settings = load(config)
     if not settings["enabled"]:
@@ -345,17 +445,22 @@ def install(config=CONFIG, cron=Path("/etc/cron.d/vns-keep-alive")):
         f'* * * * * root /usr/bin/python3 "{script}" 2>&1 | /usr/bin/logger -t vns-keep-alive\n',
         encoding="utf-8")
     cron.chmod(0o644)
+    if cron == Path("/etc/cron.d/vns-keep-alive"):
+        install_wake(script)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true")
+    parser.add_argument("--wake", action="store_true", help="wake every site now, each asked until it answers (run after the server starts)")
     parser.add_argument("--test-report", action="store_true", help="check every site now, mail a test report, and print it as JSON")
     args = parser.parse_args()
     try:
         if args.install:
             install()
             return 0
+        if args.wake:
+            return 0 if wake() else 1
         if args.test_report:
             found = []
             warm_sites(results=found)

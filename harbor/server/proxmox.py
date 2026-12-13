@@ -39,6 +39,11 @@ class ProxmoxError(Exception):
 	"""Proxmox said no, or was not reached: its message, for the admin to show"""
 
 
+class Busy(ProxmoxError):
+	"""Proxmox has the VM or container locked (a backup, a migration, a snapshot): it is not rebooted now. A container
+	stopped while it is backed up cannot start again until the backup is done (1.0.294)"""
+
+
 class TokensLeft(ProxmoxError):
 	"""Harbor's user has tokens besides this server's: another Harbor server's, or one left there (made by hand). others:
 	their names, to be removed with the user only when that is chosen"""
@@ -1157,10 +1162,28 @@ def waits_for_reboot(body, settings, path, connection=None):
 	return all(str(pending.get(key, config.get(key))) == str(value) for key, value in body.items() if key != "delete")
 
 
+# What Proxmox's locks are doing, as said when a reboot waits for one
+LOCKS = {"backup": "is being backed up", "migrate": "is being moved to another node", "snapshot": "is having a snapshot taken",
+	"snapshot-delete": "is having a snapshot deleted", "rollback": "is being rolled back to a snapshot", "clone": "is being cloned",
+	"disk": "is having a disk moved"}
+
+
+def locked(settings, guest, connection=None):
+	"""What Proxmox's lock on the VM or container says it is doing (\"\" when it has none)"""
+	status = call(settings, "GET", f"/nodes/{guest['node']}/{guest['kind']}/{guest['vmid']}/status/current", connection=connection) or {}
+	lock = str(status.get("lock") or "")
+	return LOCKS.get(lock, f"is locked in Proxmox ({lock})") if lock else ""
+
+
 def restart(settings, guest, connection=None):
 	"""A VM or container restarted by Proxmox, as its Reboot button does: shut down and started again, so what waits in
 	its config for a restart (CPUs, sockets, hotplug) is taken in. A restart inside it keeps its VM running, and takes
-	none of it. Proxmox's task, not waited for"""
+	none of it. Proxmox's task, not waited for. Not while Proxmox has it locked (Busy): stopped during a backup, a
+	container stays down until the backup is done"""
+	doing = locked(settings, guest, connection)
+	if doing:
+		kind = "VM" if guest["kind"] == "qemu" else "container"
+		raise Busy(f"{guest.get('name') or 'It'} {doing} in Proxmox ({kind} {guest['vmid']} on {guest['node']}): reboot it when that is done.")
 	return call(settings, "POST", f"/nodes/{guest['node']}/{guest['kind']}/{guest['vmid']}/status/reboot", {}, connection)
 
 

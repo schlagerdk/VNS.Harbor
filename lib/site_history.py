@@ -87,7 +87,7 @@ MAX_FILE = 5 * 1024 * 1024
 SNAPSHOTS_SHOWN = 60
 REASONS = {"start": "History started", "ai": "Before an AI message", "publish-before": "Before a publish",
            "publish-after": "After a publish", "nightly": "Nightly", "accept": "Accepted", "rollback": "Before a rollback",
-           "auto": "Changed"}
+           "auto": "Changed", "accept-file": "A file accepted"}
 # The snapshots the list of changes starts from: the others are versions between them
 STARTS = ("start", "accept", "publish-after")
 # A file's versions listed
@@ -238,6 +238,52 @@ def known(folder, since):
 	return found.stdout.strip() if found.returncode == 0 else ""
 
 
+def accepted_file(folder):
+	return os.path.join(git_dir(folder), "accepted.json")
+
+
+def accepted(folder):
+	"""The files accepted one by one since the start: path to what it held then (its blob, "" for one deleted). Those
+	of an older start are gone with it"""
+	try:
+		with open(accepted_file(folder)) as handle:
+			data = json.load(handle)
+	except (OSError, ValueError):
+		return {}
+	return data.get("files", {}) if data.get("start") == start(folder) else {}
+
+
+def blob_of(folder, path):
+	"""What a file holds now as git would keep it (its blob id), "" when it is not there"""
+	full = inside(folder, path)
+	if not full or not os.path.lexists(full):
+		return ""
+	found = git(folder, "hash-object", "--", path, check=False)
+	return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def accept(folder, path=""):
+	"""What is there now accepted: the whole folder (a new start: the list is emptied), or one file of it, left out of
+	the list while it holds what it holds now. Either way kept first as a snapshot, so it is in the history"""
+	if not path:
+		snapshot(folder, "accept", force=True)
+		return
+	if not inside(folder, path):
+		raise ValueError("Unknown file")
+	snapshot(folder, "accept-file")
+	mark_accepted(folder, path)
+
+
+def mark_accepted(folder, path):
+	"""A file left out of the list while it holds what it holds now (a rollback's: its snapshot is the one before)"""
+	files = accepted(folder)
+	files[path] = blob_of(folder, path)
+	saved = accepted_file(folder)
+	with open(saved + ".tmp", "w") as handle:
+		json.dump({"start": start(folder), "files": files}, handle)
+	os.replace(saved + ".tmp", saved)
+
+
 def changes(folder, since=""):
 	"""The files that differ from a snapshot now: path, state (modified, added, deleted) and when each was last changed
 	(its time on the disk; none for one deleted)"""
@@ -250,12 +296,21 @@ def changes(folder, since=""):
 	git(folder, "reset", "-q", check=False)
 	large = set(large_files(folder))
 	words = found.stdout.split("\0")
-	listed = []
+	states = {}
 	for index in range(0, len(words) - 1, 2):
 		code, path = words[index], words[index + 1]
-		if not path or path in large:
-			continue
-		state = {"M": "modified", "A": "added", "D": "deleted", "T": "modified"}.get(code[:1], "modified")
+		if path and path not in large:
+			states[path] = {"M": "modified", "A": "added", "D": "deleted", "T": "modified"}.get(code[:1], "modified")
+	# Since the start: a file accepted on its own (or rolled back) is compared with what it held then, not with the
+	# start: listed when it differs from that, also when it went back to what the start had
+	for path, held in (accepted(folder) if base == start(folder) else {}).items():
+		now = blob_of(folder, path)
+		if now == held:
+			states.pop(path, None)
+		elif path not in large:
+			states[path] = "added" if not held else "deleted" if not now else "modified"
+	listed = []
+	for path, state in states.items():
 		try:
 			changed = int(os.lstat(os.path.join(folder, path)).st_mtime) if state != "deleted" else None
 		except OSError:
@@ -333,7 +388,8 @@ def compare(folder, path, since=""):
 def rollback(folder, path, since=""):
 	"""A file as it was at the snapshot: changed back, made again, or (new since) removed. It keeps the owner and mode
 	it had; one made again gets its folder's owner. What it was is kept first as a snapshot (Before a rollback), so a
-	rollback can be undone from the file's versions"""
+	rollback can be undone from the file's versions. The version gone back to is chosen, so it is accepted: the file
+	leaves the list of changes (the others stay in it)"""
 	base = known(folder, since)
 	full = inside(folder, path)
 	if not base or not full:
@@ -343,6 +399,7 @@ def rollback(folder, path, since=""):
 	if not existed:
 		if os.path.isfile(full) or os.path.islink(full):
 			os.remove(full)
+		mark_accepted(folder, path)
 		return "removed"
 	before = os.lstat(full) if os.path.lexists(full) else None
 	parent = os.path.dirname(full)
@@ -366,6 +423,7 @@ def rollback(folder, path, since=""):
 			os.chown(full, owner.st_uid, owner.st_gid)
 	except OSError:
 		pass
+	mark_accepted(folder, path)
 	return "restored" if before is not None else "made"
 
 

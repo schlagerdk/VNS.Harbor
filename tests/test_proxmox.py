@@ -405,6 +405,29 @@ class ProxmoxTests(unittest.TestCase):
 			self.assertIn("VM ID 201 is taken", "\n".join(system.said))
 			self.assertFalse(any(path.endswith("/clone") for _, path, _ in fake.calls))
 
+	def test_no_reboot_while_proxmox_has_it_locked(self):
+		"""Rebooted during its backup, a container stopped and could not start until the backup was done
+		(1.0.294): Reboot… waits for the lock, and says why"""
+		lock = {"value": "backup"}
+		asked = []
+
+		class Fake(FakeProxmox):
+			def request(self, method, path, body=None):
+				asked.append((method, path))
+				if path == "/nodes/pve02/lxc/301/status/current":
+					return 200, "OK", json.dumps({"data": {"status": "running", "lock": lock["value"]}})
+				return super().request(method, path, body)
+		guest = {"kind": "lxc", "vmid": 301, "node": "pve02", "name": "web-01"}
+		with self.assertRaisesRegex(proxmox.Busy, r"web-01 is being backed up in Proxmox \(container 301 on pve02\): reboot it when that is done"):
+			proxmox.restart(SETTINGS, guest, Fake())
+		self.assertNotIn(("POST", "/nodes/pve02/lxc/301/status/reboot"), asked)
+		lock["value"] = "fancy"
+		with self.assertRaisesRegex(proxmox.Busy, r"is locked in Proxmox \(fancy\)"):
+			proxmox.restart(SETTINGS, guest, Fake())
+		lock["value"] = None
+		proxmox.restart(SETTINGS, guest, Fake())
+		self.assertIn(("POST", "/nodes/pve02/lxc/301/status/reboot"), asked)
+
 	def test_a_server_s_health_and_its_move_to_another_node(self):
 		calls = []
 
