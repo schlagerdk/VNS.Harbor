@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.298] - 2026-12-13
+
+### Fixed
+- An internal address that more than one forward comes to (two services on one machine) has a line each in Network, as the public address they come from has, not their names and addresses side by side on one.
+
 ## [1.0.297] - 2026-12-13
 
 ### Added

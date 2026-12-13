@@ -357,6 +357,22 @@ class ListedTests(unittest.TestCase):
 		self.assertEqual(json.loads(result.stdout), ["10.3.0.12", "10.3.0.100"])
 		self.assertEqual(vlan3["next_free"], "10.3.0.2")
 
+	def test_an_address_two_forwards_come_to_has_a_line_each(self):
+		"""Plex and Sabnzbd on one machine stood side by side on one line inside, while the public address had a line each"""
+		import json
+		import re
+		import subprocess
+		found = store()
+		network.edit_address(found, {"ip": "192.0.2.40", "name": "Plex", "forward": "10.3.0.50", "ports": "32400"})
+		network.edit_address(found, {"ip": "192.0.2.40", "name": "Sabnzbd", "forward": "10.3.0.50", "ports": "8080"})
+		vlan3 = next(item for item in network.overview(found)["networks"] if item["name"] == "VLAN3")
+		source = (ROOT / "admin/static/app.js").read_text()
+		lifted = re.search(r"\n(const networkListed = .*?\n)(?=function )", source, re.S).group(1)
+		shown = "networkListed(%s).map((item) => [item.ip, item.forwarded_from.map((from) => from.name)])" % json.dumps(vlan3)
+		result = subprocess.run(["node", "-e", lifted + f"console.log(JSON.stringify({shown}))"], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(sorted(json.loads(result.stdout)), [["10.3.0.50", ["Plex"]], ["10.3.0.50", ["Sabnzbd"]]])
+
 
 class ReservedRangeTests(unittest.TestCase):
 	"""A range set aside in a network (DHCP's: 10.3.0.100-199): one line, not free, not offered; an address in it that

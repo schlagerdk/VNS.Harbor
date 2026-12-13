@@ -25382,8 +25382,13 @@ const networkSpan = (first, last) => !last || last === first ? first
 	: `${first}–${first.split(".").slice(0, 3).join(".") === last.split(".").slice(0, 3).join(".") ? last.split(".").pop() : last}`;
 // What a network's table lists: the addresses used and the ranges set aside. The network address, the broadcast and a
 // gateway nothing more is known of are said in the card's head; what is free in its state and Add address…
+// An internal address more than one forward comes to (Plex and Sabnzbd on one machine): a line each, as the public
+// address they come from has, not both names and addresses side by side on one
 const networkListed = (network) => (network.listed || []).filter((item) => !item.free && item.role !== "network" && item.role !== "broadcast"
-	&& !(item.role === "gateway" && !item.written && !(item.servers || []).length));
+	&& !(item.role === "gateway" && !item.written && !(item.servers || []).length))
+	.flatMap((item) => !item.written && (item.forwarded_from || []).length > 1
+		? item.forwarded_from.map((from) => ({ ...item, forwarded_from: [from], servers: (item.servers || []).filter((server) => !from.name || server.name === from.name) }))
+		: [item]);
 // A network folded away to its head, as a server's sites are (serverFold): by its chevron or its head, kept in this
 // browser; Find opens one while it finds something in it
 let foldedNetworks = new Set();
