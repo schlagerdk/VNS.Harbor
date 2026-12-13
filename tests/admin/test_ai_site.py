@@ -74,6 +74,28 @@ class AiSiteTests(unittest.TestCase):
 			[{"kind": "tool_error", "text": "denied"}])
 		self.assertEqual(events({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}), [{"kind": "done", "error": ""}])
 
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_a_safety_refusal_is_shown_as_not_run_not_as_a_failure(self):
+		"""The bug: a command Claude Code's safety check refused (one it could not read for sure, with no rm in it) showed
+		in red with its words about rm -rf /, as if something had failed; it was only not run, and Claude went on"""
+		source = (APP.parent / "static/app.js").read_text()
+		line = next(line for line in source.splitlines() if line.startswith("const AI_SAFETY_REFUSAL = "))
+		start = source.index("function aiEvent(event) {")
+		harness = line + "\n" + r"""
+const el = (tag, props, ...children) => ({ className: props.className, textContent: props.textContent, text: children.map((child) => child.textContent || "").join("") });
+const svgIcon = (name) => ({ icon: name });
+const AI_TOOL_ICONS = {};
+const aiMarkdown = () => ({});
+""" + source[start:source.index("\n}\n", start) + 3] + r"""
+const said = "Permission for this command was denied by a built-in Claude Code safety check, not by the user. The check stops removals";
+const refused = aiEvent({ kind: "tool_error", text: said });
+if (refused.className !== "ai-tool refused" || !refused.text.startsWith("Not run")) throw new Error(JSON.stringify(refused));
+const failed = aiEvent({ kind: "tool_error", text: "denied" });
+if (failed.className !== "ai-tool error") throw new Error(JSON.stringify(failed));
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_a_chat_goes_on_where_it_was_when_opened_again(self):
 		"""Closed and opened again, or the admin restarted: its words, and its session to resume with"""
 		import hashlib
@@ -664,6 +686,42 @@ class AiUsageTests(unittest.TestCase):
 			self.assertEqual(names["ai_usage"](folder), [])
 			self.assertEqual(len(asked), 1)
 
+	def test_a_run_out_token_is_renewed_by_claude_code_before_its_use_is_asked(self):
+		"""The bug: Profile on the server with the login showed no use once its token (8 hours) had run out, as it does
+		when Claude is not used for a while. Claude Code renews it (its /usage), never Harbor; one that fails waits"""
+		import json
+		import time
+		import types
+		ran, handed = [], []
+		with tempfile.TemporaryDirectory() as folder:
+			login = Path(folder, ".credentials.json")
+
+			def write(expires):
+				login.write_text(json.dumps({"claudeAiOauth": {"accessToken": "tok", "refreshToken": "ref", "expiresAt": expires * 1000}}))
+
+			def run(command, **kwargs):
+				ran.append((command, kwargs["env"]["CLAUDE_CONFIG_DIR"]))
+				if renews:
+					write(time.time() + 8 * 3600)
+			names = lifted("ai_login_expired", "ai_renew", "AI_RENEW_WAIT", "AI_RENEWED", "AI_USAGE", os=os, json=json, time=time,
+						   subprocess=types.SimpleNamespace(run=run, SubprocessError=Exception), ai_hand_over=handed.append)
+			env = {"CLAUDE_CONFIG_DIR": folder, "PATH": "/usr/bin"}
+			write(time.time() + 3600)
+			names["ai_renew"]("/claude", env)
+			self.assertEqual(ran, [])
+			write(time.time() - 3600)
+			renews = True
+			names["ai_renew"]("/claude", env)
+			self.assertEqual(ran, [(["/claude", "-p", "/usage"], folder)])
+			self.assertEqual(handed, [os.path.basename(folder)])
+			self.assertFalse(names["ai_login_expired"](folder))
+			# One that could not be renewed is not tried again at once
+			write(time.time() - 3600)
+			renews = False
+			names["ai_renew"]("/claude", env)
+			names["ai_renew"]("/claude", env)
+			self.assertEqual(len(ran), 2)
+
 
 	@unittest.skipUnless(shutil.which("node"), "Needs node")
 	def test_profile_lists_claude_on_every_member_also_one_closed_to_new_sites_or_without_a_web_server(self):
@@ -678,6 +736,10 @@ const joinedMembers = () => ["test", "kept", "sql"];
 const takesNoSites = (server) => [...currentUser.members_no_web, ...currentUser.members_closed].includes(server);
 const got = JSON.stringify(aiServers());
 if (got !== JSON.stringify(["", "test", "kept", "sql"])) throw new Error(got);
+// On a site of a member: still every server, the master's own login first, not that member's alone
+serverContext = "test";
+const onSite = JSON.stringify(aiServers());
+if (onSite !== got) throw new Error(onSite);
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)

@@ -13436,6 +13436,8 @@ def ai_account():
     found["from"] = sent_from
     found["spread"] = os.path.isfile(ai_spread_file(ai_uid()))
     found["sent"] = ai_spread_state(ai_uid())
+    if signed_in and not sent_from:
+        ai_renew(claude, env)
     return {**found, "signed_in": signed_in, "email": said.get("email") or "", "plan": said.get("subscriptionType") or "",
             "method": said.get("authMethod") or "", "expires": said.get("loginExpiresAt") or "",
             "usage": ai_usage(env["CLAUDE_CONFIG_DIR"]) if signed_in else []}
@@ -13529,11 +13531,45 @@ AI_USAGE_KEPT = 60
 AI_USAGE = {}
 AI_USAGE_LIMITS = (("five_hour", "Session (5 hours)"), ("seven_day", "Week (7 days)"), ("seven_day_opus", "Week, Opus"),
                    ("seven_day_sonnet", "Week, Sonnet"))
+# A renewal that failed is not tried again for a while: Profile opened again waits no longer for it
+AI_RENEW_WAIT = 600
+AI_RENEWED = {}
+
+
+def ai_login_expired(folder):
+    """Whether the login's token (8 hours) has run out: Claude Code renews it only when it is used, so one not used for a
+    while has, and its use cannot be asked with it"""
+    try:
+        with open(os.path.join(folder, ".credentials.json"), encoding="utf-8") as stream:
+            login = json.load(stream).get("claudeAiOauth") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(login.get("accessToken") and login.get("refreshToken")) and (login.get("expiresAt") or 0) / 1000 < time.time() + 60
+
+
+def ai_renew(claude, env):
+    """A run-out token renewed by Claude Code itself (its /usage, which asks no model), never by Harbor: Claude Code
+    takes its own locks around it, so a chat renewing at the same time is not left with a token that is gone"""
+    folder = env["CLAUDE_CONFIG_DIR"]
+    if not ai_login_expired(folder) or time.time() - AI_RENEWED.get(folder, 0) < AI_RENEW_WAIT:
+        return
+    AI_RENEWED[folder] = time.time()
+    try:
+        subprocess.run([claude, "-p", "/usage"], capture_output=True, text=True, timeout=60, cwd=folder,
+                       env={"HOME": "/root", "PATH": env["PATH"], "CLAUDE_CONFIG_DIR": folder, "LANG": "C.UTF-8"})
+    except (OSError, subprocess.SubprocessError):
+        return
+    finally:
+        # Run as root, it wrote the login anew: www-data's again, for the chats
+        ai_hand_over(os.path.basename(folder))
+    if not ai_login_expired(folder):
+        AI_RENEWED.pop(folder, None)
+        AI_USAGE.pop(folder, None)
 
 
 def ai_usage(folder):
     """The plan's limits as used now: [{label, percent, resets}], or [] when it cannot be told. The token is used as it
-    is, never renewed here (Claude Code renews it, and a renewal here could leave its own copy behind)"""
+    is, never renewed here (ai_renew lets Claude Code do it first)"""
     kept = AI_USAGE.get(folder)
     if kept and time.time() - kept[0] < (kept[2] if len(kept) > 2 else AI_USAGE_KEPT):
         return kept[1]

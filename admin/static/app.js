@@ -24248,8 +24248,10 @@ let aiChat = null;
 const AI_TOOL_ICONS = { Bash: "terminal", Read: "file", Edit: "pencil", Write: "pencil", MultiEdit: "pencil", Glob: "search", Grep: "search",
 	WebFetch: "globe", WebSearch: "globe", TodoWrite: "check", Task: "sparkle", Agent: "sparkle" };
 // The servers an administrator may use AI on: this one, and on a master each member that hosts sites (each its own login)
-// Every member: its sites, also on one closed to new ones, and the server itself (a SQL Server's) are worked on with Claude
-const aiServers = () => serverContext ? [serverContext] : ["", ...(currentUser.master ? joinedMembers() : [])];
+// Every member: its sites, also on one closed to new ones, and the server itself (a SQL Server's) are worked on with Claude.
+// Profile is the administrator's own: all of them, whichever server's site the page is on
+const aiServers = () => ["", ...(currentUser.master ? joinedMembers() : [])];
+const AI_SAFETY_REFUSAL = /^Permission for this command was denied by a built-in Claude Code safety check/;
 // Claude's words as they are written: paragraphs, lists, headings, code blocks, `code` and **bold**; nothing else is HTML
 function aiInline(text) {
 	return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((piece) =>
@@ -24303,6 +24305,10 @@ function aiEvent(event) {
 	if (event.kind === "text") return el("div", { className: "ai-msg ai-claude" }, aiMarkdown(event.text));
 	if (event.kind === "tool") return el("div", { className: "ai-tool", title: event.detail || event.name },
 		svgIcon(AI_TOOL_ICONS[event.name] || "sparkle"), el("strong", { textContent: event.name }), el("span", { textContent: event.detail || "" }));
+	// Refused by Claude Code's own safety check (a removal, or a command it could not read for sure): not run, and Claude
+	// goes on another way. Its long words about rm -rf / are kept for the pointer, not shown as a failure
+	if (event.kind === "tool_error" && AI_SAFETY_REFUSAL.test(event.text || "")) return el("div", { className: "ai-tool refused", title: event.text }, svgIcon("shield"),
+		el("span", { textContent: "Not run: Claude Code's safety check could not rule out a removal, and nobody can approve one here" }));
 	if (event.kind === "tool_error") return el("div", { className: "ai-tool error", title: event.text }, svgIcon("x"), el("span", { textContent: event.text || "It did not work" }));
 	if ((event.kind === "done" || event.kind === "ended") && event.error) return el("div", { className: "ai-note error", textContent: event.error });
 	if (event.kind === "ended" && event.stopped) return el("div", { className: "ai-note", textContent: "Stopped." });
@@ -24873,7 +24879,8 @@ async function aiSpread(found) {
 		return;
 	}
 	if (!await ask({ title: "Send Claude's token to every server?", message: "Each Linux server in Servers gets it as your login, also those added since it was last sent. Claude Code is installed where it is not yet.", input: false, ok: "Send to every server" })) return;
-	await api("/api/ai/spread", { json: {} });
+	// This server's, also while the page is on a site of a member's
+	await api("/api/ai/spread", { json: {}, server: "" });
 	toast("Sending it to every server: Profile, AI says when it is done.", "ok");
 	loadAiAccounts();
 }
@@ -24919,7 +24926,8 @@ function aiAccountCard(server, found) {
 	const spread = !server ? aiSpreadState(found.sent) : null;
 	// A copy of the token from another server: Anthropic does not tell its use to it, the account's is seen there
 	if (found.signed_in && found.from) usage.push(el("p", { className: "ai-spread-state note" }, svgIcon("info"),
-		`Its use is the account's: seen in Profile on ${found.from}, where the login is`));
+		found.from === currentUser.server_me ? `The same account as on ${found.from}: its use is shown there`
+			: `Its use is the account's: seen in Profile on ${found.from}, where the login is`));
 	// Read again while it is being sent, as long as Profile shows it
 	if (found.sent?.running) setTimeout(() => { if (profileDialog.open) loadAiAccounts(); }, 5000);
 	const card = twoFactorCard("sparkle", "purple", `Claude on ${where}`, Boolean(found.signed_in), text, ...usage, ...(spread ? [spread] : []),

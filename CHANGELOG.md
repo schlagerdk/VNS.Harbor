@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.299] - 2026-12-13
+
+### Fixed
+- A command Claude Code's own safety check refused in a site's AI chat (one it could not read for sure, also without any rm in it) shows in amber as not run, not in red with Claude Code's words about `rm -rf /` as if something had failed: nobody can approve such a command in Harbor's chat, and Claude goes on another way. Its full words are under the pointer.
+- Profile, AI shows Claude's use (the session's and the week's) again once its login has not been used for a while: the token had run out (it lasts 8 hours), and Harbor now lets Claude Code renew it before asking. A server given the token with Use on every server says its use is the one shown on the server where the login is. Profile, AI lists every server also when the page is on a site of a member, not that member alone.
+
 ## [1.0.298] - 2026-12-13
 
 ### Fixed
