@@ -467,6 +467,99 @@ def markdown(store, known=None, title="Network"):
 	return "\n".join(lines)
 
 
+def list_prefix(network):
+	"""A network's name as MikroTik's address lists say it: VLAN3 as VLAN-3, DMZ as DMZ"""
+	match = re.fullmatch(r"([A-Za-z]+)[ -]?(\d+)", network["name"])
+	return f"{match.group(1).upper()}-{match.group(2)}" if match else re.sub(r"\s+", "-", network["name"]).upper()
+
+
+def wan_prefix(network, address):
+	"""A public address's list on MikroTik: WAN-0 for the first after the gateway, WAN-1 for the next; WAN without one"""
+	gateway = network.get("gateway")
+	if not gateway:
+		return "WAN"
+	number = int(ipaddress.ip_address(address)) - int(ipaddress.ip_address(gateway)) - 1
+	return f"WAN-{number}" if number >= 0 else "WAN"
+
+
+def _quoted(text):
+	return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+
+def mikrotik(store, ip, forward, ports="", known=None):
+	"""A forward of a public address as a RouterOS script, to paste into the MikroTik's terminal in safe mode: Harbor runs
+	nothing there. Its address lists as the router has them (VLAN-3 -> LINUX-02, WAN-7 -> LINUX-02; a public address
+	in a WAN list already keeps that list's name), a 1:1 src-nat out on the public address when it forwards to this one
+	server alone, VLAN loopback (masquerade) so the servers inside reach it on its public address, and dst-nat of its
+	ports. Each step is skipped where it is there already, so it can be pasted again"""
+	written = _find(store, str(address_of(ip)), forward, ports)
+	if not written or not written.get("forward"):
+		raise ValueError("Unknown forward")
+	public = containing(store, ipaddress.ip_address(written["ip"]))
+	inside = containing(store, ipaddress.ip_address(written["forward"]))
+	if not inside:
+		raise ValueError(f"{written['forward']} is in none of the networks: add its network first")
+	servers = (known or {}).get(written["forward"]) or (known or {}).get(written["ip"]) or []
+	name = written.get("name") or (servers[0]["name"] if len(servers) == 1 else "")
+	if not name:
+		raise ValueError(f"Say what {written['ip']} is used by first: its lists on MikroTik are named after it")
+	label = re.sub(r"\s+", "-", name.strip()).upper()
+	inner = list_prefix(inside)
+	inner_list = f"{inner} -> {label}"
+	# Loopback is from where the servers are: the internal networks of the servers Harbor knows, else its own
+	homes = {}
+	for ip, found in (known or {}).items():
+		home = containing(store, ipaddress.ip_address(ip)) if internal(ipaddress.ip_address(ip)) and any(not item.get("public") for item in found) else None
+		if home:
+			homes[list_prefix(home)] = home
+	sources = sorted(homes) or [inner]
+	wan_list = f"{wan_prefix(public, written['ip'])} -> {label}"
+	# Its own public address: every forward from it goes to this server, so the server goes out on it too
+	own = all(item.get("forward") == written["forward"] for item in store["addresses"] if item["ip"] == written["ip"] and not item.get("last"))
+	ports = written.get("ports") or ""
+	q = _quoted
+	lines = [
+		f"# {name}: {written['ip']} to {written['forward']} ({inner})" + (f", ports {ports}" if ports else ", every port"),
+		"# Safe mode first (Ctrl+X), paste it all, check it, then Ctrl+X again to keep it. Pasted again, it adds nothing twice.",
+		"{",
+		"/ip firewall address-list",
+		"# The networks' lists (VLAN loopback is from them), and the server in its own",
+		*[f":if ([:len [find where list={q(prefix)}]] = 0) do={{ add list={q(prefix)} address={net['cidr']} }}" for prefix, net in sorted({**homes, inner: inside}.items())],
+		f":if ([:len [find where list={q(inner_list)}]] = 0) do={{ add list={q(inner_list)} address={written['forward']} }}",
+		"# The public address: its WAN list kept where it has one already (WAN-4 gets its name)",
+		f":local wanlist {q(wan_list)}",
+		f":local wan [find where address={q(written['ip'])} and list~\"^WAN\"]",
+		":if ([:len $wan] = 0) do={ add list=$wanlist address=" + written["ip"] + " } else={",
+		"	:local had [get ($wan->0) list]",
+		"	:if ([:typeof [:find $had \" -> \"]] = \"num\") do={ :set wanlist $had } else={ set ($wan->0) list=$wanlist }",
+		"}",
+		"/ip firewall nat",
+		"# New srcnat rules before Everything out on WAN, as the others are",
+		":local out [find where chain=srcnat and action=masquerade and out-interface-list=WAN]",
+	]
+	def srcnat(match, rule):
+		return [f":if ([:len [find where {match}]] = 0) do={{",
+				f"	:if ([:len $out] > 0) do={{ add {rule} place-before=($out->0) }} else={{ add {rule} }}", "}"]
+	if own:
+		lines += ["# 1 <> 1: the server goes out on its public address"]
+		first = ":local loop [find where chain=srcnat and action=masquerade and dst-address-list~\" -> \"]"
+		rule = f"chain=srcnat action=src-nat src-address-list={q(inner_list)} to-addresses={written['ip']}"
+		lines += [first, f":if ([:len [find where chain=srcnat and action=src-nat and src-address-list={q(inner_list)}]] = 0) do={{",
+				  f"	:if ([:len $loop] > 0) do={{ add {rule} place-before=($loop->0) }} else={{ :if ([:len $out] > 0) do={{ add {rule} place-before=($out->0) }} else={{ add {rule} }} }}", "}"]
+	lines += ["# VLAN loopback: the servers inside (the networks Harbor's servers are on) reach it on its public address"]
+	for source in sources:
+		lines += srcnat(f"chain=srcnat and action=masquerade and src-address-list={q(source)} and dst-address-list={q(inner_list)}",
+						f"chain=srcnat action=masquerade src-address-list={q(source)} dst-address-list={q(inner_list)}")
+	lines += ["# Its ports forwarded to the server"]
+	if not ports or set(ports.split(",")) - {"80", "443"}:
+		lines += ["# Open to everyone: add src-address-list= to this rule to let only some in (HOME, say)"]
+	port_rule = f" protocol=tcp dst-port={ports}" if ports else ""
+	port_match = f" and protocol=tcp and dst-port={q(ports)}" if ports else ""
+	lines += [f":if ([:len [find where chain=dstnat and action=dst-nat and dst-address-list=$wanlist{port_match}]] = 0) do={{ add chain=dstnat action=dst-nat dst-address-list=$wanlist{port_rule} to-addresses={written['forward']} }}",
+			  "}"]
+	return "\n".join(lines) + "\n"
+
+
 def address_use(store, address, known=None):
 	"""An address as New VM is about to give it: the network it is in (its name, VLAN, gateway and first free address, as
 	kept here) and what uses it already (written in, set aside, a server Harbor knows, or its gateway)"""

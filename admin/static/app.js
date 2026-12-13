@@ -25346,6 +25346,8 @@ function networkRow(network, item) {
 	const iconAction = (icon, tone, title, onclick) => Object.assign(tonedButton("", icon, tone, onclick), { title, ariaLabel: title, className: "icon-action" });
 	// A public address that forwards: another forward from it, to another internal address on other ports, beside Edit
 	const another = kept && written.forward && !item.moreAfter ? iconAction("plus", "green", `Add another forward from ${item.ip}`, () => askNetworkAddress(network, { ip: item.ip })) : null;
+	// Its rules for the MikroTik, to paste there in safe mode: Harbor shows them, it changes nothing on the router
+	const script = kept && written.forward ? iconAction("terminal", "blue", `MikroTik script for ${item.ip} to ${written.forward}`, () => run(() => showMikrotikScript(written))) : null;
 	const edit = free || forwarded ? null : kept ? iconAction("pencil", "gray", `Edit ${networkSpan(item.ip, item.last)}${written.forward ? ` to ${written.forward}` : ""}`, () => askNetworkAddress(network, item.written, true))
 		: iconAction("plus", "green", `Write in ${item.ip}`, () => askNetworkAddress(network, { ip: item.ip, name: item.role === "suggested" ? "Gateway" : "" }));
 	const ports = written.ports || (item.forwarded_from || []).map((from) => from.ports).filter(Boolean).join(",");
@@ -25363,7 +25365,7 @@ function networkRow(network, item) {
 		el("span", { className: "network-net" }, ...networkForwardsNet(item)),
 		el("span", { className: "network-ports", title: ports ? "Ports" : "" }, ...ports.split(",").map((port) => port.trim()).filter(Boolean).map(portTag)),
 		el("span", { className: "network-note", textContent: note, title: note }),
-		el("span", { className: "network-actions" }, ...[another, edit].filter(Boolean)));
+		el("span", { className: "network-actions" }, ...[script, another, edit].filter(Boolean)));
 }
 // A range said short: its first address and its last, by its last part when they differ only there
 const networkSpan = (first, last) => !last || last === first ? first
@@ -25636,6 +25638,19 @@ function askNetworkAddress(network, address, kept = false) {
 	form.elements.ip.addEventListener("input", shown);
 	form.elements.forward.addEventListener("input", shown);
 	shown();
+}
+// A forward's rules as a RouterOS script, shown to copy: pasted into the MikroTik's terminal in safe mode (Ctrl+X), it
+// makes the address lists and NAT rules the router's other servers have, and skips what is there already
+async function showMikrotikScript(written) {
+	const found = await api(`/api/network/mikrotik?${new URLSearchParams({ ip: written.ip, forward: written.forward, ports: written.ports || "" })}`);
+	const area = el("textarea", { className: "dns-import-text mikrotik-script", readOnly: true, spellcheck: false, value: found.text });
+	openFormDialog({ icon: "terminal", title: "MikroTik script", ok: "Copy", okIcon: "copy",
+		text: `Its address lists and NAT rules for ${written.ip} to ${written.forward}. Harbor changes nothing on the router: turn on safe mode (Ctrl+X) in its terminal, paste it, check it, then Ctrl+X again to keep it.`,
+		fields: [el("label", { className: "dns-field" }, "RouterOS", area)],
+		submit: async () => {
+			await copyText(found.text, formDialog);
+			toast("The MikroTik script is copied.", "ok");
+		} });
 }
 // Export…: the networks as Markdown, to keep a copy outside Harbor (for when the servers it runs on are down). Shown as
 // DNS' Export is: copied from the window, or downloaded

@@ -579,3 +579,77 @@ class NewVmAddressTests(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class MikrotikTests(unittest.TestCase):
+	"""A forward as a RouterOS script to paste into the MikroTik in safe mode: its lists named as the router has them,
+	each step skipped where it is there already (1.0.294)"""
+
+	def setUp(self):
+		self.found = {"networks": [], "addresses": []}
+		network.edit_network(self.found, {"name": "Public", "cidr": "192.0.2.32/28", "gateway": "192.0.2.33"})
+		network.edit_network(self.found, {"name": "VLAN3", "cidr": "10.3.0.0/24", "vlan": 3})
+		network.edit_network(self.found, {"name": "LAN", "cidr": "192.168.88.0/24"})
+
+	def test_its_own_public_address_gets_lists_1_to_1_loopback_and_its_ports(self):
+		network.edit_address(self.found, {"ip": "192.0.2.41", "name": "web-02", "forward": "10.3.0.16", "ports": "80,443"})
+		text = network.mikrotik(self.found, "192.0.2.41", "10.3.0.16", "80,443")
+		self.assertTrue(text.startswith("# web-02: 192.0.2.41 to 10.3.0.16 (VLAN-3), ports 80,443\n# Safe mode first (Ctrl+X)"))
+		self.assertIn(':if ([:len [find where list="VLAN-3"]] = 0) do={ add list="VLAN-3" address=10.3.0.0/24 }', text)
+		self.assertIn(':if ([:len [find where list="VLAN-3 -> WEB-02"]] = 0) do={ add list="VLAN-3 -> WEB-02" address=10.3.0.16 }', text)
+		# The 8th after the gateway: WAN-7, or the WAN list it is in already
+		self.assertIn(':local wanlist "WAN-7 -> WEB-02"', text)
+		self.assertIn(':local wan [find where address="192.0.2.41" and list~"^WAN"]', text)
+		self.assertIn('add chain=srcnat action=src-nat src-address-list="VLAN-3 -> WEB-02" to-addresses=192.0.2.41 place-before=($loop->0)', text)
+		self.assertIn('add chain=srcnat action=masquerade src-address-list="VLAN-3" dst-address-list="VLAN-3 -> WEB-02" place-before=($out->0)', text)
+		self.assertIn("add chain=dstnat action=dst-nat dst-address-list=$wanlist protocol=tcp dst-port=80,443 to-addresses=10.3.0.16 }", text)
+		# One block, so its locals live through it; braces balanced
+		self.assertEqual(text.count("{"), text.count("}"))
+		self.assertTrue(text.rstrip().endswith("}"))
+
+	def test_a_shared_public_address_has_no_1_to_1(self):
+		network.edit_address(self.found, {"ip": "192.0.2.34", "name": "master", "forward": "10.3.0.5", "ports": "80,443"})
+		network.edit_address(self.found, {"ip": "192.0.2.34", "name": "pve01", "forward": "192.168.88.110", "ports": "8110"})
+		text = network.mikrotik(self.found, "192.0.2.34", "192.168.88.110", "8110")
+		self.assertNotIn("action=src-nat", text)
+		self.assertIn(':local wanlist "WAN-0 -> PVE01"', text)
+		self.assertIn('list="LAN -> PVE01"', text)
+		self.assertIn("protocol=tcp dst-port=8110 to-addresses=192.168.88.110", text)
+
+	def test_its_name_is_found_or_asked_for(self):
+		network.edit_address(self.found, {"ip": "192.0.2.42", "forward": "10.3.0.17", "ports": "80,443"}, known={"10.3.0.17": [{"name": "web-01"}]})
+		text = network.mikrotik(self.found, "192.0.2.42", "10.3.0.17", "80,443", {"10.3.0.17": [{"name": "web-01", "source": "servers"}]})
+		self.assertIn('"VLAN-3 -> WEB-01"', text)
+		with self.assertRaisesRegex(ValueError, "used by"):
+			network.mikrotik(self.found, "192.0.2.42", "10.3.0.17", "80,443", {})
+		with self.assertRaisesRegex(ValueError, "Unknown forward"):
+			network.mikrotik(self.found, "192.0.2.43", "10.3.0.18", "")
+
+	def test_loopback_is_from_where_harbors_servers_are(self):
+		"""The mail server in the DMZ is reached from VLAN-3, where the servers are, as the router's other loopbacks are"""
+		network.edit_network(self.found, {"name": "DMZ", "cidr": "10.10.10.0/24", "vlan": 10})
+		network.edit_address(self.found, {"ip": "192.0.2.46", "name": "mail", "forward": "10.10.10.100", "ports": "25,80,443"})
+		known = {"10.3.0.16": [{"name": "web-02", "source": "servers"}], "192.0.2.41": [{"name": "web-02", "source": "servers", "public": True}]}
+		text = network.mikrotik(self.found, "192.0.2.46", "10.10.10.100", "25,80,443", known)
+		self.assertIn('add chain=srcnat action=masquerade src-address-list="VLAN-3" dst-address-list="DMZ -> MAIL"', text)
+		self.assertNotIn('src-address-list="DMZ" dst-address-list', text)
+		self.assertIn(':if ([:len [find where list="DMZ"]] = 0) do={ add list="DMZ" address=10.10.10.0/24 }', text)
+		self.assertIn(':if ([:len [find where list="VLAN-3"]] = 0) do={ add list="VLAN-3" address=10.3.0.0/24 }', text)
+		# Port 25 is more than the web's: said open to everyone
+		self.assertIn("# Open to everyone", text)
+		network.edit_address(self.found, {"ip": "192.0.2.41", "name": "web-02", "forward": "10.3.0.16", "ports": "80,443"})
+		self.assertNotIn("# Open to everyone", network.mikrotik(self.found, "192.0.2.41", "10.3.0.16", "80,443", known))
+
+	def test_a_name_cannot_break_out_of_its_quotes(self):
+		network.edit_address(self.found, {"ip": "192.0.2.41", "name": 'a"b $x', "forward": "10.3.0.16"})
+		text = network.mikrotik(self.found, "192.0.2.41", "10.3.0.16", "")
+		self.assertIn('"VLAN-3 -> A\\"B-\\$X"', text)
+		# No ports: every port forwarded
+		self.assertIn("dst-address-list=$wanlist to-addresses=10.3.0.16", text)
+
+	def test_network_shows_it_and_changes_nothing_on_the_router(self):
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('iconAction("terminal", "blue", `MikroTik script for ${item.ip} to ${written.forward}`', source)
+		self.assertIn("/api/network/mikrotik?", source)
+		app = (ROOT / "admin/app.py").read_text()
+		self.assertIn("text = _network.mikrotik(_network.load(NETWORK)", app)

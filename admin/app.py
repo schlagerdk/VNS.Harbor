@@ -12263,6 +12263,18 @@ def api_network_addresses():
     return jsonify(network_answer())
 
 
+@app.route("/api/network/mikrotik")
+def api_network_mikrotik():
+    """A public address's forward as a RouterOS script to paste into the MikroTik in safe mode: shown, never run"""
+    require_admin()
+    args = request.args
+    try:
+        text = _network.mikrotik(_network.load(NETWORK), args.get("ip", ""), args.get("forward", ""), args.get("ports", ""), network_known())
+    except ValueError as exc:
+        return error(str(exc))
+    return jsonify(text=text)
+
+
 @app.route("/api/network/export")
 def api_network_export():
     """The networks as Markdown, to keep a copy outside Harbor (for when the servers it runs on are down)"""
