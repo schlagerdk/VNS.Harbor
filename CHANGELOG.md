@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.294] - Unreleased
+## [1.0.294] - 2026-12-13
 
 ### Added
 - Every .NET and Python site, and each environment of one on this server (in its site's folder, or one of a site on another server), is woken as soon as the server has started (harbor-wake.service, installed and turned on by the update), not when the keep-alive job comes round: each is asked every 3 seconds until its app answers (a redirect or a login counts, a 5xx does not yet), a few side by side, for at most 10 minutes. It does not hold up the boot, reports nothing (keep-alive does that, as always), and does nothing while keep-alive is turned off. `keep_alive.py --wake` does the same by hand.
