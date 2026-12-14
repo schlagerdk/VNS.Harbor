@@ -220,9 +220,10 @@ class ChangesChipsTests(unittest.TestCase):
 		sites = text[text.index("function applySitesFilter("):]
 		sites = sites[:sites.index("\n}\n")]
 		self.assertIn("&& (!chosen || chosen(group))", sites)
-		# A chip chosen leaves each server foldable (it held every one open, its chevron doing nothing); typed words open them
-		self.assertIn('const open = words.length > 0 || pane.classList.contains("only-empty");', sites)
-		self.assertNotIn('toggle("fold-open", filtering', sites)
+		# A chip chosen opens the servers it finds sites on, as typed words do (they stayed folded, what it found unseen);
+		# their chevron hidden then, so it is never there doing nothing
+		self.assertIn('const open = filtering || pane.classList.contains("only-empty");', sites)
+		self.assertIn('pane.classList.toggle("fold-open", open);', sites)
 		self.assertIn("if (fold) fold.hidden = open;", sites)
 		fold = text[text.index("function serverFold("):]
 		self.assertIn('if (section.classList.contains("fold-open")) return;', fold[:fold.index("\n}\n")])

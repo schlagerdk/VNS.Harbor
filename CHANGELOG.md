@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.303] - Unreleased
+
+### Fixed
+- Settings, Changes: a site's total takes its environments' histories on other servers too (it said only what was kept here, and nothing when all was there).
+- Settings' Convert, Export and Changes: an environment's name opens its site's page at it, as Usage's do (only the main site's name did).
+- Settings' Convert, Export and Changes frame each site as Usage does: a stripe and its icon in its kind's colour, its name larger, and its environments together in a well under it, each lit under the pointer; a site without environments has no well and its name once (each was a box of its own, the icon purple whatever the site was). All four have the same air in a site and between two.
+- Settings' Changes and Convert: a chip chosen (With changes, With history, an engine) unfolds the servers it finds sites on, as typing does (they stayed folded).
+
 ## [1.0.302] - 2026-12-14
 
 ### Fixes

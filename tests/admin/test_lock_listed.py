@@ -135,7 +135,7 @@ console.log(JSON.stringify(found));
 		self.assertIn("...(locked ? [] : item.can_rollback ?", convert)
 		# Faded as a locked site's card, all but Locked
 		self.assertIn('className: "convert-entry" + (locked ? " is-locked" : "")', convert)
-		self.assertIn('className: "convert-group" + (listedSite(site, server)?.locked ? " is-locked" : "")', convert)
+		self.assertIn('+ (listedSite(site, server)?.locked ? " is-locked" : "") },', convert)
 		self.assertIn(".convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end)", STYLE.read_text())
 		# Faded, not lighter under the pointer
 		self.assertNotIn(".convert-entry.is-locked:hover", STYLE.read_text())

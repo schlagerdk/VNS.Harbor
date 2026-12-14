@@ -1599,6 +1599,11 @@ function showSiteBack() {
 window.addEventListener("hashchange", route);
 const go = (hash) => { location.hash = hash; };
 const siteLink = (name) => "#site/" + encodeURIComponent(name);
+// An environment's name in Settings' lists (Convert, Export, Changes): it opens its site's page at it, as Usage's do
+function envOpenLink(text, siteName, envKey) {
+	return el("button", { type: "button", className: "usage-open convert-unit-name", textContent: text, title: `Open ${text}`,
+		onclick: () => { siteEnvFocus = { site: siteName, env: envKey }; go(siteLink(siteName)); } });
+}
 const fsUrl = (action) => apiPath(fsUrlHere(action));
 const fsUrlHere = (action) => remoteFilesSite ? remoteFsBase(remoteFilesSite) + action : (serverFiles ? (serverFilesOther ? `/api/servers-fs/${encodeURIComponent(serverFilesOther)}/` : "/api/server-fs/") : "/api/site-fs/" + localFilesRoot.split("/").map(encodeURIComponent).join("/") + "/") + action;
 // Where a remote folder's files are: an environment's (site@target), or a Windows server's listed site (windows:server/folder)
@@ -11906,7 +11911,7 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 						// Its name in full, and under it where it runs when that is another server (or the main site's server,
 						// for one managed from there)
 						el("span", { className: "convert-unit-text" },
-							el("span", { className: "convert-unit-name", textContent: item.unit }),
+							listedEnv(item) ? envOpenLink(item.unit, item.site, envKeyOf(listedEnv(item))) : el("span", { className: "convert-unit-name", textContent: item.unit }),
 							...(item.where ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${item.where}: converted there by its Harbor` }, svgIcon("server"), `On ${item.where}`), item.where)]
 								: item.managed ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${item.managed}` }, svgIcon("link"), `From ${item.managed}`)] : []))),
 					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + item.label.toLowerCase(), textContent: item.label })),
@@ -11937,7 +11942,8 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 			...data.kept.filter((kept) => items.some((item) => keyOf(item) === keyOf(kept))).flatMap((kept) => [kept.file, kept.database])].filter(Boolean).join(" ").toLowerCase();
 		const group = ([site, items]) => {
 			// The whole site locked: its head faded too, as its card is
-			const node = el("li", { className: "convert-group" + (listedSite(site, server)?.locked ? " is-locked" : "") },
+			// In its kind's colour, as its site is framed on Usage
+			const node = el("li", { className: "convert-group kind-" + (listedSite(site, server)?.kind || (items.some((item) => item.umbraco) ? "umbraco" : "other")) + (listedSite(site, server)?.locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					// The site's name opens its page, as a site's name does on Usage
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site, title: `Open ${site}`, onclick: () => go(siteLink(site)) }),
@@ -12076,9 +12082,9 @@ function applySitesFilter(list, typed, noneId, chosen = null) {
 	}
 	for (const pane of list.querySelectorAll(".member-pane")) {
 		pane.classList.toggle("sql-filtered", Boolean(filtering && !anyShown(pane)));
-		// A folded server's sites shown while words are typed, as the overview's search shows them (its chevron hidden
-		// then, as there); a chip chosen leaves each server folded or not, as the user has it
-		const open = words.length > 0 || pane.classList.contains("only-empty");
+		// A folded server's sites shown while words are typed or a chip is chosen, as the overview's search shows them
+		// (its chevron hidden then, as there): what the filter found is seen, not folded away under its server
+		const open = filtering || pane.classList.contains("only-empty");
 		pane.classList.toggle("fold-open", open);
 		const head = pane.querySelector(":scope > .site-server-head");
 		const fold = head?.querySelector(":scope > .site-server-fold");
@@ -12236,7 +12242,7 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 		};
 		const environmentRow = (site, env) => el("li", { className: "convert-entry" }, el("div", { className: "convert-row" },
 			el("span", { className: "convert-unit", title: env.unit }, ...(env.target === "main" ? [] : [svgIcon("corner")]),
-				el("span", { className: "convert-unit-text" }, el("span", { className: "convert-unit-name", textContent: env.unit }),
+				el("span", { className: "convert-unit-text" }, envOpenLink(env.unit, site.site, env.target),
 					...(env.mode === "remote" ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${env.where}: copied from there` }, svgIcon("server"), `On ${env.where}`), env.where)]
 						: env.mode === "windows" ? [el("span", { className: "convert-where", title: "On Windows: export it from its IIS server" }, svgIcon("windows"), "Windows: left out")]
 						: site.managed && env.target === "main" ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${site.managed}` }, svgIcon("link"), `From ${site.managed}`)] : []))),
@@ -12267,7 +12273,7 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 			const locked = Boolean(listedSite(site.site, server)?.locked);
 			// Only said: it is exported all the same, and unlocked on its page or in Convert
 			const locks = listedLockMarks(listedSite(site.site, server));
-			const node = el("li", { className: "convert-group" },
+			const node = el("li", { className: "convert-group kind-" + (site.kind || "other") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.site, title: `Open ${site.site}`, onclick: () => go(siteLink(site.site)) }),
 					// What it is, in the colour its card has it: Umbraco, C# / .NET, Python or HTML
@@ -12469,7 +12475,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				if (remote && env.harbor && env.folder) remoteChanges(env, where, li, stateText, sizeCell, end);
 				li.append(el("div", { className: "convert-row" },
 					el("span", { className: "convert-unit", title: folder?.folder || nameOf(entry) }, ...(env && !isTarget(env) || folder?.env === "main" ? [] : [svgIcon("corner")]),
-						el("span", { className: "convert-unit-text" }, el("span", { className: "convert-unit-name", textContent: nameOf(entry) }),
+						el("span", { className: "convert-unit-text" }, env ? envOpenLink(nameOf(entry), item.site, keyOf(env)) : el("span", { className: "convert-unit-name", textContent: nameOf(entry) }),
 							...(remote ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${where}` }, svgIcon("server"), `On ${where}`), where)]
 								: windows ? [el("span", { className: "convert-where", title: "On Windows" }, svgIcon("windows"), "Windows")] : []))),
 					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + envLabel(env).toLowerCase(), textContent: envLabel(env) }),
@@ -12497,6 +12503,8 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 						applyChangesFilter();
 					}
 					const size = withHistory.reduce((all, folder) => all + (folder.size || 0), 0);
+					remoteSizes.set(via, size);
+					showTotal();
 					stateText.className = "changes-state " + (!on ? "off" : kept ? "on" : "new");
 					stateText.textContent = !on ? "Off" : kept ? "Kept" : "Not started yet";
 					stateText.title = `On ${where}: ` + (!on ? "no snapshot is taken" : kept ? "its history is kept" : "its history starts when its Changes is first opened, or tonight");
@@ -12535,6 +12543,8 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				} catch {
 					// An older Harbor there, or one that does not answer: it is set on that server
 					remoteHistorySaid.delete(via + "|" + env.folder);
+					remoteSizes.delete(via);
+					showTotal();
 					end.querySelectorAll("[data-remote]").forEach((node) => node.remove());
 					stateText.className = "changes-state there";
 					stateText.textContent = "On its server";
@@ -12564,15 +12574,25 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				}
 				return null;
 			};
-			const node = el("li", { className: "convert-group" + (siteOn ? "" : " changes-group-off") },
+			// What its histories take together: here, and its environments' on other servers as each of them says it (added
+			// when they answer). Nothing to say with no history yet: not "0 B"
+			const remoteSizes = new Map();
+			const total = el("span", { className: "changes-total" });
+			const showTotal = () => {
+				const here = item.folders.reduce((all, folder) => all + (hasHistory(folder) ? folder.size || 0 : 0), 0);
+				const there = [...remoteSizes.values()].reduce((all, size) => all + size, 0);
+				total.hidden = !(here + there);
+				total.textContent = here + there ? sizeText(here + there) : "";
+				total.title = there ? "What its histories take on the disk together, here and on its environments' servers (not what changed)"
+					: "What its histories here take on the disk together (not what changed)";
+			};
+			showTotal();
+			const node = el("li", { className: "convert-group kind-" + (kind || "other") + (siteOn ? "" : " changes-group-off") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
 					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []), ...listedLockMarks(listed),
 					// What its histories take together, beside the site's own On | Off
-					// Nothing to say with no history yet: not "0 B"
-					el("span", { className: "export-site-action" }, ...[item.folders.reduce((all, folder) => all + (hasHistory(folder) ? folder.size || 0 : 0), 0)].filter(Boolean)
-						.map((total) => el("span", { className: "changes-total", title: "What its histories here take on the disk together (not what changed)", textContent: sizeText(total) })),
-						onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
+					el("span", { className: "export-site-action" }, total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
 			// "changes" finds those with something changed, here or in an environment on another server
 			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));
