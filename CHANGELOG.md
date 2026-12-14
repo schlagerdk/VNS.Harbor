@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.309] - Unreleased
+## [1.0.309] - 2026-12-14
 
 ### Added
 - Clear history… can clear chosen files alone: it lists the files the history holds versions of (with how many), and the files chosen are cleared from every snapshot, as they are now, while the other files keep their versions. Select all chooses them all at once, and all of them clears the whole history, as before; with none chosen it has no button. Also for an environment on another server, once its Harbor has this version (an older one is asked to clear all).
