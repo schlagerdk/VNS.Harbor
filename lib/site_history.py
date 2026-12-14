@@ -90,7 +90,7 @@ SNAPSHOTS_SHOWN = 60
 REASONS = {"start": "History started", "ai": "Before an AI message", "publish-before": "Before a publish",
            "publish-after": "After a publish", "nightly": "Nightly", "accept": "Accepted", "rollback": "Before a rollback",
            "auto": "Changed", "accept-file": "A file accepted", "umbraco": "Saved in Umbraco",
-           "publish": "During a publish"}
+           "publish": "During a publish", "exclude": "Left out by the site"}
 # Who saved it, after the reason in its snapshot's message ("umbraco:Jane Doe"): said with it, by them
 WHO_MAX = 80
 
@@ -136,13 +136,13 @@ def git_dir(folder):
 	return os.path.join(HISTORY, name + ".git")
 
 
-def git(folder, *args, check=True, text=True, timeout=300):
+def git(folder, *args, check=True, text=True, timeout=300, input=None):
 	gitdir = git_dir(folder)
 	return subprocess.run(["git", f"--git-dir={gitdir}", f"--work-tree={os.path.realpath(folder)}",
                            "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
                            "-c", "core.quotepath=off", "-c", "user.name=Harbor", "-c", "user.email=harbor@localhost",
                            "-c", "core.autocrlf=false", "-c", "gc.auto=0", *args],
-                          cwd=os.path.realpath(folder), capture_output=True, text=text, check=check, timeout=timeout)
+                          cwd=os.path.realpath(folder), capture_output=True, text=text, check=check, timeout=timeout, input=input)
 
 
 def started(folder):
@@ -154,14 +154,16 @@ def head(folder):
 	return found.stdout.strip() if found.returncode == 0 else ""
 
 
-def ensure(folder, skip=()):
+def ensure(folder, skip=(), own=None):
 	"""The folder's history, started with a first snapshot when it has none. True when it was started now. skip: folders
-	in it that are not its own (an environment's in the main site's folder, which has a history of its own)"""
+	in it that are not its own (an environment's in the main site's folder, which has a history of its own). own: what its
+	site leaves out besides (site_excludes), followed without starting again; None keeps what it follows"""
 	gitdir = git_dir(folder)
 	if started(folder):
 		# What is left out changed (a Harbor update): the history starts again from the folder as it is now, so neither
 		# what it takes in now is listed as changed, nor do the earlier snapshots keep (and take room for) what it leaves out
 		if not write_exclude(gitdir, skip):
+			write_own_excludes(folder, own)
 			return False
 		shutil.rmtree(gitdir, ignore_errors=True)
 	os.makedirs(HISTORY, mode=0o700, exist_ok=True)
@@ -170,6 +172,7 @@ def ensure(folder, skip=()):
 		subprocess.run(["git", "init", "-q", "--bare", gitdir], capture_output=True, text=True, check=True, timeout=60)
 		git(folder, "config", "core.bare", "false")
 	write_exclude(gitdir, skip)
+	write_own_excludes(folder, own)
 	with open(os.path.join(gitdir, "harbor-folder"), "w", encoding="utf-8") as out:
 		out.write(os.path.realpath(folder) + "\n")
 	snapshot(folder, "start", force=True)
@@ -193,6 +196,87 @@ def write_exclude(gitdir, skip=()):
 	with open(path, "w", encoding="utf-8") as out:
 		out.write(wanted)
 	return older
+
+
+OWN_EXCLUDE = "harbor-site-exclude"
+# Files no one edits, left out of every history (uploads people send a site, its images): pictures, documents, sound,
+# video, fonts and archives, in any case (.JPG too). Followed as a site's own list is (EXCLUDE would start every history
+# again): what a history held of them goes from its next snapshot on, its earlier ones keep them
+UNEDITABLE_KINDS = {
+	"Pictures": ("png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "psd", "ai", "eps"),
+	"Documents": ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key"),
+	"Sound and video": ("mp3", "mp4", "m4a", "m4v", "mov", "avi", "wmv", "mkv", "webm", "wav", "ogg", "flac"),
+	"Fonts": ("woff", "woff2", "ttf", "otf", "eot"),
+	"Archives, installers and certificates": ("rar", "tgz", "bz2", "xz", "jar", "msi", "iso", "dmg", "pfx", "p12"),
+}
+UNEDITABLE = tuple(ext for kind in UNEDITABLE_KINDS.values() for ext in kind)
+
+
+def system_excludes():
+	"""What every history leaves out, as Exclude… shows it beside a site's own: Harbor's folders and files (EXCLUDE),
+	what Changes never lists (packages' files), and the files no one edits by kind"""
+	lines = [line.strip().removeprefix("**/").lstrip("/") for line in EXCLUDE.splitlines() if line.strip() and not line.startswith("#")]
+	shared = settings()["all_excludes"]
+	return [*([{"title": "Every site", "items": shared}] if shared else []),
+	        {"title": "Folders", "items": [line for line in lines if line.endswith("/")]},
+	        {"title": "Files", "items": [line for line in lines if not line.endswith("/")]},
+	        {"title": "Not listed", "items": ["App_Plugins/", "The site's program"]},
+	        *({"title": title, "items": [f"*.{ext}" for ext in kind]} for title, kind in UNEDITABLE_KINDS.items())]
+OWN_MARK = "# The site's own\n"
+
+
+def any_case(ext):
+	return "".join(f"[{ch.lower()}{ch.upper()}]" if ch.isalpha() else ch for ch in ext)
+
+
+def saved_own(folder):
+	"""The site's own list as its history follows it now ([] when none)"""
+	try:
+		with open(os.path.join(git_dir(folder), OWN_EXCLUDE), encoding="utf-8") as kept:
+			text = kept.read()
+	except OSError:
+		return []
+	own = text.split(OWN_MARK, 1)[1] if OWN_MARK in text else ""
+	return [line[3:] for line in own.splitlines() if line.startswith("**/")]
+
+
+def write_own_excludes(folder, own=None):
+	"""What Harbor leaves out of every history without starting it again (UNEDITABLE), and what the site leaves out
+	besides, in a file of their own (git's core.excludesFile): changed, it is followed from now on and the history does not
+	start again. Each at any depth (wwwroot/uploads/ in _publish too). What the history held of it is taken out of the next
+	snapshots (its earlier ones keep it) as one snapshot of its own. own None: the site's as it is. True when it changed"""
+	gitdir = git_dir(folder)
+	path = os.path.join(gitdir, OWN_EXCLUDE)
+	own = saved_own(folder) if own is None else own
+	shared = settings()["all_excludes"]
+	wanted = ("".join(f"**/*.{any_case(ext)}\n" for ext in UNEDITABLE) + "".join(f"**/{line}\n" for line in shared)
+	          + OWN_MARK + "".join(f"**/{line}\n" for line in own))
+	try:
+		with open(path, encoding="utf-8") as kept:
+			if kept.read() == wanted:
+				return False
+	except OSError:
+		pass
+	with open(path, "w", encoding="utf-8") as out:
+		out.write(wanted)
+	git(folder, "config", "core.excludesFile", path)
+	if not head(folder):
+		return True
+	with SNAPSHOT_LOCK:
+		held = git(folder, "ls-files", "-z", "--cached", "--ignored", f"--exclude-from={path}", check=False).stdout
+		if held.strip("\0"):
+			git(folder, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul", input=held, check=False)
+			git(folder, "commit", "-q", "-m", "exclude", check=False)
+	return True
+
+
+def left_out(folder, paths):
+	"""Those of the paths the site leaves out (site_excludes): not listed, though its earlier snapshots hold them"""
+	path = os.path.join(git_dir(folder), OWN_EXCLUDE)
+	if not paths or not os.path.isfile(path):
+		return set()
+	found = git(folder, "check-ignore", "--no-index", "-z", "--stdin", input="\0".join(paths) + "\0", check=False)
+	return {item for item in found.stdout.split("\0") if item}
 
 
 def large_files(folder):
@@ -410,6 +494,9 @@ def changes(folder, since=""):
 	# What a publish changed and nothing on the site since: not a change made there. Nor the site's program
 	site = changed_on_site(folder, base)
 	states = {path: state for path, state in states.items() if path in site and not is_program(os.path.join(folder, path))}
+	# Nor what the site leaves out (its uploads): the snapshots before it was left out hold it, its files are still there
+	for path in left_out(folder, list(states)):
+		states.pop(path, None)
 	listed, when = [], {}
 	for path, state in states.items():
 		try:
@@ -575,13 +662,13 @@ def watch(folders):
 	return taken
 
 
-def nightly(folders):
+def nightly(folders, own=None):
 	"""Each folder's snapshot for the night, when something changed; histories not started yet are started. folders:
-	{folder: the folders in it to skip}"""
+	{folder: the folders in it to skip}; own: {folder: what its site leaves out besides}"""
 	taken = []
 	for folder, skip in folders.items():
 		try:
-			if ensure(folder, skip):
+			if ensure(folder, skip, (own or {}).get(folder)):
 				continue
 			if snapshot(folder, "nightly"):
 				taken.append(folder)
@@ -599,8 +686,56 @@ def settings():
 		saved = {}
 	months = saved.get("keep_months", KEEP_DEFAULT)
 	off = saved.get("off_sites")
+	excludes = saved.get("excludes")
 	return {"keep_months": months if months in KEEP_CHOICES else KEEP_DEFAULT, "last_cleanup": saved.get("last_cleanup"),
-			"off_sites": sorted(name for name in off if isinstance(name, str)) if isinstance(off, list) else []}
+			"off_sites": sorted(name for name in off if isinstance(name, str)) if isinstance(off, list) else [],
+			"excludes": {site: [item for item in items if isinstance(item, str)] for site, items in excludes.items()
+			             if isinstance(site, str) and isinstance(items, list)} if isinstance(excludes, dict) else {},
+			"all_excludes": [item for item in saved.get("all_excludes") or [] if isinstance(item, str)] if isinstance(saved.get("all_excludes"), list) else []}
+
+
+def site_excludes(site):
+	"""What a site's histories leave out besides Harbor's own list (its uploads, say): folders and patterns in each of its
+	folders, as the administrator wrote them"""
+	return settings()["excludes"].get(site, [])
+
+
+def clean_excludes(lines):
+	"""Folders and patterns as kept: one each, no leading slash, none that leads out or says what not to leave out. A
+	ValueError for one that cannot be"""
+	kept = []
+	# One a line, or several on one by commas
+	for line in (part for item in lines for part in str(item).split(",")):
+		line = line.strip().lstrip("/")
+		if not line or line.startswith("#"):
+			continue
+		if len(line) > 200 or line.startswith("!") or ".." in line.split("/") or any(ch in line for ch in "\r\n\0\\"):
+			raise ValueError(f"Not a folder or pattern to leave out: {line[:60]}")
+		if line not in kept:
+			kept.append(line)
+	if len(kept) > 100:
+		raise ValueError("At most 100 folders or patterns.")
+	return kept
+
+
+def set_all_excludes(lines):
+	"""What every site's history here leaves out besides Harbor's own (Settings, Changes history): followed by each at
+	its next look, as a site's own list is. The list kept"""
+	kept = clean_excludes(lines)
+	save_settings(all_excludes=kept)
+	return kept
+
+
+def set_site_excludes(site, lines):
+	"""A site's own list saved (an empty one removed); its folders follow at their next look (ensure). The list kept"""
+	kept = clean_excludes(lines)
+	excludes = dict(settings()["excludes"])
+	if kept:
+		excludes[site] = kept
+	else:
+		excludes.pop(site, None)
+	save_settings(excludes=excludes)
+	return kept
 
 
 def tracked(site, env=None):
@@ -679,8 +814,9 @@ def kept_files(folder):
 				times[line] = times.get(line, 0) + 1
 	for item in changes(folder):
 		times.setdefault(item["path"], 0)
+	gone = left_out(folder, list(times))
 	listed = [{"path": path, "versions": times[path]} for path in times
-	          if not PACKAGES_OWN.search(path) and not is_program(os.path.join(folder, path))]
+	          if path not in gone and not PACKAGES_OWN.search(path) and not is_program(os.path.join(folder, path))]
 	return sorted(listed, key=lambda item: item["path"].lower())
 
 

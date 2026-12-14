@@ -18,6 +18,9 @@ class SiteHistoryTests(unittest.TestCase):
 		self.old = site_history.HISTORY
 		site_history.HISTORY = os.path.join(self.tmp.name, "history")
 		self.addCleanup(setattr, site_history, "HISTORY", self.old)
+		# Its settings too (a list for every site): never the server's own, where the tests run there
+		self.addCleanup(setattr, site_history, "SETTINGS", site_history.SETTINGS)
+		site_history.SETTINGS = os.path.join(self.tmp.name, "history-settings.json")
 		self.site = Path(self.tmp.name, "www", "shop.example.com")
 		(self.site / "Views").mkdir(parents=True)
 		(self.site / "Views" / "Home.cshtml").write_text("<h1>Hello</h1>\n")
@@ -26,6 +29,75 @@ class SiteHistoryTests(unittest.TestCase):
 		(self.site / "umbraco" / "Logs" / "log.json").write_text("x")
 		(self.site / "bin").mkdir()
 		(self.site / "bin" / "shop.dll").write_bytes(b"\0dll")
+
+	def test_files_no_one_edits_are_left_out_without_starting_again(self):
+		"""Uploads (pictures, PDFs) filled Changes: files no one edits are left out of every history by default, in any
+		case, and one that held them goes on (a snapshot that takes them out), keeping the site's own list"""
+		(self.site / "wwwroot").mkdir()
+		(self.site / "wwwroot" / "logo.png").write_bytes(b"\x89PNG")
+		self.assertTrue(site_history.ensure(self.site))
+		self.assertEqual(site_history.git(self.site, "ls-files", "--", "wwwroot").stdout, "")
+		(self.site / "wwwroot" / "Kontrakt.JPG").write_bytes(b"\xff\xd8")
+		(self.site / "wwwroot" / "e-Boks.pdf").write_bytes(b"%PDF")
+		(self.site / "wwwroot" / "site.css").write_text("a {}\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["wwwroot/site.css"])
+		# One started before (no such list): what it held of them goes from its next snapshot on, as one of its own
+		os.remove(os.path.join(site_history.git_dir(self.site), site_history.OWN_EXCLUDE))
+		site_history.git(self.site, "config", "--unset", "core.excludesFile")
+		site_history.snapshot(self.site, "auto")
+		self.assertIn("wwwroot/e-Boks.pdf", site_history.git(self.site, "ls-files").stdout)
+		site_history.ensure(self.site)
+		self.assertEqual(site_history.git(self.site, "ls-files", "--", "*.pdf", "*.JPG", "*.png").stdout, "")
+		self.assertEqual(site_history.snapshots(self.site)[0]["reason"], "exclude")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["wwwroot/site.css"])
+
+	def test_a_sites_own_excludes_are_followed_without_starting_again(self):
+		"""A site's uploads (people send it files) filled Changes: what its site leaves out is neither listed nor kept from
+		then on, its history goes on, and it is kept by a night's ensure that does not know of it"""
+		self.addCleanup(setattr, site_history, "SETTINGS", site_history.SETTINGS)
+		site_history.SETTINGS = os.path.join(self.tmp.name, "history.json")
+		uploads = self.site / "wwwroot" / "uploads" / "a1"
+		uploads.mkdir(parents=True)
+		(uploads / "old.json").write_text("old\n")
+		site_history.ensure(self.site)
+		(uploads / "old.json").write_text("changed\n")
+		(uploads / "new.json").write_text("new\n")
+		(self.site / "appsettings.json").write_text('{"a": 2}\n')
+		self.assertEqual(site_history.set_site_excludes("shop", ["/wwwroot/uploads/", "", "wwwroot/uploads/"]), ["wwwroot/uploads/"])
+		site_history.ensure(self.site, own=site_history.site_excludes("shop"))
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["exclude", "start"])
+		# New ones are not kept; one in _publish's own wwwroot/uploads neither (any depth)
+		(self.site / "_publish" / "wwwroot" / "uploads").mkdir(parents=True)
+		(self.site / "_publish" / "wwwroot" / "uploads" / "x.json").write_text("x\n")
+		(uploads / "third.json").write_text("3\n")
+		site_history.snapshot(self.site, "auto")
+		self.assertEqual(site_history.git(self.site, "ls-files", "--", "wwwroot/uploads", "_publish").stdout, "")
+		self.assertEqual([item["path"] for item in site_history.kept_files(self.site)], ["appsettings.json"])
+		# A night's ensure, which does not know of it, keeps it
+		site_history.nightly({str(self.site): []})
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		self.assertEqual(site_history.git(self.site, "ls-files", "--", "wwwroot/uploads").stdout, "")
+		# Taken away, they are seen again
+		site_history.set_site_excludes("shop", [])
+		site_history.ensure(self.site, own=site_history.site_excludes("shop"))
+		self.assertIn("wwwroot/uploads/a1/third.json", [item["path"] for item in site_history.changes(self.site)])
+		self.assertEqual(site_history.clean_excludes(["*.js, *.map", "/wwwroot/uploads/"]), ["*.js", "*.map", "wwwroot/uploads/"])
+		shown = {kind["title"]: kind["items"] for kind in site_history.system_excludes()}
+		self.assertIn("uSync/", shown["Folders"])
+		self.assertIn("umbraco/Data/", shown["Folders"])
+		self.assertIn("*.dll", shown["Files"])
+		self.assertIn("*.pdf", shown["Documents"])
+		# A list for every site: followed by each history, and shown with Harbor's own
+		site_history.set_all_excludes(["*.js"])
+		(self.site / "wwwroot" / "uploads" / "app.js").write_text("x\n")
+		site_history.ensure(self.site, own=site_history.site_excludes("shop"))
+		self.assertNotIn("wwwroot/uploads/app.js", [item["path"] for item in site_history.changes(self.site)])
+		self.assertEqual({kind["title"]: kind["items"] for kind in site_history.system_excludes()}["Every site"], ["*.js"])
+		site_history.set_all_excludes([])
+		for wrong in (["../etc/"], ["!keep"], ["a\\b"]):
+			with self.subTest(wrong), self.assertRaises(ValueError):
+				site_history.clean_excludes(wrong)
 
 	def test_one_files_history_cleared_the_others_kept(self):
 		"""Clear history… on chosen files: their versions go from every snapshot (and are not listed as changed), a

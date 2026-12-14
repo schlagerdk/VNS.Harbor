@@ -8010,7 +8010,7 @@ def history_skip(site, folder):
 
 def history_ready(site, folder):
     """Its history, started when it has none. True when it was started now"""
-    return site_history.ensure(folder, history_skip(site, folder))
+    return site_history.ensure(folder, history_skip(site, folder), site_history.site_excludes(site))
 
 
 def history_folder(name, env, action="changes"):
@@ -8292,6 +8292,31 @@ def history_folder_arg(data):
     return site, env, folder
 
 
+@app.route("/api/history-sites/excludes", methods=["GET", "PUT"])
+def api_history_excludes():
+    """What a site's histories leave out besides Harbor's own list (its uploads, say), ?site=: folders and patterns, each at
+    any depth of each of its folders here. PUT {site, excludes: [...]}: followed at once, its history not started again;
+    what it held of them is taken out from now on, and neither Changes nor Clear history… lists them"""
+    require_admin()
+    if request.method == "GET":
+        site = site_arg(request.args)
+        return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes())
+    data = request.get_json(silent=True) or {}
+    site = site_arg(data)
+    lines = data.get("excludes")
+    if not isinstance(lines, list) or len(lines) > 200:
+        abort(400, "Give the folders and patterns to leave out, one each.")
+    try:
+        kept = site_history.set_site_excludes(site, lines)
+    except ValueError as exc:
+        abort(400, str(exc))
+    for folder in history_folders(site).values():
+        if site_history.started(folder):
+            history_ready(site, folder)
+    audit(f"Changes of {site} leave out: {', '.join(kept) if kept else 'nothing of its own'}")
+    return jsonify(excludes=kept)
+
+
 @app.route("/api/history-sites/files", methods=["GET"])
 def api_history_files():
     """Clear history…: the files a folder's history holds versions of, ?site=&env=, to clear one or more of them alone"""
@@ -8347,8 +8372,9 @@ def history_nightly():
             continue
         history_nightly.done = stamp
         try:
-            folders = {folder: history_skip(site, folder) for site, folder in history_tracked()}
-            site_history.nightly(folders)
+            tracked = history_tracked()
+            folders = {folder: history_skip(site, folder) for site, folder in tracked}
+            site_history.nightly(folders, {folder: site_history.site_excludes(site) for site, folder in tracked})
             site_history.forget_missing()
             # Snapshots older than Settings keeps go (General: Changes history)
             site_history.cleanup()
@@ -8424,7 +8450,18 @@ def api_routes():
 def api_history_settings():
     """How long the sites' Changes history keeps its snapshots (months, 0 for all), what it takes, and the last cleanup"""
     require_admin()
-    if request.method == "PUT":
+    if request.method == "PUT" and "excludes" in (request.get_json(silent=True) or {}):
+        # What every site's history here leaves out besides Harbor's own: followed by each at once, in the background
+        lines = (request.get_json(silent=True) or {}).get("excludes")
+        if not isinstance(lines, list) or len(lines) > 200:
+            abort(400, "Give the folders and patterns to leave out, one each.")
+        try:
+            kept = site_history.set_all_excludes(lines)
+        except ValueError as exc:
+            abort(400, str(exc))
+        threading.Thread(target=history_follow_excludes, daemon=True).start()
+        audit(f"Every site's Changes leave out: {', '.join(kept) if kept else 'nothing besides Harbor’s own'}")
+    elif request.method == "PUT":
         data = request.get_json(silent=True) or {}
         try:
             months = int(data.get("keep_months"))
@@ -8433,7 +8470,18 @@ def api_history_settings():
             return error(str(exc) if isinstance(exc, ValueError) and "Keep" in str(exc) else "Choose how long to keep the history.")
         audit("Changes history kept " + (f"{months} month{'s' if months != 1 else ''}" if months else "in full"))
     used, count = site_history.size()
-    return jsonify(**site_history.settings(), choices=list(site_history.KEEP_CHOICES), size=used, histories=count)
+    return jsonify(**site_history.settings(), choices=list(site_history.KEEP_CHOICES), size=used, histories=count,
+                   system=site_history.system_excludes())
+
+
+def history_follow_excludes():
+    """Every history here following what is left out now (Settings, Changes history), one after another"""
+    for site, folder in history_tracked():
+        try:
+            if site_history.started(folder):
+                history_ready(site, folder)
+        except Exception:  # noqa: BLE001 - followed at its next look then
+            app.logger.exception("History excludes for %s", folder)
 
 
 @app.route("/api/history-settings/cleanup", methods=["POST"])
@@ -8955,6 +9003,7 @@ ENV_VIA_AI = re.compile(r"/api/ai/(chat|chats|image)(?:\?.*)?")
 ENV_VIA_FS = re.compile(r"/api/fs/(?:list|read)\?.*")
 ENV_VIA_HISTORY = re.compile(r"/api/history-sites\?site=([^&]+)")
 ENV_VIA_HISTORY_CLEAR = re.compile(r"/api/history-sites/clear\?site=([^&]+)")
+ENV_VIA_HISTORY_EXCLUDES = re.compile(r"/api/history-sites/excludes\?site=([^&]+)")
 ENV_VIA_HISTORY_FILES = re.compile(r"/api/history-sites/files\?site=([^&]+)(?:&env=main)?")
 ENV_VIA_HISTORY_CLEAR_FILES = re.compile(r"/api/history-sites/clear-files\?site=([^&]+)")
 
@@ -8976,6 +9025,10 @@ def env_via_allows(folder, method, path, sent):
     cleared = ENV_VIA_HISTORY_CLEAR.fullmatch(path)
     if cleared:
         return unquote(cleared.group(1)) == folder and method == "POST" and str(sent.get("site") or "") == folder and sent.get("env") in (None, "", "main")
+    # What its own site leaves out there: read, and set for it alone
+    excludes = ENV_VIA_HISTORY_EXCLUDES.fullmatch(path)
+    if excludes:
+        return unquote(excludes.group(1)) == folder and (method == "GET" or (method == "PUT" and str(sent.get("site") or "") == folder))
     # Clear history… on chosen files there: which it holds, and those cleared, of its own site's folder alone
     files = ENV_VIA_HISTORY_FILES.fullmatch(path)
     if files:
@@ -9015,6 +9068,7 @@ def env_via(ref, rest):
     # Accept, Roll back, Clear history or turning it on or off there: its status (with the count on its Changes) read
     # anew, not the one kept a while
     if request.method != "GET" and (ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY_CLEAR_FILES.fullmatch(path)
+                                     or ENV_VIA_HISTORY_EXCLUDES.fullmatch(path)
                                      or ENV_VIA_HISTORY.fullmatch(path)):
         REMOTE_STATUS.pop(remote_key(name, target or "prod"), None)
     return via_response(answer)

@@ -27,7 +27,7 @@ def lifted(*names, **namespace):
 class EnvViaTests(unittest.TestCase):
 	def setUp(self):
 		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", "ENV_VIA_HISTORY", "ENV_VIA_HISTORY_CLEAR",
-		                     "ENV_VIA_HISTORY_FILES", "ENV_VIA_HISTORY_CLEAR_FILES", re=re)["env_via_allows"]
+		                     "ENV_VIA_HISTORY_FILES", "ENV_VIA_HISTORY_CLEAR_FILES", "ENV_VIA_HISTORY_EXCLUDES", re=re)["env_via_allows"]
 
 	def test_its_own_sites_changes_ai_and_files_go_on(self):
 		folder = "shop.example.com"
@@ -63,6 +63,12 @@ class EnvViaTests(unittest.TestCase):
 		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear-files?site=shop.example.com", {"site": "other.example.com", "paths": ["a.css"]}))
 		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear-files?site=shop.example.com", {"site": folder, "env": "staging", "paths": ["a.css"]}))
 		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/clear-files?site=shop.example.com", {"site": folder}))
+		# What its own site leaves out there: read and set for it alone
+		self.assertTrue(self.allows(folder, "GET", "/api/history-sites/excludes?site=shop.example.com", {"site": folder}))
+		self.assertTrue(self.allows(folder, "PUT", "/api/history-sites/excludes?site=shop.example.com", {"site": folder, "excludes": ["wwwroot/uploads/"]}))
+		self.assertFalse(self.allows(folder, "PUT", "/api/history-sites/excludes?site=shop.example.com", {"site": "other.example.com", "excludes": []}))
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/excludes?site=other.example.com", {"site": "other.example.com"}))
+		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/excludes?site=shop.example.com", {"site": folder}))
 
 	def test_nothing_else_on_its_server(self):
 		folder = "shop.example.com"

@@ -8108,7 +8108,7 @@ function changesDraw(view) {
 	// An administrator's, as Settings, Changes has them, here where the changes are seen: Clear history… and Turn off
 	// Clear history… only where there is something to clear: more than its start, or files changed since it
 	const clearable = view.snapshots.length > 1 || count > 0;
-	const admin = currentUser.admin && !view.since ? [...(clearable ? [el("li", {}, changesClearButton(view))] : []), el("li", {}, changesOffButton(view))] : [];
+	const admin = currentUser.admin && !view.since ? [el("li", {}, changesExcludeButton(view)), ...(clearable ? [el("li", {}, changesClearButton(view))] : []), el("li", {}, changesOffButton(view))] : [];
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })),
 		...admin, ...(count && !view.since ? [el("li", {}, accept)] : []));
 }
@@ -8154,6 +8154,72 @@ async function askClearHistory(button, name, call, message, done) {
 }
 const clearedText = (name, paths) => paths.length ? `The history of ${paths.length === 1 ? paths[0] : `${paths.length} files`} of ${name} is cleared.`
 	: `The history of ${name} is cleared.`;
+// Exclude…: what the site's histories leave out besides Harbor's own list (uploads people send it, say), one folder or
+// pattern a line, at any depth of each of its folders. Offered: the folders of the files listed now, a click each
+const excludeSuggestions = (files, kept) => [...new Set(files.map((file) => {
+	const parts = file.path.split("/").slice(0, -1);
+	if (parts[0] === "_publish") parts.shift();
+	return parts.length ? parts.slice(0, 2).join("/") + "/" : "";
+}))].filter((folder) => folder && !kept.includes(folder)).slice(0, 6);
+// read: what it leaves out now ({excludes, system}); save(lines): saved where it is kept, giving what was kept; files:
+// those listed now, whose folders are offered; done: once saved; showSystem: Harbor's own shown beside it (the card for
+// every site, not a site's)
+function excludeButton(name, { read, save, files = [], done = null, showSystem = false }) {
+	const button = tonedButton("Exclude…", "eye-off", "gray", () => run(async () => {
+		let kept = [], system = [];
+		await busyClick(button, async () => {
+			({ excludes: kept = [], system = [] } = await read());
+		});
+		// One a line, or several on one by commas
+		const lines = () => area.value.split(/[\n,]/).map((line) => line.trim()).filter(Boolean);
+		const area = el("textarea", { className: "exclude-lines", value: kept.join("\n"), spellcheck: false, rows: 5, placeholder: "wwwroot/uploads/",
+			"aria-label": "Folders and patterns to leave out", oninput: () => drawOffered() });
+		const offered = el("div", { className: "exclude-offered" });
+		// A folder of the files listed now, added as a line by a click (gone from here once it is a line)
+		const drawOffered = () => {
+			const folders = excludeSuggestions(files, lines());
+			offered.hidden = !folders.length;
+			offered.replaceChildren(...folders.map((folder) => {
+				const add = tonedButton(folder, "plus", "green", () => {
+					area.value = [...lines(), folder].join("\n");
+					drawOffered();
+				});
+				add.classList.add("small");
+				return add;
+			}));
+		};
+		drawOffered();
+		// What every history leaves out, Harbor's: folded away, each kind a line of what it is (only to look at)
+		const count = showSystem ? system.reduce((all, kind) => all + kind.items.length, 0) : 0;
+		const always = count ? el("details", { className: "exclude-system" },
+			el("summary", {}, svgIcon("lock"), el("span", { textContent: `Always left out by Harbor · ${count}` })),
+			...system.map((kind) => el("div", { className: "exclude-kind" }, el("span", { className: "exclude-kind-title", textContent: kind.title }),
+				el("span", { className: "exclude-kind-items" }, ...kind.items.map((item) => el("code", { textContent: item })))))) : null;
+		openFormDialog({ icon: "eye-off", title: `Exclude from Changes · ${name}`, ok: "Save", okIcon: "check",
+			text: `Folders and files ${showSystem ? "every site's history" : "its history"} leaves out besides Harbor's own${showSystem ? "" : " and every site's (Settings, Changes history)"}, one a line or by commas (wwwroot/uploads/, *.js), at any depth. What it holds of them is left out from now on, and Changes no longer lists them; ${showSystem ? "no history starts" : "its history does not start"} again.`,
+			fields: [el("label", { className: "exclude-field" }, el("span", { textContent: "Leave out" }), area), offered, ...(always ? [always] : [])],
+			submit: async () => {
+				const saved = await save(lines());
+				toast(saved.length ? `Changes of ${name} leaves out ${saved.join(", ")}.` : `Changes of ${name} leaves out nothing of its own.`, "ok");
+				if (done) await done();
+			} });
+	}));
+	button.title = "Folders its history leaves out, such as uploads: not listed in Changes, and not kept";
+	return button;
+}
+// A site's (or one environment's on another server) as kept where its folders are: via "" here, else that Harbor
+const excludeCalls = (via, site, server = undefined) => ({
+	read: () => api(viaPath(via, `/api/history-sites/excludes?site=${encodeURIComponent(site)}`), server === undefined ? {} : { server }),
+	save: async (lines) => (await api(viaPath(via, `/api/history-sites/excludes?site=${encodeURIComponent(site)}`), { method: "PUT", json: { site, excludes: lines }, ...(server === undefined ? {} : { server }) })).excludes,
+});
+// In a site's Changes: its folders' on this server, or the environment's on its own server (view.server)
+function changesExcludeButton(view) {
+	return excludeButton(bindingLabel(view.env) || view.site.name, { ...excludeCalls("", view.site.name, view.server), files: view.files,
+		done: async () => {
+			view.changed = true;
+			await changesLoad();
+		} });
+}
 // The folder's history cleared, asked as Settings, Changes asks it: it starts again from its files as they are now
 function changesClearButton(view) {
 	const name = bindingLabel(view.env) || view.site.name;
@@ -11742,12 +11808,19 @@ function historyCard(histories, servers = [""], redraw = () => openChangesSettin
 		toast(done.snapshots ? `${done.snapshots} snapshot${done.snapshots === 1 ? "" : "s"} gone, ${sizeText(done.freed)} freed.` : "Nothing was old enough to go.", "ok");
 		await redraw();
 	}));
+	// Exclude…: what every site's history leaves out besides Harbor's own (shown beside it), the same on every server
+	const shared = all.find((item) => Array.isArray(item.all_excludes))?.all_excludes || [];
+	const exclude = excludeButton(each.length > 1 ? "every site" : "every site here", {
+		// Harbor's own beside it; its own list (Every site) is what is edited here
+		read: async () => ({ excludes: shared, system: (all.find((item) => item.system)?.system || []).filter((kind) => kind.title !== "Every site") }),
+		save: async (lines) => (await Promise.all(each.map(({ server }) => api(viaPath(server, "/api/history-settings"), { method: "PUT", json: { excludes: lines } }))))[0].all_excludes,
+		done: redraw, showSystem: true });
 	const card = toolCard({ icon: "history", tone: "blue", title: "Changes history",
 		detail: (history.histories ? `${sizeText(history.size)} for ${history.histories} folder${history.histories === 1 ? "" : "s"}` : "No history kept yet") + (last ? ` · cleaned up ${formatDate(last.at * 1000)}` + (last.snapshots ? `, ${last.snapshots} snapshots gone` : "") : ""),
 		state: months === undefined ? "Set per server" : months ? `Keeps ${label(months).toLowerCase()}` : "Keeps all", stateClass: "ok",
 		text: "Each site's and environment's history of its files (Changes). Snapshots older than this go each night at 03:00; the version each file had then is kept as the first.",
 		// Only with something to clean up
-		actions: months !== 0 && history.histories ? [cleanup] : [] });
+		actions: [exclude, ...(months !== 0 && history.histories ? [cleanup] : [])] });
 	// As wide as the list of sites under it
 	card.classList.add("tool-card-wide");
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
@@ -12521,6 +12594,17 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				.map((env) => ({ env, via: envVia(listed, env) }));
 		};
 		// Each asked; one that does not answer is left as it is, and said so
+		// Exclude… for a whole site: kept here for its folders, and sent to its environments on other servers, the same list
+		const settingsExclude = (item) => {
+			const here = excludeCalls(server, item.site);
+			const button = excludeButton(item.site, { read: here.read, save: async (lines) => {
+				const kept = await here.save(lines);
+				await onRemotes(item, ({ env, via }) => excludeCalls(via, env.folder).save(kept));
+				return kept;
+			}, done: redraw });
+			button.classList.add("small");
+			return button;
+		};
 		const onRemotes = async (item, call) => {
 			const failed = (await Promise.allSettled(remotesOf(item).map(call))).filter((result) => result.status === "rejected");
 			if (failed.length) toast(`${failed.length} environment${failed.length === 1 ? "" : "s"} on another server did not answer: set ${failed.length === 1 ? "it" : "them"} there.`, "error");
@@ -12748,7 +12832,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
 					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []), ...listedLockMarks(listed),
 					// What its histories take together, beside the site's own On | Off
-					el("span", { className: "export-site-action" }, total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
+					el("span", { className: "export-site-action" }, ...(siteOn ? [settingsExclude(item)] : []), total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
 			// "changes" finds those with something changed, here or in an environment on another server
 			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));

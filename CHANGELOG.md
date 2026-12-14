@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.312] - Unreleased
+
+### Added
+- Exclude… in Changes: folders and files a site's history leaves out besides Harbor's own list, such as uploads people send it (wwwroot/uploads/, *.js), one a line or by commas, at any depth of each of its folders. What it held of them is left out from then on, and neither Changes nor Clear history… lists them; its history does not start again. On each site in Settings, Changes (sent to its environments on other servers too), and in a site's Changes, where the folders of the files listed are offered a click each. An environment on another server follows once its Harbor has this version. And one list for every site, in Settings, Changes history (Exclude…, the same on every server), with what Harbor always leaves out shown under it, folded: its folders (uSync/, umbraco/Data/, bin/, media …), its files (*.dll, *.log …) and the files no one edits, by kind.
+- Files no one edits are left out of every site's history by default: pictures, PDFs and office documents, sound, video, fonts and archives, in any case (.JPG too), such as the uploads people send a site. A history that held them goes on: they are taken out from its next look on (opening its Changes, or the night), as a snapshot of its own, and its earlier snapshots keep them.
+
 ## [1.0.311] - 2026-12-14
 
 ### Fixed

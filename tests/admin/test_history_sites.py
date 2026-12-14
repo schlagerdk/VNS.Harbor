@@ -128,7 +128,7 @@ class HistorySitesTests(unittest.TestCase):
 		"""An administrator clears a folder's history and turns its Changes off from Changes itself, as Settings does it,
 		through the same calls: never offered to a user (1.0.294)"""
 		source = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn("const admin = currentUser.admin && !view.since ? [...(clearable ? [el(\"li\", {}, changesClearButton(view))] : []), el(\"li\", {}, changesOffButton(view))] : [];", source)
+		self.assertIn("const admin = currentUser.admin && !view.since ? [el(\"li\", {}, changesExcludeButton(view)), ...(clearable ? [el(\"li\", {}, changesClearButton(view))] : []), el(\"li\", {}, changesOffButton(view))] : [];", source)
 		# Not left after it was cleared: its start alone with nothing changed has nothing to clear
 		self.assertIn("const clearable = view.snapshots.length > 1 || count > 0;", source)
 		start = source.index("function changesClearButton(view)")
@@ -299,6 +299,39 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn(".prompt-options.many { max-height: min(300px, 40vh); overflow-x: hidden;", css)
 		self.assertIn("#dlg-prompt .prompt-options.compact label.sync-option { min-width: 0; margin: 0;", css)
 		self.assertIn('id="prompt-select-all" class="cancel-link sync-select-all">Select all</button>', (ROOT / "admin/templates/index.html").read_text())
+
+	def test_a_sites_excludes_are_set_where_its_changes_are_seen(self):
+		"""Exclude… in Changes: an administrator's, read and saved for the site (also on an environment's server), with the
+		folders of the files listed offered a click each; saved, its folders follow at once"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('[el("li", {}, changesExcludeButton(view)), ...(clearable ?', source)
+		body = source[source.index("function changesExcludeButton(view) {"):source.index("function changesClearButton(view) {")]
+		self.assertIn('tonedButton("Exclude…", "eye-off", "gray"', source[source.index("function excludeButton("):])
+		self.assertIn('excludeButton(bindingLabel(view.env) || view.site.name, { ...excludeCalls("", view.site.name, view.server), files: view.files,', body)
+		calls = source[source.index("const excludeCalls = "):source.index("function changesExcludeButton(view) {")]
+		self.assertIn('{ method: "PUT", json: { site, excludes: lines }', calls)
+		# And in Settings, Changes, on each site that is on: here, and the same list sent to its environments on other servers
+		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), total, onOff(", source)
+		self.assertIn("await onRemotes(item, ({ env, via }) => excludeCalls(via, env.folder).save(kept));", source)
+		# Harbor's own list shown beside it (uSync/, umbraco/Data/, *.pdf …), folded, only to look at; commas split too
+		self.assertIn("return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes())", (ROOT / "admin/app.py").read_text())
+		self.assertIn('el("summary", {}, svgIcon("lock"), el("span", { textContent: `Always left out by Harbor · ${count}` })),', source)
+		self.assertIn("const lines = () => area.value.split(/[\\n,]/)", source)
+		# One list for every site, in the Changes history card, sent to every server
+		card = source[source.index("function historyCard("):source.index("function signInCard(")]
+		self.assertIn('api(viaPath(server, "/api/history-settings"), { method: "PUT", json: { excludes: lines } })', card)
+		self.assertIn("actions: [exclude, ...(months !== 0 && history.histories ? [cleanup] : [])] });", card)
+		# Harbor's own shown there alone, not in a site's
+		self.assertIn("done: redraw, showSystem: true });", card)
+		self.assertIn("const count = showSystem ? system.reduce(", source)
+		self.assertIn("threading.Thread(target=history_follow_excludes, daemon=True).start()", (ROOT / "admin/app.py").read_text())
+		self.assertIn("textarea.exclude-lines { width: 100%; height: 120px; resize: none;", (ROOT / "admin/static/style.css").read_text())
+		app = (ROOT / "admin/app.py").read_text()
+		route = app[app.index("def api_history_excludes():"):app.index('@app.route("/api/history-sites/files"')]
+		self.assertIn("kept = site_history.set_site_excludes(site, lines)", route)
+		self.assertIn("history_ready(site, folder)", route)
+		self.assertIn("return site_history.ensure(folder, history_skip(site, folder), site_history.site_excludes(site))", app)
+		self.assertIn("site_history.nightly(folders, {folder: site_history.site_excludes(site) for site, folder in tracked})", app)
 
 	def test_the_filter_follows_what_another_server_answers(self):
 		"""With history showed a site whose history on another server was just cleared: drawn first as that server said
