@@ -10535,6 +10535,9 @@ def harbor_api_changes(action):
             found.pop("folder", None)
             found.pop("snapshots", None)
             found["files"] = [item for item in found.get("files") or [] if isinstance(item, dict) and UMBRACO_EDITS.fullmatch(str(item.get("path") or ""))]
+            # Nothing changed: no "listed from" either (the package shows it only with a base)
+            if not found["files"]:
+                found.pop("base", None)
             return jsonify(found)
     return response
 
@@ -10561,7 +10564,8 @@ def harbor_changes_here(site, key, folder, action, given, who):
             start = site_history.start(folder)
             files = [{**item, "path": item["path"][len(running):]} for item in site_history.changes(folder)
                      if item["path"].startswith(running) and UMBRACO_EDITS.fullmatch(item["path"][len(running):])]
-            return jsonify(env=key, since=start, base=site_history.about(folder, start), files=files)
+            # Nothing changed: no base, so Umbraco does not say since when it is listed (it shows that only with one)
+            return jsonify(env=key, since=start, files=files, **({"base": site_history.about(folder, start)} if files else {}))
         if action == "versions":
             return jsonify(versions=site_history.versions(folder, path))
         if action == "file":

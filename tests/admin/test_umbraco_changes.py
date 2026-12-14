@@ -75,6 +75,8 @@ class HarborApiChangesTests(unittest.TestCase):
 		self.assertEqual([item["path"] for item in found["files"]], ["Views/Home.cshtml"])
 		# Where its folder is on the server is not the site's to know
 		self.assertNotIn("folder", found)
+		# Since when it is listed, said while something changed
+		self.assertIn("base", found)
 		start = found["since"]
 		status, versions = self.call("GET", "versions", "?path=Views/Home.cshtml")
 		self.assertEqual(versions["versions"][0]["said"], "Now")
@@ -91,6 +93,23 @@ class HarborApiChangesTests(unittest.TestCase):
 		self.assertEqual(status, 200)
 		self.assertEqual(self.call("GET")[1]["files"], [])
 		self.assertEqual(site_history.snapshots(self.site)[0]["said"], "A file accepted by Jane Doe (Umbraco)")
+
+	def test_no_changes_says_no_since_when(self):
+		"""No changes in Umbraco said "Listed from: History started, …" under it: with nothing listed there is no base,
+		here or from an environment's server (1.0.313)"""
+		status, found = self.call("GET")
+		self.assertEqual((status, found["files"]), (200, []))
+		self.assertNotIn("base", found)
+		self.folders = {}
+		self.prod = {"PROD_FOLDER": "www.shop.example.com"}
+
+		def ask(system, site, target, method, path, raw=None):
+			body = {"files": [], "since": "abc", "base": {"said": "History started", "at": 1}}
+			return {"status": 200, "type": "application/json", "data": base64.b64encode(json.dumps(body).encode()).decode()}
+
+		with mock.patch("harbor.environments.remote.ask", ask):
+			status, found = self.call("GET", site=("shop.example.com", "prod"))
+		self.assertEqual((status, found), (200, {"files": [], "since": "abc"}))
 
 	def test_a_main_site_built_here_shows_its_files_as_it_runs(self):
 		"""A main site's history is of its project folder, and it runs from _publish in it: Umbraco listed

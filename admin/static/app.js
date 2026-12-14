@@ -8049,8 +8049,9 @@ function changesQuery(view, extra = {}) {
 const changesKey = (env) => (isTarget(env) ? env.target : "main");
 // server: where its folder is: a member, or (site@target) a remote environment's server, through this one
 const changesMayRollBack = (view) => currentUser.admin || can(view.site.name, view.key, "files");
-async function openChanges(site, env, server = "") {
-	changesView = { site, env, key: changesKey(env), since: "", server: server || userServerOf(site.name) || site.harbor_server || serverContext || "" };
+// settings: opened from Settings, Changes, whose row has Clear history… and Off itself: they are not repeated here
+async function openChanges(site, env, server = "", settings = false) {
+	changesView = { site, env, key: changesKey(env), since: "", settings, server: server || userServerOf(site.name) || site.harbor_server || serverContext || "" };
 	$("#changes-title").textContent = `Changes · ${bindingLabel(env) || site.name}`;
 	changesDialog.showModal();
 	await changesLoad();
@@ -8106,9 +8107,11 @@ function changesDraw(view) {
 	accept.classList.add("primary");
 	accept.title = "What is there now becomes the start: the changes are kept in the history, and the list is empty";
 	// An administrator's, as Settings, Changes has them, here where the changes are seen: Clear history… and Turn off
-	// Clear history… only where there is something to clear: more than its start, or files changed since it
-	const clearable = view.snapshots.length > 1 || count > 0;
-	const admin = currentUser.admin && !view.since ? [el("li", {}, changesExcludeButton(view)), ...(clearable ? [el("li", {}, changesClearButton(view))] : []), el("li", {}, changesOffButton(view))] : [];
+	// (not when opened from there, beside its own). Clear history… only where there is something to clear: more than
+	// its start, or files changed since it
+	const clearable = !view.settings && (view.snapshots.length > 1 || count > 0);
+	const admin = currentUser.admin && !view.since ? [el("li", {}, changesExcludeButton(view)), ...(clearable ? [el("li", {}, changesClearButton(view))] : []),
+		...(view.settings ? [] : [el("li", {}, changesOffButton(view))])] : [];
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })),
 		...admin, ...(count && !view.since ? [el("li", {}, accept)] : []));
 }
@@ -12795,7 +12798,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				if (!listed || !env) return null;
 				// Only where something changed, with how many (as its server said it with the list)
 				if (folder && on && folder.changed > 0) {
-					const button = tonedButton("Changes", "history", "blue", () => openChanges(listed, env));
+					const button = tonedButton("Changes", "history", "blue", () => openChanges(listed, env, "", true));
 					button.classList.add("small", "changes-button");
 					Object.assign(button.dataset, { site: listed.name, env: changesKey(env) });
 					button.title = "What changed in its folder, and a way back for each file";
@@ -12804,7 +12807,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				}
 				if (remote && env.harbor && env.folder && env.changes) {
 					const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
-					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, envVia(listed, env)));
+					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, envVia(listed, env), true));
 					its.button = button;
 					button.dataset.via = envVia(listed, env);
 					button.classList.add("small", "changes-button");

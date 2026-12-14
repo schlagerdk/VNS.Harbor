@@ -128,9 +128,19 @@ class HistorySitesTests(unittest.TestCase):
 		"""An administrator clears a folder's history and turns its Changes off from Changes itself, as Settings does it,
 		through the same calls: never offered to a user (1.0.294)"""
 		source = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn("const admin = currentUser.admin && !view.since ? [el(\"li\", {}, changesExcludeButton(view)), ...(clearable ? [el(\"li\", {}, changesClearButton(view))] : []), el(\"li\", {}, changesOffButton(view))] : [];", source)
+		self.assertIn("const admin = currentUser.admin && !view.since ? [el(\"li\", {}, changesExcludeButton(view)), ...(clearable ? [el(\"li\", {}, changesClearButton(view))] : []),\n\t\t...(view.settings ? [] : [el(\"li\", {}, changesOffButton(view))])] : [];", source)
 		# Not left after it was cleared: its start alone with nothing changed has nothing to clear
-		self.assertIn("const clearable = view.snapshots.length > 1 || count > 0;", source)
+		self.assertIn("const clearable = !view.settings && (view.snapshots.length > 1 || count > 0);", source)
+
+	def test_changes_opened_from_settings_leave_out_clear_and_turn_off(self):
+		"""Settings, Changes' row has Clear history… and On/Off beside its Changes button: the dialog it opens does not
+		repeat them (1.0.313)"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('changesView = { site, env, key: changesKey(env), since: "", settings, server:', source)
+		self.assertIn('() => openChanges(listed, env, "", true));', source)
+		self.assertIn("() => openChanges(there, its, envVia(listed, env), true));", source)
+		# A card's Changes still has them
+		self.assertIn('addWork("Changes", () => openChanges(site, env), "group-start changes-button");', source)
 		start = source.index("function changesClearButton(view)")
 		body = source[start:source.index("function changesRecount(view)", start)]
 		# ?site= too: an environment's server is asked them only with it (env_via_allows)

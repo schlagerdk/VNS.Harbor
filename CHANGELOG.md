@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.313] - 2026-12-14
+
+### Changed
+- Changes opened from Settings, Changes no longer has Clear history… and Turn off: the row it was opened from has them beside its Changes button. A site's card's Changes keeps them.
+- Harbor Changes in Umbraco no longer says since when it is listed (Listed from: History started, …) when nothing has changed: only No changes. Done by Harbor, so it needs no new NuGet package.
+
 ## [1.0.312] - 2026-12-14
 
 ### Added
