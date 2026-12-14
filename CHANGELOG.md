@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.304] - Unreleased
+
+### Fixed
+- Changes: what is accepted, rolled back, cleared or turned off in its window is seen at once in Settings, Changes (drawn again when the window closes) and on every Changes button of it, its card's and Settings', with its count (it took a reload).
+- Settings' Convert, Export and Changes: a site's rows light up under the pointer only where they can (as every hover in the admin).
+- A filter chosen is kept over a reload, in every list that has one: the sites' (and Umbraco's version), Convert's, Changes' and a Windows server's sites to import. A filter not there for now (the sites still read) shows All, and the one chosen again once it is.
+
 ## [1.0.303] - 2026-12-14
 
 ### Fixed

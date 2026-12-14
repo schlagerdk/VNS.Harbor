@@ -1621,9 +1621,26 @@ let allSites = [];
 // The admin site itself is reached via Settings.
 const isListed = (s) => !s.admin;
 const listedSites = () => allSites.filter(isListed);
-let filter = "all";
+// A filter chosen (a list's chips) kept in the browser, so a reload shows the list as it was left. What is kept is what
+// was chosen: a chip not there now (the sites not read yet, or none has it) shows All, and the chosen one again once
+// it is there. Chosen All (or the list's first) is no choice to keep
+const FILTERS_KEPT = "vns-filters";
+function keptFilter(name, fallback) {
+	try { return JSON.parse(localStorage.getItem(FILTERS_KEPT) || "{}")[name] ?? fallback; } catch (error) { return fallback; }
+}
+function keepFilter(name, value, fallback) {
+	try {
+		const kept = JSON.parse(localStorage.getItem(FILTERS_KEPT) || "{}");
+		if (value === fallback || value === null) delete kept[name]; else kept[name] = value;
+		localStorage.setItem(FILTERS_KEPT, JSON.stringify(kept));
+	} catch (error) { /* not kept */ }
+}
+// The chip chosen (filterChosen, kept) and the one shown (filter: All while the chosen one is not there)
+let filterChosen = keptFilter("sites", "all");
+let filter = filterChosen;
 // Under the Umbraco filter: one major version (e.g. 17), so a selection does not mix sites on different versions
-let umbracoMajor = null;
+let umbracoChosen = keptFilter("sites-umbraco", null);
+let umbracoMajor = umbracoChosen;
 let query = "";
 
 const kindLabel = { umbraco: "Umbraco", csharp: "C# / .NET", python: "Python", html: "HTML" };
@@ -1932,7 +1949,8 @@ const environmentName = (env) => (env.display_binding || env.binding || env.fold
 const sortedEnvironments = (environments) => [...environments].sort((a, b) =>
 	environmentRank(a) - environmentRank(b) || environmentName(a).localeCompare(environmentName(b), "da"));
 
-function renderStats() {
+// one: a single site, which needs no filter (the one chosen is kept for when there are more)
+function renderStats(one = false) {
 	const searched = overviewSites().filter(matchesQuery);
 	// The Windows servers' sites the search finds: in All, their kind and their Umbraco version (nothing else is read of them)
 	const windows = windowsSearched().flatMap((server) => server.sites);
@@ -1957,14 +1975,20 @@ function renderStats() {
 	const pending = Object.entries(attentionFilters)
 		.map(([key, [label, test, title]]) => [key, label, count(test), title])
 		.filter(([, , n]) => n > 0);
-	if (![...usefulChips, ...pending].some(([key]) => key === filter)) filter = "all";
+	filter = !one && [...usefulChips, ...pending].some(([key]) => key === filterChosen) ? filterChosen : "all";
 	// The Umbraco filter splits into its major versions when the sites are on more than one
 	const majors = filter === "umbraco" ? umbracoMajors([...searched, ...windows], umbracoMajor, multiSelecting) : [];
-	if (!majors.some(([major]) => major === umbracoMajor)) umbracoMajor = null;
+	umbracoMajor = majors.some(([major]) => major === umbracoChosen) ? umbracoChosen : null;
 	const box = $("#stats");
 	box.hidden = listedSites().length + windows.length <= 1 || (usefulChips.length <= 1 && !pending.length);
 	box.replaceChildren();
-	const chip = ([key, label, n, title], className = "") => el("div", { className: "chip" + className + (filter === key ? " active" : ""), title: title || "", onclick: () => { filter = key; umbracoMajor = null; renderSites(); } },
+	const chip = ([key, label, n, title], className = "") => el("div", { className: "chip" + className + (filter === key ? " active" : ""), title: title || "", onclick: () => {
+		filterChosen = filter = key;
+		umbracoChosen = umbracoMajor = null;
+		keepFilter("sites", key, "all");
+		keepFilter("sites-umbraco", null, null);
+		renderSites();
+	} },
 		el("b", { textContent: n }), el("span", { textContent: label }));
 	for (const item of usefulChips) {
 		box.append(chip(item));
@@ -1974,7 +1998,7 @@ function renderStats() {
 			dot.dataset.major = String(major % versionColors);
 			box.append(el("div", {
 				className: "chip version-chip" + (umbracoMajor === major ? " active" : ""), title: `Only Umbraco ${major} sites (click again for every version)`,
-				onclick: () => { umbracoMajor = umbracoMajor === major ? null : major; renderSites(); },
+				onclick: () => { umbracoChosen = umbracoMajor = umbracoMajor === major ? null : major; keepFilter("sites-umbraco", umbracoChosen, null); renderSites(); },
 			}, dot, el("b", { textContent: n }), el("span", { textContent: "v" + major })));
 		}
 	}
@@ -2428,13 +2452,12 @@ function renderSites() {
 	// One site needs no search or filter; an administrator can also take the search out of their header (Settings, Top
 	// menu), which leaves the filters as they are
 	const hideSearch = siteCount <= 1 || currentUser.header?.search === false;
-	if (siteCount <= 1) filter = "all";
 	if (hideSearch) {
 		query = "";
 		$("#search").value = "";
 	}
 	$("#search").hidden = hideSearch;
-	renderStats();
+	renderStats(siteCount <= 1);
 	for (const name of multiSites) {
 		if (!listedSites().some((site) => site.name === name && canMultiSelect(site))) multiSites.delete(name);
 	}
@@ -4206,6 +4229,7 @@ function envPanel(site, env) {
 			const server = envVia(site, env);
 			addWork("Changes", () => openChanges(there, its, server), "group-start changes-button");
 			const changes = its.button = work.lastElementChild;
+			changes.dataset.via = server;
 			changes.title = "What changed in its folder on its server, and a way back for each file";
 			// How many, as its status said it (asked of its server in the background, not once more for the button). Added
 			// after the card is drawn, as a site's own count is: its icon and colour go by its label, "Changes" alone
@@ -5503,11 +5527,12 @@ async function listWindowsSites() {
 		const filters = [["can", "Can be imported", rows.filter((row) => row.dataset.can).length], ["all", "All", rows.length],
 			...["project", "build", "html", "framework", "imported", "other"].filter((kind) => counts[kind])
 				.map((kind) => [kind, kind === "imported" ? "Imported" : windowsKinds[kind], counts[kind]])];
-		windowsFilter = "can";
+		windowsFilter = filters.some(([value]) => value === keptFilter("windows", "can")) ? keptFilter("windows", "can") : "can";
 		$("#windows-filter-kinds").replaceChildren(...filters.map(([value, label, count]) => el("button", {
 			type: "button", className: "windows-filter-kind" + (value === windowsFilter ? " on" : ""),
 			onclick: (event) => {
 				windowsFilter = value;
+				keepFilter("windows", value, "can");
 				for (const chip of $("#windows-filter-kinds").children) chip.classList.toggle("on", chip === event.currentTarget);
 				applyWindowsFilter();
 			} }, `${label} `, el("span", { className: "count", textContent: String(count) }))));
@@ -8010,11 +8035,9 @@ async function changesLoad() {
 	view.base = data.base;
 	view.snapshots = data.snapshots || [];
 	view.files = data.files || [];
-	// A remote environment's button: its count as the list now says (its status, read a while ago, may be behind)
-	if (view.env.button && !view.since) {
-		view.env.button.querySelector(".count")?.remove();
-		if (view.files.length) view.env.button.append(el("span", { className: "count changes-count", textContent: String(view.files.length), title: `${view.files.length} changed` }));
-	}
+	// Every button that opens it (its card's, Settings, Changes'): its count as the list now says (a remote one's status,
+	// read a while ago, may be behind)
+	if (!view.since) changesRecount(view);
 	view.folder = data.folder || "";
 	changesDraw(view);
 }
@@ -8065,8 +8088,8 @@ function changesClearButton(view) {
 		// ?site= as an environment's server is asked it (env_via sends only its own site's on); here it is read from the body
 		await api(`/api/history-sites/clear?site=${encodeURIComponent(view.site.name)}`, { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server });
 		toast(`The history of ${name} is cleared.`, "ok");
+		view.changed = true;
 		await changesLoad();
-		changesRecount(view);
 	}));
 	button.title = "Every snapshot goes, and the history starts again from the files as they are now";
 	return button;
@@ -8079,20 +8102,25 @@ function changesOffButton(view) {
 		if (!(await ask({ title: `Turn Changes off for ${name}?`, input: false, ok: "Turn off",
 			message: "No more snapshots are taken of its files, and its card has no Changes. What its history holds is kept: Settings, Changes turns it on again." }))) return;
 		await api(`/api/history-sites?site=${encodeURIComponent(view.site.name)}`, { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server });
+		view.changed = true;
 		changesDialog.close();
 		toast(`Changes is off for ${name}.`, "ok");
 		(view.site.changes_off_envs ||= []).push(view.key);
 		for (const button of document.querySelectorAll(".changes-button")) {
-			if (button.dataset.site === view.site.name && button.dataset.env === view.key || button === view.env.button) button.remove();
+			if (changesButtonOf(view, button)) button.remove();
 		}
 	}));
 	button.title = "No more snapshots of its files; what its history holds is kept";
 	return button;
 }
-// Its card's count as the list now says, after its history was cleared
+// A button that opens this Changes: its card's or Settings, Changes'. One on another server's environment by the way it is
+// reached (its folder's name may be a site's here too)
+const changesButtonOf = (view, button) => button === view.env.button
+	|| (button.dataset.via ? button.dataset.via === view.server : button.dataset.site === view.site.name && button.dataset.env === view.key);
+// Every button of it with its count as the list now says
 function changesRecount(view) {
 	for (const button of document.querySelectorAll(".changes-button")) {
-		if (!(button.dataset.site === view.site.name && button.dataset.env === view.key || button === view.env.button)) continue;
+		if (!changesButtonOf(view, button)) continue;
 		button.querySelector(".count")?.remove();
 		if (view.files.length) button.append(el("span", { className: "count changes-count", textContent: String(view.files.length), title: `${view.files.length} changed` }));
 	}
@@ -8205,6 +8233,7 @@ async function changesRollback(view, file, version) {
 	if (!await ask({ title: `Roll back ${name}?`, message: `${what} What it is now is kept as a version first, to go back to, and it leaves the list of changes. Type ${name} to confirm.`, match: name, danger: true, ok: "Roll back" })) return;
 	await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/rollback`, { server: view.server, json: { env: view.key, path: file.path, since: version.id } });
 	toast(`${name} is rolled back.`, "ok");
+	view.changed = true;
 	await changesLoad();
 	changesCount(view.site, view.env);
 }
@@ -8220,6 +8249,7 @@ async function changesAccept(view, file = null) {
 		await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/accept`, { server: view.server, json: { env: view.key } });
 		toast("The changes are accepted.", "ok");
 	}
+	view.changed = true;
 	await changesLoad();
 	changesCount(view.site, view.env);
 }
@@ -8242,6 +8272,9 @@ changesDialog.addEventListener("cancel", (event) => {
 	changesView.back();
 });
 changesDialog.addEventListener("close", () => {
+	// Something done in it (accepted, rolled back, cleared, turned off): Settings, Changes drawn again where it is open,
+	// its sizes, states and buttons as they are now, without a reload
+	if (changesView?.changed && serverTabOpen("changes")) run(() => openChangesSettings());
 	changesView = null;
 	changesDialog.classList.remove("comparing");
 });
@@ -12055,12 +12088,12 @@ new MutationObserver(() => { if (!usageFiltering) usageFiltering = requestAnimat
 	.observe($("#server-usage-list"), { childList: true, subtree: true });
 // Convert DB's chips: a chip a database engine the sites run on, where they run on more than one (SQLite or Microsoft
 // SQL Server alone at a click)
-let convertChip = "all";
+let convertChip = keptFilter("convert", "all");
 function applyConvertFilter() {
 	const chips = Object.entries(DATABASE_ENGINES).map(([engine, label]) => ({ key: engine, label,
 		test: (group) => (group.dataset.engines || "").split(" ").includes(engine), title: `Sites with a database on ${label}` }));
-	convertChip = sitesChips($("#server-convert-list"), $("#convert-filter"), $("#convert-chips"), "convert-filter-none", chips, convertChip,
-		(key) => { convertChip = key; applyConvertFilter(); });
+	sitesChips($("#server-convert-list"), $("#convert-filter"), $("#convert-chips"), "convert-filter-none", chips, convertChip,
+		(key) => { convertChip = key; keepFilter("convert", key, "all"); applyConvertFilter(); });
 }
 // A list of sites in groups (Convert DB, Export Site, Changes): every word typed is in a site's search text. While
 // searching nothing empty is shown: a card, and on Harbor Master a server with its heading, where none of its sites is
@@ -12560,6 +12593,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				if (folder && on && folder.changed > 0) {
 					const button = tonedButton("Changes", "history", "blue", () => openChanges(listed, env));
 					button.classList.add("small", "changes-button");
+					Object.assign(button.dataset, { site: listed.name, env: changesKey(env) });
 					button.title = "What changed in its folder, and a way back for each file";
 					button.append(el("span", { className: "count changes-count", textContent: String(folder.changed), title: `${folder.changed} changed` }));
 					return button;
@@ -12567,6 +12601,8 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				if (remote && env.harbor && env.folder && env.changes) {
 					const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
 					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, envVia(listed, env)));
+					its.button = button;
+					button.dataset.via = envVia(listed, env);
 					button.classList.add("small", "changes-button");
 					button.title = "What changed in its folder on its server, and a way back for each file";
 					if (env.changes) button.append(el("span", { className: "count changes-count", textContent: String(env.changes), title: `${env.changes} changed` }));
@@ -12653,7 +12689,7 @@ function historyWaiting() {
 // Changes' chips, as the overview's: how many sites have something changed, a history kept, Changes on or off, with the
 // filter typed; one chosen shows those alone (All again to see every one). With changes is shown whenever a site has
 // any, the others where they tell some sites from the rest
-let changesChip = "all";
+let changesChip = keptFilter("changes", "all");
 const CHANGES_CHIPS = [
 	{ key: "changed", label: "With changes", test: (group) => group.dataset.changed === "1", always: true, attention: true, title: "Sites with files changed in their folder, here or in an environment on another server" },
 	{ key: "kept", label: "With history", test: (group) => group.dataset.kept === "1", title: "Sites with a history kept beyond its start (Clear history… on them)" },
@@ -12661,8 +12697,8 @@ const CHANGES_CHIPS = [
 	{ key: "off", label: "Off", test: (group) => group.dataset.on !== "1", title: "Sites with Changes turned off" },
 ];
 function applyChangesFilter() {
-	changesChip = sitesChips($("#server-changes-list"), $("#changes-filter"), $("#changes-chips"), "changes-filter-none", CHANGES_CHIPS, changesChip,
-		(key) => { changesChip = key; applyChangesFilter(); });
+	sitesChips($("#server-changes-list"), $("#changes-filter"), $("#changes-chips"), "changes-filter-none", CHANGES_CHIPS, changesChip,
+		(key) => { changesChip = key; keepFilter("changes", key, "all"); applyChangesFilter(); });
 }
 // Chips over a list of sites in groups (Changes, Convert DB), as the overview's: All and how many sites each holds, with
 // the filter typed; one chosen shows those alone (clicked again, or All, every one). A chip is shown where it tells some

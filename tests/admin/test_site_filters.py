@@ -18,7 +18,7 @@ def function_source(text, name):
 class SiteFilterTests(unittest.TestCase):
 	def test_a_filter_stays_chosen_without_the_search(self):
 		render = function_source((ADMIN / "static/app.js").read_text(), "renderSites")
-		head = render[:render.index("renderStats();")]
+		head = render[:render.index("renderStats(siteCount <= 1);")]
 		harness = """
 let filter = "umbraco", query = "shop";
 const field = { value: "shop", hidden: false };
@@ -35,7 +35,35 @@ console.log(JSON.stringify([run([1, 2, 3], { search: false }), run([1], { search
 		self.assertEqual(result.returncode, 0, result.stderr)
 		without_search, one_site = json.loads(result.stdout)
 		self.assertEqual(without_search, {"filter": "umbraco", "query": "", "hidden": True}, "the filter is kept, the search emptied")
-		self.assertEqual(one_site["filter"], "all", "one site needs no filter")
+		# One site needs no filter: renderStats shows All then, the one chosen kept for when there are more
+		self.assertEqual(one_site["filter"], "umbraco", "the choice is not undone here")
+		stats = function_source((ADMIN / "static/app.js").read_text(), "renderStats")
+		self.assertIn('filter = !one && [...usefulChips, ...pending].some(([key]) => key === filterChosen) ? filterChosen : "all";', stats)
+
+	def test_a_filter_chosen_is_kept_over_a_reload(self):
+		"""A filter chosen was gone after a reload (Changes' With changes, the sites' Umbraco): kept in the browser, by
+		list, and All (the list's first) is no choice to keep"""
+		text = (ADMIN / "static/app.js").read_text()
+		code = text[text.index("const FILTERS_KEPT = "):text.index("// The chip chosen (filterChosen, kept)")]
+		harness = """
+const store = {};
+const localStorage = { getItem: (key) => store[key] ?? null, setItem: (key, value) => { store[key] = String(value); } };
+%s
+const check = (got, wanted) => { if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(JSON.stringify(got) + " != " + JSON.stringify(wanted)); };
+check(keptFilter("changes", "all"), "all");
+keepFilter("changes", "changes", "all");
+keepFilter("sites-umbraco", 17, null);
+check(keptFilter("changes", "all"), "changes");
+check(keptFilter("sites-umbraco", null), 17);
+keepFilter("changes", "all", "all");
+check(keptFilter("changes", "all"), "all");
+check(JSON.parse(store["vns-filters"]), { "sites-umbraco": 17 });
+""" % code
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		for name in ('"sites"', '"sites-umbraco"', '"convert"', '"changes"', '"windows"'):
+			self.assertIn(f"keepFilter({name}, ", text)
+			self.assertIn(f"keptFilter({name}, ", text)
 
 	def test_a_user_has_the_site_search(self):
 		tree = ast.parse((ADMIN / "app.py").read_text())

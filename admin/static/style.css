@@ -3692,13 +3692,13 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .convert-group > .convert-rows { gap: 0; margin: 0 -6px 2px; padding: 4px 6px; border-radius: 10px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 1px 0 rgba(0, 0, 0, .25); }
 /* Each row lit under the pointer, as Usage's lines are */
 .convert-group > .convert-rows > .convert-entry { border-radius: 9px; background: transparent; transition: background .12s; }
-.convert-group > .convert-rows > .convert-entry:hover { background: rgba(88, 166, 255, .08); }
+.convert-group > .convert-rows > .convert-entry:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(88, 166, 255, .08); }
 /* The site alone, without environments: no well and no columns, as Usage has it. Its line under its name (not said
    again: the head's opens it), its buttons at the right, and its size once, on the line */
 .convert-group:has(> .convert-rows > .convert-entry:only-child) > .convert-rows { margin: 0; padding: 0; background: none; box-shadow: none; }
 .convert-group:has(> .convert-rows > .convert-entry:only-child) .changes-total { display: none; }
 .convert-group > .convert-rows > .convert-entry:only-child { display: block; }
-.convert-group > .convert-rows > .convert-entry:only-child:hover { background: transparent; }
+.convert-group > .convert-rows > .convert-entry:only-child:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 0 2px 40px; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > :is(.convert-unit:not(:has(.convert-where)), span:empty) { display: none; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > .convert-unit .convert-unit-name { display: none; }
