@@ -8132,8 +8132,10 @@ async function changesCompare(view, file) {
 	const drawTimeline = () => timeline.replaceChildren(
 		...(now ? [el("li", {}, el("button", { type: "button", className: "changes-version is-now" + (now === chosen ? " chosen" : ""), title: "The file as it is now",
 			onclick: () => { chosen = now; showRollback(); drawTimeline(); run(showDiff); } }, el("span", { className: "changes-version-dot" }),
+			// When the file was changed, as its time on the disk says: not when the snapshot that took it was made (minutes
+			// later, or the next night), which said a time the change was not made at
 			el("span", { className: "changes-version-text" }, el("strong", { textContent: "Now" }), el("small", { textContent: now.same
-				? [formatDate(now.at * 1000), now.said, now.state === "added" ? "new" : lines(now)].filter(Boolean).join(" · ")
+				? [formatDate((file.changed || now.at) * 1000), now.said, now.state === "added" ? "new" : lines(now)].filter(Boolean).join(" · ")
 				: now.at ? formatDate(now.at * 1000) : (CHANGE_STATES[now.state] || [""])[0] }))))] : []),
 		...choices.map((version) => {
 			const item = el("button", { type: "button", className: "changes-version" + (version === chosen ? " chosen" : ""),

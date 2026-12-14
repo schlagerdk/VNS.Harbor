@@ -6,6 +6,7 @@ All notable changes to VNS Harbor are listed here, newest first.
 
 ### Fixed
 - Changes on an environment on another server, of a site on a member, opened from Harbor Master: it said Unknown site, as it was asked of the master, which has no such site. It goes through the member now, as Ask AI on it does, and Settings, Changes on the master lists such an environment with its Changes and On | Off (it said On its server). Clear history… and Turn off in its Changes window are taken there too.
+- A file's versions in Changes say Now with the time the file was changed, as the list of files does, not when Harbor's snapshot of it was taken (minutes later, or the next night).
 
 ## [1.0.300] - 2026-12-13
 
