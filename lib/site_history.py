@@ -89,7 +89,8 @@ MAX_FILE = 5 * 1024 * 1024
 SNAPSHOTS_SHOWN = 60
 REASONS = {"start": "History started", "ai": "Before an AI message", "publish-before": "Before a publish",
            "publish-after": "After a publish", "nightly": "Nightly", "accept": "Accepted", "rollback": "Before a rollback",
-           "auto": "Changed", "accept-file": "A file accepted", "umbraco": "Saved in Umbraco"}
+           "auto": "Changed", "accept-file": "A file accepted", "umbraco": "Saved in Umbraco",
+           "publish": "During a publish"}
 # Who saved it, after the reason in its snapshot's message ("umbraco:Jane Doe"): said with it, by them
 WHO_MAX = 80
 
@@ -318,9 +319,67 @@ def mark_accepted(folder, path):
 	os.replace(saved + ".tmp", saved)
 
 
-# Harbor's own files in a site, put there by its package (VNS.Harbor) and changed by its updates: never listed as changed.
-# Left out of the list, not out of the history: a new line in EXCLUDE would start every site's history again
-HARBOR_OWN = re.compile(r"(^|/)App_Plugins/VNS\.Harbor/", re.IGNORECASE)
+# Files no one changes on the site, which its packages and builds put there: App_Plugins (each package's own) and the
+# site's program (its apphost, named as the site, an ELF file). Never listed as changed: left out of the list, not out of
+# the history (a new line in EXCLUDE would start every site's history again)
+PACKAGES_OWN = re.compile(r"(^|/)App_Plugins/", re.IGNORECASE)
+# The snapshots of what a publish changed (taken while it ran, and when it was done): not changes made on the site
+PUBLISHED = ("publish", "publish-after")
+# A folder being published (publishing): marked in its history while it runs, for at most this long (one that never
+# said it was done does not hide what is changed on the site after it)
+PUBLISHING = "harbor-publishing"
+PUBLISHING_MAX = 2 * 3600
+
+
+def publishing(folder, on):
+	"""A publish starts (on) or is done with the folder: what changed on the site before it is a version of its own
+	(Before a publish), what changes while it runs is the publish's (During a publish) and so is what it left (After a
+	publish). Changes lists only what was changed on the site, never what a publish put there"""
+	if not started(folder):
+		return
+	marker = os.path.join(git_dir(folder), PUBLISHING)
+	if on:
+		snapshot(folder, "publish-before")
+		with open(marker, "w", encoding="utf-8") as out:
+			out.write(str(int(time.time())) + "\n")
+		return
+	snapshot(folder, "publish-after")
+	try:
+		os.remove(marker)
+	except FileNotFoundError:
+		pass
+
+
+def is_publishing(folder):
+	try:
+		return time.time() - os.path.getmtime(os.path.join(git_dir(folder), PUBLISHING)) < PUBLISHING_MAX
+	except OSError:
+		return False
+
+
+def changed_on_site(folder, base):
+	"""The paths changed on the site since a snapshot: in a snapshot that is not a publish's, or now outside a publish"""
+	found = git(folder, "log", "--format=%x1e%s", "--name-only", "--no-renames", f"{base}..HEAD", check=False).stdout
+	paths = set()
+	for block in found.split("\x1e")[1:]:
+		lines = block.strip("\n").split("\n")
+		if lines[0].partition(":")[0] not in PUBLISHED:
+			paths.update(line for line in lines[1:] if line)
+	if not is_publishing(folder):
+		git(folder, "add", "-A", "--intent-to-add", "--ignore-errors", check=False)
+		now = git(folder, "diff", "--name-only", "-z", "--no-renames", "HEAD", check=False).stdout
+		git(folder, "reset", "-q", check=False)
+		paths.update(filter(None, now.split("\0")))
+	return paths
+
+
+def is_program(full):
+	"""A program file (ELF): the site's apphost, built and published, never changed on the site"""
+	try:
+		with open(full, "rb") as handle:
+			return handle.read(4) == b"\x7fELF"
+	except OSError:
+		return False
 
 
 def changes(folder, since=""):
@@ -338,7 +397,7 @@ def changes(folder, since=""):
 	states = {}
 	for index in range(0, len(words) - 1, 2):
 		code, path = words[index], words[index + 1]
-		if path and path not in large and not HARBOR_OWN.search(path):
+		if path and path not in large and not PACKAGES_OWN.search(path):
 			states[path] = {"M": "modified", "A": "added", "D": "deleted", "T": "modified"}.get(code[:1], "modified")
 	# Since the start: a file accepted on its own (or rolled back) is compared with what it held then, not with the
 	# start: listed when it differs from that, also when it went back to what the start had
@@ -346,8 +405,11 @@ def changes(folder, since=""):
 		now = blob_of(folder, path)
 		if now == held:
 			states.pop(path, None)
-		elif path not in large and not HARBOR_OWN.search(path):
+		elif path not in large and not PACKAGES_OWN.search(path):
 			states[path] = "added" if not held else "deleted" if not now else "modified"
+	# What a publish changed and nothing on the site since: not a change made there. Nor the site's program
+	site = changed_on_site(folder, base)
+	states = {path: state for path, state in states.items() if path in site and not is_program(os.path.join(folder, path))}
 	listed, when = [], {}
 	for path, state in states.items():
 		try:
@@ -505,7 +567,8 @@ def watch(folders):
 	taken = []
 	for folder in folders:
 		try:
-			if started(folder) and snapshot(folder, "auto"):
+			# While a publish runs, what changes is the publish's
+			if started(folder) and snapshot(folder, "publish" if is_publishing(folder) else "auto"):
 				taken.append(folder)
 		except (OSError, subprocess.SubprocessError):
 			continue

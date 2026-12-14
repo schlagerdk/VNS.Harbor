@@ -396,16 +396,27 @@ class SiteHistoryTests(unittest.TestCase):
 
 	def test_a_publish_does_not_empty_the_list(self):
 		"""A publish emptied Changes, as if what was changed on the site were gone: it is a version, the list goes on from
-		the start or the last Accept. Harbor's own package files are never listed"""
+		the start or the last Accept. What the publish itself changed is not listed, nor the packages' own files"""
 		site_history.ensure(self.site)
 		(self.site / "Views" / "Home.cshtml").write_text("<h1>Edited on the site</h1>\n")
-		site_history.snapshot(self.site, "publish-after", force=True)
-		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["Views/Home.cshtml"])
-		self.assertEqual(site_history.versions(self.site, "Views/Home.cshtml")[0]["said"], "After a publish")
-		plugin = self.site / "wwwroot" / "App_Plugins" / "VNS.Harbor"
+		site_history.publishing(self.site, True)
+		self.assertTrue(site_history.is_publishing(self.site))
+		# Written by the publish, and seen by the watch while it runs
+		(self.site / "Site.json").write_text('{"built": 1}\n')
+		self.assertEqual(site_history.watch([self.site]), [self.site])
+		(self.site / "Site.json").write_text('{"built": 2}\n')
+		(self.site / "poda.example").write_bytes(b"\x7fELF\x02program")
+		plugin = self.site / "wwwroot" / "App_Plugins" / "Some.Package"
 		plugin.mkdir(parents=True)
-		(plugin / "changes.js").write_text("x\n")
+		(plugin / "package.js").write_text("x\n")
+		site_history.publishing(self.site, False)
+		self.assertFalse(site_history.is_publishing(self.site))
 		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["Views/Home.cshtml"])
+		said = [snapshot["said"] for snapshot in site_history.snapshots(self.site)[:3]]
+		self.assertEqual(said, ["After a publish", "During a publish", "Before a publish"])
+		# Changed on the site after the publish: listed again
+		(self.site / "Site.json").write_text('{"built": 2, "edited": true}\n')
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), ["Site.json", "Views/Home.cshtml"])
 		site_history.accept(self.site)
 		self.assertEqual(site_history.changes(self.site), [])
 

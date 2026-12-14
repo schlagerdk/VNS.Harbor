@@ -7,6 +7,7 @@ scripts that do that there are sent word for word as the template sent them. Onc
 settings and data are never overwritten or deleted by a publish. VNS_MIGRATE_ONLY=1 (move_env) only makes the service
 and Apache config and starts it, as the whole site was copied there already.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -380,6 +381,21 @@ class Publish:
         self.host = f"{environment.USER}@{environment.IP}"
         self.sudo = "" if environment.USER == "root" else "sudo -n"
 
+    def history_publishing(self, on):
+        """The environment's folder on another server where Harbor runs, told a publish starts or is done with it (its
+        Changes then lists only what is changed on the site). One here is told by the admin that runs the publish; one
+        without Harbor there has no history to tell"""
+        if self.local:
+            return
+        from urllib.parse import quote
+        from harbor.environments import remote
+        body = json.dumps({"env": "main", "on": on}).encode()
+        try:
+            remote.ask(self.system, self.site.name, self.target, "POST", f"/api/sites/{quote(self.environment.FOLDER, safe='')}/changes/publishing",
+                       raw={"type": "application/json", "data": base64.b64encode(body).decode()})
+        except Exception:  # noqa: BLE001 - the publish goes on: what it changes is then listed as a change there
+            pass
+
     def remote(self, command, **options):
         return self.system.run(*self.ssh, self.host, command, env=self.env, **options)
 
@@ -465,7 +481,12 @@ class Publish:
                     keep += ["--include", "/wwwroot/", "--include", "/wwwroot/App_Plugins/***", "--exclude", "/wwwroot/*"]
                     keep += [argument for pattern in ("appsettings*.json", "/umbraco/", "/uSync/", "/Views/", "/App_Data/", "/app_data/")
                              for argument in ("--exclude", pattern)]
-                self.rsync("-az", "--delete", *keep, f"{output}/", destination)
+                # Its history there told that what changes now is the publish's, not a change made on the site (Changes)
+                self.history_publishing(True)
+                try:
+                    self.rsync("-az", "--delete", *keep, f"{output}/", destination)
+                finally:
+                    self.history_publishing(False)
                 if exists:
                     system.say("appsettings.json already exists in the destination - not touched")
                 else:

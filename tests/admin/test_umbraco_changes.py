@@ -25,7 +25,7 @@ PLUGIN = ROOT / "nuget/wwwroot/App_Plugins/VNS.Harbor"
 def lifted(names, **namespace):
 	tree = ast.parse((ROOT / "admin/app.py").read_text())
 	nodes = [node for node in tree.body if (isinstance(node, ast.FunctionDef) and node.name in names)
-			 or (isinstance(node, ast.Assign) and any(getattr(target, "id", "") == "HARBOR_CHANGES" for target in node.targets))]
+			 or (isinstance(node, ast.Assign) and any(getattr(target, "id", "") in ("HARBOR_CHANGES", "UMBRACO_EDITS") for target in node.targets))]
 	for node in nodes:
 		if isinstance(node, ast.FunctionDef):
 			node.decorator_list = []
@@ -110,11 +110,24 @@ class HarborApiChangesTests(unittest.TestCase):
 		self.assertEqual((self.site / "_publish" / "Views" / "Page.cshtml").read_text(), "a\n")
 		self.assertEqual((self.site / "Views" / "Home.cshtml").read_text(), "<h1>Source</h1>\n")
 
+	def test_only_what_settings_edits_is_shown(self):
+		"""App_Plugins, the site's program and appsettings were listed in Umbraco: only what its Settings edits is, and
+		nothing else may be looked at or rolled back from there"""
+		for path, text in (("appsettings.json", "{}"), ("wwwroot/js/x.js", "x"), ("Views/Partials/grid/a.cshtml", "a"),
+						   ("wwwroot/css/site.css", "b"), ("wwwroot/scripts/main.js", "c"), ("Views/Shared/x.cshtml", "d")):
+			(self.site / path).parent.mkdir(parents=True, exist_ok=True)
+			(self.site / path).write_text(text + "\n")
+		status, found = self.call("GET")
+		self.assertEqual(sorted(item["path"] for item in found["files"]), ["Views/Partials/grid/a.cshtml", "wwwroot/css/site.css", "wwwroot/scripts/main.js"])
+		self.assertEqual(self.call("GET", "versions", "?path=appsettings.json")[0], 403)
+		self.assertEqual(self.call("POST", "accept", body={"path": "wwwroot/js/x.js"})[0], 403)
+
 	def test_only_one_file_and_each_call_by_its_method(self):
 		self.assertEqual(self.call("POST", "accept", body={"path": ""})[0], 400)
 		self.assertEqual(self.call("GET", "accept", "?path=Views/Home.cshtml")[0], 405)
 		self.assertEqual(self.call("POST", "clear", body={})[0], 404)
-		self.assertEqual(self.call("POST", "rollback", body={"path": "../etc/passwd", "since": ""})[0], 400)
+		self.assertEqual(self.call("POST", "rollback", body={"path": "../etc/passwd", "since": ""})[0], 403)
+		self.assertEqual(self.call("POST", "rollback", body={"path": "Views/Partials/../../../etc/passwd", "since": ""})[0], 400)
 		# Turned off in Harbor: nothing to see
 		Path(site_history.SETTINGS).write_text(json.dumps({"off_sites": ["shop.example.com"]}))
 		self.assertEqual(self.call("GET")[0], 409)
@@ -173,6 +186,33 @@ class PackageTests(unittest.TestCase):
 		self.assertEqual(shown[-1], ["+", "line 21", None, 21])
 		self.assertEqual(shown[4:6], [["-", "line 10", 10, None], ["+", "line ten", None, 10]])
 		self.assertIn(["fold", 4], shown)
+
+
+class PublishMarkTests(unittest.TestCase):
+	def test_an_environment_on_another_server_is_told_its_publish(self):
+		"""The files a publish put in an environment on prod-01 (its program, App_Plugins) were listed as changed on the
+		site: its Harbor is told when the upload starts and is done, so what it changes is the publish's"""
+		from types import SimpleNamespace
+		from harbor.environments.publish import Publish
+		asked = []
+		publish = Publish.__new__(Publish)
+		publish.system, publish.target, publish.local = object(), "prod", False
+		publish.site = SimpleNamespace(name="shop.example.com")
+		publish.environment = SimpleNamespace(FOLDER="www.shop.example.com")
+		with mock.patch("harbor.environments.remote.ask", lambda system, name, target, method, path, raw=None: asked.append(
+				(name, target, method, path, json.loads(base64.b64decode(raw["data"]))))):
+			publish.history_publishing(True)
+			publish.history_publishing(False)
+		self.assertEqual(asked, [("shop.example.com", "prod", "POST", "/api/sites/www.shop.example.com/changes/publishing", {"env": "main", "on": True}),
+								 ("shop.example.com", "prod", "POST", "/api/sites/www.shop.example.com/changes/publishing", {"env": "main", "on": False})])
+		# Harbor not there: the publish goes on
+		with mock.patch("harbor.environments.remote.ask", side_effect=RuntimeError("no Harbor")):
+			publish.history_publishing(True)
+		source = (ROOT / "harbor/environments/publish.py").read_text()
+		self.assertIn("self.history_publishing(True)\n                try:\n                    self.rsync(\"-az\", \"--delete\"", source)
+		app = (ROOT / "admin/app.py").read_text()
+		self.assertIn('@app.route("/api/sites/<name>/changes/publishing", methods=["POST"])', app)
+		self.assertIn("threading.Thread(target=history_take_before, args=(session_obj.history_sites,), daemon=True).start()", app)
 
 
 class NamedAsUmbracoTests(unittest.TestCase):

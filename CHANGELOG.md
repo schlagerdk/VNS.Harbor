@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.307] - Unreleased
+
+### Fixed
+- Changes lists only what was changed on the site, not what a publish put there: a folder being published is marked in its history on its own server (also an environment's on another server, told by the Harbor that publishes it), what changes while it runs is a version said as During a publish, and the files only a publish changed are not listed. Packages' files (App_Plugins) and the site's program are never listed as changed.
+- Harbor Changes in Umbraco shows only what its Settings edits: templates, partial views, scripts and stylesheets. Other files (App_Plugins, the site's program, appsettings) are neither listed there nor looked at or rolled back from there.
+
 ## [1.0.306] - 2026-12-14
 
 ### Fixed

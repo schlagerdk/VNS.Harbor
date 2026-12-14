@@ -8055,11 +8055,42 @@ def history_after_task(payload):
     return []
 
 
+def history_publishing(site, folder, on):
+    """A publish starts (on) or is done with a folder whose history is kept here: what it changes is the publish's, and
+    Changes lists only what is changed on the site (site_history.publishing)"""
+    if site == ADMIN_SITE or not site_history.tracked(site, next((key for key, found in history_folders(site).items()
+                                                                   if os.path.realpath(found) == os.path.realpath(folder)), None)):
+        return
+    try:
+        site_history.publishing(folder, on)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        app.logger.warning("History of %s: %s", folder, exc)
+
+
+def history_take_before(sites):
+    for site in sites:
+        if NAME_RE.fullmatch(site or ""):
+            for folder in history_folders(site).values():
+                history_publishing(site, folder, True)
+
+
 def history_take_after(sites):
     for site in sites:
         if NAME_RE.fullmatch(site or ""):
             for folder in history_folders(site).values():
-                history_snapshot(site, folder, "publish-after")
+                history_publishing(site, folder, False)
+
+
+@app.route("/api/sites/<name>/changes/publishing", methods=["POST"])
+def api_site_changes_publishing(name):
+    """A publish from the Harbor that manages this environment starts or is done with its folder here (Publish there,
+    as root over SSH): what it changes is the publish's, not a change made on the site"""
+    if not g.get("from_master"):
+        abort(403, "Only the Harbor that publishes it says so.")
+    data = request.get_json(silent=True) or {}
+    site, key, folder = history_folder(name, data.get("env", ""))
+    history_publishing(site, folder, data.get("on") is True)
+    return jsonify(ok=True)
 
 
 @app.route("/api/sites/<name>/changes")
@@ -10334,6 +10365,9 @@ def harbor_api_saved():
     return jsonify(ok=True), 202
 
 
+# The files Umbraco's Settings edits, by their paths in the site as it runs: templates, partial views, scripts and
+# stylesheets. Harbor Changes in Umbraco shows and changes these alone (the rest is no file a user there may change)
+UMBRACO_EDITS = re.compile(r"Views/[^/]+\.cshtml|Views/Partials/.+|wwwroot/(?:scripts|css)/.+", re.IGNORECASE)
 # Changes in the site's own Umbraco (Settings, Harbor Changes): what each call is, by its method. Turning Changes off and
 # Clear stay in Harbor, as does Accept of everything at once
 HARBOR_CHANGES = {"": "GET", "versions": "GET", "file": "GET", "accept": "POST", "rollback": "POST"}
@@ -10358,6 +10392,8 @@ def harbor_api_changes(action):
     given["path"] = given["path"].strip().lstrip("/")
     if action and not given["path"]:
         return error("Choose a file.", 400)
+    if action and not UMBRACO_EDITS.fullmatch(given["path"]):
+        return error("Only templates, partial views, scripts and stylesheets are shown in Umbraco.", 403)
     who = sent.get("who") if request.method == "POST" and isinstance(sent.get("who"), str) else ""
     who = site_history.by("", who).lstrip(":")
     who = f"{who} (Umbraco)" if who else "Umbraco"
@@ -10392,6 +10428,7 @@ def harbor_api_changes(action):
         if isinstance(found, dict):
             found.pop("folder", None)
             found.pop("snapshots", None)
+            found["files"] = [item for item in found.get("files") or [] if isinstance(item, dict) and UMBRACO_EDITS.fullmatch(str(item.get("path") or ""))]
             return jsonify(found)
     return response
 
@@ -10416,7 +10453,8 @@ def harbor_changes_here(site, key, folder, action, given, who):
         if action == "":
             history_ready(site, folder)
             start = site_history.start(folder)
-            files = [{**item, "path": item["path"][len(running):]} for item in site_history.changes(folder) if item["path"].startswith(running)]
+            files = [{**item, "path": item["path"][len(running):]} for item in site_history.changes(folder)
+                     if item["path"].startswith(running) and UMBRACO_EDITS.fullmatch(item["path"][len(running):])]
             return jsonify(env=key, since=start, base=site_history.about(folder, start), files=files)
         if action == "versions":
             return jsonify(versions=site_history.versions(folder, path))
@@ -15312,6 +15350,9 @@ def api_term():
             session_obj.after = lambda status, s=session_obj, uid=ai_uid(): ai_token_taken(s, uid) if status == 0 else None
         # A publish (or a package update): its sites' folders get a snapshot when it is done (their history)
         session_obj.history_sites = history_after_task(payload)
+        # Marked as being published first: what the publish changes is its own, not a change made on the site
+        if session_obj.history_sites:
+            threading.Thread(target=history_take_before, args=(session_obj.history_sites,), daemon=True).start()
         # A custom script: its exit 10 is done, with its output kept open to read (KEEP_OPEN_EXIT in the page)
         session_obj.keep_output = payload.get("kind") in ("script", "env_script") and payload.get("keep_output") is True
         SESSIONS[session_obj.id] = session_obj
