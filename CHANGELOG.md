@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.308] - Unreleased
+## [1.0.308] - 2026-12-14
 
 ### Fixed
 - The VNS.Harbor package (18.4.0.2) stopped an Umbraco site without uSync from starting: Umbraco reads every type of the package as the site starts, and the uSync import's types held uSync's own, which are not there. The import now uses uSync only inside its method, so every type loads without it (checked against the package as built).
