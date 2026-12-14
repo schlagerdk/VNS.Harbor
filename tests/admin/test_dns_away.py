@@ -77,12 +77,22 @@ class MailZoneTests(unittest.TestCase):
 		products = [{"name": "shop.dk", "object": "p1", "name_servers": list(SIMPLY)}]
 		zone = {"id": "z1", "name": "shop.dk", "status": "active"}
 		simply_module = types.SimpleNamespace(load=lambda: {"key": "k"}, SimplyError=Exception, keeps_dns=lambda servers: all(item.endswith(".simply.com") for item in servers))
-		namespace = {"_cloudflare": types.SimpleNamespace(load=lambda: {"token": "t"}, CloudflareError=Exception), "_simply": simply_module,
+		self.registry = None
+		namespace = {"_cloudflare": types.SimpleNamespace(load=lambda: {"token": "t"}, CloudflareError=Exception, serves=cloudflare.serves,
+			delegation=lambda name: self.registry), "_simply": simply_module,
 			"_mailcow": types.SimpleNamespace(ascii_host=lambda name: name.lower()), "cloudflare_zones": lambda settings: [zone],
 			"simply_products": lambda simply: products}
 		exec(compile(ast.Module(body=[node], type_ignores=[]), "app.py", "exec"), namespace)
 		settings, found = namespace["mail_zone"]("shop.dk")
 		self.assertTrue(found.get("simply"))
+		# The registry asked, not answering: Simply.com's list tells
+		self.assertTrue(namespace["mail_zone"]("shop.dk")[1].get("simply"))
+		# Simply.com's list behind the registry, which has Cloudflare's: the records are in Cloudflare (said missing in
+		# Simply.com's empty zone)
+		self.registry = sorted(OURS)
+		self.assertEqual(namespace["mail_zone"]("shop.dk")[1], zone)
+		self.registry = list(SIMPLY)
+		self.assertTrue(namespace["mail_zone"]("shop.dk")[1].get("simply"))
 		products[0]["name_servers"] = OURS
 		self.assertEqual(namespace["mail_zone"]("shop.dk")[1], zone)
 

@@ -1093,7 +1093,9 @@ def mail_zone(name):
             products = []
         found = [item for item in products if name == item["name"] or name.endswith("." + item["name"])]
         product = max(found, key=lambda item: len(item["name"])) if found else None
-        if product and _simply.keeps_dns(product["name_servers"]):
+        # Simply.com's list can be behind the registry (schlager.dk said Simply.com's while the registry had Cloudflare's,
+        # and its mail DNS was said missing in the empty zone there): with a zone in Cloudflare too, the registry decides
+        if product and _simply.keeps_dns(product["name_servers"]) and not (zone and _cloudflare.serves(zone, _cloudflare.delegation(product["name"]))):
             return {**simply, "zone": product["name"]}, {"id": product["object"], "name": product["name"], "simply": True}
     return settings, zone
 
