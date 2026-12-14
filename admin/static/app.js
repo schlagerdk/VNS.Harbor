@@ -8131,7 +8131,8 @@ async function askClearHistory(button, name, call, message, done) {
 	const options = files.map((file) => {
 		const cut = file.path.lastIndexOf("/");
 		const versions = file.versions ? `${file.versions} version${file.versions === 1 ? "" : "s"}` : "Changed now";
-		return { title: file.path.slice(cut + 1), sub: (cut > 0 ? file.path.slice(0, cut) + " · " : "") + versions, icon: "file", tone: "red" };
+		// One alone is chosen at once: there is nothing else to choose, and its button is there
+		return { title: file.path.slice(cut + 1), sub: (cut > 0 ? file.path.slice(0, cut) + " · " : "") + versions, icon: "file", tone: "red", checked: files.length === 1 };
 	});
 	const answer = await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history", options, optionsLabel: "Files",
 		message: options.length ? `Choose the files whose versions go: the others keep theirs. All of them clears the whole history: every snapshot goes, and while Changes is on it starts again from its files as they are now. It cannot be undone.` : message,
@@ -12637,10 +12638,14 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					const withHistory = there.folders.filter(hasHistory);
 					if (withHistory.length) remoteKept.add(item.site);
 					else remoteKept.delete(item.site);
-					// Said once it answers: found by "history" too
+					// As it answers now, With history and "history" too: drawn first as it said last (a history there before Clear
+					// history…), the site stayed under With history once it answered that it had none
 					const group = li.closest(".convert-group");
-					if (group && withHistory.length && !/\bhistory\b/.test(group.dataset.search)) {
-						group.dataset.search += " history";
+					const keptNow = item.folders.some(hasHistory) || remoteKept.has(item.site);
+					if (group && (group.dataset.kept === "1") !== keptNow) {
+						group.dataset.kept = keptNow ? "1" : "";
+						const words = group.dataset.search.split(" ").filter((word) => word !== "history");
+						group.dataset.search = [...words, ...(keptNow ? ["history"] : [])].join(" ");
 						applyChangesFilter();
 					}
 					const size = withHistory.reduce((all, folder) => all + (folder.size || 0), 0);
@@ -12760,6 +12765,9 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				el("div", { className: "tool-title" }, el("strong", { textContent: "Sites" }),
 					el("small", { textContent: "Each site keeps a history of its files and its environments' here, unless it is turned off" }))),
 			sites.length ? el("ul", { className: "convert-groups" }, ...sites.map(group)) : el("p", { className: "tool-text", textContent: "No sites here." })));
+		// One server's part drawn again (Harbor Master's): filtered at once as the rest is, not shown whole until every
+		// server has answered
+		if (section) applyChangesFilter();
 		if (server || section) return;
 		$("#changes-filter-box").hidden = sites.length <= 2;
 		if (sites.length <= 2) $("#changes-filter").value = "";

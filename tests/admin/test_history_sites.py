@@ -292,7 +292,18 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn("okButton.hidden = !ok;", code)
 		self.assertIn('return !count ? "" : count === chosen.length ? "Clear history" : `Clear ${count} file${count === 1 ? "" : "s"}`;', source)
 		self.assertIn("const paths = chosen.length === files.length ? [] : chosen;", source)
+		# One file alone: chosen at once, its button there
+		self.assertIn('icon: "file", tone: "red", checked: files.length === 1 };', source)
 		self.assertIn('id="prompt-select-all" class="cancel-link sync-select-all">Select all</button>', (ROOT / "admin/templates/index.html").read_text())
+
+	def test_the_filter_follows_what_another_server_answers(self):
+		"""With history showed a site whose history on another server was just cleared: drawn first as that server said
+		last, it kept With history after it answered none. And one server's part drawn again was shown unfiltered until
+		every server had answered"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn("const keptNow = item.folders.some(hasHistory) || remoteKept.has(item.site);", source)
+		self.assertIn('group.dataset.kept = keptNow ? "1" : "";', source)
+		self.assertIn("		if (section) applyChangesFilter();\n		if (server || section) return;", source)
 
 	def test_clear_history_shows_a_spinner_while_it_clears(self):
 		"""Clear history… said nothing while it worked: once asked, its button has a spinner (busyClick) until it is done,
