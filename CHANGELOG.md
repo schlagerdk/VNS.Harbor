@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.306] - Unreleased
+## [1.0.306] - 2026-12-14
 
 ### Fixed
 - Changes: a publish no longer empties the list of changes: it is a version of each file it changed, and the list goes on from the history's start or the last Accept (what was changed on the site stayed changed, but was no longer listed).
