@@ -6,7 +6,7 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<PackageId>VNS.Harbor</PackageId>
-		<Version>18.4.0.1</Version>
+		<Version>18.4.0.2</Version>
 		<Authors>VNS</Authors>
 		<Description>VNS Harbor in Umbraco: log in from the Harbor admin, and sync settings and data to the site's environments.</Description>
 		<PackageTags>umbraco;vns;harbor</PackageTags>
@@ -31,7 +31,12 @@
 		<PackageReference Include="Umbraco.Cms.Api.Management" Version="[18.3.1, 19.0.0)" />
 		<!-- uSync's import, called when Harbor has synced settings or data here: compiled against it, never required. A
 		     site without uSync does not get it from this package, and the import says it has none. -->
-		<PackageReference Include="uSync.BackOffice" Version="18.2.1" PrivateAssets="all" ExcludeAssets="runtime" />
+		<PackageReference Include="uSync.BackOffice" Version="18.3.4" PrivateAssets="all" ExcludeAssets="runtime" />
+		<!-- Umbraco brings these in at versions with known vulnerabilities (NU1902/NU1903, fixed in 10.0.16): taken at the fixed
+		     version for this build alone. A site gets its own from Umbraco, and runs on the .NET runtime of its server, where
+		     both come from the shared framework. -->
+		<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" PrivateAssets="all" />
+		<PackageReference Include="Microsoft.Extensions.Identity.Core" Version="10.0.16" PrivateAssets="all" />
 	</ItemGroup>
 	<!-- The package manifest follows <Version> above: the version Umbraco lists it with, and the ?v= its scripts are
 	     loaded by, so a browser never keeps the ones before. Written before each build and pack, only when it differs;

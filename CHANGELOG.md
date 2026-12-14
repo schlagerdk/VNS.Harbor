@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.306] - Unreleased
+
+### Fixed
+- Changes: a publish no longer empties the list of changes: it is a version of each file it changed, and the list goes on from the history's start or the last Accept (what was changed on the site stayed changed, but was no longer listed).
+- Changes: the files of the VNS.Harbor package in a site (App_Plugins/VNS.Harbor) are never listed as changed: they are Harbor's own, changed by its updates.
+- Settings, Changes: Clear history… on an environment on another server left its Changes button with the count it had; the button follows what that server answers now, and its count on the card is read anew.
+- Harbor Changes in Umbraco (VNS.Harbor package) no longer says the changes are listed since the last publish: only since the last Accept.
+
 ## [1.0.305] - 2026-12-14
 
 ### Added

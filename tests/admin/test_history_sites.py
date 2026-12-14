@@ -229,6 +229,14 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn('if (section.classList.contains("fold-open")) return;', fold[:fold.index("\n}\n")])
 		self.assertIn('id="changes-chips" class="stats changes-chips" hidden', (ROOT / "admin/templates/index.html").read_text())
 
+	def test_a_history_cleared_on_another_server_leaves_no_changes_button(self):
+		"""Clear history… on an environment on another server left its Changes button with the count it had: the button
+		follows what that server answers now, and its status is read anew after Clear or On | Off there"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('end.querySelector(".changes-button")?.remove();', source)
+		self.assertIn("changesOpen({ env: { ...env, changes: changedThere }, folder: null }, on, true)", source)
+		app = (ROOT / "admin/app.py").read_text()
+		self.assertIn("ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY.fullmatch(path)", app)
 
 if __name__ == "__main__":
 	unittest.main()

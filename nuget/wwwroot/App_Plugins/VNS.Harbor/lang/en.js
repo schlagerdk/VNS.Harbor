@@ -83,7 +83,7 @@ export default {
 		unsigned: "Something answered there, but not Harbor: the answer was not signed with this site's key. A Harbor older than 1.0.134 signs nothing: update it.",
 		noSyncTitle: "Not part of any sync",
 		noSyncText: "Sync setup in Harbor lets this site neither send nor receive settings or data.",
-		changes_intro: "What has changed in this site's files since it was last published or accepted, and each file's versions. Accept keeps a change; Roll back puts a file back as it was.",
+		changes_intro: "What has changed in this site's files since they were last accepted, and each file's versions. Accept keeps a change; Roll back puts a file back as it was.",
 		changes_since: (said, time) => `Listed from: ${said}, ${time}`,
 		changes_none: "No changes",
 		changes_other: "Other files",

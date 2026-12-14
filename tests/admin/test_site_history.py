@@ -394,6 +394,21 @@ class SiteHistoryTests(unittest.TestCase):
 		listed = site_history.versions(self.site, "Views/Home.cshtml")
 		self.assertEqual([(item["added"], item["removed"], item["endings"]) for item in listed[:2]], [(None, None, True), (0, 2, False)])
 
+	def test_a_publish_does_not_empty_the_list(self):
+		"""A publish emptied Changes, as if what was changed on the site were gone: it is a version, the list goes on from
+		the start or the last Accept. Harbor's own package files are never listed"""
+		site_history.ensure(self.site)
+		(self.site / "Views" / "Home.cshtml").write_text("<h1>Edited on the site</h1>\n")
+		site_history.snapshot(self.site, "publish-after", force=True)
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["Views/Home.cshtml"])
+		self.assertEqual(site_history.versions(self.site, "Views/Home.cshtml")[0]["said"], "After a publish")
+		plugin = self.site / "wwwroot" / "App_Plugins" / "VNS.Harbor"
+		plugin.mkdir(parents=True)
+		(plugin / "changes.js").write_text("x\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["Views/Home.cshtml"])
+		site_history.accept(self.site)
+		self.assertEqual(site_history.changes(self.site), [])
+
 	def test_the_newest_change_is_listed_first(self):
 		"""ROOT.cshtml changed last stood under ErrorPage.cshtml, the list was by name: by when each was changed, to the
 		part of a second"""

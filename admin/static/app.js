@@ -8035,7 +8035,7 @@ async function changesLoad() {
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })));
 	const data = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes?${changesQuery(view)}`, { server: view.server });
 	if (changesView !== view) return;
-	// "" is the start (the history's start, the last publish or Accept), as the server takes none given
+	// "" is the start (the history's start or the last Accept), as the server takes none given
 	view.since = data.since === data.start ? "" : data.since;
 	view.start = data.start;
 	view.base = data.base;
@@ -12567,7 +12567,12 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					stateText.title = `On ${where}: ` + (!on ? "no snapshot is taken" : kept ? "its history is kept" : "its history starts when its Changes is first opened, or tonight");
 					sizeCell.textContent = size ? sizeText(size) : kept ? "Nothing changed yet" : "Nothing kept";
 					li.classList.toggle("changes-off", !on);
-					if (!on) end.querySelector(".changes-button")?.remove();
+					// Its Changes button as it answers now, not as the list of sites said a while ago (a history cleared there left
+					// the button with the count it had before): only with files changed, with how many
+					const changedThere = on ? there.folders.reduce((all, folder) => all + (folder.on !== false && folder.changed > 0 ? folder.changed : 0), 0) : 0;
+					end.querySelector(".changes-button")?.remove();
+					const open = changedThere && env.changes !== undefined ? changesOpen({ env: { ...env, changes: changedThere }, folder: null }, on, true) : null;
+					if (open) end.prepend(open);
 					const added = [];
 					if (size) added.push(clearButton(env.binding, () => api(viaPath(via, `/api/history-sites/clear?site=${encodeURIComponent(env.folder)}`), { method: "POST", json: { site: env.folder } })));
 					// The whole site off: it is too, with no On | Off of its own, as the folders here

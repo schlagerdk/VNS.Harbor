@@ -83,7 +83,7 @@ export default {
 		unsigned: "Noget svarede der, men ikke Harbor: svaret var ikke signeret med sitets nøgle. En Harbor ældre end 1.0.134 signerer ikke: opdatér den.",
 		noSyncTitle: "Ikke med i nogen synkronisering",
 		noSyncText: "Sync setup i Harbor lader hverken sitet sende eller modtage indstillinger eller data.",
-		changes_intro: "Hvad der er ændret i sitets filer siden det sidst blev publiceret eller godkendt, og hver fils versioner. Godkend beholder en ændring; Rul tilbage sætter en fil tilbage som den var.",
+		changes_intro: "Hvad der er ændret i sitets filer siden de sidst blev godkendt, og hver fils versioner. Godkend beholder en ændring; Rul tilbage sætter en fil tilbage som den var.",
 		changes_since: (said, time) => `Listet fra: ${said}, ${time}`,
 		changes_none: "Ingen ændringer",
 		changes_other: "Andre filer",

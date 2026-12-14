@@ -4,7 +4,7 @@ Each folder (a site's main folder, an environment's here) has a git repository o
 /var/lib/harbor/history, so the site has no .git, nothing of it is published, and the site cannot change it. Harbor
 takes snapshots by itself (no commits, no messages to write): when the history starts, every few minutes when
 something changed, before each AI message, after a publish, before a rollback and when the user accepts what is there.
-Changes are what differs from the start (the history's start, the last publish or the last Accept): made in Umbraco,
+Changes are what differs from the start (the history's start or the last Accept: a publish is a version, not a start): made in Umbraco,
 over SFTP, in Files, by AI or by a publish alike. Each file has its versions, one for each snapshot it changed in, and
 is rolled back to the one chosen, keeping the owner and mode it had.
 
@@ -17,6 +17,7 @@ history's first, so nothing after it changes (prune).
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -115,7 +116,7 @@ def umbraco_reason(who):
 # in git's index (index.lock) and one of them be lost
 SNAPSHOT_LOCK = threading.RLock()
 # The snapshots the list of changes starts from: the others are versions between them
-STARTS = ("start", "accept", "publish-after")
+STARTS = ("start", "accept")
 # A file's versions listed
 VERSIONS_SHOWN = 100
 # How long snapshots are kept (Settings): months, 0 for all of them
@@ -243,8 +244,9 @@ def snapshots(folder):
 
 
 def start(folder):
-	"""The snapshot the changes are listed from: the newest start, publish or Accept (the first kept when none is left
-	after a cleanup)"""
+	"""The snapshot the changes are listed from: the newest start or Accept, the first kept when none is left after a
+	cleanup. A publish is not one: it changes no file edited on the site, so what was changed there stays listed until
+	it is accepted"""
 	found = git(folder, "log", "-1", "--format=%H", "-E", "--grep=^(" + "|".join(STARTS) + ")$", check=False)
 	if found.stdout.strip():
 		return found.stdout.strip()
@@ -316,6 +318,11 @@ def mark_accepted(folder, path):
 	os.replace(saved + ".tmp", saved)
 
 
+# Harbor's own files in a site, put there by its package (VNS.Harbor) and changed by its updates: never listed as changed.
+# Left out of the list, not out of the history: a new line in EXCLUDE would start every site's history again
+HARBOR_OWN = re.compile(r"(^|/)App_Plugins/VNS\.Harbor/", re.IGNORECASE)
+
+
 def changes(folder, since=""):
 	"""The files that differ from a snapshot now: path, state (modified, added, deleted) and when each was last changed
 	(its time on the disk; none for one deleted)"""
@@ -331,7 +338,7 @@ def changes(folder, since=""):
 	states = {}
 	for index in range(0, len(words) - 1, 2):
 		code, path = words[index], words[index + 1]
-		if path and path not in large:
+		if path and path not in large and not HARBOR_OWN.search(path):
 			states[path] = {"M": "modified", "A": "added", "D": "deleted", "T": "modified"}.get(code[:1], "modified")
 	# Since the start: a file accepted on its own (or rolled back) is compared with what it held then, not with the
 	# start: listed when it differs from that, also when it went back to what the start had
@@ -339,7 +346,7 @@ def changes(folder, since=""):
 		now = blob_of(folder, path)
 		if now == held:
 			states.pop(path, None)
-		elif path not in large:
+		elif path not in large and not HARBOR_OWN.search(path):
 			states[path] = "added" if not held else "deleted" if not now else "modified"
 	listed, when = [], {}
 	for path, state in states.items():

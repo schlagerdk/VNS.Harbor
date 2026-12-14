@@ -8039,7 +8039,7 @@ def history_snapshot(site, folder, reason):
     try:
         if history_ready(site, folder):
             return
-        # A publish is a start the changes are listed from: taken also when the files are as they were
+        # A start (Changes turned on, Accept) is taken also when the files are as they were: the changes are listed from it
         site_history.snapshot(folder, reason, force=reason in site_history.STARTS)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         app.logger.warning("History of %s: %s", folder, exc)
@@ -8930,8 +8930,9 @@ def env_via(ref, rest):
         answer = remote.ask(System(), name, target or "prod", request.method, path, raw=raw, client=client_ip())
     except Stop as exc:
         return error(str(exc) or "Its server did not answer.", 502)
-    # Accept or Roll back there: its status (with the count on its Changes) read anew, not the one kept a while
-    if request.method != "GET" and ENV_VIA_CHANGES.fullmatch(path):
+    # Accept, Roll back, Clear history or turning it on or off there: its status (with the count on its Changes) read
+    # anew, not the one kept a while
+    if request.method != "GET" and (ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY.fullmatch(path)):
         REMOTE_STATUS.pop(remote_key(name, target or "prod"), None)
     return via_response(answer)
 
