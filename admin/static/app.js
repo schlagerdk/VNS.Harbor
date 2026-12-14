@@ -1368,6 +1368,8 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	$("#prompt-options").hidden = !options?.length;
 	// A long list (Clear history…'s files) scrolls in its own box: the dialog stays as tall as the others
 	$("#prompt-options").classList.toggle("many", (options?.length || 0) > 5);
+	// A list under a heading (Clear history…'s files): rows close together, each on one line
+	$("#prompt-options").classList.toggle("compact", Boolean(optionsLabel));
 	$("#prompt-options").replaceChildren(...(options || []).map((option) => {
 		const text = el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: option.title }),
 			...(option.sub ? [el("span", { className: "sync-option-sub", textContent: option.sub })] : []));
@@ -1380,7 +1382,7 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 		}
 		const box = el("input", { type: "checkbox", checked: Boolean(option.checked) });
 		boxes.push(box);
-		return el("label", { className: `sync-option action-option tone-${option.tone || "blue"}` }, box, icon, text);
+		return el("label", { className: `sync-option action-option tone-${option.tone || "blue"}`, title: option.hint || "" }, box, icon, text);
 	}));
 	field.hidden = !input;
 	field.value = value;
@@ -8132,7 +8134,7 @@ async function askClearHistory(button, name, call, message, done) {
 		const cut = file.path.lastIndexOf("/");
 		const versions = file.versions ? `${file.versions} version${file.versions === 1 ? "" : "s"}` : "Changed now";
 		// One alone is chosen at once: there is nothing else to choose, and its button is there
-		return { title: file.path.slice(cut + 1), sub: (cut > 0 ? file.path.slice(0, cut) + " · " : "") + versions, icon: "file", tone: "red", checked: files.length === 1 };
+		return { title: file.path.slice(cut + 1), sub: (cut > 0 ? file.path.slice(0, cut) + " · " : "") + versions, icon: "file", tone: "red", checked: files.length === 1, hint: file.path };
 	});
 	const answer = await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history", options, optionsLabel: "Files",
 		message: options.length ? `Choose the files whose versions go: the others keep theirs. All of them clears the whole history: every snapshot goes, and while Changes is on it starts again from its files as they are now. It cannot be undone.` : message,

@@ -663,16 +663,20 @@ def prune(folder, months, now=None):
 
 
 def kept_files(folder):
-	"""The files a history holds more than one version of: changed in a snapshot after its first, or changed now. Each with
-	how many snapshots changed it, by path. Those Changes never lists (packages' files, the site's program) are left out,
-	as there"""
+	"""The files a history holds more than one version of, changed on the site: in a snapshot after its first, or now. Each
+	with how many snapshots changed it, by path. Those Changes never lists are left out, as there: packages' files, the
+	site's program, and what only a publish changed (a build's appsettings-schema.json); Clear history of all clears them"""
 	if not started(folder):
 		return []
-	found = git(folder, "-c", "log.showRoot=false", "log", "--format=", "--name-only", "-z", "--no-renames", "HEAD", check=False)
+	found = git(folder, "-c", "log.showRoot=false", "log", "--format=%x01%s", "--name-only", "-z", "--no-renames", "HEAD", check=False)
 	times = {}
-	for path in found.stdout.replace("\n", "\0").split("\0"):
-		if path:
-			times[path] = times.get(path, 0) + 1
+	published = False
+	for word in found.stdout.split("\0"):
+		for line in word.split("\n"):
+			if line.startswith("\x01"):
+				published = reason_of(line[1:])[0] in PUBLISHED
+			elif line and not published:
+				times[line] = times.get(line, 0) + 1
 	for item in changes(folder):
 		times.setdefault(item["path"], 0)
 	listed = [{"path": path, "versions": times[path]} for path in times

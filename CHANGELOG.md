@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.311] - Unreleased
+
+### Fixed
+- Clear history…'s files are close rows, each on one line (its whole path on hover), and a long list scrolls up and down alone: it had a sideways scrollbar and wide gaps.
+- Clear history… lists only files changed on the site, as Changes does: not those only a publish changed (a build's appsettings-schema.json), which are still kept and cleared with all.
+
 ## [1.0.310] - 2026-12-14
 
 ### Fixed

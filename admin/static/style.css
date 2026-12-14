@@ -3176,7 +3176,15 @@ dialog.newsite label.sync-option.action-option { flex-direction: row; align-item
 .prompt-confirm[hidden] { display: none; }
 .prompt-options[hidden] { display: none; }
 /* Many (Clear history…'s files): scrolled in a box of their own, the dialog as tall as the others */
-.prompt-options.many { max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.prompt-options.many { max-height: min(300px, 40vh); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px;
+	scrollbar-width: thin; scrollbar-color: rgba(139, 148, 158, .35) transparent; }
+/* Under a heading (Clear history…'s files): close rows, each name and folder on one line (the whole path on hover) */
+.prompt-options.compact { gap: 6px; }
+#dlg-prompt .prompt-options.compact label.sync-option { min-width: 0; margin: 0; padding: 8px 32px 8px 10px; gap: 10px; }
+.prompt-options.compact .sync-option-icon { width: 28px; height: 28px; border-radius: 7px; }
+.prompt-options.compact .sync-option-icon .ico { width: 15px; height: 15px; }
+.prompt-options.compact .sync-option-text { display: grid; flex: 1; min-width: 0; }
+.prompt-options.compact :is(.sync-option-title, .sync-option-sub) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #prompt-options .sync-option { flex-direction: row; align-items: center; justify-content: flex-start; margin: 0; text-align: left; font-size: inherit; color: inherit; }
 /* One that says what is missing (or why a database is kept): no choice of its own, its button at its end */
 .prompt-option-note { cursor: default; }

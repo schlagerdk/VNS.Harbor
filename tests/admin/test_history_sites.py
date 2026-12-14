@@ -293,7 +293,11 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn('return !count ? "" : count === chosen.length ? "Clear history" : `Clear ${count} file${count === 1 ? "" : "s"}`;', source)
 		self.assertIn("const paths = chosen.length === files.length ? [] : chosen;", source)
 		# One file alone: chosen at once, its button there
-		self.assertIn('icon: "file", tone: "red", checked: files.length === 1 };', source)
+		self.assertIn('icon: "file", tone: "red", checked: files.length === 1, hint: file.path };', source)
+		# Close rows that scroll up and down alone (a sideways bar and wide gaps before)
+		css = (ROOT / "admin/static/style.css").read_text()
+		self.assertIn(".prompt-options.many { max-height: min(300px, 40vh); overflow-x: hidden;", css)
+		self.assertIn("#dlg-prompt .prompt-options.compact label.sync-option { min-width: 0; margin: 0;", css)
 		self.assertIn('id="prompt-select-all" class="cancel-link sync-select-all">Select all</button>', (ROOT / "admin/templates/index.html").read_text())
 
 	def test_the_filter_follows_what_another_server_answers(self):

@@ -39,6 +39,13 @@ class SiteHistoryTests(unittest.TestCase):
 		site_history.snapshot(self.site, "auto")
 		(self.site / "new.js").write_text("let a = 1;\n")
 		site_history.accept(self.site, "new.js")
+		# What only a publish made or changed (a build's schema file) is not listed, as Changes does not list it
+		site_history.publishing(self.site, True)
+		(self.site / "appsettings-schema.json").write_text("{}\n")
+		site_history.publishing(self.site, False)
+		site_history.publishing(self.site, True)
+		(self.site / "appsettings-schema.json").write_text('{"v": 2}\n')
+		site_history.publishing(self.site, False)
 		home.write_text("<h1>Three</h1>\n")
 		self.assertEqual(site_history.kept_files(self.site), [{"path": "appsettings.json", "versions": 1},
 		                                                       {"path": "new.js", "versions": 1}, {"path": "Views/Home.cshtml", "versions": 2}])
@@ -48,7 +55,7 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertEqual(site_history.compare(self.site, "Views/Home.cshtml", since=site_history.start(self.site))["before"], "<h1>Three</h1>\n")
 		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
 		self.assertEqual([item["reason"] for item in site_history.versions(self.site, "appsettings.json")], ["auto", "start"])
-		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["accept-file", "auto", "start"])
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["publish-after", "publish-after", "accept-file", "auto", "start"])
 		self.assertEqual([item["path"] for item in site_history.kept_files(self.site)], ["appsettings.json", "new.js"])
 		# A file gone now is in no snapshot
 		settings.unlink()
