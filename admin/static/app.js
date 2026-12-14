@@ -12382,6 +12382,24 @@ function remoteHistoryTurned(via, folder, on) {
 	const known = remoteHistorySaid.get(via + "|" + folder);
 	if (known) remoteHistorySaid.set(via + "|" + folder, { ...known, on, folders: known.folders.map((item) => ({ ...item, on })) });
 }
+// A list drawn again without moving the page: as tall as it was while it is read again (so nothing above the point looked at
+// goes up), and scrolled back to where it was when it is drawn
+async function keepingScroll(list, draw) {
+	let scroller = list?.parentElement;
+	while (scroller && scroller !== document.body && !(scroller.scrollHeight > scroller.clientHeight && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) {
+		scroller = scroller.parentElement;
+	}
+	scroller = scroller && scroller !== document.body ? scroller : document.scrollingElement;
+	const top = scroller.scrollTop;
+	if (list) list.style.minHeight = `${list.offsetHeight}px`;
+	try {
+		return await draw();
+	} finally {
+		if (list) list.style.minHeight = "";
+		scroller.scrollTop = top;
+	}
+}
+
 async function openChangesSettings(server = "", list = $("#server-changes-list"), section = false) {
 	// The master's own sites too, a section first, where it hosts sites itself (asked as "", in a section)
 	if (!server && !section && masterSettings()) {
@@ -12406,7 +12424,8 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 		list.dataset.count = String(sites.length);
 		list.dataset.sites = JSON.stringify(sites.map((item) => item.site));
 		if (!server && !section) $("#changes-count").textContent = sites.length ? String(sites.length) : "";
-		const redraw = () => serverTabOpen("changes") ? openChangesSettings() : null;
+		// Drawn again where it is looked at: Clear history… or On | Off far down the list kept it there (it went back to the top)
+		const redraw = () => serverTabOpen("changes") ? keepingScroll($("#server-changes-list"), () => openChangesSettings()) : null;
 		// Turned on or off: the whole site, or one of its folders (env: "main" or an environment's key). Off asks first
 		// Turned off: asked first, its history kept (turned on again, it goes on from there) unless Also delete its history is
 		// chosen, as Delete database's Also delete…. off and clear: the calls, made in that order (a history cleared while it

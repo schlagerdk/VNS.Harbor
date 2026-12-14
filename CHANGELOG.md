@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.308] - Unreleased
+
+### Fixed
+- The VNS.Harbor package (18.4.0.2) stopped an Umbraco site without uSync from starting: Umbraco reads every type of the package as the site starts, and the uSync import's types held uSync's own, which are not there. The import now uses uSync only inside its method, so every type loads without it (checked against the package as built).
+- Settings, Changes: Clear history… or On | Off far down the list sometimes sent the page back to the top; it is drawn again where it was looked at.
+- The VNS.Harbor package's tabs (Harbor Sync in Content, Harbor Changes in Settings) stand last, after those of Umbraco and other packages.
+- A package Harbor adds to a project goes with the project's own, in the first ItemGroup with packages: VNS.Harbor went into the ItemGroup of Umbraco's ICU package further down.
+- Add on a NuGet package took the newest version even when it is for a newer .NET than the site's (Umbraco.Forms 19.0.0 for .NET 11 on a site on .NET 10); it takes the newest stable one that runs on the project's target framework (18.3.2), and says so when none does.
+
 ## [1.0.307] - 2026-12-14
 
 ### Fixed

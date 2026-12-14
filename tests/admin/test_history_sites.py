@@ -238,5 +238,14 @@ class ChangesChipsTests(unittest.TestCase):
 		app = (ROOT / "admin/app.py").read_text()
 		self.assertIn("ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY.fullmatch(path)", app)
 
+	def test_drawn_again_where_it_was_looked_at(self):
+		"""Clear history… far down Settings, Changes sent the page back to the top: it is drawn again as tall as it was,
+		and scrolled back to where it was"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('const redraw = () => serverTabOpen("changes") ? keepingScroll($("#server-changes-list"), () => openChangesSettings()) : null;', source)
+		helper = source[source.index("async function keepingScroll("):source.index("async function openChangesSettings(")]
+		self.assertIn("list.style.minHeight = `${list.offsetHeight}px`;", helper)
+		self.assertIn("scroller.scrollTop = top;", helper)
+
 if __name__ == "__main__":
 	unittest.main()

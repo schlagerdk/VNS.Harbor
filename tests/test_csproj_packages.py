@@ -45,6 +45,18 @@ class CsprojPackagesTests(unittest.TestCase):
         packages.set_package(self.project, "VNS.Harbor", "18.3.1.4")
         self.assertIn('    </PackageReference>\n    <PackageReference Include="VNS.Harbor" Version="18.3.1.4" />\n  </ItemGroup>', self.text())
 
+    def test_a_package_goes_with_the_projects_own_not_umbracos_icu(self):
+        """VNS.Harbor went into the ItemGroup of Umbraco's ICU package, further down, after the last package of the file:
+        it goes after the others in the first ItemGroup that has packages"""
+        self.project.write_text(
+            '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <ItemGroup>\n    <PackageReference Include="Umbraco.Cms" Version="18.4.0" />\n'
+            '    <PackageReference Include="VNS.Umbraco" Version="18.4.0" />\n  </ItemGroup>\n\n  <ItemGroup>\n    <Content Remove="_publish/**" />\n  </ItemGroup>\n\n'
+            '  <!-- Force Windows to use ICU -->\n  <ItemGroup>\n    <PackageReference Include="Microsoft.ICU.ICU4C.Runtime" Version="72.1.0.3" />\n'
+            '  </ItemGroup>\n</Project>\n')
+        packages.set_package(self.project, "VNS.Harbor", "18.4.0.3")
+        self.assertIn('    <PackageReference Include="VNS.Umbraco" Version="18.4.0" />\n    <PackageReference Include="VNS.Harbor" Version="18.4.0.3" />\n  </ItemGroup>\n\n  <ItemGroup>\n    <Content', self.text())
+        self.assertEqual(self.text().count("VNS.Harbor"), 1)
+
     def test_a_project_without_packages_gets_an_item_group(self):
         self.project.write_text('<Project Sdk="Microsoft.NET.Sdk.Web">\r\n  <PropertyGroup>\r\n  </PropertyGroup>\r\n</Project>\r\n')
         packages.set_package(self.project, "Example", "1.0.0")

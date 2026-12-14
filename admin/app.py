@@ -5,6 +5,7 @@ Runs as root behind Apache (HTTPS). Everything except /login and /static require
 import codecs
 import base64
 import glob
+import gzip
 import collections
 import pwd
 import hashlib
@@ -12552,20 +12553,81 @@ def create_prod_command(site):
             "--admin-mail", admin_mail, "--kind", umbraco]
 
 
-def newest_package_version(package):
-    """The newest stable version of a package on nuget.org, for a package added without one"""
-    url = "https://api.nuget.org/v3-flatcontainer/%s/index.json" % urllib.parse.quote(package.lower())
+def framework_of(project):
+    """A project's target framework (net10.0), or "" when it says none Harbor reads (TargetFrameworks: the first)"""
     try:
-        request = urllib.request.Request(url, headers={"User-Agent": "VNS-Harbor"})
+        with open(project, encoding="utf-8-sig", errors="replace") as stream:
+            text = stream.read()
+    except OSError:
+        return ""
+    found = re.search(r"<TargetFrameworks?>\s*([^<;\s]+)", text, re.I)
+    return found.group(1).strip().lower() if found else ""
+
+
+def framework_fits(project, package):
+    """Whether a package built for one framework runs in a project of another: .NET (net5.0 and later) up to its own
+    version, and .NET Standard 2.0 and 2.1. "" (said by neither) fits"""
+    if not project or not package:
+        return True
+    package = package.lower()
+    if package.startswith(".netstandard") or package.startswith("netstandard"):
+        return True
+    def version(name):
+        found = re.fullmatch(r"net(\d+)\.(\d+)(?:-[a-z]+.*)?", name)
+        return (int(found.group(1)), int(found.group(2))) if found and int(found.group(1)) >= 5 else None
+    mine, theirs = version(project), version(package)
+    if mine is None or theirs is None:
+        # .NET Framework (net48), .NETCoreApp and the like: not for a site's project, never chosen for it
+        return mine is None and theirs is None
+    return theirs <= mine
+
+
+def package_version_key(version):
+    return [int(part) if part.isdigit() else 0 for part in version.split("+")[0].split(".")]
+
+
+def newest_package_version(package, project=""):
+    """The newest stable version of a package on nuget.org that runs in the project (its target framework): the newest
+    one is for a newer .NET (Umbraco.Forms 19 for .NET 11) than a site on .NET 10 can take. For a package added
+    without a version"""
+    name = urllib.parse.quote(package.lower())
+    framework = framework_of(project) if project else ""
+
+    def read(url):
+        request = urllib.request.Request(url, headers={"User-Agent": "VNS-Harbor", "Accept-Encoding": "gzip"})
         with urllib.request.urlopen(request, timeout=15) as response:
-            versions = json.loads(response.read(4 * 1024 * 1024).decode("utf-8")).get("versions", [])
+            data = response.read(16 * 1024 * 1024)
+            if data[:2] == b"\x1f\x8b":
+                data = gzip.decompress(data)
+        return json.loads(data.decode("utf-8"))
+
+    try:
+        index = read(f"https://api.nuget.org/v3/registration5-gz-semver2/{name}/index.json")
     except (OSError, ValueError) as exc:
         app.logger.warning("Could not read the versions of %s on nuget.org: %s", package, exc)
-        versions = []
-    stable = [item for item in versions if isinstance(item, str) and VERSION_RE.fullmatch(item) and "-" not in item]
-    if not stable:
-        abort(400, "The newest version of %s was not found on nuget.org. Give the version to install." % package)
-    return max(stable, key=lambda item: [int(part) if part.isdigit() else 0 for part in item.split("+")[0].split(".")])
+        abort(400, "The versions of %s were not found on nuget.org. Give the version to install." % package)
+    newest = None
+    # The newest page first, read only when the ones after it had none that fits
+    for page in reversed(index.get("items") or []):
+        items = page.get("items")
+        if items is None:
+            try:
+                items = read(page["@id"]).get("items") or []
+            except (OSError, ValueError, KeyError) as exc:
+                app.logger.warning("Could not read the versions of %s on nuget.org: %s", package, exc)
+                continue
+        for item in sorted(items, key=lambda entry: package_version_key(str((entry.get("catalogEntry") or {}).get("version", ""))), reverse=True):
+            entry = item.get("catalogEntry") or {}
+            version = str(entry.get("version", ""))
+            if not VERSION_RE.fullmatch(version) or "-" in version or entry.get("listed") is False:
+                continue
+            newest = newest or version
+            groups = [str(group.get("targetFramework") or "") for group in entry.get("dependencyGroups") or []]
+            if not groups or any(framework_fits(framework, group) for group in groups):
+                return version
+    if newest:
+        abort(400, f"No version of {package} runs on {framework} (the newest, {newest}, is for a newer .NET). Give the version to install.")
+    abort(400, "The newest version of %s was not found on nuget.org. Give the version to install." % package)
 
 
 # AI on a site: Claude Code in the site's folder, in a terminal of Harbor's own. Each administrator signs in to Claude once
@@ -14373,8 +14435,8 @@ def build_command(data):
         if action == "add":
             if not isinstance(version, str) or len(version) > 128 or (version and not VERSION_RE.fullmatch(version)):
                 abort(400, "Invalid package version")
-            # Without a version given, the newest stable one is named
-            version = version or newest_package_version(package)
+            # Without a version given, the newest stable one that runs on the project's .NET is named
+            version = version or newest_package_version(package, projects[0])
             change = ["set", projects[0], package, version]
             title = "Add NuGet package: " + package
         else:

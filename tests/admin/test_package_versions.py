@@ -1,9 +1,13 @@
-"""A NuGet package added without a version gets the newest stable one from nuget.org, never Version="*\""""
+"""A NuGet package added without a version gets the newest stable one from nuget.org that runs on the project's .NET,
+never Version="*\""""
 import ast
+import gzip
 import io
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 import unittest
 from unittest import mock
 import urllib.parse
@@ -21,34 +25,84 @@ def abort(code, message):
     raise BadRequest(message)
 
 
+def entry(version, *frameworks, listed=True):
+    return {"catalogEntry": {"version": version, "listed": listed,
+                             "dependencyGroups": [{"targetFramework": framework} for framework in frameworks]}}
+
+
 class NewestVersionTests(unittest.TestCase):
     def setUp(self):
         source = APP.read_text()
-        nodes = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == "newest_package_version"]
-        version = next(node for node in ast.parse(source).body if isinstance(node, ast.Assign)
+        wanted = ("framework_of", "framework_fits", "package_version_key", "newest_package_version")
+        tree = ast.parse(source)
+        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+        version = next(node for node in tree.body if isinstance(node, ast.Assign)
                        and any(getattr(target, "id", "") == "VERSION_RE" for target in node.targets))
-        self.ns = {"urllib": urllib, "json": json, "re": re, "abort": abort, "app": mock.Mock()}
+        self.ns = {"urllib": urllib, "json": json, "re": re, "gzip": gzip, "abort": abort, "app": mock.Mock()}
         exec(compile(ast.Module(body=[version, *nodes], type_ignores=[]), "app", "exec"), self.ns)
         self.source = source
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder)
+        self.project = os.path.join(folder, "Site.csproj")
+        Path(self.project).write_text('<Project Sdk="Microsoft.NET.Sdk.Web">\n\t<PropertyGroup>\n'
+                                      '\t\t<TargetFramework>net10.0</TargetFramework>\n\t</PropertyGroup>\n</Project>\n')
 
-    def answer(self, versions):
-        return mock.patch.object(urllib.request, "urlopen", return_value=mock.MagicMock(
-            __enter__=lambda self: io.BytesIO(json.dumps({"versions": versions}).encode())))
+    def answer(self, pages):
+        """nuget.org's registration: pages by URL, gzipped as it sends them"""
+        def opened(request, timeout=0):
+            body = gzip.compress(json.dumps(pages[request.full_url]).encode())
+            return mock.MagicMock(__enter__=lambda self: mock.Mock(read=lambda size: body, headers={}))
+        return mock.patch.object(urllib.request, "urlopen", side_effect=opened)
 
-    def test_the_newest_stable_version(self):
-        with self.answer(["17.0.6", "18.0.0", "18.3.1", "18.10.0", "19.0.0-rc1"]) as opened:
-            self.assertEqual(self.ns["newest_package_version"]("VNS.Harbor"), "18.10.0")
-        self.assertIn("/v3-flatcontainer/vns.harbor/index.json", opened.call_args[0][0].full_url)
+    INDEX = "https://api.nuget.org/v3/registration5-gz-semver2/umbraco.forms/index.json"
+    PAGE = "https://api.nuget.org/v3/registration5-gz-semver2/umbraco.forms/page/17.6.0/19.0.0.json"
+
+    def forms(self):
+        return {self.INDEX: {"items": [{"items": [entry("16.0.0", "net9.0"), entry("17.0.0", "net10.0")]},
+                                       {"@id": self.PAGE}]},
+                self.PAGE: {"items": [entry("18.3.1", "net10.0"), entry("18.3.2", "net10.0"),
+                                      entry("18.4.0-rc", "net10.0"), entry("19.0.0-rc1", "net11.0"), entry("19.0.0", "net11.0")]}}
+
+    def test_the_newest_for_the_projects_dotnet(self):
+        # Umbraco.Forms 19 is for .NET 11: a site on .NET 10 gets 18.3.2, as the newest stable for it
+        with self.answer(self.forms()):
+            self.assertEqual(self.ns["newest_package_version"]("Umbraco.Forms", self.project), "18.3.2")
+
+    def test_the_newest_stable_without_a_project(self):
+        with self.answer(self.forms()):
+            self.assertEqual(self.ns["newest_package_version"]("Umbraco.Forms"), "19.0.0")
+
+    def test_older_pages_unlisted_and_other_frameworks(self):
+        pages = {self.INDEX: {"items": [{"items": [entry("1.2.0", "netstandard2.0"), entry("1.10.0", ".NETFramework4.8")]},
+                                        {"items": [entry("2.0.0", "net11.0"), entry("1.11.0", "net10.0", listed=False)]}]}}
+        with self.answer(pages):
+            self.assertEqual(self.ns["newest_package_version"]("Umbraco.Forms", self.project), "1.2.0")
+        pages = {self.INDEX: {"items": [{"items": [entry("3.0.0")]}]}}
+        with self.answer(pages):
+            self.assertEqual(self.ns["newest_package_version"]("Umbraco.Forms", self.project), "3.0.0")
+
+    def test_none_that_fits_says_so(self):
+        pages = {self.INDEX: {"items": [{"items": [entry("19.0.0", "net11.0")]}]}}
+        with self.answer(pages), self.assertRaisesRegex(BadRequest, "net10.0.*19.0.0"):
+            self.ns["newest_package_version"]("Umbraco.Forms", self.project)
 
     def test_none_found_asks_for_a_version(self):
-        with self.answer([]), self.assertRaisesRegex(BadRequest, "Give the version"):
-            self.ns["newest_package_version"]("Private.Package")
+        with self.answer({self.INDEX: {"items": []}}), self.assertRaisesRegex(BadRequest, "Give the version"):
+            self.ns["newest_package_version"]("Umbraco.Forms")
         with mock.patch.object(urllib.request, "urlopen", side_effect=OSError("offline")), self.assertRaises(BadRequest):
             self.ns["newest_package_version"]("VNS.Harbor")
 
-    def test_the_add_names_the_version(self):
-        self.assertIn("version = version or newest_package_version(package)", self.source)
+    def test_frameworks(self):
+        fits = self.ns["framework_fits"]
+        self.assertTrue(fits("net10.0", "net8.0"))
+        self.assertTrue(fits("net10.0", "net10.0"))
+        self.assertTrue(fits("net10.0", ".NETStandard2.0"))
+        self.assertFalse(fits("net10.0", "net11.0"))
+        self.assertFalse(fits("net10.0", "net48"))
+        self.assertTrue(fits("", "net11.0"))
 
+    def test_the_add_names_the_version(self):
+        self.assertIn("version = version or newest_package_version(package, projects[0])", self.source)
 
 
 class DefaultUmbracoTests(unittest.TestCase):

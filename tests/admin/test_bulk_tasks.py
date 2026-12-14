@@ -40,7 +40,7 @@ class BulkTests(unittest.TestCase):
                        SCRIPT_RE=re.compile(r"^[A-Za-z0-9_.-]+\.sh$"),
                        PACKAGE_RE=re.compile(r"^[A-Za-z0-9_.-]+$"),
                        VERSION_RE=re.compile(r"^[A-Za-z0-9_.-]+$"),
-                       site_arg=lambda data: data["site"], site_info=self.info, newest_package_version=lambda package: "9.9.9")
+                       site_arg=lambda data: data["site"], site_info=self.info, newest_package_version=lambda package, project="": "9.9.9")
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "bulk API", "exec"), self.ns)
         add_target_helpers(self.ns)
     def info(self, name, _):

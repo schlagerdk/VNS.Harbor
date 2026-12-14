@@ -69,14 +69,20 @@ def newline_of(text):
 
 
 def insert(text, tag, line):
-    """A new element after the last of its kind, as that one is indented; else in an ItemGroup of its own at the end"""
+    """A new element with the others of its kind: after the last of them in the first ItemGroup that has any (the
+    project's own packages, not one a comment sets apart further down, such as Umbraco's ICU), as that one is indented;
+    else in an ItemGroup of its own at the end"""
+    pattern = r"<%s\b[^>]*?(?:/>|>.*?</%s\s*>)" % (tag, tag)
     last = None
-    for last in re.finditer(r"<%s\b[^>]*?(?:/>|>.*?</%s\s*>)" % (tag, tag), text, re.S | re.I):
-        pass
+    for group in re.finditer(r"<ItemGroup\b[^>]*>(.*?)</ItemGroup\s*>", text, re.S | re.I):
+        found = list(re.finditer(pattern, group.group(1), re.S | re.I))
+        if found:
+            last = (group.start(1) + found[-1].start(), group.start(1) + found[-1].end())
+            break
     newline = newline_of(text)
     if last:
-        _, indent = line_of(text, last.start())
-        return text[:last.end()] + newline + indent + line + text[last.end():]
+        _, indent = line_of(text, last[0])
+        return text[:last[1]] + newline + indent + line + text[last[1]:]
     end = text.lower().rfind("</project>")
     if end < 0:
         raise ValueError("The project file has no </Project>")
