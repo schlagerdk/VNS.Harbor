@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.5.2] - 2026-12-15
+## [1.5.2] - 2026-12-14
 
 ### Fixed
 - Mail's DNS said a domain's SPF, DMARC and DKIM records were missing while they were there: Simply.com's list still said its own name servers for a domain moved to Cloudflare, so the records were looked for in its empty zone at Simply.com. With a zone in Cloudflare too, the registry's name servers decide where the records are.
