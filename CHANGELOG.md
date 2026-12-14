@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.310] - Unreleased
+## [1.0.310] - 2026-12-14
 
 ### Fixed
 - Settings, Changes: With history still showed a site after the history of its environment on another server was cleared (drawn first as that server said last, it kept the mark once it answered none), and one server's part of Harbor Master's list, drawn again, was shown unfiltered until every server had answered.
