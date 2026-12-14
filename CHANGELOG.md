@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.305] - Unreleased
+## [1.0.305] - 2026-12-14
 
 ### Added
 - Harbor Changes in Umbraco's Settings section (VNS.Harbor package): what has changed in the files of the site as it runs (by their paths there: a main site's _publish, not the project it is built from) since its last publish or Accept, grouped and named as Settings' tree has them (Templates, Partial Views, Scripts, Stylesheets, in the user's language) and other files after them, each file's versions and what changed in each, and Accept or Roll back of one file, said in its history as by that Umbraco user. Only users with access to Settings see it and may use it; turning Changes off and Clear stay in Harbor. Also on environments on another server, through its Harbor.
