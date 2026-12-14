@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.302] - 2026-12-14
+
+### Fixes
+
+- Changes on a member's environment on another server go through the member, and a file's Now says when it was changed (1.0.301)
+
 ## [1.0.301] - 2026-12-14
 
 ### Fixed
