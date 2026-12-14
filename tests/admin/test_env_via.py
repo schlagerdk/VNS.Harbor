@@ -4,6 +4,8 @@ import ast
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 import types
 import unittest
@@ -100,10 +102,30 @@ class EnvViaTests(unittest.TestCase):
 		js = (ROOT / "admin/static/app.js").read_text()
 		block = js[js.index('	} else if (env.mode === "remote") {'):js.index('	} else if (env.mode !== "windows") {')]
 		self.assertIn("currentUser.admin && env.harbor && env.folder", block)
-		self.assertIn("const server = `${site.name}@${env.target || \"prod\"}`;", block)
+		self.assertIn("const server = envVia(site, env);", block)
 		self.assertIn('addWork("Changes", () => openChanges(there, its, server)', block)
 		self.assertIn('addWork("Ask AI", () => openAi(there, its, server)', block)
 		self.assertIn("if (env.changes) queueMicrotask(() => changes.append(", block)
+
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_a_members_site_reaches_its_environments_server_through_the_member(self):
+		"""On Harbor Master, test.poda.dk on test-01 opened its production's Changes with /api/via/test.poda.dk@production-2/…
+		on the master, which has no such site ("Unknown site"): it goes through test-01, which has it"""
+		js = (ROOT / "admin/static/app.js").read_text()
+		code = js[js.index("const viaPath = "):js.index("function apiPath(")]
+		harness = """
+let serverContext = "";
+const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
+const env = { target: "production-2" };
+check(viaPath(envVia({ name: "test.poda.dk", harbor_server: "test-01" }, env), "/api/sites/poda.dk/changes?env=main"),
+	"/api/via/test-01/via/test.poda.dk%40production-2/sites/poda.dk/changes?env=main");
+check(viaPath(envVia({ name: "test.poda.dk" }, env), "/api/sites/poda.dk/changes"), "/api/via/test.poda.dk%40production-2/sites/poda.dk/changes");
+serverContext = "test-01";
+check(viaPath(envVia({ name: "shop.dk" }, {}), "/api/ai/chats"), "/api/via/test-01/via/shop.dk%40prod/ai/chats");
+check(viaPath("sql-02", "/api/attention"), "/api/via/sql-02/attention");
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

@@ -101,8 +101,9 @@ class HistorySitesTests(unittest.TestCase):
 		self.assertIn("const clearable = view.snapshots.length > 1 || count > 0;", source)
 		start = source.index("function changesClearButton(view)")
 		body = source[start:source.index("function changesRecount(view)", start)]
-		self.assertIn('api("/api/history-sites/clear", { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server })', body)
-		self.assertIn('api("/api/history-sites", { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server })', body)
+		# ?site= too: an environment's server is asked them only with it (env_via_allows)
+		self.assertIn('api(`/api/history-sites/clear?site=${encodeURIComponent(view.site.name)}`, { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server })', body)
+		self.assertIn('api(`/api/history-sites?site=${encodeURIComponent(view.site.name)}`, { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server })', body)
 		self.assertIn('tonedButton("Clear history…", "trash", "red"', body)
 		self.assertIn('tonedButton("Turn off", "x", "red"', body)
 

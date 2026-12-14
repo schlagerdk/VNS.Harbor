@@ -917,7 +917,11 @@ document.addEventListener("keydown", trackActionServer, true);
 	};
 }
 // A path of the admin's API on a member, from the master's page: as its own page would ask it
-const viaPath = (server, url) => server ? `/api/via/${encodeURIComponent(server)}/${url.slice(5)}` : url;
+// A server given as "member/site@target" is an environment's server reached through that member (each hop a via)
+const viaPath = (server, url) => server ? `/api/via/${String(server).split("/").map(encodeURIComponent).join("/via/")}/${url.slice(5)}` : url;
+// An environment's server where Harbor runs too, for its Changes and AI: through the server its main site is on, as
+// this server's own sites reach it (a member's site from the master's page went to the master, which has no such site)
+const envVia = (site, env) => [site.harbor_server || serverContext || "", `${site.name}@${env.target || "prod"}`].filter(Boolean).join("/");
 function apiPath(url, options = {}) {
 	// Asked of one server whatever the page shows (the header's Files and Terminal, a terminal's own calls): "" is this one
 	if (typeof options.server === "string" && typeof url === "string" && url.startsWith("/api/") && !url.startsWith("/api/via/")) return viaPath(options.server, url);
@@ -4194,7 +4198,7 @@ function envPanel(site, env) {
 		if (currentUser.admin && env.harbor && env.folder && !site.admin) {
 			const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment,
 				where: serverNameOf(env.host) || env.host };
-			const server = `${site.name}@${env.target || "prod"}`;
+			const server = envVia(site, env);
 			addWork("Changes", () => openChanges(there, its, server), "group-start changes-button");
 			const changes = its.button = work.lastElementChild;
 			changes.title = "What changed in its folder on its server, and a way back for each file";
@@ -8053,7 +8057,8 @@ function changesClearButton(view) {
 	const button = tonedButton("Clear history…", "trash", "red", () => run(async () => {
 		if (!(await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history",
 			message: "Every snapshot of its files goes, and with them each file's versions and what Changes lists. It starts again from its files as they are now. It cannot be undone." }))) return;
-		await api("/api/history-sites/clear", { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server });
+		// ?site= as an environment's server is asked it (env_via sends only its own site's on); here it is read from the body
+		await api(`/api/history-sites/clear?site=${encodeURIComponent(view.site.name)}`, { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server });
 		toast(`The history of ${name} is cleared.`, "ok");
 		await changesLoad();
 		changesRecount(view);
@@ -8068,7 +8073,7 @@ function changesOffButton(view) {
 	const button = tonedButton("Turn off", "x", "red", () => run(async () => {
 		if (!(await ask({ title: `Turn Changes off for ${name}?`, input: false, ok: "Turn off",
 			message: "No more snapshots are taken of its files, and its card has no Changes. What its history holds is kept: Settings, Changes turns it on again." }))) return;
-		await api("/api/history-sites", { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server });
+		await api(`/api/history-sites?site=${encodeURIComponent(view.site.name)}`, { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server });
 		changesDialog.close();
 		toast(`Changes is off for ${name}.`, "ok");
 		(view.site.changes_off_envs ||= []).push(view.key);
@@ -12359,9 +12364,9 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 		// whole site's On | Off is theirs too. Those with a history there, as they were read
 		const remoteKept = new Set();
 		const remotesOf = (item) => {
-			const listed = !server ? listedSite(item.site, server) : null;
+			const listed = listedSite(item.site, server);
 			return (listed?.environments || []).filter((env) => env.mode === "remote" && env.harbor && env.folder)
-				.map((env) => ({ env, via: `${listed.name}@${env.target || "prod"}` }));
+				.map((env) => ({ env, via: envVia(listed, env) }));
 		};
 		// Each asked; one that does not answer is left as it is, and said so
 		const onRemotes = async (item, call) => {
@@ -12446,7 +12451,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				const named = folder ? { ...folder, name: nameOf(entry) } : null;
 				const state = folder ? [!on ? "off" : folder.started ? "on" : "new", !on ? "Off" : folder.started ? "Kept" : "Not started yet",
 					!on ? "No snapshot is taken" : folder.started ? "Its history is kept" : "Its history starts when its Changes is first opened, or tonight"]
-					: remote ? ["there", env.harbor && !server ? `Asking ${where}…` : "On its server", `Kept by Harbor on ${where}`]
+					: remote ? ["there", env.harbor ? `Asking ${where}…` : "On its server", `Kept by Harbor on ${where}`]
 					: windows ? ["off", "None", "An environment on Windows has no history"] : ["off", "No folder here", ""];
 				const stateText = el("span", { className: "changes-state " + state[0], textContent: state[1], title: state[2] });
 				// What its history takes on the disk: every snapshot, the first with all its files as they were (not what changed).
@@ -12459,7 +12464,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : "") });
 				// On another server where Harbor runs (this server's own sites, reached through them): asked there, and turned
 				// on or off there, as its own site is in that server's Settings, Changes
-				if (remote && !server && env.harbor && env.folder) remoteChanges(env, where, li, stateText, sizeCell, end);
+				if (remote && env.harbor && env.folder) remoteChanges(env, where, li, stateText, sizeCell, end);
 				li.append(el("div", { className: "convert-row" },
 					el("span", { className: "convert-unit", title: folder?.folder || nameOf(entry) }, ...(env && !isTarget(env) || folder?.env === "main" ? [] : [svgIcon("corner")]),
 						el("span", { className: "convert-unit-text" }, el("span", { className: "convert-unit-name", textContent: nameOf(entry) }),
@@ -12474,7 +12479,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			// What it said last is drawn at once, and asked again: drawn anew only when that changed, so a redraw (another row
 			// turned on or off) does not blink it through Asking… and back
 			const remoteChanges = async (env, where, li, stateText, sizeCell, end) => {
-				const via = `${listed.name}@${env.target || "prod"}`;
+				const via = envVia(listed, env);
 				const path = `/api/history-sites?site=${encodeURIComponent(env.folder)}`;
 				const draw = (there) => {
 					end.querySelectorAll("[data-remote]").forEach((node) => node.remove());
@@ -12547,9 +12552,9 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					button.append(el("span", { className: "count changes-count", textContent: String(folder.changed), title: `${folder.changed} changed` }));
 					return button;
 				}
-				if (remote && !server && env.harbor && env.folder && env.changes) {
+				if (remote && env.harbor && env.folder && env.changes) {
 					const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
-					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, `${listed.name}@${env.target || "prod"}`));
+					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, envVia(listed, env)));
 					button.classList.add("small", "changes-button");
 					button.title = "What changed in its folder on its server, and a way back for each file";
 					if (env.changes) button.append(el("span", { className: "count changes-count", textContent: String(env.changes), title: `${env.changes} changed` }));
