@@ -43,6 +43,38 @@ class HistorySitesTests(unittest.TestCase):
 	def folder(self):
 		return self.namespace["api_history_sites"]()["sites"][0]["folders"][0]
 
+	def test_chosen_files_history_cleared_alone(self):
+		"""Clear history… lists the files the history holds, and clears chosen ones alone, on a path of its own: an older
+		Harbor on an environment's server answers it not found, and never clears all instead"""
+		tree = ast.parse(APP.read_text())
+		wanted = ("history_folder_arg", "api_history_files", "api_history_clear_files")
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+
+		class Refused(Exception):
+			pass
+
+		def abort(code, text=""):
+			raise Refused(code)
+		audited = []
+		self.namespace.update(abort=abort, audit=audited.append, subprocess=__import__("subprocess"), site_arg=lambda data: data.get("site"))
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "history_files", "exec"), self.namespace)
+		site_history.ensure(str(self.site))
+		(self.site / "app.py").write_text("print('one')\n")
+		site_history.snapshot(str(self.site), "auto")
+		(self.site / "other.py").write_text("x = 1\n")
+		self.request.args = {"site": "shop.example.com"}
+		self.assertEqual(self.namespace["api_history_files"](), {"files": [{"path": "app.py", "versions": 1}, {"path": "other.py", "versions": 0}]})
+		self.request.get_json = lambda silent=True: {"site": "shop.example.com", "env": "main", "paths": ["app.py"]}
+		self.assertEqual(self.namespace["api_history_clear_files"](), {"ok": True, "gone": 1})
+		self.assertEqual([item["path"] for item in site_history.kept_files(str(self.site))], ["other.py"])
+		self.assertIn("Cleared the Changes history of 1 file of shop.example.com: app.py", audited)
+		for sent in ({"site": "shop.example.com", "paths": []}, {"site": "shop.example.com", "paths": "app.py"},
+		             {"site": "shop.example.com", "paths": ["../../etc/passwd"]}, {"site": "shop.example.com", "env": "staging", "paths": ["app.py"]}):
+			self.request.get_json = lambda silent=True, sent=sent: sent
+			with self.subTest(sent), self.assertRaises(Refused):
+				self.namespace["api_history_clear_files"]()
+		self.assertIn('@app.route("/api/history-sites/clear-files", methods=["POST"])', APP.read_text())
+
 	def test_the_admin_site_has_no_changes(self):
 		"""Its files are Harbor's own state, written all the time: its card showed Changes with them (1.0.294)"""
 		source = (ROOT / "admin/static/app.js").read_text()
@@ -102,7 +134,9 @@ class HistorySitesTests(unittest.TestCase):
 		start = source.index("function changesClearButton(view)")
 		body = source[start:source.index("function changesRecount(view)", start)]
 		# ?site= too: an environment's server is asked them only with it (env_via_allows)
-		self.assertIn('api(`/api/history-sites/clear?site=${encodeURIComponent(view.site.name)}`, { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server })', body)
+		self.assertIn('askClearHistory(button, name, historyCall("", view.site.name, view.key, view.server),', body)
+		call = source[source.index("const historyCall = "):source.index("async function askClearHistory(")]
+		self.assertIn('api(viaPath(via, `/api/history-sites/${action}?site=${encodeURIComponent(site)}`), { method: "POST", json: { site, ...(env ? { env } : {}), ...body }', call)
 		self.assertIn('api(`/api/history-sites?site=${encodeURIComponent(view.site.name)}`, { method: "PUT", json: { site: view.site.name, env: view.key, on: false }, server: view.server })', body)
 		self.assertIn('tonedButton("Clear history…", "trash", "red"', body)
 		self.assertIn('tonedButton("Turn off", "x", "red"', body)
@@ -236,7 +270,7 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn('end.querySelector(".changes-button")?.remove();', source)
 		self.assertIn("changesOpen({ env: { ...env, changes: changedThere }, folder: null }, on, true)", source)
 		app = (ROOT / "admin/app.py").read_text()
-		self.assertIn("ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY.fullmatch(path)", app)
+		self.assertIn("ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY_CLEAR_FILES.fullmatch(path)\n", app)
 
 	def test_drawn_again_where_it_was_looked_at(self):
 		"""Clear history… far down Settings, Changes sent the page back to the top: it is drawn again as tall as it was,
@@ -246,6 +280,16 @@ class ChangesChipsTests(unittest.TestCase):
 		helper = source[source.index("async function keepingScroll("):source.index("async function openChangesSettings(")]
 		self.assertIn("list.style.minHeight = `${list.offsetHeight}px`;", helper)
 		self.assertIn("scroller.scrollTop = top;", helper)
+
+	def test_clear_history_shows_a_spinner_while_it_clears(self):
+		"""Clear history… said nothing while it worked: once asked, its button has a spinner (busyClick) until it is done,
+		in Settings, Changes and in a site's Changes"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		code = source[source.index("async function askClearHistory("):source.index("const clearedText = ")]
+		self.assertLess(code.index("await ask("), code.rindex("await busyClick(button, async () => {"))
+		self.assertLess(code.rindex("await busyClick(button"), code.index('call("clear")'))
+		for start in ("const clearButton = (name, call) => {", "function changesClearButton(view) {"):
+			self.assertIn("askClearHistory(button, name, ", source[source.index(start):][:600])
 
 if __name__ == "__main__":
 	unittest.main()

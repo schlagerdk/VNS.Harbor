@@ -27,6 +27,37 @@ class SiteHistoryTests(unittest.TestCase):
 		(self.site / "bin").mkdir()
 		(self.site / "bin" / "shop.dll").write_bytes(b"\0dll")
 
+	def test_one_files_history_cleared_the_others_kept(self):
+		"""Clear history… on chosen files: their versions go from every snapshot (and are not listed as changed), a
+		snapshot that changed only them goes, and the other files keep theirs"""
+		site_history.ensure(self.site)
+		home, settings = self.site / "Views" / "Home.cshtml", self.site / "appsettings.json"
+		home.write_text("<h1>One</h1>\n")
+		site_history.snapshot(self.site, "auto")
+		home.write_text("<h1>Two</h1>\n")
+		settings.write_text('{"a": 2}\n')
+		site_history.snapshot(self.site, "auto")
+		(self.site / "new.js").write_text("let a = 1;\n")
+		site_history.accept(self.site, "new.js")
+		home.write_text("<h1>Three</h1>\n")
+		self.assertEqual(site_history.kept_files(self.site), [{"path": "appsettings.json", "versions": 1},
+		                                                       {"path": "new.js", "versions": 1}, {"path": "Views/Home.cshtml", "versions": 2}])
+		self.assertEqual(site_history.clear_files(self.site, ["Views/Home.cshtml"]), 1)
+		# Home as it is now in every snapshot: no versions, not changed. appsettings keeps its own; new.js stays accepted
+		self.assertEqual([item["reason"] for item in site_history.versions(self.site, "Views/Home.cshtml")], ["start"])
+		self.assertEqual(site_history.compare(self.site, "Views/Home.cshtml", since=site_history.start(self.site))["before"], "<h1>Three</h1>\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		self.assertEqual([item["reason"] for item in site_history.versions(self.site, "appsettings.json")], ["auto", "start"])
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["accept-file", "auto", "start"])
+		self.assertEqual([item["path"] for item in site_history.kept_files(self.site)], ["appsettings.json", "new.js"])
+		# A file gone now is in no snapshot
+		settings.unlink()
+		site_history.clear_files(self.site, ["appsettings.json"])
+		self.assertEqual(site_history.changes(self.site), [])
+		self.assertEqual(site_history.git(self.site, "log", "--format=", "--name-only", "--all", "--", "appsettings.json").stdout.strip(), "")
+		with self.assertRaises(ValueError):
+			site_history.clear_files(self.site, ["../other"])
+
 	def test_any_change_is_seen_and_rolled_back_file_by_file(self):
 		self.assertTrue(site_history.ensure(self.site))
 		self.assertFalse(site_history.ensure(self.site))

@@ -8280,6 +8280,47 @@ def api_history_clear():
     return jsonify(ok=True)
 
 
+def history_folder_arg(data):
+    """The folder of a site's history asked for, {site, env} (env "main", or none, for the main site's)"""
+    site = site_arg(data)
+    env = str(data.get("env") or "main")
+    folder = history_folders(site).get(env)
+    if not folder:
+        abort(400, "That environment has no folder here.")
+    if not site_history.started(folder):
+        abort(400, "It has no history.")
+    return site, env, folder
+
+
+@app.route("/api/history-sites/files", methods=["GET"])
+def api_history_files():
+    """Clear history…: the files a folder's history holds versions of, ?site=&env=, to clear one or more of them alone"""
+    require_admin()
+    _, _, folder = history_folder_arg(request.args)
+    return jsonify(files=site_history.kept_files(folder))
+
+
+@app.route("/api/history-sites/clear-files", methods=["POST"])
+def api_history_clear_files():
+    """Clear history… on chosen files, {site, env, paths}: their versions go from the folder's history, the rest stay. A
+    path of its own (not clear's with paths): an older Harbor answers it not found, and never clears all instead"""
+    require_admin()
+    data = request.get_json(silent=True) or {}
+    site, env, folder = history_folder_arg(data)
+    paths = data.get("paths")
+    if not isinstance(paths, list) or not 0 < len(paths) <= 1000 or any(not isinstance(path, str) or not path or len(path) > 1024 for path in paths):
+        abort(400, "Choose the files to clear.")
+    try:
+        gone = site_history.clear_files(folder, paths)
+    except ValueError:
+        abort(400, "A file chosen is not in its folder.")
+    except subprocess.CalledProcessError:
+        abort(409, "Its history changed meanwhile: try again.")
+    audit(f"Cleared the Changes history of {len(paths)} file{'s' if len(paths) != 1 else ''} of {site}" + (f" · {env}" if env != "main" else "")
+          + ": " + ", ".join(paths[:5]) + (" …" if len(paths) > 5 else ""))
+    return jsonify(ok=True, gone=gone)
+
+
 # How often each site's folders are looked at for a change, each change found a version of its own. A look costs a
 # git status (some milliseconds a folder); a snapshot is taken only where something changed. A file saved in Umbraco's
 # backoffice is taken at once besides (harbor_api_saved)
@@ -8914,6 +8955,8 @@ ENV_VIA_AI = re.compile(r"/api/ai/(chat|chats|image)(?:\?.*)?")
 ENV_VIA_FS = re.compile(r"/api/fs/(?:list|read)\?.*")
 ENV_VIA_HISTORY = re.compile(r"/api/history-sites\?site=([^&]+)")
 ENV_VIA_HISTORY_CLEAR = re.compile(r"/api/history-sites/clear\?site=([^&]+)")
+ENV_VIA_HISTORY_FILES = re.compile(r"/api/history-sites/files\?site=([^&]+)(?:&env=main)?")
+ENV_VIA_HISTORY_CLEAR_FILES = re.compile(r"/api/history-sites/clear-files\?site=([^&]+)")
 
 
 def env_via_allows(folder, method, path, sent):
@@ -8931,6 +8974,13 @@ def env_via_allows(folder, method, path, sent):
         return str(sent.get("site") or "") == folder and str(sent.get("top") or "") in ("", "0", "false", "False")
     # Its Changes on or off there (Settings, Changes here): its own site alone, asked and set by its name
     cleared = ENV_VIA_HISTORY_CLEAR.fullmatch(path)
+    if cleared:
+        return unquote(cleared.group(1)) == folder and method == "POST" and str(sent.get("site") or "") == folder and sent.get("env") in (None, "", "main")
+    # Clear history… on chosen files there: which it holds, and those cleared, of its own site's folder alone
+    files = ENV_VIA_HISTORY_FILES.fullmatch(path)
+    if files:
+        return unquote(files.group(1)) == folder and method == "GET"
+    cleared = ENV_VIA_HISTORY_CLEAR_FILES.fullmatch(path)
     if cleared:
         return unquote(cleared.group(1)) == folder and method == "POST" and str(sent.get("site") or "") == folder and sent.get("env") in (None, "", "main")
     history = ENV_VIA_HISTORY.fullmatch(path)
@@ -8964,7 +9014,8 @@ def env_via(ref, rest):
         return error(str(exc) or "Its server did not answer.", 502)
     # Accept, Roll back, Clear history or turning it on or off there: its status (with the count on its Changes) read
     # anew, not the one kept a while
-    if request.method != "GET" and (ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY.fullmatch(path)):
+    if request.method != "GET" and (ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY_CLEAR_FILES.fullmatch(path)
+                                     or ENV_VIA_HISTORY.fullmatch(path)):
         REMOTE_STATUS.pop(remote_key(name, target or "prod"), None)
     return via_response(answer)
 

@@ -662,6 +662,98 @@ def prune(folder, months, now=None):
 	return gone
 
 
+def kept_files(folder):
+	"""The files a history holds more than one version of: changed in a snapshot after its first, or changed now. Each with
+	how many snapshots changed it, by path. Those Changes never lists (packages' files, the site's program) are left out,
+	as there"""
+	if not started(folder):
+		return []
+	found = git(folder, "-c", "log.showRoot=false", "log", "--format=", "--name-only", "-z", "--no-renames", "HEAD", check=False)
+	times = {}
+	for path in found.stdout.replace("\n", "\0").split("\0"):
+		if path:
+			times[path] = times.get(path, 0) + 1
+	for item in changes(folder):
+		times.setdefault(item["path"], 0)
+	listed = [{"path": path, "versions": times[path]} for path in times
+	          if not PACKAGES_OWN.search(path) and not is_program(os.path.join(folder, path))]
+	return sorted(listed, key=lambda item: item["path"].lower())
+
+
+def clear_files(folder, paths):
+	"""Files' history cleared, the rest kept: every snapshot rewritten to hold them as they are now (one not there now: in
+	none), so they have no versions and are not listed as changed, and a snapshot that changed nothing else goes. Their
+	old contents are packed away, as Clear history does with all. How many snapshots went"""
+	paths = sorted(set(paths))
+	if not paths or not started(folder) or any(not inside(folder, path) for path in paths):
+		raise ValueError("Unknown file")
+	with SNAPSHOT_LOCK:
+		gitdir = git_dir(folder)
+		old_head = head(folder)
+		kept_start = start(folder)
+		held = accepted(folder)
+		# As each is now: its content written into the history, and its mode as git takes it (a link, or one run)
+		now = {}
+		for path in paths:
+			full = inside(folder, path)
+			if os.path.islink(full):
+				blob = git(folder, "hash-object", "-w", "--", path, check=False).stdout.strip()
+				now[path] = ("120000", blob) if blob else None
+			elif os.path.isfile(full) and git(folder, "check-ignore", "-q", "--", path, check=False).returncode != 0:
+				blob = git(folder, "hash-object", "-w", "--", path, check=False).stdout.strip()
+				now[path] = ("100755" if os.access(full, os.X_OK) else "100644", blob) if blob else None
+			else:
+				now[path] = None
+		commits = git(folder, "rev-list", "--reverse", "--topo-order", "HEAD", check=False).stdout.split()
+		index = os.path.join(gitdir, "harbor-clear-index")
+		env = {**os.environ, "GIT_INDEX_FILE": index}
+		made, parent, parent_tree, gone = {}, "", "", 0
+		try:
+			for commit in commits:
+				subprocess.run(["git", f"--git-dir={gitdir}", "read-tree", commit], env=env, check=True, capture_output=True, timeout=300)
+				for path, entry in now.items():
+					change = ["--add", "--cacheinfo", f"{entry[0]},{entry[1]},{path}"] if entry else ["--force-remove", "--", path]
+					subprocess.run(["git", f"--git-dir={gitdir}", "update-index", *change], env=env, check=True, capture_output=True, timeout=300)
+				tree = subprocess.run(["git", f"--git-dir={gitdir}", "write-tree"], env=env, check=True, capture_output=True, text=True, timeout=300).stdout.strip()
+				info = git(folder, "log", "-1", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B", "--date=raw", commit).stdout
+				name, email, date, cname, cemail, cdate, message = info.split("\0", 6)
+				# One that changed nothing but these: gone, as it is nothing in the history now. A start or Accept stays (what
+				# Changes lists from)
+				if parent and tree == parent_tree and message.strip() not in STARTS:
+					made[commit] = parent
+					gone += 1
+					continue
+				signed = {**os.environ, "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": date,
+				          "GIT_COMMITTER_NAME": cname, "GIT_COMMITTER_EMAIL": cemail, "GIT_COMMITTER_DATE": cdate}
+				parent = subprocess.run(["git", f"--git-dir={gitdir}", "commit-tree", tree, *(["-p", parent] if parent else [])],
+				                        input=message.rstrip("\n") + "\n", env=signed, check=True, capture_output=True, text=True, timeout=300).stdout.strip()
+				parent_tree = tree
+				made[commit] = parent
+		finally:
+			try:
+				os.remove(index)
+			except OSError:
+				pass
+		# Only over the history it was read from: a snapshot taken meanwhile (another process) is not lost
+		git(folder, "update-ref", "HEAD", parent, old_head)
+		# Its first snapshot has no parent now: what an older cleanup cut off is no longer pointed to
+		try:
+			os.remove(os.path.join(gitdir, "shallow"))
+		except OSError:
+			pass
+		# The files accepted one by one stay accepted, under the start as it is now; those cleared need it no more
+		files = {path: blob for path, blob in held.items() if path not in now}
+		saved = accepted_file(folder)
+		if files or os.path.exists(saved):
+			with open(saved + ".tmp", "w") as handle:
+				json.dump({"start": made.get(kept_start, start(folder)), "files": files}, handle)
+			os.replace(saved + ".tmp", saved)
+		git(folder, "reset", "-q", check=False)
+		git(folder, "reflog", "expire", "--expire=now", "--all", check=False)
+		git(folder, "gc", "--prune=now", "--quiet", check=False, timeout=1800)
+		return gone
+
+
 def count(folder):
 	"""How many snapshots a folder's history holds (0 when it has none): one is its start alone, nothing kept since"""
 	if not started(folder):

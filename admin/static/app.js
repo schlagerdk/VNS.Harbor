@@ -1292,7 +1292,7 @@ function focusOnceEnabled(dialog, button) {
 // options: what else is decided in the same dialog, as option cards ({title, sub, icon, tone, checked}), or a card that
 // says what is missing with a button of its own ({title, sub, icon, tone, action: {label, icon, run}}: it closes the
 // dialog, which answers null, and runs). With options, OK answers {value, options: [checked, …]}
-function ask({ title, message = "", value = "", placeholder = "", ok = "OK", danger = false, input = true, match = null, extra = null, checkbox = null, checkboxChecked = false, loginCheckbox = false, dns = null, dnsCheck = null, filter = null, valid = null, options = null }) {
+function ask({ title, message = "", value = "", placeholder = "", ok = "OK", danger = false, input = true, match = null, extra = null, checkbox = null, checkboxChecked = false, loginCheckbox = false, dns = null, dnsCheck = null, filter = null, valid = null, options = null, okFor = null }) {
 	const dlg = $("#dlg-prompt");
 	const field = $("#prompt-input");
 	// dnsCheck: names that must point to the server before OK can be used, as for a certificate
@@ -1366,6 +1366,8 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	$("#prompt-message").hidden = !message;
 	const boxes = [];
 	$("#prompt-options").hidden = !options?.length;
+	// A long list (Clear history…'s files) scrolls in its own box: the dialog stays as tall as the others
+	$("#prompt-options").classList.toggle("many", (options?.length || 0) > 5);
 	$("#prompt-options").replaceChildren(...(options || []).map((option) => {
 		const text = el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: option.title }),
 			...(option.sub ? [el("span", { className: "sync-option-sub", textContent: option.sub })] : []));
@@ -1401,9 +1403,14 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	}
 	okButton.value = "ok";
 	// Its check before its word, as the dialogs' own button has it; one that deletes is the plain red one, no icon
-	okButton.replaceChildren(...(danger ? [] : [svgIcon("check")]), ok);
-	// Its colour the kind of action it says, as the button that asked (Clear logs red, not green)
-	okButton.dataset.tone = toneFor(ok, danger ? "red" : "green");
+	// okFor: its word as the options chosen say (Clear history, or Clear 2 files)
+	const okText = (ok) => {
+		okButton.replaceChildren(...(danger ? [] : [svgIcon("check")]), ok);
+		// Its colour the kind of action it says, as the button that asked (Clear logs red, not green)
+		okButton.dataset.tone = toneFor(ok, danger ? "red" : "green");
+	};
+	okText(okFor ? okFor(boxes.map((box) => box ? box.checked : false)) : ok);
+	if (okFor) for (const box of boxes) if (box) box.addEventListener("change", () => okText(okFor(boxes.map((each) => each ? each.checked : false))));
 	const updateConfirmation = () => { okButton.disabled = (match !== null && field.value !== match) || !dnsReady || Boolean(valid && !valid(field.value)); };
 	updateConfirmation();
 	dlg.classList.toggle("danger", danger);
@@ -8085,18 +8092,56 @@ function changesDraw(view) {
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })),
 		...admin, ...(count && !view.since ? [el("li", {}, accept)] : []));
 }
+// A folder's history asked of where it is kept (here, a member, or an environment's server: via), by its site's name
+// there and its env: "files" read, or "clear" or "clear-files" done
+const historyCall = (via, site, env, server = undefined) => (action, body = {}) => action === "files"
+	? api(viaPath(via, `/api/history-sites/files?site=${encodeURIComponent(site)}${env ? `&env=${encodeURIComponent(env)}` : ""}`), server === undefined ? {} : { server })
+	: api(viaPath(via, `/api/history-sites/${action}?site=${encodeURIComponent(site)}`), { method: "POST", json: { site, ...(env ? { env } : {}), ...body }, ...(server === undefined ? {} : { server }) });
+// Clear history…: all of a folder's history, or chosen files' alone (their versions go, the others' stay). The files it
+// holds are read first, a spinner in the button meanwhile; none read (an older Harbor there) and it is asked of all.
+// done: once cleared, with the files cleared ([] for all), while the spinner still turns
+async function askClearHistory(button, name, call, message, done) {
+	let files = [];
+	await busyClick(button, async () => {
+		try {
+			files = (await call("files")).files || [];
+		} catch (error) {
+			files = [];
+		}
+	});
+	// Each by its name, its folder and how many versions under it (none yet: changed since the last snapshot)
+	const options = files.map((file) => {
+		const cut = file.path.lastIndexOf("/");
+		const versions = file.versions ? `${file.versions} version${file.versions === 1 ? "" : "s"}` : "Changed now";
+		return { title: file.path.slice(cut + 1), sub: (cut > 0 ? file.path.slice(0, cut) + " · " : "") + versions, icon: "file", tone: "red" };
+	});
+	const answer = await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history", options,
+		message: options.length ? `${message} Or choose files: only theirs goes.` : message,
+		okFor: options.length ? (chosen) => {
+			const count = chosen.filter(Boolean).length;
+			return count ? `Clear ${count} file${count === 1 ? "" : "s"}` : "Clear history";
+		} : null });
+	if (!answer) return;
+	const paths = files.filter((_, index) => answer.options?.[index]).map((file) => file.path);
+	// A spinner in its icon's place while it is cleared, once asked (busyClick, as other buttons that wait have)
+	await busyClick(button, async () => {
+		await (paths.length ? call("clear-files", { paths }) : call("clear"));
+		await done(paths);
+	});
+}
+const clearedText = (name, paths) => paths.length ? `The history of ${paths.length === 1 ? paths[0] : `${paths.length} files`} of ${name} is cleared.`
+	: `The history of ${name} is cleared.`;
 // The folder's history cleared, asked as Settings, Changes asks it: it starts again from its files as they are now
 function changesClearButton(view) {
 	const name = bindingLabel(view.env) || view.site.name;
-	const button = tonedButton("Clear history…", "trash", "red", () => run(async () => {
-		if (!(await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history",
-			message: "Every snapshot of its files goes, and with them each file's versions and what Changes lists. It starts again from its files as they are now. It cannot be undone." }))) return;
-		// ?site= as an environment's server is asked it (env_via sends only its own site's on); here it is read from the body
-		await api(`/api/history-sites/clear?site=${encodeURIComponent(view.site.name)}`, { method: "POST", json: { site: view.site.name, env: view.key }, server: view.server });
-		toast(`The history of ${name} is cleared.`, "ok");
-		view.changed = true;
-		await changesLoad();
-	}));
+	// ?site= as an environment's server is asked it (env_via sends only its own site's on); here it is read from the body
+	const button = tonedButton("Clear history…", "trash", "red", () => run(() => askClearHistory(button, name, historyCall("", view.site.name, view.key, view.server),
+		"Every snapshot of its files goes, and with them each file's versions and what Changes lists. It starts again from its files as they are now. It cannot be undone.",
+		async (paths) => {
+			toast(clearedText(name, paths), "ok");
+			view.changed = true;
+			await changesLoad();
+		})));
 	button.title = "Every snapshot goes, and the history starts again from the files as they are now";
 	return button;
 }
@@ -12492,14 +12537,14 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 		const hasHistory = (folder) => Boolean(folder?.size) && (folder.snapshots === undefined || folder.snapshots > 1 || (folder.on !== false && folder.changed > 0));
 		const historySize = (folder) => hasHistory(folder) ? sizeText(folder.size) : folder.started ? "Nothing changed yet" : "Nothing kept";
 		// Clear history…: a folder's snapshots go, and it starts again from its files as they are now (asked with its name)
-		const clearButton = (name, clear) => {
-			const button = tonedButton("Clear history…", "trash", "red", () => run(async () => {
-				if (!(await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history",
-					message: "Every snapshot of its files goes, and with them each file's versions and what Changes lists. While Changes is on, it starts again from its files as they are now. It cannot be undone." }))) return;
-				await clear();
-				toast(`The history of ${name} is cleared.`, "ok");
-				await redraw();
-			}));
+		// call: historyCall of the folder, here or on its server
+		const clearButton = (name, call) => {
+			const button = tonedButton("Clear history…", "trash", "red", () => run(() => askClearHistory(button, name, call,
+				"Every snapshot of its files goes, and with them each file's versions and what Changes lists. While Changes is on, it starts again from its files as they are now. It cannot be undone.",
+				async (paths) => {
+					toast(clearedText(name, paths), "ok");
+					await redraw();
+				})));
 			button.classList.add("small");
 			return button;
 		};
@@ -12543,7 +12588,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				const sizeCell = el("span", { className: "convert-detail", textContent: folder ? historySize(folder) : "",
 					title: folder?.size ? `It takes ${sizeText(folder.size)} on the disk: every snapshot, the first one with all its files as they were. What changed is under Changes` : "" });
 				const end = el("span", { className: "convert-end" }, ...[changesOpen(entry, on, remote)].filter(Boolean),
-					...(hasHistory(folder) ? [clearButton(named.name, () => api(viaPath(server, "/api/history-sites/clear"), { method: "POST", json: { site: item.site, env: folder.env } }))] : []),
+					...(hasHistory(folder) ? [clearButton(named.name, historyCall(server, item.site, folder.env))] : []),
 					...(each && folder ? [onOff(on, `Changes of ${named.name}`, (value) => setOn(item, value, named), true)] : []));
 				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : "") });
 				// On another server where Harbor runs (this server's own sites, reached through them): asked there, and turned
@@ -12593,7 +12638,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					const open = changedThere && env.changes !== undefined ? changesOpen({ env: { ...env, changes: changedThere }, folder: null }, on, true) : null;
 					if (open) end.prepend(open);
 					const added = [];
-					if (size) added.push(clearButton(env.binding, () => api(viaPath(via, `/api/history-sites/clear?site=${encodeURIComponent(env.folder)}`), { method: "POST", json: { site: env.folder } })));
+					if (size) added.push(clearButton(env.binding, historyCall(via, env.folder, "")));
 					// The whole site off: it is too, with no On | Off of its own, as the folders here
 					if (siteOn) added.push(onOff(on, `Changes of ${env.binding} on ${where}`, async (value) => {
 						const put = async () => {

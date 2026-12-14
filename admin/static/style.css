@@ -3173,6 +3173,8 @@ dialog.newsite label.sync-option.action-option { flex-direction: row; align-item
 .prompt-confirm { margin: 0 0 8px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .prompt-confirm[hidden] { display: none; }
 .prompt-options[hidden] { display: none; }
+/* Many (Clear history…'s files): scrolled in a box of their own, the dialog as tall as the others */
+.prompt-options.many { max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 #prompt-options .sync-option { flex-direction: row; align-items: center; justify-content: flex-start; margin: 0; text-align: left; font-size: inherit; color: inherit; }
 /* One that says what is missing (or why a database is kept): no choice of its own, its button at its end */
 .prompt-option-note { cursor: default; }

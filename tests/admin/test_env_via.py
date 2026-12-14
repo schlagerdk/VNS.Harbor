@@ -26,7 +26,8 @@ def lifted(*names, **namespace):
 
 class EnvViaTests(unittest.TestCase):
 	def setUp(self):
-		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", "ENV_VIA_HISTORY", "ENV_VIA_HISTORY_CLEAR", re=re)["env_via_allows"]
+		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", "ENV_VIA_HISTORY", "ENV_VIA_HISTORY_CLEAR",
+		                     "ENV_VIA_HISTORY_FILES", "ENV_VIA_HISTORY_CLEAR_FILES", re=re)["env_via_allows"]
 
 	def test_its_own_sites_changes_ai_and_files_go_on(self):
 		folder = "shop.example.com"
@@ -53,6 +54,15 @@ class EnvViaTests(unittest.TestCase):
 		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear?site=shop.example.com", {"site": "other.example.com"}))
 		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear", {"site": folder}))
 		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/clear?site=shop.example.com", {"site": folder}))
+		# Clear history… on chosen files there: the files of its own site's history, and those cleared
+		self.assertTrue(self.allows(folder, "GET", "/api/history-sites/files?site=shop.example.com", {"site": folder}))
+		self.assertTrue(self.allows(folder, "GET", "/api/history-sites/files?site=shop.example.com&env=main", {"site": folder, "env": "main"}))
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/files?site=shop.example.com&env=staging", {"site": folder}))
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/files?site=other.example.com", {"site": "other.example.com"}))
+		self.assertTrue(self.allows(folder, "POST", "/api/history-sites/clear-files?site=shop.example.com", {"site": folder, "paths": ["a.css"]}))
+		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear-files?site=shop.example.com", {"site": "other.example.com", "paths": ["a.css"]}))
+		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/clear-files?site=shop.example.com", {"site": folder, "env": "staging", "paths": ["a.css"]}))
+		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/clear-files?site=shop.example.com", {"site": folder}))
 
 	def test_nothing_else_on_its_server(self):
 		folder = "shop.example.com"
