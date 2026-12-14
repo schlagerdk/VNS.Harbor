@@ -8263,7 +8263,10 @@ def api_history_sites():
              # What changed since its start, taken as a snapshot yet or not (every ten minutes). Off, nothing is taken: what
              # changes in its files then is no history (it said 39 KB and Clear history… for a start alone)
              "changed": len(site_history.changes(folder)) if site_history.started(folder) and site not in off
-             and f"{site}|{key}" not in off else 0}
+             and f"{site}|{key}" not in off else 0,
+             # Files with earlier versions, as its History lists them: its button is History only when there are any (more
+             # snapshots than its start may hold only what a publish changed, which History does not list)
+             "kept": len(site_history.kept_files(folder)) if site_history.count(folder) > 1 else 0}
             for key, folder in folders.items()]})
     return jsonify(sites=listed)
 
@@ -10337,7 +10340,9 @@ def sync_differs(site, source, destination, kind, prints):
     from harbor.core.system import System
     from harbor.environments import compare
     from harbor.sites.actions import site_named
-    key = (site, source, destination, kind, (prints or {}).get(kind))
+    # What the destination has now too, where its files are here: a file changed there (a sync, a publish, an edit) gives
+    # a count of its own, as What differs counts it (the card said 9 while What differs listed 8)
+    key = (site, source, destination, kind, (prints or {}).get(kind), current_prints(site, destination).get(kind))
     with SYNC_SAME_LOCK:
         cached = SYNC_SAME.get(key)
         if cached and time.monotonic() - cached[0] < 300:
@@ -10350,6 +10355,14 @@ def sync_differs(site, source, destination, kind, prints):
     with SYNC_SAME_LOCK:
         SYNC_SAME[key] = (time.monotonic(), found)
     return found
+
+
+def sync_same_forget(site, source, destination):
+    """The counts kept for a source and destination forgotten: What differs has just compared them anew, so the status
+    asked next counts as it did (a destination on another server has no fingerprint here to tell it changed)"""
+    with SYNC_SAME_LOCK:
+        for key in [key for key in SYNC_SAME if key[:3] == (site, source, destination)]:
+            SYNC_SAME.pop(key, None)
 
 
 def confirm_history(site, source, destination, history, prints):
@@ -10510,6 +10523,7 @@ def harbor_api_sync_diff():
     differs lists it (harbor/environments/compare.py)"""
     from harbor.environments import compare
     system, named, source, destination, data = harbor_api_diff_args()
+    sync_same_forget(named.name, source, destination)
     try:
         return jsonify(files=compare.differences(system, named, source, destination, data), unknown="")
     except compare.Unknown as exc:
@@ -17539,6 +17553,7 @@ def sync_diff(site):
     there now: [{path, state, kind, name}], or why it cannot be told (unknown)"""
     from harbor.environments import compare
     system, named, source, destination, data = sync_diff_args(site)
+    sync_same_forget(named.name, source, destination)
     try:
         return jsonify(files=compare.differences(system, named, source, destination, data), unknown="")
     except compare.Unknown as exc:

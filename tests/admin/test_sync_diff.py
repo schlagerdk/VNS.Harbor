@@ -25,7 +25,9 @@ class ConfirmTests(unittest.TestCase):
 	def setUp(self):
 		self.answers = {}
 		self.asked = []
-		self.ns = lifted({"sync_differs", "confirm_history"}, time=time, threading=threading, SYNC_SAME={}, SYNC_SAME_LOCK=threading.Lock())
+		self.there = {"settings": "one"}
+		self.ns = lifted({"sync_differs", "sync_same_forget", "confirm_history"}, time=time, threading=threading, SYNC_SAME={},
+			SYNC_SAME_LOCK=threading.Lock(), current_prints=lambda site, environment: self.there)
 
 	def differs(self, system, site, source, destination, kind):
 		self.asked.append((source, destination))
@@ -36,6 +38,12 @@ class ConfirmTests(unittest.TestCase):
 		with mock.patch("harbor.environments.compare.differs", self.differs), mock.patch("harbor.sites.actions.site_named", lambda system, name: name), \
 				mock.patch("harbor.core.system.System", lambda: None):
 			return self.ns["confirm_history"]("shop.example.com", "main", destination, history, prints or {"settings": "abc"})["settings"]["changed"]
+
+	def counted(self, destination):
+		history = {"settings": {"last": {"ok": True}, "changed": True}}
+		with mock.patch("harbor.environments.compare.differs", self.differs), mock.patch("harbor.sites.actions.site_named", lambda system, name: name), \
+				mock.patch("harbor.core.system.System", lambda: None):
+			return self.ns["confirm_history"]("shop.example.com", "main", destination, history, {"settings": "abc"})["settings"]["differs"]
 
 	def test_each_kind_says_how_many_files_differ(self):
 		self.answers = {"stage": 4}
@@ -65,6 +73,22 @@ class ConfirmTests(unittest.TestCase):
 		self.assertEqual(len(self.asked), 1)
 		# The source changed again: compared anew
 		self.confirm("prod", True, {"settings": "def"})
+		self.assertEqual(len(self.asked), 2)
+
+	def test_counted_anew_when_the_destination_changed(self):
+		# The card said 9 while What differs listed 8: a file changed on the destination after it was counted
+		self.answers = {"prod": 9}
+		self.confirm("prod", True)
+		self.answers = {"prod": 8}
+		self.there = {"settings": "two"}
+		self.assertEqual(self.counted("prod"), 8)
+
+	def test_what_differs_forgets_the_count_kept(self):
+		self.answers = {"prod": 9}
+		self.confirm("prod", True)
+		self.answers = {"prod": 8}
+		self.ns["sync_same_forget"]("shop.example.com", "main", "prod")
+		self.assertEqual(self.counted("prod"), 8)
 		self.assertEqual(len(self.asked), 2)
 
 
@@ -353,3 +377,28 @@ class PrintsKeptTests(unittest.TestCase):
 			self.assertEqual(ns["current_prints"]("shop", "staging"), {"content": "2"}, "a few seconds on: read again")
 		self.assertIn("SYNC_PRINTS_KEPT = 3", (ROOT / "admin/app.py").read_text())
 
+
+class SettingsHistoryButtonTests(unittest.TestCase):
+	def test_history_only_where_it_lists_something(self):
+		"""Settings, Changes said History by the snapshots, and History then listed nothing (a publish's snapshot alone)
+		and the button turned Changes: it goes by the files History lists, as Harbor counts them"""
+		app = (ROOT / "admin/app.py").read_text()
+		self.assertIn('"kept": len(site_history.kept_files(folder)) if site_history.count(folder) > 1 else 0}', app)
+		app_js = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn("if (folder && on && (folder.changed > 0 || kept > 0)) {", app_js)
+		self.assertIn("changesLabel(button, folder.changed, kept > 0);", app_js)
+		# An environment on another server too, by what its server says: History there without changes
+		self.assertIn("if (remote && env.harbor && env.folder && (env.changes || env.kept)) {", app_js)
+		self.assertIn("changesLabel(button, env.changes, env.kept > 0);", app_js)
+		self.assertIn("changesOpen({ env: { ...env, changes: changedThere, kept: keptThere }, folder: null }, on, true)", app_js)
+
+class CountAnewTests(unittest.TestCase):
+	def test_what_differs_counts_anew_where_it_is_opened(self):
+		app = (ROOT / "admin/app.py").read_text()
+		for route in ("def harbor_api_sync_diff", "def sync_diff(site)"):
+			body = app.split(route, 1)[1].split("\n@app.route", 1)[0]
+			self.assertIn("sync_same_forget(named.name, source, destination)", body)
+		source = (ROOT / "admin/static/app.js").read_text()
+		body = source.split("async function openSyncDiff(", 1)[1].split("\nasync function syncDiffFile(", 1)[0]
+		self.assertIn("/sync-status?", body)
+		self.assertIn("applySyncStatus()", body)

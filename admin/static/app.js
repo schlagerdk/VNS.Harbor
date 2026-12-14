@@ -7473,6 +7473,15 @@ async function openSyncDiff(site, source, destination, from, to, data = false) {
 	view.unknown = found.unknown || "";
 	view.query = query;
 	draw();
+	// The Sync dialog's counts asked anew, as just compared: its What differs said 9 while this listed 8
+	if (syncDialog.open) {
+		const asked = syncForm.dataset.source + syncForm.dataset.data;
+		api(`/api/sites/${encodeURIComponent(site)}/sync-status?source=${encodeURIComponent(syncForm.dataset.source)}&kind=${data ? "data" : "settings"}`).then((status) => {
+			if (!syncDialog.open || syncForm.dataset.source + syncForm.dataset.data !== asked) return;
+			syncStatus = status;
+			applySyncStatus();
+		}).catch(() => {});
+	}
 }
 // One file: what the destination has (before) beside what the sync would put there (after), as Changes shows a version
 async function syncDiffFile(view, file, draw) {
@@ -12955,8 +12964,10 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					// Its Changes button as it answers now, not as the list of sites said a while ago (a history cleared there left
 					// the button with the count it had before): only with files changed, with how many
 					const changedThere = on ? there.folders.reduce((all, folder) => all + (folder.on !== false && folder.changed > 0 ? folder.changed : 0), 0) : 0;
+					// Or History there: files with earlier versions, as its server counts them (an older Harbor does not say)
+					const keptThere = on ? there.folders.reduce((all, folder) => all + (folder.on !== false && folder.kept > 0 ? folder.kept : 0), 0) : 0;
 					end.querySelector(".changes-button")?.remove();
-					const open = changedThere && env.changes !== undefined ? changesOpen({ env: { ...env, changes: changedThere }, folder: null }, on, true) : null;
+					const open = (changedThere || keptThere) && env.changes !== undefined ? changesOpen({ env: { ...env, changes: changedThere, kept: keptThere }, folder: null }, on, true) : null;
 					if (open) end.prepend(open);
 					const added = [];
 					if (size) added.push(clearButton(env.binding, historyCall(via, env.folder, "")));
@@ -13004,22 +13015,25 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				const { env, folder } = entry;
 				if (!listed || !env) return null;
 				// Only where something changed, with how many (as its server said it with the list)
-				if (folder && on && (folder.changed > 0 || hasHistory(folder))) {
+				// Earlier versions as History lists them (an older Harbor there does not say: by its snapshots)
+				const kept = folder?.kept ?? (hasHistory(folder) ? 1 : 0);
+				if (folder && on && (folder.changed > 0 || kept > 0)) {
 					const button = tonedButton("Changes", "history", "blue", () => openChanges(listed, env, "", true));
 					button.classList.add("small", "changes-button");
 					Object.assign(button.dataset, { site: listed.name, env: changesKey(env) });
 					// Nothing changed, earlier versions kept: History, to see them and go back
-					changesLabel(button, folder.changed, true);
+					changesLabel(button, folder.changed, kept > 0);
 					if (folder.changed > 0) button.append(el("span", { className: "count changes-count", textContent: String(folder.changed), title: `${folder.changed} changed` }));
 					return button;
 				}
-				if (remote && env.harbor && env.folder && env.changes) {
+				if (remote && env.harbor && env.folder && (env.changes || env.kept)) {
 					const there = { name: env.folder, kind: listed.kind }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
 					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, envVia(listed, env), true));
 					its.button = button;
 					button.dataset.via = envVia(listed, env);
 					button.classList.add("small", "changes-button");
-					button.title = "What changed in its folder on its server, and a way back for each file";
+					// Nothing changed, earlier versions kept there: History, as a folder here has it
+					changesLabel(button, env.changes, env.kept > 0);
 					if (env.changes) button.append(el("span", { className: "count changes-count", textContent: String(env.changes), title: `${env.changes} changed` }));
 					return button;
 				}

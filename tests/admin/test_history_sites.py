@@ -281,7 +281,7 @@ class ChangesChipsTests(unittest.TestCase):
 		follows what that server answers now, and its status is read anew after Clear or On | Off there"""
 		source = (ROOT / "admin/static/app.js").read_text()
 		self.assertIn('end.querySelector(".changes-button")?.remove();', source)
-		self.assertIn("changesOpen({ env: { ...env, changes: changedThere }, folder: null }, on, true)", source)
+		self.assertIn("changesOpen({ env: { ...env, changes: changedThere, kept: keptThere }, folder: null }, on, true)", source)
 		app = (ROOT / "admin/app.py").read_text()
 		self.assertIn("ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY_CLEAR_FILES.fullmatch(path)\n", app)
 

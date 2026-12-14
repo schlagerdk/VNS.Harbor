@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.5.1] - 2026-12-14
+
+### Fixed
+- Settings, Changes showed History on a site with nothing to show (its snapshots held only what a publish changed), and its button turned back into Changes once it was opened. It goes by the files History lists now, as Harbor counts them, and keeps its name.
+- An environment on another server had no History button in Settings, Changes when nothing had changed there: its server says how many files have earlier versions, and the button is History while there are any. Needs Harbor 1.5.1 on that server.
+- What differs' count on a destination (the Sync dialog and Umbraco's dashboard) could say more files than What differs then listed: it was kept 5 minutes for what the source had, though the destination had changed since. It follows what the destination has now too, and opening What differs counts it anew.
+
 ## [1.5.0] - 2026-12-14
 
 ### Added
