@@ -90,7 +90,7 @@ SNAPSHOTS_SHOWN = 60
 REASONS = {"start": "History started", "ai": "Before an AI message", "publish-before": "Before a publish",
            "publish-after": "After a publish", "nightly": "Nightly", "accept": "Accepted", "rollback": "Before a rollback",
            "auto": "Changed", "accept-file": "A file accepted", "umbraco": "Saved in Umbraco",
-           "publish": "During a publish", "exclude": "Left out by the site"}
+           "publish": "During a publish", "exclude": "Left out by the site", "sync": "Accepted by a sync"}
 # Who saved it, after the reason in its snapshot's message ("umbraco:Jane Doe"): said with it, by them
 WHO_MAX = 80
 
@@ -996,3 +996,42 @@ def forget_missing():
 			shutil.rmtree(gitdir, ignore_errors=True)
 			gone.append(folder)
 	return gone
+
+
+def history_of(root):
+	"""The folder whose history holds a site's files at root: root, or the project folder of its build (_publish), or "" """
+	real = os.path.realpath(root)
+	for folder in (real, os.path.dirname(real)) if os.path.basename(real) == "_publish" else (real,):
+		if started(folder):
+			return folder
+	return ""
+
+
+def accept_synced(root, paths):
+	"""The files a sync sent (the folders and files of paths, at root) accepted where they were sent from and to: what
+	was changed in them was chosen to be synced, so it is no longer listed. Kept first as a snapshot of its own. Those
+	accepted"""
+	folder = history_of(root)
+	if not folder:
+		return []
+	at = os.path.relpath(os.path.realpath(root), folder)
+	wanted = [os.path.normpath(os.path.join(at, path)).strip("/") for path in paths if path and ".." not in path.split("/")]
+	if not wanted:
+		return []
+	sent = [item["path"] for item in changes(folder)
+			if any(item["path"] == path or item["path"].startswith(path + "/") for path in wanted)]
+	if not sent:
+		return []
+	snapshot(folder, "sync")
+	for path in sent:
+		mark_accepted(folder, path)
+	return sent
+
+
+if __name__ == "__main__":
+	import sys
+	# accept-synced <root> <path>...: run here by a sync, on its source's and destinations' servers
+	if len(sys.argv) >= 3 and sys.argv[1] == "accept-synced":
+		print(len(accept_synced(sys.argv[2], sys.argv[3:])))
+	else:
+		sys.exit("Usage: site_history.py accept-synced <root> <path>...")

@@ -3,6 +3,7 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_AUTH_CONTEXT } from "@umbraco-cms/backoffice/auth";
+import { umbConfirmModal } from "@umbraco-cms/backoffice/modal";
 
 const API = "/umbraco/management/api/v1/vns-harbor/";
 const COLORS = { development: "#6ca6f8", test: "#d6a54a", staging: "#a97cf2", production: "#e5574d", main: "#3fb950" };
@@ -10,9 +11,26 @@ const COLORS = { development: "#6ca6f8", test: "#d6a54a", staging: "#a97cf2", pr
 const ICONS = { development: "icon-lab", test: "icon-checkbox", staging: "icon-server-alt", production: "icon-globe", main: "icon-home" };
 // A sync that went well closes by itself after this long, as Harbor's tasks do
 const CLOSE_AFTER = 6000;
+// What differs shows a file's change as Harbor Changes does, with its diffLines and foldLines: changes.js by the same
+// address the package loads it with (its ?v=), so it is one module and its element is defined once
+const CHANGES = new URL("./changes.js" + new URL(import.meta.url).search, import.meta.url).href;
+// What differs grouped by what each file is (Harbor's type), in Umbraco's order and with its icons: the code as Settings
+// has it, then the settings, then the data
+const DIFF_TYPES = [["template", "icon-document-html"], ["partialView", "icon-document-html"], ["view", "icon-document-html"],
+	["script", "icon-document-js"], ["stylesheet", "icon-brush"], ["documentType", "icon-document-dashed-line"], ["elementType", "icon-brick"],
+	["dataType", "icon-autofill"], ["mediaType", "icon-picture"], ["memberType", "icon-user"], ["relationType", "icon-trafic"],
+	["language", "icon-globe"], ["content", "icon-document"], ["dictionary", "icon-book-alt"], ["media", "icon-picture"],
+	["mediaFile", "icon-picture"], ["other", "icon-folder"]];
+// A file by what it is, and under it where: a uSync file (a document type, a page) by its name alone, never by uSync's
+// own folders and key, which say nothing to someone who edits the site (its group says what it is); any other by its
+// name and path. A template's uSync file is told from its view by what it holds: the template's settings
+const diffName = (file, t) => file.kind ? [file.name || file.path.split("/").pop(), file.type === "template" ? t("type_templateSettings") : ""]
+	: [file.path.split("/").pop(), "/" + file.path];
+const DIFF_STATES = { added: ["changes_state_added"], changed: ["changes_state_modified"], deleted: ["changes_state_deleted"] };
 
 export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
-	static properties = { _state: { state: true }, _task: { state: true }, _busy: { state: true }, _forced: { state: true }, _closing: { state: true } };
+	static properties = { _state: { state: true }, _task: { state: true }, _busy: { state: true }, _forced: { state: true }, _closing: { state: true },
+		_diff: { state: true } };
 
 	constructor() {
 		super();
@@ -96,10 +114,18 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	// settings are in sync, so the data waits until the settings are there, and a failed settings sync stops it
 	async #sync(destination, what, title = "") {
 		const kinds = Array.isArray(what) ? what : [what];
+		if (!(await this.#confirmSync(destination, kinds, title))) return;
 		this.#stopClosing();
 		this._busy = true;
 		// From where to where, shown above the steps; with more than one kind, each has its own heading
 		this._task = { title: title || (kinds[0] === "settings" ? this.#t("syncSettings") : this.#t("syncKinds", this.#kind(kinds[0]).toLowerCase())), from: this.#from(), to: destination.environment, steps: [], running: true };
+		// In a dialog of its own, as What differs is, over the cards
+		await this.updateComplete;
+		const dialog = this.renderRoot.querySelector("dialog.task-modal");
+		if (dialog && !dialog.open) dialog.showModal();
+		// What it sends, as What differs lists it: asked before it starts (after it, the destination has them), and shown
+		// under its steps once it went well, instead of uSync's folders. One destination's: all's have their own lists
+		if (destination.id !== "all") this._task = { ...this._task, sent: await this.#differences(destination, kinds) };
 		let done = [];
 		for (const kind of kinds) {
 			if (kinds.length > 1) done = [...done, { type: "heading", text: this.#kind(kind) }];
@@ -134,6 +160,64 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		// A sync that went well, without warnings, closes by itself after a moment, unless Cancel stops it
 		if (!this._task.failed && !this._task.steps.some((step) => step.type === "warn")) this.#startClosing();
 		await this.#load();
+	}
+
+	// The files a sync of kinds would send to destination, grouped as What differs groups them; null when not known
+	async #differences(destination, kinds) {
+		const whats = [...(kinds.includes("settings") ? ["settings"] : []), ...(kinds.some((kind) => kind !== "settings") ? ["data"] : [])];
+		const found = await Promise.all(whats.map(async (what) => {
+			const { ok, body } = await this.#call(`diff?destination=${encodeURIComponent(destination.id)}&what=${what}`);
+			return ok && !body.unknown ? { what, files: body.files || [] } : null;
+		}));
+		return found.every(Boolean) ? found : null;
+	}
+
+	// What a sync sent, once it went well: a report under each kind's name, each file a line with its check as the steps
+	// have them, in What differs' order (nothing to click). Its folder at the right, so two of one name tell apart
+	#sentView(sent) {
+		const files = sent.flatMap((group) => group.files);
+		if (!files.length) return html`<p class="message">${this.#t("sentNone")}</p>`;
+		const typeOf = (file) => DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other";
+		// Each line in turn, checked as it comes, as the steps were: its place in the list (--i) sets when
+		let at = 0;
+		return html`<p class="sent-title">${this.#t("sentTitle")} · ${files.length}</p>
+			${DIFF_TYPES.map(([type]) => {
+				const items = files.filter((file) => typeOf(file) === type);
+				return items.length ? html`<div class="sent-kind" style="--i:${at}">${this.#t("type_" + type)}</div>
+					<ul class="steps sent">${items.map((file) => {
+						const [title, sub] = diffName(file, (key) => this.#t(key));
+						const folder = sub.startsWith("/") ? sub.slice(0, sub.lastIndexOf("/")) : sub;
+						const state = file.state === "added" || file.state === "deleted" ? this.#t((DIFF_STATES[file.state] || [])[0]) : "";
+						return html`<li style="--i:${at++}"><uui-icon name="icon-check"></uui-icon><span class="name">${title}</span>
+							<span class="what">${[folder, state].filter(Boolean).join(" · ")}</span></li>`;
+					})}</ul>` : nothing;
+			})}`;
+	}
+
+	// Asked first, as Umbraco asks before what cannot be undone, so a sync is never started by a slip: what it does there,
+	// and how many files differ where Harbor has compared them. Settings in red: they are mirrored, and what the
+	// destination has that this site has not is deleted. Data merges, nothing is deleted.
+	async #confirmSync(destination, kinds, title) {
+		// To all: its own button's words, and data by that name (each environment may take other kinds)
+		const all = destination.id === "all";
+		const data = all || !(destination.data || []).length ? this.#kind("data").toLowerCase() : this.#list(destination.data.map((kind) => this.#kind(kind).toLowerCase()));
+		const label = title || (all ? this.#t(kinds[0] === "settings" ? "syncSettingsToAll" : "syncDataToAll")
+			: kinds[0] === "settings" ? this.#t("syncSettings") : this.#t("syncKinds", data));
+		const said = kinds.map((kind) => kind === "settings" ? this.#t("confirmSettings", this.#from()) : this.#t("confirmData", data)).join(" ");
+		const counts = [...(kinds.includes("settings") ? ["settings"] : []), ...(kinds.includes("data") ? destination.data || [] : [])]
+			.map((kind) => destination.history?.[kind]?.differs).filter((count) => Number.isInteger(count));
+		const count = counts.reduce((all, item) => all + item, 0);
+		try {
+			await umbConfirmModal(this, {
+				headline: all ? `${label}?` : this.#t("confirmTitle", label, destination.environment),
+				content: count ? `${said} ${this.#t("diffCount", count)}.` : said,
+				confirmLabel: label,
+				color: kinds.includes("settings") ? "danger" : "positive",
+			});
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	#startClosing() {
@@ -248,8 +332,136 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 				? html`${link(this.#t("frontend"), destination.url, destination.binding)}${link(this.#t("backend"), destination.url + "umbraco", destination.binding + "/umbraco")}`
 				: html`<span class="label">${destination.binding || destination.id}</span>`}</div>
 			${this.#status(destination.history, this.#from(), false)}
-			<div class="actions">${this.#buttons(destination, kinds)}</div>
+			<div class="actions">${this.#diffButton(destination)}${this.#buttons(destination, kinds)}</div>
 		</div>`;
+	}
+
+	// What differs: what a sync would change there, file by file, before it is run. Not where every kind is up to date,
+	// nor where Harbor compared them and nothing differs; with how many files, so the cards are told apart at a glance
+	#diffButton(destination) {
+		const kinds = [...(destination.settings ? ["settings"] : []), ...(destination.data || [])];
+		if (!kinds.length || kinds.every((kind) => this.#current(destination, kind))) return nothing;
+		const counts = kinds.map((kind) => destination.history?.[kind]?.differs).filter((count) => Number.isInteger(count));
+		const count = counts.length === kinds.length ? counts.reduce((all, item) => all + item, 0) : null;
+		if (count === 0) return nothing;
+		// One of the card's buttons, as wide as they are, above them: looked at before a sync
+		return html`<uui-button look="outline" class="diff-button" label=${this.#t("diff")} ?disabled=${this._busy}
+			title=${this.#t("diffTitle", this.#from(), destination.environment)} @click=${() => this.#openDiff(destination)}>
+			<uui-icon name="icon-eye"></uui-icon>${this.#t("diff")}${count ? html`<span class="count">${count}</span>` : nothing}</uui-button>`;
+	}
+
+	// Settings and data each asked of Harbor, as a sync of each would send them; shown in a dialog, as Harbor shows it
+	async #openDiff(destination) {
+		const whats = [...(destination.settings ? ["settings"] : []), ...((destination.data || []).length ? ["data"] : [])];
+		const diff = { destination, groups: null, file: null };
+		this._diff = diff;
+		await this.updateComplete;
+		const dialog = this.renderRoot.querySelector("dialog.diff-modal");
+		if (dialog && !dialog.open) dialog.showModal();
+		const groups = await Promise.all(whats.map(async (what) => {
+			const { ok, body } = await this.#call(`diff?destination=${encodeURIComponent(destination.id)}&what=${what}`);
+			return { what, files: ok ? body.files || [] : [], unknown: ok ? body.unknown || "" : body?.error || this.#t("noAnswer") };
+		}));
+		if (this._diff !== diff) return;
+		this._diff = { ...diff, groups };
+	}
+
+	async #openDiffFile(what, file) {
+		const diff = { ...this._diff, file: { ...file, what, shown: null } };
+		this._diff = diff;
+		const query = `destination=${encodeURIComponent(diff.destination.id)}&what=${what}&path=${encodeURIComponent(file.path)}`;
+		const [{ ok, body }, { diffLines, foldLines }] = await Promise.all([this.#call(`diff?${query}`), import(CHANGES)]);
+		if (this._diff?.file?.path !== file.path) return;
+		const shown = !ok ? { error: body?.error || this.#t("noAnswer") } : body.binary ? { binary: true } : { lines: foldLines(diffLines(body.before, body.after)) };
+		this._diff = { ...this._diff, file: { ...this._diff.file, shown } };
+	}
+
+	#closeDiff() {
+		this.renderRoot.querySelector("dialog.diff-modal")?.close();
+	}
+
+	// Esc in a file goes back to the list, as Harbor's does; in the list it closes the dialog
+	#diffCancel(event) {
+		if (!this._diff?.file) return;
+		event.preventDefault();
+		this._diff = { ...this._diff, file: null };
+	}
+
+	// The files that differ, each opened beside what the destination has, as Harbor Changes shows a change: a dialog of
+	// its own (wide, of one height, so it does not jump between the list and a file), its header, the list or the file,
+	// and Close under it
+	#diffView() {
+		const diff = this._diff;
+		if (!diff) return nothing;
+		const count = diff.groups ? diff.groups.reduce((all, group) => all + group.files.length, 0) : null;
+		return html`<dialog class="modal diff-modal" aria-labelledby="diff-title" @close=${() => { this._diff = null; }} @cancel=${(event) => this.#diffCancel(event)}>
+			<header class="modal-head" style="--tone:${this.#tone(diff.destination.environment)}">
+				<span class="badge"><uui-icon name="icon-eye"></uui-icon></span>
+				<div><h3 id="diff-title">${this.#t("diff")}</h3>
+					<p class="route"><span class="from" style="--tone:${this.#tone(this.#from())}">${this.#from()}</span><span class="arrow" aria-hidden="true">→</span><span>${diff.destination.environment}</span>
+						${count === null ? nothing : html`<span class="diff-count">${this.#t("diffCount", count)}</span>`}</p></div>
+			</header>
+			<div class="modal-body">${!diff.groups ? html`<uui-loader-bar></uui-loader-bar><p class="message">${this.#t("diffComparing")}</p>`
+				: diff.file ? this.#diffFile(diff.file) : diff.groups.map((group) => this.#diffGroup(diff, group))}</div>
+			${diff.file ? nothing : html`<footer class="modal-foot"><uui-button look="secondary" class="close" label=${this.#t("close")} @click=${() => this.#closeDiff()}>${this.#t("close")}</uui-button>${this.#diffSync(diff)}</footer>`}
+		</dialog>`;
+	}
+
+	// What differs seen, synced from here: the card's own buttons for what differs (settings; data where the settings
+	// are not behind), each asked first as there, the dialog closed for the sync's own
+	#diffSync(diff) {
+		if (!diff.groups) return nothing;
+		const destination = diff.destination;
+		const differs = (what) => diff.groups.some((group) => group.what === what && (group.files.length || group.unknown));
+		const data = this.#list((destination.data || []).map((kind) => this.#kind(kind).toLowerCase()));
+		const sync = (what) => () => {
+			this.#closeDiff();
+			this.#sync(destination, what);
+		};
+		return html`${destination.settings && differs("settings") ? html`<uui-button look="primary" label=${this.#t("syncSettings")} ?disabled=${this._busy}
+				title=${this.#t("settingsTitle")} @click=${sync("settings")}>${this.#t("syncSettings")}</uui-button>` : nothing}
+			${(destination.data || []).length && differs("data") && !destination.settings_behind ? html`<uui-button look="primary" color="positive" label=${this.#t("syncKinds", data)}
+				?disabled=${this._busy} title=${this.#t("mergesTitle", data)} @click=${sync("data")}>${this.#t("syncKinds", data)}</uui-button>` : nothing}`;
+	}
+
+	#diffGroup(diff, { what, files, unknown }) {
+		return html`${diff.groups.length > 1 ? html`<h4 class="diff-kind">${this.#kind(what)}</h4>` : nothing}
+			${unknown ? html`<p class="message">${this.#t("diffUnknown", unknown)}</p>` : !files.length ? html`<p class="message">${this.#t("diffNone")}</p>`
+				: DIFF_TYPES.map(([type, typeIcon]) => {
+					const items = files.filter((file) => (DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other") === type);
+					return items.length ? html`<h5 class="diff-type"><uui-icon name=${typeIcon}></uui-icon>${this.#t("type_" + type)}<span class="count">${items.length}</span></h5>
+						<div class="diff-files">${items.map((file) => this.#diffRow(what, file))}</div>` : nothing;
+				})}`;
+	}
+
+	#diffRow(what, file) {
+		const [state] = DIFF_STATES[file.state] || DIFF_STATES.changed;
+		const [title, sub] = diffName(file, (key) => this.#t(key));
+		// Its own kind's icon (a template, a data type …) in the colour of what a sync does to it: the state says the rest
+		const icon = (DIFF_TYPES.find(([key]) => key === file.type) || DIFF_TYPES[DIFF_TYPES.length - 1])[1];
+		return html`<button type="button" class="diff-row ${file.state}" @click=${() => this.#openDiffFile(what, file)}>
+			<span class="state-icon" aria-hidden="true"><uui-icon name=${icon}></uui-icon></span>
+			<span class="diff-path"><span class="name">${title}</span>${sub ? html`<span class="folder">${sub}</span>` : nothing}</span>
+			<span class="diff-state">${this.#t(state)}</span><uui-icon class="open" name="icon-arrow-right"></uui-icon></button>`;
+	}
+
+	// One file: Back beside its name, as Harbor Changes has it, and its lines under it
+	#diffFile(file) {
+		const [title, sub] = diffName(file, (key) => this.#t(key));
+		const [state] = DIFF_STATES[file.state] || DIFF_STATES.changed;
+		const shown = file.shown;
+		// Back to the list, as Esc does. No foot while a file is looked at: neither Close nor Sync (which syncs them all,
+		// not this file alone)
+		return html`<div class="diff-file-head">
+				<uui-button look="outline" compact label=${this.#t("changes_back")} @click=${() => { this._diff = { ...this._diff, file: null }; }}>
+					<uui-icon name="icon-arrow-left"></uui-icon>${this.#t("changes_back")}</uui-button>
+				<span class="diff-path"><span class="name">${title}</span><span class="folder">${[this.#t("type_" + (DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other")), sub].filter(Boolean).join(" · ")}</span></span>
+				<span class="diff-state ${file.state}">${this.#t(state)}</span></div>
+			<div class="diff-box">${!shown ? html`<uui-loader-bar></uui-loader-bar>` : shown.error ? html`<p class="message">${shown.error}</p>`
+				: shown.binary ? html`<p class="message">${this.#t("changes_binary")}</p>` : !shown.lines.length ? html`<p class="message">${this.#t("changes_same")}</p>`
+				: html`<div class="diff" role="table"><div class="diff-lines">${shown.lines.map((line) => line[0] === "fold"
+					? html`<div class="fold">${this.#t("changes_unchanged", line[1])}</div>`
+					: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}"><span class="no">${line[2] ?? ""}</span><span class="no">${line[3] ?? ""}</span><span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div></div>`}</div>`;
 	}
 
 	// Whether a kind is known to be up to date there: synced, and this site has not changed since
@@ -349,32 +561,38 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		</div>`;
 	}
 
+	// A sync's steps in a dialog over the cards: Esc does nothing while it runs (it goes on in Harbor regardless), and once
+	// it has ended Close, Esc or the time it closes by itself after
 	#taskView() {
 		const task = this._task;
 		if (!task) return nothing;
 		const status = this.#t(task.running ? "running" : task.failed ? "failed" : "done");
 		const last = task.steps.length - 1;
-		return html`<uui-box headline=${task.title} class="task">
-			<uui-tag slot="header-actions" color=${task.running ? "default" : task.failed ? "danger" : "positive"} look="primary">${status}</uui-tag>
-			<div class="route task-route">
-				<span class="from" style="--tone:${this.#tone(task.from)}">${task.from}</span>
-				<span class="arrow" aria-hidden="true">→</span>
-				<span style="--tone:${this.#tone(task.to)}" class="from">${task.to}</span>
+		return html`<dialog class="modal task-modal" aria-labelledby="task-title" @close=${() => this.#close()}
+			@cancel=${(event) => { if (this._task?.running) event.preventDefault(); }}>
+			<header class="modal-head" style="--tone:${this.#tone(task.to)}">
+				<span class="badge"><uui-icon name="icon-sync"></uui-icon></span>
+				<div><h3 id="task-title">${task.title}</h3>
+					<p class="route"><span class="from" style="--tone:${this.#tone(task.from)}">${task.from}</span><span class="arrow" aria-hidden="true">→</span>
+						<span class="from" style="--tone:${this.#tone(task.to)}">${task.to}</span></p></div>
+				<span class="task-state ${task.running ? "running" : task.failed ? "failed" : "done"}">${status}</span>
+			</header>
+			<div class="modal-body">
+				${task.running && !task.steps.filter((step) => step.type !== "heading").length ? html`<uui-loader-bar></uui-loader-bar>` : nothing}
+				<ol class="steps">${task.steps.map((step, index) => step.type === "heading"
+					? html`<li class="heading">${step.text}</li>`
+					: html`<li class=${step.type === "warn" ? "warn" : index === last && task.running ? "current" : ""}>
+					${index === last && task.running ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name=${step.type === "warn" ? "icon-alert" : "icon-check"}></uui-icon>`}
+					<span>${step.text}</span></li>`)}</ol>
+				${task.message ? html`<p class="message">${task.message}</p>` : nothing}
+				${!task.running && !task.failed && task.sent ? this.#sentView(task.sent) : nothing}
 			</div>
-			${task.running && !task.steps.filter((step) => step.type !== "heading").length ? html`<uui-loader-bar></uui-loader-bar>` : nothing}
-			<ol class="steps">${task.steps.map((step, index) => step.type === "heading"
-				? html`<li class="heading">${step.text}</li>`
-				: html`<li class=${step.type === "warn" ? "warn" : index === last && task.running ? "current" : ""}>
-				${index === last && task.running ? html`<uui-loader-circle></uui-loader-circle>` : html`<uui-icon name=${step.type === "warn" ? "icon-alert" : "icon-check"}></uui-icon>`}
-				<span>${step.text}</span></li>`)}</ol>
-			${task.message ? html`<p class="message">${task.message}</p>` : nothing}
-			${!task.running && !task.failed ? html`<p class="message">${this.#t("importsOnStart")}</p>` : nothing}
-			${!task.running ? html`<div class="task-end">
+			<footer class="modal-foot">
 				${this._closing ? html`<div class="closing"><span>${this.#t("closesByItself")}</span><span class="bar"><span style="animation-duration:${CLOSE_AFTER}ms"></span></span>
 					<button type="button" class="anyway" @click=${() => this.#stopClosing()}>${this.#t("cancel")}</button></div>` : html`<span></span>`}
-				<uui-button look="secondary" label=${this.#t("close")} @click=${() => this.#close()}>${this.#t("close")}</uui-button>
-			</div>` : nothing}
-		</uui-box>`;
+				<uui-button look="secondary" label=${this.#t("close")} ?disabled=${task.running} @click=${() => this.renderRoot.querySelector("dialog.task-modal")?.close()}>${this.#t("close")}</uui-button>
+			</footer>
+		</dialog>`;
 	}
 
 	render() {
@@ -391,6 +609,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			body = html`${this.#thisSite()}
 				${site.destinations.length ? html`<h3 class="section">${this.#t("syncTo")}</h3>${this.#everywhere(site.destinations)}
 					<div class="destinations">${site.destinations.map((destination) => this.#destination(destination))}</div>` : nothing}
+				${this.#diffView()}
 				${this.#taskView()}
 				${(site.sources || []).length ? html`<h3 class="section">${this.#t("receivesFrom")}</h3>
 					<div class="destinations">${site.sources.map((source) => this.#source(source))}</div>` : nothing}
@@ -476,7 +695,6 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			font-size: 0.85rem; font-weight: 700; white-space: nowrap; }
 		.up-to-date uui-icon { color: var(--uui-color-positive); }
 		.settings-first { display: flex; align-items: center; gap: 6px; margin: 0; color: #7a4f00; font-size: 0.8rem; }
-		.task-end { display: flex; align-items: center; justify-content: space-between; gap: var(--uui-size-space-4); margin-top: var(--uui-size-space-4); }
 		.closing { display: flex; align-items: center; gap: 10px; color: var(--uui-color-text-alt); font-size: 0.85rem; }
 		.closing .bar { width: 120px; height: 4px; border-radius: 2px; background: var(--uui-color-border); overflow: hidden; }
 		.closing .bar span { display: block; height: 100%; background: var(--uui-color-positive); animation: vns-close linear forwards; }
@@ -511,16 +729,103 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.notice-body p { margin: 4px 0 0; color: var(--uui-color-text-alt); }
 		.notice-body .seen-as { display: block; margin-top: 6px; }
 		.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-		.steps li { display: flex; align-items: center; gap: 10px; }
+		/* Each check of one size, never squeezed by a step of two lines, and level with its first line */
+		.steps li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 22px; }
+		.steps li > uui-icon, .steps li > uui-loader-circle { flex: none; width: 16px; height: 16px; margin-top: 3px; font-size: 16px; }
 		.steps li uui-icon { color: var(--uui-color-positive); }
 		.steps li.warn uui-icon, .steps li.warn { color: var(--uui-color-warning-emphasis); }
 		.steps li.current { font-weight: 600; }
 		.steps li.heading { margin-top: var(--uui-size-space-3); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em;
 			text-transform: uppercase; color: var(--uui-color-text-alt); }
 		.steps li.heading:first-child { margin-top: 0; }
-		.task-route { margin-bottom: var(--uui-size-space-4); font-size: 0.85rem; }
 		.message { margin: var(--uui-size-space-3) 0 0; color: var(--uui-color-text-alt); }
 		code { background: var(--uui-color-surface-alt); padding: 1px 5px; border-radius: 3px; }
+		/* What differs: one of the card's buttons, and its dialog, built here in the backoffice's colours and sizes (Umbraco's
+		   dialog layout keeps it narrow), its rows and diff as Harbor Changes has them */
+		.diff-button .count { margin-left: 8px; min-width: 20px; padding: 0 6px; border-radius: 999px; box-sizing: border-box;
+			background: color-mix(in srgb, var(--uui-color-interactive) 12%, transparent); font-size: 0.75rem; font-weight: 700; line-height: 20px; }
+		dialog.modal { width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 48px); max-width: none; padding: 0;
+			border: 0; border-radius: calc(var(--uui-border-radius) * 3); background: var(--uui-color-surface); color: var(--uui-color-text);
+			box-shadow: var(--uui-shadow-depth-5, 0 20px 60px rgba(0, 0, 0, .3)); font-size: 14px; overflow: hidden; }
+		dialog.modal[open] { display: flex; flex-direction: column; }
+		dialog.modal::backdrop { background: rgba(0, 0, 0, .4); }
+		/* What differs: wide, of one height, so it does not jump between the list and a file */
+		dialog.diff-modal { width: min(1080px, calc(100vw - 48px)); height: min(760px, calc(100vh - 48px)); }
+		.modal-head { display: flex; align-items: center; gap: 14px; padding: 18px 24px; border-bottom: 1px solid var(--uui-color-border); }
+		.modal-head > div { flex: 1; min-width: 0; }
+		.modal-head h3 { margin: 0; font-size: 17px; line-height: 24px; }
+		.modal-head .route { display: flex; align-items: center; gap: 8px; margin: 2px 0 0; font-size: 12px; text-transform: none; letter-spacing: 0; }
+		.modal-head .route span:not(.from):not(.arrow):not(.diff-count) { color: var(--tone); }
+		.task-state { flex: none; padding: 0 10px; border-radius: 999px; font-size: 11px; line-height: 22px; font-weight: 700;
+			background: var(--uui-color-surface-alt); color: var(--uui-color-text-alt); }
+		.task-state.done { background: #e3f4e8; color: #1f7a3d; }
+		.task-state.failed { background: #fde7e5; color: #a3261c; }
+		.task-modal .modal-body { font-size: 14px; }
+		.task-modal .modal-foot { justify-content: space-between; align-items: center; }
+		.diff-count { margin-left: 6px; color: var(--uui-color-text-alt); font-weight: 400; }
+		.modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 8px; }
+		.modal-foot { display: flex; justify-content: flex-end; gap: var(--uui-size-space-3); padding: 14px 24px; border-top: 1px solid var(--uui-color-border);
+			background: var(--uui-color-surface-alt); }
+		/* Close at the left, the actions at the right, as Harbor Changes' file dialog has them */
+		.modal-foot > uui-button.close { margin-right: auto; }
+		.diff-kind { margin: 8px 0 0; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--uui-color-text-alt); }
+		.diff-kind:first-child { margin-top: 0; }
+		.diff-type { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 11px; line-height: 18px; font-weight: 700;
+			letter-spacing: 0.06em; text-transform: uppercase; color: var(--uui-color-text-alt); }
+		.diff-type:first-child, .diff-kind + .diff-type { margin-top: 0; }
+		.diff-type uui-icon { font-size: 14px; }
+		.diff-type .count { min-width: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--uui-color-surface-alt);
+			color: var(--uui-color-text); text-align: center; letter-spacing: 0; }
+		.diff-files { display: grid; gap: 6px; }
+		.diff-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 14px; align-items: center; gap: 12px; width: 100%;
+			padding: 8px 12px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface);
+			font: inherit; font-size: 14px; color: inherit; text-align: left; cursor: pointer; transition: background .15s, border-color .15s; }
+		.diff-row:hover { background: var(--uui-color-surface-emphasis); border-color: var(--uui-color-border-emphasis); }
+		/* What a sync sent, under its steps: lines with their checks, as the steps are (a report, nothing to click) */
+		.sent-title { margin: 10px 0 0; padding-top: 12px; border-top: 1px solid var(--uui-color-border); color: var(--uui-color-text-alt);
+			font-size: 11px; line-height: 18px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+		/* Fixed sizes, as the steps' text (the cards' .name is larger, and the backoffice's rem too) */
+		.steps.sent { gap: 4px; padding-left: 16px; }
+		.sent-kind { margin: 8px 0 0; font-size: 13px; line-height: 20px; font-weight: 700; }
+		/* One after the other, quickly (at most about a second for all), each check set as its line is there */
+		.sent-kind, .steps.sent li { opacity: 0; animation: sent-in .25s ease-out forwards; animation-delay: calc(min(var(--i), 15) * 60ms); }
+		.steps.sent li uui-icon { transform: scale(0); animation: sent-check .3s cubic-bezier(.3, 1.6, .5, 1) forwards;
+			animation-delay: calc(min(var(--i), 15) * 60ms + 120ms); }
+		@keyframes sent-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+		@keyframes sent-check { from { transform: scale(0); } to { transform: scale(1); } }
+		@media (prefers-reduced-motion: reduce) {
+			.sent-kind, .steps.sent li, .steps.sent li uui-icon { opacity: 1; transform: none; animation: none; }
+		}
+		.steps.sent li { min-width: 0; }
+		.steps.sent .name { display: block; min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.steps.sent .what { margin-left: auto; padding-left: 12px; flex: none; color: var(--uui-color-text-alt); font-size: 12px; }
+		.state-icon { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-size: 14px; --tone: #8a6d00;
+			background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); }
+		.diff-row.added .state-icon { --tone: #1f7a3d; }
+		.diff-row.deleted .state-icon { --tone: #a3261c; }
+		.diff-path { display: grid; min-width: 0; }
+		.diff-path .name { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.diff-path .folder { color: var(--uui-color-text-alt); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.diff-state { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #fff4dc; color: #7a4f00; white-space: nowrap; }
+		.diff-row.added .diff-state, .diff-state.added { background: #e3f4e8; color: #1f7a3d; }
+		.diff-row.deleted .diff-state, .diff-state.deleted { background: #fde7e5; color: #a3261c; }
+		.diff-row .open { color: var(--uui-color-text-alt); font-size: 12px; }
+		.diff-file-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+		.diff-box { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); overflow: hidden; }
+		.diff-box .message { margin: 0; padding: 16px; }
+		.diff { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
+		/* The lines as wide as the longest, at least the box: their colours reach across, and it scrolls sideways as one */
+		.diff-lines { display: inline-block; min-width: 100%; vertical-align: top; }
+		.line { display: grid; grid-template-columns: 44px 44px 20px auto; }
+		.line .no { padding: 0 8px; text-align: right; color: var(--uui-color-text-alt); opacity: .7; user-select: none; }
+		.line .sign { text-align: center; user-select: none; }
+		.line .text { white-space: pre; padding-right: 16px; }
+		.line.add { background: #e6ffec; }
+		.line.add .sign { color: #1f7a3d; }
+		.line.del { background: #ffebe9; }
+		.line.del .sign { color: #a3261c; }
+		.fold { padding: 3px 12px; background: var(--uui-color-surface-alt); color: var(--uui-color-text-alt); font-family: var(--uui-font-family, inherit); font-size: 12px; }
+		uui-button uui-icon { margin-right: 6px; }
 	`;
 }
 

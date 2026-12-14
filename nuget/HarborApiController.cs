@@ -67,6 +67,21 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
+	/// <summary>What a sync of settings or data from this site would change on one of its environments, file by file
+	/// (What differs on its card); with path, that one file as the environment has it and as this site has it</summary>
+	[HttpGet("diff")]
+	public async Task<IActionResult> Diff(string destination, string what, string? path = null) {
+		var connection = HarborConnection.Read(host);
+		if (!Allowed || connection is null) {
+			return Forbid();
+		}
+		var query = "destination=" + Uri.EscapeDataString(destination ?? "") + "&what=" + Uri.EscapeDataString(what ?? "");
+		var (status, body, _, _) = path is null
+			? await Ask(connection, HttpMethod.Get, "sync-diff?" + query, null)
+			: await Ask(connection, HttpMethod.Get, "sync-diff/file?" + query + "&path=" + Uri.EscapeDataString(path), null);
+		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
+	}
+
 	/// <summary>Harbor's answer, as Ask gives it: for the Harbor Changes dashboard</summary>
 	internal static async Task<(int Status, JsonElement? Body)> AskHarbor(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content) {
 		var (status, body, _, _) = await Ask(clients, connection, method, path, content);

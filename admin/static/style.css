@@ -1014,6 +1014,10 @@ dialog.newsite.danger > form > header:not(.ns-head) h2 { margin: 0 0 8px; }
 .ns-icon { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; color: #fff; background: linear-gradient(135deg, #6c7bff, #8b5cf6); box-shadow: 0 4px 14px rgba(108,123,255,.4); }
 .ns-icon .ico { width: 24px; height: 24px; }
 .ns-head > div { min-width: 0; overflow-wrap: anywhere; }
+/* Changes: Clear history… and Turn off in the header, small, at its right */
+.changes-head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; flex: none; }
+.changes-head-actions:empty { display: none; }
+@media (max-width: 640px) { #dlg-changes .ns-head { flex-wrap: wrap; } .changes-head-actions { margin-left: 0; } }
 .ns-section { margin: 4px 0 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 /* The cards share the width, however many there are */
 .type-cards { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 10px; margin-bottom: 16px; }
@@ -1472,6 +1476,18 @@ dialog label.type-card.needs-server:hover:not(:where(:disabled, .disabled, .off)
 .sync-status-row.failed .sync-status-pill { background: rgba(248, 81, 73, .15); color: var(--red); }
 .sync-status-row.never .sync-status-pill { background: rgba(255, 255, 255, .06); color: var(--muted); }
 .sync-choice.up-to-date, .sync-choice.settings-behind { opacity: .6; cursor: not-allowed; }
+/* What differs: what a sync would change there, opened from the card */
+.sync-status-row.diff { margin-top: 6px; }
+/* Its files under the name of what they are (Templates, Document types, Content …), each with how many */
+.sync-diff-groups { display: grid; gap: 8px; }
+.sync-diff-type { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.sync-diff-type:first-child { margin-top: 0; }
+/* Changes: the files with earlier versions, under what changed, set apart from it */
+.changes-earlier { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text); font-size: 13px; font-weight: 600; }
+.changes-earlier .ico { width: 15px; height: 15px; color: var(--muted); }
+.changes-earlier .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 11px; text-align: center; }
+.changes-earlier + .sync-diff-type { margin-top: 0; }
+.sync-diff-type .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--text); text-align: center; letter-spacing: 0; }
 /* The title wraps before the label or check mark at the card's top right, not under it */
 .sync-choice.up-to-date .tc-title { padding-right: 96px; }
 .sync-choice:has(input:checked) .tc-title { padding-right: 18px; }
@@ -6191,6 +6207,7 @@ button.changes-file > .ico { flex: none; width: 15px; height: 15px; margin: 0; c
 .changes-compare-path { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .changes-compare-path .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--blue); }
 .changes-compare-path code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.changes-compare-path button.changes-exclude { flex: none; margin-left: 4px; font-size: 12px; }
 .changes-diff { flex: 1; min-height: 320px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .changes-plain { margin: 0; padding: 12px; height: 100%; overflow: auto; font-size: 12px; }
 .changes-note { padding: 14px; margin: 0; }

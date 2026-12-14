@@ -4257,7 +4257,7 @@ function envPanel(site, env) {
 		// Changes and AI on it, by Harbor on its server (its status says it runs there), through this one: its folder
 		// is a site of its own there. As root there, as its Shell is: an administrator's
 		if (currentUser.admin && env.harbor && env.folder && !site.admin) {
-			const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment,
+			const there = { name: env.folder, kind: site.kind }, its = { key: "main", path: "", binding: env.binding, environment: env.environment,
 				where: serverNameOf(env.host) || env.host };
 			const server = envVia(site, env);
 			addWork("Changes", () => openChanges(there, its, server), "group-start changes-button");
@@ -7357,6 +7357,20 @@ function applySyncStatus(choose = false) {
 				text ? el("span", { className: "sync-status-pill", textContent: text }) : "");
 		});
 		if (behind) rows.push(el("span", { className: "sync-status-row behind" }, el("span", { className: "sync-status-pill", textContent: first ? "Settings go first" : "Sync settings first" })));
+		// What a sync would change there, file by file, before it is run (not where it is up to date, nor where it was
+		// compared and nothing differs), with how many on it: several destinations are told apart at a glance
+		const counts = Object.values(info.history).map((found) => found.differs).filter((count) => Number.isInteger(count));
+		const differs = counts.length ? counts.reduce((all, count) => all + count, 0) : null;
+		if (!current && differs !== 0) {
+			const label = card.querySelector(".tc-title").textContent;
+			// A button in the card's label: a click on it does not choose or leave the card
+			const look = tonedButton("What differs", "eye", "blue", () => openSyncDiff(syncForm.dataset.site, syncForm.dataset.source, input.value,
+				$("#sync-from-binding").textContent, label, Boolean(syncForm.dataset.data)));
+			look.classList.add("small", "sync-diff-button");
+			look.title = "What a sync would add, change and delete there, each file beside what it has now";
+			if (differs) look.append(el("span", { className: "count", textContent: String(differs), title: `${differs} ${differs === 1 ? "file differs" : "files differ"}` }));
+			rows.push(el("span", { className: "sync-status-row diff" }, look));
+		}
 		card.append(el("span", { className: "sync-status" }, ...rows));
 		card.title = behind && !first ? `${behind}. Data only goes to a site with the same document types.` : "";
 		const blocked = (current && !syncForced) || (behind && !first);
@@ -7387,6 +7401,116 @@ function renderSyncRecent() {
 			el("td", { textContent: kinds(entry.kinds || []) }),
 			el("td", { className: "muted", textContent: entry.who || "" }),
 			el("td", { className: "sync-recent-result", textContent: entry.ok ? "✓" : "Failed" })))));
+}
+// What a sync would change on a destination, in Changes' window as Changes lists a folder's files: each file's state
+// there (New, Changed, Deleted), a uSync file by what it is (a page by its path), and each opened beside what the
+// destination has. data: a data sync's, which merges (nothing deleted)
+const SYNC_DIFF_STATES = { added: ["New", "green"], changed: ["Changed", "amber"], deleted: ["Deleted", "red"] };
+// A file by what it is, and under it what kind it is or where: a uSync file (a document type, a page) by its name and
+// kind, never by uSync's own folders and key, which say nothing to someone who edits the site; any other by its path
+const syncDiffName = (file) => file.kind ? [file.name || file.path.split("/").pop(), file.type === "template" ? "Template settings" : ""] : [file.path.split("/").pop(), `/${file.path}`];
+// Grouped by what each file is (Harbor's type), in Umbraco's order: the code as its Settings has it, the settings, the data
+const SYNC_DIFF_TYPES = [["template", "Templates"], ["partialView", "Partial views"], ["view", "Views"], ["script", "Scripts"], ["stylesheet", "Stylesheets"],
+	["documentType", "Document types"], ["elementType", "Element types"], ["dataType", "Data types"], ["mediaType", "Media types"],
+	["memberType", "Member types"], ["relationType", "Relation types"], ["language", "Languages"], ["content", "Content"], ["dictionary", "Dictionary"],
+	["media", "Media"], ["mediaFile", "Media files"], ["other", "Other files"]];
+const syncDiffType = (file) => (SYNC_DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other");
+async function openSyncDiff(site, source, destination, from, to, data = false) {
+	const view = { sync: true, site, source, destination, from, to, files: [] };
+	changesView = view;
+	const query = (extra = {}) => new URLSearchParams({ source, destination, kind: data ? "data" : "settings", ...extra }).toString();
+	$("#changes-title").textContent = `What differs · ${to}`;
+	const close = () => el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() }));
+	const draw = () => {
+		changesDialog.classList.remove("comparing");
+		const count = view.files.length;
+		$("#changes-status").textContent = view.unknown ? `Not compared: ${view.unknown}`
+			: count ? `${count} ${count === 1 ? "file differs" : "files differ"}: what a sync from ${from} ${data ? "adds or updates" : "changes"} there`
+				: `${data ? "Has the content and media" : "The same as"} ${from}${data ? " has" : ""}: a sync changes nothing`;
+		const rows = view.files.map((file) => {
+			const [said, tone] = SYNC_DIFF_STATES[file.state] || SYNC_DIFF_STATES.changed;
+			const [title, sub] = syncDiffName(file);
+			return el("div", { className: "changes-row", "data-type": syncDiffType(file) },
+				el("button", { type: "button", className: "changes-file", title: `${title} on ${to} beside ${from}`, onclick: () => run(() => syncDiffFile(view, file, draw)) },
+					svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: title }), el("small", { textContent: sub })),
+					el("span", { className: `changes-state tone-${tone}`, textContent: said })));
+		});
+		// Each kind under its name and count, as Umbraco's tree has them apart
+		const grouped = SYNC_DIFF_TYPES.flatMap(([type, label]) => {
+			const items = rows.filter((row) => row.dataset.type === type);
+			return items.length ? [el("div", { className: "sync-diff-type" }, el("span", { textContent: label }), el("span", { className: "count", textContent: String(items.length) })),
+				el("div", { className: "changes-list" }, ...items)] : [];
+		});
+		$("#changes-body").replaceChildren(rows.length ? el("div", { className: "sync-diff-groups" }, ...grouped)
+			: el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon changes-empty-icon" }, svgIcon(view.unknown ? "eye" : "check")),
+				el("strong", { textContent: view.unknown ? "Could not be compared" : "Nothing differs" }),
+				el("span", { textContent: view.unknown ? view.unknown : data ? `Every page, dictionary item and media file of ${from} is there as it is.`
+					: `Its uSync settings, Views, css and scripts are those of ${from}.` })));
+		// What differs seen, synced from here: that destination alone chosen in the Sync dialog under it, and sent as its
+		// Sync is (a data sync whose settings are behind is not: the dialog says why)
+		const input = syncChoices().find((choice) => choice.value === destination);
+		const sync = tonedButton(`Sync to ${to}`, "sync", "purple", () => {
+			changesDialog.close();
+			for (const choice of syncChoices()) choice.checked = choice === input;
+			updateSyncSelection();
+			syncForm.requestSubmit();
+		});
+		sync.classList.add("primary");
+		sync.title = `${data ? "Merges this content and media into" : "Mirrors these settings to"} ${to}`;
+		const can = (view.files.length || view.unknown) && syncDialog.open && input && !input.disabled;
+		$("#changes-head-actions").replaceChildren();
+		$("#changes-actions").replaceChildren(close(), ...(can ? [el("li", {}, sync)] : []));
+	};
+	view.back = draw;
+	$("#changes-status").textContent = "Comparing the files…";
+	$("#changes-body").replaceChildren(loadingState(`Comparing ${from} with ${to}…`));
+	$("#changes-head-actions").replaceChildren();
+	$("#changes-actions").replaceChildren(close());
+	changesDialog.showModal();
+	const found = await api(`/api/sites/${encodeURIComponent(site)}/sync-diff?${query()}`);
+	if (changesView !== view) return;
+	view.files = found.files || [];
+	view.unknown = found.unknown || "";
+	view.query = query;
+	draw();
+}
+// One file: what the destination has (before) beside what the sync would put there (after), as Changes shows a version
+async function syncDiffFile(view, file, draw) {
+	changesDialog.classList.add("comparing");
+	$("#changes-body").replaceChildren(loadingState("Reading the file on both…"));
+	// At once, while it is read: Close (and Esc) back to the list, and no Sync, which is the list's (it syncs them all)
+	const opened = view.opened = {};
+	let editor = null, original = null, modified = null;
+	const dispose = () => { editor?.dispose(); original?.dispose(); modified?.dispose(); editor = null; };
+	view.back = () => { dispose(); view.opened = null; view.back = draw; draw(); };
+	$("#changes-head-actions").replaceChildren();
+	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", title: "Back to the list of files", onclick: () => view.back() })));
+	const data = await api(`/api/sites/${encodeURIComponent(view.site)}/sync-diff/file?${view.query({ path: file.path })}`);
+	// Gone back (or on to another file) while it was read: nothing more of this one
+	if (changesView !== view || view.opened !== opened) return;
+	changesDialog.addEventListener("close", dispose, { once: true });
+	const said = (SYNC_DIFF_STATES[file.state] || SYNC_DIFF_STATES.changed)[0];
+	const [title, sub] = syncDiffName(file);
+	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"),
+		file.kind ? el("strong", { textContent: `${(SYNC_DIFF_TYPES.find(([key]) => key === syncDiffType(file)) || [])[1] || ""} · ${title}` }) : el("code", { textContent: sub })),
+		el("span", { className: "muted", textContent: `${said} · ${view.to} → ${view.from}` }));
+	const box = el("div", { className: "changes-diff" });
+	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare sync-compare" }, box));
+	let monaco = null;
+	try { monaco = await loadMonaco(); } catch { monaco = null; }
+	if (changesView !== view || view.opened !== opened) return;
+	if (data.binary || !monaco) {
+		box.replaceChildren(data.binary ? el("p", { className: "muted changes-note", textContent: "Not a text file: it is not shown." })
+			: el("pre", { className: "changes-plain", textContent: `--- ${view.to}\n${data.before ?? "(not there)"}\n\n+++ ${view.from}\n${data.after ?? "(deleted)"}` }));
+		return;
+	}
+	const language = languageFor(file.path) || monaco.languages.getLanguages().find((known) => (known.extensions || []).includes("." + file.path.split(".").pop().toLowerCase()))?.id;
+	monaco.editor.setTheme("vs-dark");
+	original = monaco.editor.createModel(data.before ?? "", language);
+	modified = monaco.editor.createModel(data.after ?? "", language);
+	const narrow = phoneWidth.matches ? { wordWrap: "on", diffWordWrap: "on", renderOverviewRuler: false, folding: false, glyphMargin: false, lineNumbersMinChars: 2, lineDecorationsWidth: 6 } : {};
+	editor = monaco.editor.createDiffEditor(box, { readOnly: true, originalEditable: false, automaticLayout: true, renderSideBySide: false, fontSize: 12, minimap: { enabled: false }, scrollBeyondLastLine: false, ...narrow });
+	editor.setModel({ original, modified });
 }
 $("#sync-anyway").onclick = () => { syncForced = true; applySyncStatus(true); };
 $("#sync-settings-first").onchange = () => applySyncStatus(true);
@@ -8060,6 +8184,7 @@ async function changesLoad() {
 	const view = changesView;
 	$("#changes-status").textContent = "Reading the folder…";
 	$("#changes-body").replaceChildren(loadingState("Comparing the files with the snapshot…"));
+	$("#changes-head-actions").replaceChildren();
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })));
 	const data = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes?${changesQuery(view)}`, { server: view.server });
 	if (changesView !== view) return;
@@ -8069,11 +8194,31 @@ async function changesLoad() {
 	view.base = data.base;
 	view.snapshots = data.snapshots || [];
 	view.files = data.files || [];
+	// The files with earlier versions, accepted or not (an older Harbor: none). Read before the buttons are counted:
+	// History stays History while there are any
+	view.kept = data.kept || [];
 	// Every button that opens it (its card's, Settings, Changes'): its count as the list now says (a remote one's status,
 	// read a while ago, may be behind)
 	if (!view.since) changesRecount(view);
 	view.folder = data.folder || "";
+	// Where the site runs in its folder (_publish/ in a project's); an older Harbor that does not say: _publish/ if they are
+	// in it
+	view.running = data.running ?? (view.files.some((file) => file.path.startsWith("_publish/")) ? "_publish/" : "");
 	changesDraw(view);
+}
+// The files Umbraco's Settings edits, as its tree has them and the package's Changes groups them, first and in that
+// order; the others after them by their paths
+const CHANGES_KINDS = [["templates", "Templates", /^Views\/([^/]+)\.cshtml$/i], ["partialViews", "Partial views", /^Views\/Partials\/(.+)$/i],
+	["scripts", "Scripts", /^wwwroot\/scripts\/(.+)$/i], ["stylesheets", "Stylesheets", /^wwwroot\/css\/(.+)$/i], ["other", "Other files", null]];
+// A file as Umbraco names it, by its path where the site runs (no _publish/): its kind (an Umbraco site's only), its
+// name (a template's without .cshtml) and that path
+function changesWhere(view, path) {
+	const inside = view.running && path.startsWith(view.running) ? path.slice(view.running.length) : path;
+	for (const [kind, , pattern] of view.site?.kind === "umbraco" ? CHANGES_KINDS : []) {
+		const found = pattern && inside.match(pattern);
+		if (found) return { kind, name: found[1].split("/").pop(), shown: inside };
+	}
+	return { kind: "other", name: inside.split("/").pop(), shown: inside };
 }
 function changesSnapshotLabel(snapshot) {
 	return `${snapshot.said} · ${formatDate(snapshot.at * 1000)}`;
@@ -8084,21 +8229,47 @@ function changesDraw(view) {
 	const count = view.files.length;
 	$("#changes-status").textContent = !current ? "" : `${count ? `${count} ${count === 1 ? "file" : "files"} changed` : "Nothing changed"} since ${changesSnapshotLabel(current).replace(/^./, (first) => first.toLowerCase())}`;
 	// Always since the start: a file's own versions are where an older one is seen and gone back to
+	// Nothing changed but earlier versions kept: its History, every file with them to look at and go back to
+	const history = view.kept.filter((file) => !view.files.some((changed) => changed.path === file.path) && file.versions > 0);
+	$("#changes-title").textContent = `${count || !history.length ? "Changes" : "History"} · ${bindingLabel(view.env) || view.site.name}`;
 	const rows = view.files.map((file) => {
 		const [said, tone] = CHANGE_STATES[file.state] || CHANGE_STATES.modified;
+		const where = changesWhere(view, file.path);
 		// The whole row opens its diff, its time and state too: Roll back… is there, beside the version it brings back
 		// (never straight to the start), so the row needs no button of its own
-		return el("div", { className: "changes-row" },
-			el("button", { type: "button", className: "changes-file", title: `The versions of /${file.path}`, onclick: () => run(() => changesCompare(view, file)) },
-				svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: file.path.split("/").pop() }),
+		return el("div", { className: "changes-row", "data-type": where.kind },
+			el("button", { type: "button", className: "changes-file", title: `The versions of /${where.shown}`, onclick: () => run(() => changesCompare(view, file)) },
+				svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: where.name }),
 					// Its path in the site's folder, so it is known which of the files of that name it is (the whole path on
 					// the server on hover: the folder itself is the site's, known already)
-					el("small", { textContent: `/${file.path}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path })),
+					el("small", { textContent: `/${where.shown}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path })),
 				// When it was changed last, as its time on the disk says (a deleted file has none)
 				file.changed ? el("time", { className: "changes-when", dateTime: new Date(file.changed * 1000).toISOString(), textContent: formatDate(file.changed * 1000) }) : "",
 				el("span", { className: `changes-state tone-${tone}`, textContent: said })));
 	});
-	$("#changes-body").replaceChildren(rows.length ? el("div", { className: "changes-list" }, ...rows)
+	// Each kind under its name and count, as Umbraco's Changes and What differs have them; only Other files: no heading
+	const groupRows = (list) => {
+		const groups = CHANGES_KINDS.map(([kind, label]) => [label, list.filter((row) => row.dataset.type === kind)]).filter(([, items]) => items.length);
+		return groups.length === 1 && groups[0][0] === "Other files" ? [el("div", { className: "changes-list" }, ...list)]
+			: groups.flatMap(([label, items]) => [el("div", { className: "sync-diff-type" }, el("span", { textContent: label }), el("span", { className: "count", textContent: String(items.length) })),
+				el("div", { className: "changes-list" }, ...items)]);
+	};
+	const grouped = groupRows(rows);
+	// Below what changed (or alone, when nothing did): the files changed before, accepted since, each with its versions
+	const earlier = history.map((file) => {
+		const where = changesWhere(view, file.path);
+		return el("div", { className: "changes-row", "data-type": where.kind },
+			el("button", { type: "button", className: "changes-file", title: `The versions of /${where.shown}`, onclick: () => run(() => changesCompare(view, { ...file, state: "modified" })) },
+				svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: where.name }), el("small", { textContent: `/${where.shown}` })),
+				el("span", { className: "changes-state", textContent: `${file.versions} version${file.versions === 1 ? "" : "s"}` })));
+	});
+	// Grouped as the changes are; under what changed, set apart by a heading of its own
+	if (earlier.length) {
+		if (rows.length) grouped.push(el("div", { className: "changes-earlier" }, svgIcon("history"), el("span", { textContent: "Earlier versions" }),
+			el("span", { className: "count", textContent: String(earlier.length) })));
+		grouped.push(...groupRows(earlier));
+	}
+	$("#changes-body").replaceChildren(rows.length || earlier.length ? el("div", { className: "sync-diff-groups" }, ...grouped)
 		: el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon changes-empty-icon" }, svgIcon("history")),
 			el("strong", { textContent: "Nothing has changed" }),
 			el("span", { textContent: "Every file is as it was at the snapshot. A change made anywhere (Umbraco, SFTP, Files, AI) shows here." })));
@@ -8110,10 +8281,15 @@ function changesDraw(view) {
 	// (not when opened from there, beside its own). Clear history… only where there is something to clear: more than
 	// its start, or files changed since it
 	const clearable = !view.settings && (view.snapshots.length > 1 || count > 0);
-	const admin = currentUser.admin && !view.since ? [el("li", {}, changesExcludeButton(view)), ...(clearable ? [el("li", {}, changesClearButton(view))] : []),
-		...(view.settings ? [] : [el("li", {}, changesOffButton(view))])] : [];
+	// No Exclude… here: a file is left out from its versions (Exclude… after its path), a site's list in Settings, Changes.
+	// Clear history… and Turn off in its header, small, out of the way of Accept all changes (opened from a site's card:
+	// Settings, Changes has them on its row)
+	const admin = currentUser.admin && !view.since ? [...(clearable ? [changesClearButton(view)] : []),
+		...(view.settings ? [] : [changesOffButton(view)])] : [];
+	for (const button of admin) button.classList.add("small");
+	$("#changes-head-actions").replaceChildren(...admin);
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })),
-		...admin, ...(count && !view.since ? [el("li", {}, accept)] : []));
+		...(count && !view.since ? [el("li", {}, accept)] : []));
 }
 // A folder's history asked of where it is kept (here, a member, or an environment's server: via), by its site's name
 // there and its env: "files" read, or "clear" or "clear-files" done
@@ -8215,13 +8391,23 @@ const excludeCalls = (via, site, server = undefined) => ({
 	read: () => api(viaPath(via, `/api/history-sites/excludes?site=${encodeURIComponent(site)}`), server === undefined ? {} : { server }),
 	save: async (lines) => (await api(viaPath(via, `/api/history-sites/excludes?site=${encodeURIComponent(site)}`), { method: "PUT", json: { site, excludes: lines }, ...(server === undefined ? {} : { server }) })).excludes,
 });
-// In a site's Changes: its folders' on this server, or the environment's on its own server (view.server)
-function changesExcludeButton(view) {
-	return excludeButton(bindingLabel(view.env) || view.site.name, { ...excludeCalls("", view.site.name, view.server), files: view.files,
-		done: async () => {
-			view.changed = true;
-			await changesLoad();
-		} });
+// One file left out of the site's Changes, by its path where the site runs (at any depth, so its project's copy too),
+// asked first; back to the list, which no longer has it
+function changesExcludeFile(view, file) {
+	const shown = changesWhere(view, file.path).shown;
+	const calls = excludeCalls("", view.site.name, view.server);
+	// A small link after its path: a setting of the site's Changes, not an action on the file
+	const button = el("button", { type: "button", className: "meta-action changes-exclude", textContent: "Exclude…", onclick: () => run(async () => {
+		if (!await ask({ title: `Leave /${shown} out of Changes?`, input: false, ok: "Exclude",
+			message: `Changes of ${bindingLabel(view.env) || view.site.name} no longer lists it, and its history keeps no new versions of it. Settings, Changes has it as a line in the site's Exclude…, to take it out again.` })) return;
+		const { excludes = [] } = await calls.read();
+		const saved = await calls.save([...excludes.filter((line) => line !== shown), shown]);
+		toast(`/${shown} is left out of Changes${saved.includes(shown) ? "" : " (not saved)"}.`, saved.includes(shown) ? "ok" : "error");
+		view.changed = true;
+		await changesLoad();
+	}) });
+	button.title = "Leave this file out of the site's Changes (a line in its Exclude… in Settings, Changes)";
+	return button;
 }
 // The folder's history cleared, asked as Settings, Changes asks it: it starts again from its files as they are now
 function changesClearButton(view) {
@@ -8265,6 +8451,7 @@ function changesRecount(view) {
 	for (const button of document.querySelectorAll(".changes-button")) {
 		if (!changesButtonOf(view, button)) continue;
 		button.querySelector(".count")?.remove();
+		changesLabel(button, view.files.length, view.kept?.length);
 		if (view.files.length) button.append(el("span", { className: "count changes-count", textContent: String(view.files.length), title: `${view.files.length} changed` }));
 	}
 }
@@ -8284,27 +8471,33 @@ async function changesCompare(view, file) {
 	const choices = changedNow ? older : older.slice(1);
 	// Close goes back to the list, as Esc does: the file's view has no Back of its own
 	view.back = () => changesDraw(view);
-	const rollback = tonedButton("Roll back…", "undo", "red", () => run(() => changesRollback(view, file, chosen)));
-	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"), el("code", { textContent: `/${file.path}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path })), el("span", { className: "ai-picker-actions" }, rollback));
+	// One action at its foot, for the version chosen: Now's Accept file (while it is listed), an older one's Roll back…
+	const rollback = tonedButton("Roll back…", "undo", "purple", () => run(() => changesRollback(view, file, chosen)));
+	rollback.classList.add("primary");
+	rollback.title = "The file as it was in this version, put back (asked first)";
+	// Exclude…: this file left out of the site's Changes from now on (a project file no one edits on the site, say), as
+	// a line in the site's Exclude… (Settings, Changes): an administrator's, and not of the sync's What differs
+	const exclude = currentUser.admin && !view.sync ? changesExcludeFile(view, file) : null;
+	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"), el("code", { textContent: `/${changesWhere(view, file.path).shown}`, title: view.folder ? `${view.folder.replace(/\/$/, "")}/${file.path}` : file.path }), ...(exclude ? [exclude] : [])));
 	// This file alone accepted here, never the others not seen yet: listed changed (since the start), it leaves the list
 	const listedNow = !view.since && view.files.some((item) => item.path === file.path);
 	const acceptFile = tonedButton("Accept file", "check", "green", () => run(() => changesAccept(view, file)));
 	acceptFile.classList.add("primary");
 	acceptFile.title = `What /${file.path} holds now is accepted: it leaves the list, the other files stay in it`;
-	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", title: "Back to the list of changed files", onclick: () => view.back() })),
-		...(listedNow ? [el("li", {}, acceptFile)] : []));
 	const box = el("div", { className: "changes-diff" });
 	const timeline = el("ol", { className: "changes-versions", ariaLabel: "Versions" });
 	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare" }, timeline, box));
 	// Now first, its own change: an older version is chosen from the list, to see it or roll back to it
 	let chosen = now || choices[0] || null;
-	// Now is shown as it is (nothing to go back to from it): Roll back… is for an older version. Now chosen keeps its
-	// place, unseen, so the diff below does not jump up and down; it is gone only where rolling back is not allowed
-	const showRollback = () => {
-		rollback.hidden = !changesMayRollBack(view);
-		rollback.style.visibility = chosen?.id ? "" : "hidden";
+	// Now chosen: Accept file, when it is listed (nothing to go back to from Now). An older one: Roll back… to it, where
+	// rolling back is allowed. Either in the same place, so the eye finds it where it was
+	const showAction = () => {
+		const action = chosen?.id ? (changesMayRollBack(view) ? rollback : null) : listedNow ? acceptFile : null;
+		$("#changes-head-actions").replaceChildren();
+		$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", title: "Back to the list of changed files", onclick: () => view.back() })),
+			...(action ? [el("li", {}, action)] : []));
 	};
-	showRollback();
+	showAction();
 	const lines = (version) => version.added === null ? "" : `+${version.added} −${version.removed}`;
 	// Its lines added and removed with its time, kept on one line; why it was taken (Saved in Umbraco by whom, Before an
 	// AI message …) on a line of its own under them, in full, with what became of the file when it is no count (new,
@@ -8319,7 +8512,7 @@ async function changesCompare(view, file) {
 	const whyOf = (version, said) => [said, stateOf(version), version.endings ? "line endings only" : ""].filter(Boolean).join(" · ");
 	const drawTimeline = () => timeline.replaceChildren(
 		...(now ? [el("li", {}, el("button", { type: "button", className: "changes-version is-now" + (now === chosen ? " chosen" : ""), title: "The file as it is now",
-			onclick: () => { chosen = now; showRollback(); drawTimeline(); run(showDiff); } }, el("span", { className: "changes-version-dot" }),
+			onclick: () => { chosen = now; showAction(); drawTimeline(); run(showDiff); } }, el("span", { className: "changes-version-dot" }),
 			// When the file was changed, as its time on the disk says: not when the snapshot that took it was made (minutes
 			// later, or the next night), which said a time the change was not made at
 			el("span", { className: "changes-version-text" }, el("strong", { textContent: "Now" }),
@@ -8329,7 +8522,7 @@ async function changesCompare(view, file) {
 				...(whyOf(now, now.same ? now.said : "") ? [el("small", { className: "changes-version-why", textContent: whyOf(now, now.same ? now.said : "") })] : []))))] : []),
 		...choices.map((version) => {
 			const item = el("button", { type: "button", className: "changes-version" + (version === chosen ? " chosen" : ""),
-				title: "Compare this version with now", onclick: () => { chosen = version; showRollback(); drawTimeline(); run(showDiff); } },
+				title: "Compare this version with now", onclick: () => { chosen = version; showAction(); drawTimeline(); run(showDiff); } },
 			el("span", { className: "changes-version-dot" }),
 			el("span", { className: "changes-version-text" }, el("span", { className: "changes-version-when" }, el("strong", { textContent: formatDate(version.at * 1000) }), ...linesSpan(version)),
 				el("small", { className: "changes-version-why", textContent: whyOf(version, version.said) })));
@@ -8409,10 +8602,23 @@ async function changesAccept(view, file = null) {
 			message: `What is there now becomes the start, and the list is emptied${count > 1 ? `: all ${count} files, also those not looked at` : ""}. The changes stay in the history, to compare with and go back to.` })) return;
 		await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/accept`, { server: view.server, json: { env: view.key } });
 		toast("The changes are accepted.", "ok");
+		// Done with them: the window closes, and its button says History while earlier versions are kept
+		view.changed = true;
+		changesDialog.close();
+		changesCount(view.site, view.env);
+		return;
 	}
 	view.changed = true;
 	await changesLoad();
 	changesCount(view.site, view.env);
+}
+// Changes while something changed, History when nothing did and earlier versions are kept (its icon stays)
+function changesLabel(button, count, history) {
+	const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+	if (!text) return;
+	const kept = !count && history;
+	text.textContent = kept ? "History" : "Changes";
+	button.title = kept ? "Nothing changed: the earlier versions of its files, to look at and go back to" : "What changed in its folder, and a way back for each file";
 }
 // How many files changed, on the card's Changes button: asked as the card is drawn
 async function changesCount(site, env, button = null) {
@@ -8421,6 +8627,7 @@ async function changesCount(site, env, button = null) {
 	try {
 		const data = await api(`/api/sites/${encodeURIComponent(site.name)}/changes/count?env=${encodeURIComponent(changesKey(env))}`, { server: userServerOf(site.name) || site.harbor_server || serverContext || "" });
 		target.querySelector(".count")?.remove();
+		changesLabel(target, data.count, data.history);
 		if (data.count) target.append(el("span", { className: "count changes-count", textContent: String(data.count), title: `${data.count} changed` }));
 	} catch {
 		// The count is a help: the button works without it
@@ -12797,16 +13004,17 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				const { env, folder } = entry;
 				if (!listed || !env) return null;
 				// Only where something changed, with how many (as its server said it with the list)
-				if (folder && on && folder.changed > 0) {
+				if (folder && on && (folder.changed > 0 || hasHistory(folder))) {
 					const button = tonedButton("Changes", "history", "blue", () => openChanges(listed, env, "", true));
 					button.classList.add("small", "changes-button");
 					Object.assign(button.dataset, { site: listed.name, env: changesKey(env) });
-					button.title = "What changed in its folder, and a way back for each file";
-					button.append(el("span", { className: "count changes-count", textContent: String(folder.changed), title: `${folder.changed} changed` }));
+					// Nothing changed, earlier versions kept: History, to see them and go back
+					changesLabel(button, folder.changed, true);
+					if (folder.changed > 0) button.append(el("span", { className: "count changes-count", textContent: String(folder.changed), title: `${folder.changed} changed` }));
 					return button;
 				}
 				if (remote && env.harbor && env.folder && env.changes) {
-					const there = { name: env.folder }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
+					const there = { name: env.folder, kind: listed.kind }, its = { key: "main", path: "", binding: env.binding, environment: env.environment, where: serverNameOf(env.host) || env.host };
 					const button = tonedButton("Changes", "history", "blue", () => openChanges(there, its, envVia(listed, env), true));
 					its.button = button;
 					button.dataset.via = envVia(listed, env);

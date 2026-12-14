@@ -1,7 +1,7 @@
 {
 	"$schema": "../../umbraco-package-schema.json",
 	"name": "VNS.Harbor",
-	"version": "18.4.0.3",
+	"version": "18.4.0.4",
 	"allowPublicAccess": false,
 	"extensions": [
 		{
@@ -11,7 +11,7 @@
 			"meta": {
 				"culture": "en"
 			},
-			"js": "/App_Plugins/VNS.Harbor/lang/en.js?v=18.4.0.3"
+			"js": "/App_Plugins/VNS.Harbor/lang/en.js?v=18.4.0.4"
 		},
 		{
 			"type": "localization",
@@ -20,19 +20,19 @@
 			"meta": {
 				"culture": "da"
 			},
-			"js": "/App_Plugins/VNS.Harbor/lang/da.js?v=18.4.0.3"
+			"js": "/App_Plugins/VNS.Harbor/lang/da.js?v=18.4.0.4"
 		},
 		{
 			"type": "condition",
 			"alias": "VNS.Harbor.Condition.HasDestinations",
 			"name": "Harbor Sync: something to sync",
-			"api": "/App_Plugins/VNS.Harbor/condition.js?v=18.4.0.3"
+			"api": "/App_Plugins/VNS.Harbor/condition.js?v=18.4.0.4"
 		},
 		{
 			"type": "dashboard",
 			"alias": "VNS.Harbor.Dashboard",
 			"name": "Harbor Sync",
-			"element": "/App_Plugins/VNS.Harbor/dashboard.js?v=18.4.0.3",
+			"element": "/App_Plugins/VNS.Harbor/dashboard.js?v=18.4.0.4",
 			"weight": -1000,
 			"meta": {
 				"label": "Harbor Sync",
@@ -52,7 +52,7 @@
 			"type": "dashboard",
 			"alias": "VNS.Harbor.Changes",
 			"name": "Harbor Changes",
-			"element": "/App_Plugins/VNS.Harbor/changes.js?v=18.4.0.3",
+			"element": "/App_Plugins/VNS.Harbor/changes.js?v=18.4.0.4",
 			"weight": -1000,
 			"meta": {
 				"label": "Harbor Changes",

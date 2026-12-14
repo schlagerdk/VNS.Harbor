@@ -155,6 +155,22 @@ class Sync:
             folders = " ".join(shlex.quote(f"{root}/{folder}") for folder in ("uSync", "Views", "wwwroot"))
             run(*ssh, host, f"{sudo} chown -R www-data:www-data {folders} 2>/dev/null || true", env=env)
 
+    def accept_synced(self, target, paths):
+        """The files sent accepted in the history of target's folder (Changes no longer lists them), on its server: a
+        sync is a choice of what the sites hold. Never in the way of the sync: a history that cannot be reached, or a
+        Harbor there from before this, is left as it is"""
+        script = "/opt/harbor/current/lib/site_history.py"
+        command = lambda root: f"test -f {script} && python3 {script} accept-synced {shlex.join([root, *paths])}"  # noqa: E731
+        try:
+            if target == "main":
+                return self.system.run("bash", "-c", command(self.local(self.main_folder())), check=False, capture=True).ok
+            environment = settings.load(self.system, self.site.site_root, target)
+            if environment.windows:
+                return False
+            return settings.remote_exec(self.system, environment, command(environment.root), check=False, capture=True).ok
+        except Exception:  # noqa: BLE001 - its Changes keeps listing them, as before
+            return False
+
     def missing(self, target):
         """True only when the server answers that the folder is gone. An unreachable server fails in the sync instead."""
         if target == "main":
@@ -163,6 +179,26 @@ class Sync:
         if environment.LOCAL_PATH or environment.windows:
             return False
         return settings.remote_exec(self.system, environment, f"test -d {shlex.quote(environment.root)}", check=False).returncode == 1
+
+
+def synced_paths(source, data=""):
+    """What a sync takes from source, only what exists there: the folders mirrored (each on its own, so nothing outside
+    them is deleted) and the files copied, by their paths in it"""
+    version_folders = list(SETTINGS_FOLDERS)
+    code_folders = list(CODE_FOLDERS)
+    if data:
+        version_folders = (["Content", "Dictionary"] if "content" in data else []) + (["Media"] if "media" in data else [])
+        code_folders = ["wwwroot/media"] if "media" in data else []
+    mirror, files = [], []
+    usync = Path(source, "uSync")
+    for version in sorted(path.name for path in usync.iterdir() if path.is_dir()) if usync.is_dir() else []:
+        if not re.fullmatch(r"v[0-9]+|Root", version):
+            continue
+        mirror += [f"uSync/{version}/{folder}" for folder in version_folders if Path(source, "uSync", version, folder).is_dir()]
+        if not data and Path(source, "uSync", version, "usync.config").is_file():
+            files.append(f"uSync/{version}/usync.config")
+    mirror += [folder for folder in code_folders if Path(source, folder).is_dir()]
+    return mirror, files
 
 
 ORDER = ("main", "development", "test", "staging", "production")
@@ -287,21 +323,7 @@ def sync_environments(system, name, source_id, to, data="", dry_run=False, resta
             except Failed:
                 raise Stop("", 1) from None
 
-        # What is synced: only what exists at the source
-        version_folders = list(SETTINGS_FOLDERS)
-        code_folders = list(CODE_FOLDERS)
-        if data:
-            version_folders = (["Content", "Dictionary"] if "content" in data else []) + (["Media"] if "media" in data else [])
-            code_folders = ["wwwroot/media"] if "media" in data else []
-        mirror, files = [], []
-        usync = Path(source, "uSync")
-        for version in sorted(path.name for path in usync.iterdir() if path.is_dir()) if usync.is_dir() else []:
-            if not re.fullmatch(r"v[0-9]+|Root", version):
-                continue
-            mirror += [f"uSync/{version}/{folder}" for folder in version_folders if Path(source, "uSync", version, folder).is_dir()]
-            if not data and Path(source, "uSync", version, "usync.config").is_file():
-                files.append(f"uSync/{version}/usync.config")
-        mirror += [folder for folder in code_folders if Path(source, folder).is_dir()]
+        mirror, files = synced_paths(source, data)
         if not mirror:
             raise Stop(f"Nothing to sync in {source}.")
 
@@ -386,6 +408,11 @@ def sync_environments(system, name, source_id, to, data="", dry_run=False, resta
                 if target in pushed:
                     # Each file as it was sent: what changes after it is compared with this (dependencies.py)
                     dependencies.keep(system, site.name, source_id, target, kinds, sent_files)
+        # What was sent is accepted in Changes, there and here: syncing it was the choice of what the sites hold
+        if pushed and not dry_run:
+            sent = [*mirror, *files]
+            for target in [source_id, *(target for target in destinations if target in pushed)]:
+                sync.accept_synced(target, sent)
     finally:
         if work:
             shutil.rmtree(work, ignore_errors=True)

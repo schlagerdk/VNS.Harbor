@@ -364,6 +364,31 @@ class SiteHistoryTests(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			site_history.accept(self.site, "../outside.txt")
 
+	def test_what_a_sync_sent_is_accepted_and_the_rest_stays(self):
+		"""A sync is a choice of what the sites hold: the files it sent leave Changes on the sites it went from and to,
+		those it did not send stay listed"""
+		site_history.ensure(self.site)
+		(self.site / "Views" / "Home.cshtml").write_text("<h1>Synced</h1>\n")
+		(self.site / "appsettings.json").write_text('{"a": 2}\n')
+		self.assertEqual(site_history.accept_synced(str(self.site), ["Views", "wwwroot/css", "uSync/v17/usync.config"]), ["Views/Home.cshtml"])
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
+		self.assertEqual(site_history.snapshots(self.site)[0]["reason"], "sync")
+		# Nothing sent was changed: nothing accepted, no snapshot
+		self.assertEqual(site_history.accept_synced(str(self.site), ["Views"]), [])
+
+	def test_a_sync_from_a_build_accepts_in_its_projects_history(self):
+		"""A main site runs from _publish in its project folder, whose history holds its files as _publish/…"""
+		publish = self.site / "_publish" / "Views"
+		publish.mkdir(parents=True)
+		(publish / "ROOT.cshtml").write_text("a\n")
+		site_history.ensure(self.site)
+		(publish / "ROOT.cshtml").write_text("b\n")
+		self.assertEqual(site_history.accept_synced(str(self.site / "_publish"), ["Views"]), ["_publish/Views/ROOT.cshtml"])
+		self.assertEqual(site_history.changes(self.site), [])
+
+	def test_no_history_no_accept(self):
+		self.assertEqual(site_history.accept_synced(str(self.site), ["Views"]), [])
+
 	def test_a_file_rolled_back_to_an_older_version_is_accepted(self):
 		"""Rolled back to a version before the start, the file holds what was chosen: it leaves the list, the others
 		stay, and what it was is a version to go back to (1.0.294)"""
@@ -574,15 +599,14 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertEqual(site_history.reason_of("umbraco"), ("umbraco", "Saved in Umbraco"))
 		self.assertEqual(site_history.reason_of("auto"), ("auto", "Changed"))
 
-	def test_now_chosen_keeps_roll_backs_place(self):
-		"""Roll back… was hidden when Now was chosen, so the diff jumped up and down between Now and a version: it keeps
-		its place unseen, and is gone only where rolling back is not allowed"""
+	def test_one_action_for_the_version_chosen(self):
+		"""Accept file with Now chosen (while it is listed), Roll back… with an older one, in the same place at the foot:
+		never Accept while an older version is looked at"""
 		js = (Path(__file__).resolve().parents[2] / "admin/static/app.js").read_text()
 		body = js[js.index("async function changesCompare("):js.index("async function changesRollback(")]
-		self.assertIn("rollback.hidden = !changesMayRollBack(view);", body)
-		self.assertIn('rollback.style.visibility = chosen?.id ? "" : "hidden";', body)
-		self.assertNotIn("rollback.hidden = !chosen?.id", body)
-
+		self.assertIn("const action = chosen?.id ? (changesMayRollBack(view) ? rollback : null) : listedNow ? acceptFile : null;", body)
+		self.assertIn('tonedButton("Roll back…", "undo", "purple"', body)
+		self.assertNotIn("rollback.style.visibility", body)
 
 if __name__ == "__main__":
 	unittest.main()

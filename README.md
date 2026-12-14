@@ -162,7 +162,9 @@ A site has no scripts of its own: what it does (publish, sync, clear logs, its s
 
 The admin site is the web page for all of it:
 
-- the sites and their environments, publishing, syncing settings and data, and Sync setup
+- the sites and their environments, publishing, syncing settings and data, and Sync setup; What differs shows, file by
+  file, what a sync would change on each environment before it is started
+- Changes: a history of each site's files, whoever changed them, each file's versions and a way back for each
 - certificates and bindings
 - files with an editor (with IIS and Apache rules to put in), logs, terminals
 - NuGet packages and update checks
@@ -182,7 +184,10 @@ The NuGet package [VNS.Harbor](https://www.nuget.org/packages/VNS.Harbor) (Umbra
 Harbor that publishes it:
 
 - The admin's **Backend** button logs straight into the backoffice.
-- A **VNS Harbor** dashboard lets editors sync settings and data to the site's environments.
+- A **VNS Harbor** dashboard lets editors sync settings and data to the site's environments, and see what differs
+  there first.
+- **Harbor Changes** in Settings shows what changed in the site's templates, partial views, scripts and stylesheets,
+  each file's versions, and Accept and Roll back.
 
 A new Umbraco site gets the package; the source is in `nuget/`, with its own README in `nuget/docs`.
 

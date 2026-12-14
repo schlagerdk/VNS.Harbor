@@ -3,7 +3,8 @@
 VNS Harbor for Umbraco 18. Its versions follow Umbraco's: its first three numbers are the Umbraco version it needs at least, and a fourth number is a fix of the package for that same Umbraco. It links an Umbraco site to VNS Harbor, the server admin that hosts and publishes it.
 
 - **Log in from Harbor:** the Backend button in the Harbor admin opens the site's backoffice already logged in, with no Umbraco password stored or sent.
-- **Sync from the backoffice:** the dashboard sends this site's settings and data to its other environments (Development, Test, Staging, Production) through Harbor, and shows each step as it runs.
+- **Sync from the backoffice:** the dashboard sends this site's settings and data to its other environments (Development, Test, Staging, Production) through Harbor, and shows each step as it runs. What differs shows, file by file, what a sync would change before it is started.
+- **Changes in Settings:** what has changed in the site's templates, partial views, scripts and stylesheets, each file's versions, and a way back for each.
 
 ## Installation
 
@@ -55,9 +56,14 @@ something to one of its environments or receive something from one. From there a
 - sync data to one environment or to all of them. Data is merged, so nothing is deleted on the environment.
 - sync everything to one environment: settings first, then data
 - see on each environment, and in a sync as it runs, which way it goes (such as Production → Staging)
-- follow the sync's steps as Harbor runs them
+- see **What differs** on an environment before syncing: the files a sync would add, change or delete there, grouped
+  by what they are (templates, partial views, document types, data types, content, media …), each opened beside what
+  the environment has now. Looking changes nothing, and the sync can be started from there.
+- confirm every sync before it starts: what it does there and how many files differ
+- follow the sync's steps as Harbor runs them, and see the files it sent once it is done
 - see, for each environment, when settings, content and media were last synced there, and whether this site has
-  changed since (Changes not synced)
+  changed since (Changes not synced). An environment that already has what a sync would send is up to date, however
+  it got there.
 - on a site that receives, see the same for the environments that sync to it (Receives from)
 - see the newest syncs from and to this site: when, which way, what, who started them and whether they worked
 
@@ -66,9 +72,9 @@ they were synced there: a page on a new template, or a document type or data typ
 through compositions and the element types of blocks). The dashboard tells which, such as "Offer uses the template
 Campaign". Sync everything sends the settings first.
 
-Whether a site has changed since its last sync is known when its files are on the Harbor server: the main site and
-its environments in a folder there. For an environment on another server or on Windows the dashboard shows when it
-was synced, but not whether it has changed since.
+Whether a site has changed since its last sync, and what differs, is known when its files are on the Harbor server:
+the main site and its environments in a folder there. For an environment on another server or on Windows the
+dashboard shows when it was synced, but not whether it has changed since.
 
 The rules are the same as in the Harbor admin: which environments may send, which may receive, and what each takes part in. The sync itself runs in Harbor, never in the site. The site runs as `www-data` and has no rights to run anything as root.
 
@@ -84,6 +90,24 @@ The dashboard first checks that the site can reach Harbor's address over HTTPS.
 - **The site is on another server:** that server must be able to reach the Harbor admin over HTTPS.
 
 If Harbor cannot be reached, the dashboard says so and the sync buttons stay off.
+
+## Harbor Changes
+
+**Harbor Changes** is a tab in the Settings section, for users with access to Settings. Harbor keeps a history of the
+site's files, whoever changes them (the backoffice, SFTP, Harbor's editor). The tab shows the files Settings edits:
+
+- what has changed since the changes were last accepted, grouped as Settings' tree has them (Templates, Partial Views,
+  Scripts, Stylesheets)
+- each file's versions, newest first with Now at the top, each opened with what changed in it, and who saved it in
+  the backoffice
+- **Accept** with Now chosen: the file leaves the list, and its versions are kept. **Accept all** accepts every file
+  listed.
+- **Roll back** with an older version chosen: the file as it was then is put back, asked first. What it held before
+  is kept as a version too.
+
+A sync accepts the files it sent, on this site and on each environment it reached: syncing them was the choice of
+what the sites hold. The site's other changes stay listed. Harbor administrators see every file's versions in the
+Harbor admin, also those accepted at once.
 
 ## Requirements
 

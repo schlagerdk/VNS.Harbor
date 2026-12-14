@@ -81,8 +81,9 @@ class SyncTests(Base):
             code, system, _ = self.harbor(["env", "sync", "shop.dk", *args], answers={"rsync": rsync, "python3": python3, **(answers or {})})
         self.assertEqual(code, result.returncode, (result.stdout, result.stderr, system.said))
         self.assertEqual(self.snapshot(), legacy_files)
+        # What was sent accepted in Changes after it (no step of the script's): tested on its own
         recorded = [command[len("sshpass -e "):] if command.startswith("sshpass -e ") else command for command in system.commands
-                    if command.startswith(("rsync ", "ssh ", "sshpass "))]
+                    if command.startswith(("rsync ", "ssh ", "sshpass ")) and "accept-synced" not in command]
         # The fake programs wrote their arguments with printf %q
         # The same commands; harbor takes the environments in the order the site's page lists them (by binding), the
         # script took them by id
@@ -99,6 +100,19 @@ class SyncTests(Base):
         self.assertFalse((staging / "uSync/v17/ContentTypes/old.config").exists(), "settings are mirrored")
         self.assertTrue((staging / "uSync/v17/Content/old.config").is_file(), "content is never touched")
         self.assertFalse((staging / "uSync/v17/Content/item.config").exists())
+
+    def test_what_was_sent_is_accepted_in_changes_there_and_here(self):
+        """A sync is a choice of what the sites hold: what it sent leaves Changes on the source and each destination it
+        reached, on their servers, never on a dry run"""
+        result, system = self.compare("main", "all")
+        accepted = [command for command in system.commands if "accept-synced" in command]
+        self.assertEqual(len(accepted), 3, accepted)
+        self.assertTrue(any("/var/www/shop.dk/_publish Views" in command or "shop.dk/_publish " in command for command in accepted), accepted)
+        self.assertTrue(any("/var/www/shop.dk/_staging" in command for command in accepted), accepted)
+        self.assertTrue(any("deploy@10.0.0.5" in command and "/var/www/shop-prod.dk" in command for command in accepted), accepted)
+        self.assertIn("uSync/v17/ContentTypes", accepted[0])
+        _, system = self.compare("main", "staging", "--dry-run")
+        self.assertFalse([command for command in system.commands if "accept-synced" in command])
 
     def test_a_dry_run_and_one_environment(self):
         result, system = self.compare("main", "staging", "--dry-run")

@@ -8104,8 +8104,13 @@ def api_site_changes(name):
     history_ready(site, folder)
     start = site_history.start(folder)
     since = site_history.known(folder, request.args.get("since", ""))
-    return jsonify(env=key, since=since, start=start, base=site_history.about(folder, since), folder=folder,
-                   snapshots=site_history.snapshots(folder), files=site_history.changes(folder, since))
+    # Where it runs in that folder (a project's build, _publish/): its files are shown by their paths there, as Umbraco
+    # shows them
+    running = "_publish/" if os.path.isdir(os.path.join(folder, "_publish")) else ""
+    # Every file with earlier versions, accepted or not: what was changed and accepted at once (in Umbraco) is still seen
+    kept = site_history.kept_files(folder) if since == start else []
+    return jsonify(env=key, since=since, start=start, base=site_history.about(folder, since), folder=folder, running=running,
+                   snapshots=site_history.snapshots(folder), files=site_history.changes(folder, since), kept=kept)
 
 
 @app.route("/api/sites/<name>/changes/count")
@@ -8119,7 +8124,9 @@ def api_site_changes_count(name):
         return jsonify(count=0)
     # What it leaves out kept as this Harbor has it (a new start when an update changed it), so the count is as Changes
     history_ready(site, folder)
-    return jsonify(count=len(site_history.changes(folder)))
+    count = len(site_history.changes(folder))
+    # Nothing changed but earlier versions kept: its button is History, to see them and go back
+    return jsonify(count=count, history=bool(count or site_history.kept_files(folder)))
 
 
 @app.route("/api/sites/<name>/changes/file")
@@ -10294,19 +10301,21 @@ def harbor_api_sources(site, destination):
 
 
 SYNC_PRINTS = {}
+SYNC_PRINTS_KEPT = 3
 SYNC_PRINTS_LOCK = threading.Lock()
 
 
 def current_prints(site, site_id):
-    """What a site has now, by kind ({} when its files are not on this server). Kept 30 seconds: the dashboard and
-    the condition that shows its tab ask at once."""
+    """What a site has now, by kind ({} when its files are not on this server). Kept a few seconds (SYNC_PRINTS_KEPT):
+    the dashboard and the condition that shows its tab ask at once. Not longer: reading them takes a hundredth of a
+    second, and content saved in Umbraco is to show as waiting for a sync at once (it took up to a minute)."""
     from harbor.core.system import System
     from harbor.environments import history
     from harbor.sites.actions import site_named
     key = (site, site_id)
     with SYNC_PRINTS_LOCK:
         cached = SYNC_PRINTS.get(key)
-        if cached and time.monotonic() - cached[0] < 30:
+        if cached and time.monotonic() - cached[0] < SYNC_PRINTS_KEPT:
             return cached[1]
     system = System()
     folder = history.local_folder(system, site_named(system, site), site_id)
@@ -10314,6 +10323,47 @@ def current_prints(site, site_id):
     with SYNC_PRINTS_LOCK:
         SYNC_PRINTS[key] = (time.monotonic(), prints)
     return prints
+
+
+SYNC_SAME = {}
+SYNC_SAME_LOCK = threading.Lock()
+
+
+def sync_differs(site, source, destination, kind, prints):
+    """How many files a sync of this kind (settings, content or media) from source would change on destination, its
+    files compared with the destination's (harbor/environments/compare.py): 0 for none, or None when that is not known
+    (a source on another server, Windows, a server that did not answer). Kept 5 minutes for what the source has now
+    (prints): the dashboard and the condition that shows its tab ask at once."""
+    from harbor.core.system import System
+    from harbor.environments import compare
+    from harbor.sites.actions import site_named
+    key = (site, source, destination, kind, (prints or {}).get(kind))
+    with SYNC_SAME_LOCK:
+        cached = SYNC_SAME.get(key)
+        if cached and time.monotonic() - cached[0] < 300:
+            return cached[1]
+    system = System()
+    try:
+        found = compare.differs(system, site_named(system, site), source, destination, kind)
+    except Exception:  # noqa: BLE001  (a status: never a failed page)
+        found = None
+    with SYNC_SAME_LOCK:
+        SYNC_SAME[key] = (time.monotonic(), found)
+    return found
+
+
+def confirm_history(site, source, destination, history, prints):
+    """Each kind not known to be up to date, with how many files a sync would change (differs, the count What differs
+    lists; None when not known). Said to have changed since it was last sent (the source's fingerprint differs): not
+    so when the destination already has what a sync would send, reached another way (a publish, an Umbraco upgrade on
+    both, the same content made on both)."""
+    for kind, found in (history or {}).items():
+        if not found or found.get("changed") is False:
+            continue
+        found["differs"] = sync_differs(site, source, destination, kind, prints)
+        if found.get("changed") is True and found["differs"] == 0:
+            found["changed"] = False
+    return history
 
 
 def add_sync_history(site, here, destinations, sources):
@@ -10325,7 +10375,7 @@ def add_sync_history(site, here, destinations, sources):
     mine = current_prints(site, here) if destinations else {}
     config = _data_sync_module.load(os.path.join(WEB_ROOT, site))
     for item in destinations:
-        item["history"] = name_history(history.between(system, site, here, item["id"], kinds(item), mine))
+        item["history"] = name_history(confirm_history(site, here, item["id"], history.between(system, site, here, item["id"], kinds(item), mine), mine))
         item["settings_behind"] = settings_behind(system, site, item["id"], config, here, item["data"]) if item["data"] else ""
     for item in sources:
         item["history"] = name_history(history.between(system, site, item["id"], here, kinds(item), current_prints(site, item["id"])))
@@ -10435,6 +10485,46 @@ def harbor_api_sync():
         SESSIONS[session_obj.id] = session_obj
     audit(f"Started from Umbraco ({site}, {source}): {title}")
     return jsonify(task=session_obj.id)
+
+
+def harbor_api_diff_args():
+    """The destination and what (settings or data) of the dashboard's What differs, from this site: one Sync setup
+    lets it send that to, as Sync checks it. Gives the System, the Site, its source and destination, and the data ("" for
+    settings)"""
+    site, source = g.harbor_site
+    destination, what = request.args.get("destination") or "", request.args.get("what") or ""
+    if what not in ("settings", "data"):
+        abort(400, "Choose settings or data.")
+    allowed = {item["id"]: item for item in harbor_api_destinations(site, source)}
+    if destination not in allowed or not allowed[destination]["settings" if what == "settings" else "data"]:
+        abort(403, "This site may not sync that there. Sync setup in Harbor decides.")
+    from harbor.core.system import System
+    from harbor.sites.actions import site_named
+    system = System()
+    return system, site_named(system, site), source, destination, "" if what == "settings" else ",".join(allowed[destination]["data"])
+
+
+@app.route(HARBOR_API + "sync-diff")
+def harbor_api_sync_diff():
+    """What a sync from this site would change on one of its environments, file by file, as the Sync dialog's What
+    differs lists it (harbor/environments/compare.py)"""
+    from harbor.environments import compare
+    system, named, source, destination, data = harbor_api_diff_args()
+    try:
+        return jsonify(files=compare.differences(system, named, source, destination, data), unknown="")
+    except compare.Unknown as exc:
+        return jsonify(files=[], unknown=str(exc))
+
+
+@app.route(HARBOR_API + "sync-diff/file")
+def harbor_api_sync_diff_file():
+    """One of those files, as the destination has it (before) and as this site has it (after)"""
+    from harbor.environments import compare
+    system, named, source, destination, _data = harbor_api_diff_args()
+    try:
+        return jsonify(compare.pair(system, named, source, destination, request.args.get("path") or ""))
+    except compare.Unknown as exc:
+        return error(str(exc), 400)
 
 
 @app.route(HARBOR_API + "saved", methods=["POST"])
@@ -17409,6 +17499,63 @@ def windows_imported():
         return []
 
 
+def sync_diff_args(site):
+    """The source, destination and data ("" for settings, else the kinds it merges) of the Sync dialog's What differs,
+    checked as sync-status checks them: who may sync that from the source, and a destination Sync setup lets it send
+    that to"""
+    if site not in site_dirs():
+        abort(400, "Unknown site")
+    kind = request.args.get("kind") or "settings"
+    if kind not in ("settings", "data"):
+        abort(400, "Choose settings or data")
+    source = data_sync_id(site, request.args.get("source") or "main")
+    if not request.args.get("destination"):
+        abort(400, "Choose a destination")
+    destination = data_sync_id(site, request.args["destination"])
+    if source == destination:
+        abort(400, "The source and destination are the same.")
+    if not access.can(me(), site, source, "sync_data" if kind == "data" else "sync_settings"):
+        abort(403, "You do not have access to do this.")
+    config = _data_sync_module.load(os.path.join(WEB_ROOT, site))
+    try:
+        if kind == "data":
+            data = ",".join(_data_sync_module.kinds(config, source, destination))
+        else:
+            _data_sync_module.settings_allowed(config, source, destination)
+            data = ""
+    except ValueError as exc:
+        abort(400, str(exc))
+    if kind == "data" and not data:
+        abort(400, "No data goes there")
+    from harbor.core.system import System
+    from harbor.sites.actions import site_named
+    system = System()
+    return system, site_named(system, site), source, destination, data
+
+
+@app.route("/api/sites/<site>/sync-diff")
+def sync_diff(site):
+    """What a sync from the source (?kind=settings or data) would change on the destination, file by file, as it is
+    there now: [{path, state, kind, name}], or why it cannot be told (unknown)"""
+    from harbor.environments import compare
+    system, named, source, destination, data = sync_diff_args(site)
+    try:
+        return jsonify(files=compare.differences(system, named, source, destination, data), unknown="")
+    except compare.Unknown as exc:
+        return jsonify(files=[], unknown=str(exc))
+
+
+@app.route("/api/sites/<site>/sync-diff/file")
+def sync_diff_file(site):
+    """One of those files, as the destination has it (before) and as the source has it (after)"""
+    from harbor.environments import compare
+    system, named, source, destination, _data = sync_diff_args(site)
+    try:
+        return jsonify(compare.pair(system, named, source, destination, request.args.get("path") or ""))
+    except compare.Unknown as exc:
+        return error(str(exc), 400)
+
+
 @app.route("/api/sites/<site>/sync-status")
 def sync_status(site):
     """For the Sync dialog: each destination's last syncs from the source, whether the source has changed since, and
@@ -17437,10 +17584,11 @@ def sync_status(site):
                 kinds = _data_sync_module.kinds(config, source, destination)
             except ValueError:
                 continue
-            found[destination] = {"history": name_history(history.between(system, site, source, destination, kinds, mine)),
+            found[destination] = {"history": name_history(confirm_history(site, source, destination, history.between(system, site, source, destination, kinds, mine), mine)),
                                   "settings_behind": settings_behind(system, site, destination, config, source, kinds)}
         else:
-            found[destination] = {"history": name_history(history.between(system, site, source, destination, ["settings"], mine))}
+            found[destination] = {"history": name_history(confirm_history(site, source, destination,
+                                                                          history.between(system, site, source, destination, ["settings"], mine), mine))}
     try:
         recent = recent_syncs(site, source, kinds=("content", "media") if kind == "data" else ("settings",))
     except (OSError, ValueError):

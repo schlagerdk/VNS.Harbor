@@ -34,7 +34,6 @@ export function whereOf(path) {
 const CONTEXT = 3;
 // Beyond this (lines before × lines after) the change is shown as all removed and all added
 const DIFF_LIMIT = 2_000_000;
-const STATE_ICONS = { modified: "icon-edit", added: "icon-add", deleted: "icon-delete" };
 
 // The lines of two texts as a list of [kind, text, old line, new line]: " " kept, "-" removed, "+" added
 export function diffLines(before, after) {
@@ -216,19 +215,24 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 			this._file = { ...this._file, versions: [], error: body?.error || this.#t("noAnswer") };
 			return;
 		}
-		const versions = body.versions || [];
+		const listed = body.versions || [];
+		const older = listed.filter((version) => version.id);
+		// Always Now at the top, as Harbor shows it: unchanged since the newest version, that version is what is there,
+		// shown as Now (when and why it was made under it), and the one before it is the first to go back to
+		const versions = listed[0]?.id === "" ? listed : older.length ? [{ ...older[0], id: "", same: true }, ...older.slice(1)] : [];
 		const chosen = versions.find((version) => keep !== null && version.id === keep) || versions[0] || null;
-		this._file = { ...this._file, versions, error: "" };
+		this._file = { ...this._file, versions, older, error: "" };
 		if (chosen) await this.#show(chosen);
 	}
 
 	// A version with its own change: the one before it beside it (Now beside the newest snapshot)
 	async #show(version) {
 		const file = this._file;
-		const older = file.versions.filter((item) => item.id);
-		const before = version.id ? older[older.indexOf(version) + 1] || null : older[0] || null;
+		const older = file.older;
+		// Now unchanged since the newest version shows that version's own change: the one before it beside it
+		const before = version.id ? older[older.indexOf(version) + 1] || null : (version.same ? older[1] : older[0]) || null;
 		this._file = { ...file, chosen: version, diff: null };
-		const query = `/file?path=${encodeURIComponent(file.path)}&since=${encodeURIComponent(before?.id || version.id || "")}&until=${encodeURIComponent(version.id || "")}`;
+		const query = `/file?path=${encodeURIComponent(file.path)}&since=${encodeURIComponent(before?.id || version.id || older[0]?.id || "")}&until=${encodeURIComponent(version.id || "")}`;
 		const { ok, body } = await this.#call(query);
 		if (this._file?.chosen !== version) return;
 		if (!ok) {
@@ -246,7 +250,49 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		this._busy = false;
 		if (!ok) return this.#notify("danger", this.#t("acceptFailed"), body?.error || "");
 		this.#notify("positive", this.#t("accepted"), this.#named(path));
-		this._file = null;
+		this.#closeFile();
+		await this.#load();
+	}
+
+	// A file is looked at in a dialog over the list, as What differs shows one: Esc or Close goes back to the list
+	updated() {
+		const dialog = this.renderRoot.querySelector("dialog.file-modal");
+		if (dialog && !dialog.open) dialog.showModal();
+	}
+
+	#closeFile() {
+		const dialog = this.renderRoot.querySelector("dialog.file-modal");
+		if (dialog?.open) dialog.close();
+		else this._file = null;
+	}
+
+	// Every file listed accepted, as Harbor's Accept all changes: asked first, then each of them as its own Accept does
+	// (only those Umbraco lists: the site's other files stay as Harbor lists them)
+	async #acceptAll() {
+		const files = this._state?.changes?.files || [];
+		if (!files.length) return;
+		try {
+			await umbConfirmModal(this, {
+				headline: this.#t("acceptAllTitle"),
+				content: this.#t("acceptAllText", files.length),
+				confirmLabel: this.#t("acceptAll"),
+				color: "positive",
+			});
+		} catch {
+			return;
+		}
+		this._busy = true;
+		let failed = "";
+		for (const file of files) {
+			const { ok, body } = await this.#call("/accept", { method: "POST", body: JSON.stringify({ path: file.path }) });
+			if (!ok) {
+				failed = body?.error || this.#t("noAnswer");
+				break;
+			}
+		}
+		this._busy = false;
+		if (failed) this.#notify("danger", this.#t("acceptFailed"), failed);
+		else this.#notify("positive", this.#t("acceptedAll"), this.#t("acceptAllDone", files.length));
 		await this.#load();
 	}
 
@@ -296,10 +342,10 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 	#fileRow(file) {
 		const where = whereOf(file.path);
 		return html`<button type="button" class="file ${file.state}" @click=${() => this.#open(file)}>
-			<span class="state-icon"><uui-icon name=${STATE_ICONS[file.state] || "icon-edit"}></uui-icon></span>
-			<span class="path"><span class="name">${where.name}</span>${where.folder && where.folder !== "/" ? html`<span class="folder">${where.folder}</span>` : nothing}</span>
-			<span class="state">${this.#t("state_" + file.state)}</span>
-			<span class="when" title=${file.changed ? this.#time(file.changed) : ""}>${file.changed ? this.#ago(file.changed) : ""}</span>
+			<span class="state-icon" aria-hidden="true"><uui-icon name=${where.icon}></uui-icon></span>
+			<span class="path"><span class="name">${where.name}</span><span class="folder">/${file.path}</span></span>
+			<span class="meta"><span class="when" title=${file.changed ? this.#time(file.changed) : ""}>${file.changed ? this.#ago(file.changed) : ""}</span>
+				<span class="state">${this.#t("state_" + file.state)}</span></span>
 			<uui-icon class="open" name="icon-arrow-right"></uui-icon>
 		</button>`;
 	}
@@ -316,7 +362,9 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 			return items.length ? html`<h3 class="section"><uui-icon name=${icon}></uui-icon>${this.#kind(kind)} <span class="count">${items.length}</span></h3>
 				<div class="files">${items.map((file) => this.#fileRow(file))}</div>` : nothing;
 		};
-		return html`<p class="since">${since}</p>${[...KINDS, ["other", null, "icon-folder"]].map(group)}`;
+		return html`<div class="list-head"><p class="since"><uui-icon name="icon-time"></uui-icon><span>${since}</span></p>
+			<uui-button look="primary" class="tone accept" label=${this.#t("acceptAll")} ?disabled=${this._busy} title=${this.#t("acceptAllHint")}
+				@click=${() => this.#acceptAll()}><uui-icon name="icon-check"></uui-icon> ${this.#t("acceptAll")}</uui-button></div>${[...KINDS, ["other", null, "icon-folder"]].map(group)}`;
 	}
 
 	#diffView(diff) {
@@ -325,9 +373,9 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		if (diff.binary) return html`<p class="message">${this.#t("binary")}</p>`;
 		const shown = foldLines(diffLines(diff.existed ? diff.before : null, diff.exists ? diff.after : null));
 		if (!shown.length) return html`<p class="message">${this.#t("same")}</p>`;
-		return html`<div class="diff" role="table">${shown.map((line) => line[0] === "fold"
+		return html`<div class="diff" role="table"><div class="diff-lines">${shown.map((line) => line[0] === "fold"
 			? html`<div class="fold">${this.#t("unchanged", line[1])}</div>`
-			: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}"><span class="no">${line[2] ?? ""}</span><span class="no">${line[3] ?? ""}</span><span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div>`;
+			: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}"><span class="no">${line[2] ?? ""}</span><span class="no">${line[3] ?? ""}</span><span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div></div>`;
 	}
 
 	#fileView() {
@@ -335,30 +383,35 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		const where = whereOf(file.path);
 		const listed = (this._state?.changes?.files || []).some((item) => item.path === file.path);
 		const chosen = file.chosen;
-		// A version gone back to: any snapshot but the newest when nothing has changed since (it is what is there now)
-		const newest = (file.versions || []).find((version) => version.id);
-		const hasNow = (file.versions || [])[0]?.id === "";
-		const canRollback = chosen?.id && (hasNow || chosen !== newest);
-		return html`<div class="file-head">
-				<uui-button look="outline" class="back" label=${this.#t("back")} @click=${() => { this._file = null; }}><uui-icon name="icon-arrow-left"></uui-icon> ${this.#t("back")}</uui-button>
-				<div class="title"><span class="kind"><uui-icon name=${where.icon}></uui-icon>${where.kind === "other" ? where.folder : this.#kind(where.kind) + (where.folder ? ` › ${where.folder}` : "")}</span><strong>${where.name}</strong></div>
-				<div class="actions">
-					${canRollback ? html`<uui-button look="outline" class="tone rollback" label=${this.#t("rollback")} ?disabled=${this._busy}
-						title=${this.#t("rollbackHint")} @click=${() => this.#rollback(chosen)}><uui-icon name="icon-undo"></uui-icon> ${this.#t("rollback")}</uui-button>` : nothing}
-					${listed ? html`<uui-button look="primary" class="tone accept" label=${this.#t("accept")} ?disabled=${this._busy}
-						title=${this.#t("acceptHint")} @click=${() => this.#accept()}><uui-icon name="icon-check"></uui-icon> ${this.#t("accept")}</uui-button>` : nothing}
-				</div>
-			</div>
+		// One action at its foot, for the version chosen: Now's Accept (while it is listed), an older one's Roll back
+		const canRollback = Boolean(chosen?.id);
+		return html`<dialog class="modal file-modal ${file.state}" aria-labelledby="file-title" @close=${() => { this._file = null; }}>
+			<header class="modal-head">
+				<span class="state-icon" aria-hidden="true"><uui-icon name=${where.icon}></uui-icon></span>
+				<div class="title"><h3 id="file-title">${where.name}</h3>
+					<span class="kind">${where.kind === "other" ? where.folder : this.#kind(where.kind) + (where.folder ? ` › ${where.folder}` : "")}</span></div>
+				${listed ? html`<span class="state">${this.#t("state_" + file.state)}</span>` : nothing}
+			</header>
+			<div class="modal-body">
 			${file.error ? html`<p class="message">${file.error}</p>` : nothing}
 			${!file.versions ? html`<uui-loader-bar></uui-loader-bar>` : html`<div class="compare">
 				<ol class="versions">${file.versions.map((version) => html`<li><button type="button" class=${version === chosen ? "chosen" : ""} @click=${() => this.#show(version)}>
 					<span class="when"><strong>${version.id ? this.#time(version.at) : this.#t("now")}</strong>${this.#lines(version)}</span>
 					${!version.id && version.at ? html`<small>${this.#time(version.at)}</small>` : nothing}
-					<small class="why">${[version.id ? this.#said(version) : "", version.state === "added" ? this.#t("state_added") : version.state === "deleted" ? this.#t("state_deleted") : "",
+					<small class="why">${[version.id || version.same ? this.#said(version) : "", version.state === "added" ? this.#t("state_added") : version.state === "deleted" ? this.#t("state_deleted") : "",
 						version.endings ? this.#t("endings") : ""].filter(Boolean).join(" · ")}</small>
 				</button></li>`)}</ol>
 				<div class="diff-box">${chosen ? this.#diffView(file.diff) : nothing}</div>
-			</div>`}`;
+			</div>`}
+			</div>
+			<footer class="modal-foot">
+				<uui-button look="secondary" label=${this.#t("close")} @click=${() => this.#closeFile()}>${this.#t("close")}</uui-button>
+				${canRollback ? html`<uui-button look="primary" class="tone rollback" label=${this.#t("rollback")} ?disabled=${this._busy}
+					title=${this.#t("rollbackHint")} @click=${() => this.#rollback(chosen)}><uui-icon name="icon-undo"></uui-icon> ${this.#t("rollback")}</uui-button>`
+				: listed && chosen ? html`<uui-button look="primary" class="tone accept" label=${this.#t("accept")} ?disabled=${this._busy}
+					title=${this.#t("acceptHint")} @click=${() => this.#accept()}><uui-icon name="icon-check"></uui-icon> ${this.#t("accept")}</uui-button>` : nothing}
+			</footer>
+		</dialog>`;
 	}
 
 	render() {
@@ -371,10 +424,11 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		else if (!state.connected) body = this.#notice("icon-plug", this.#t("notConnectedTitle"), this.#t("notConnectedText"));
 		else if (!changes) body = this.#notice(state.answer === 409 ? "icon-block" : "icon-wifi", this.#t(state.answer === 409 ? "offTitle" : "unreachableTitle"),
 			state.answer === 409 ? this.#t("offText") : state.error || this.#t("unreachableText"));
-		else body = this._file ? this.#fileView() : this.#list(changes);
+		else body = this.#list(changes);
 		return html`<div class="page">
 			<header><h2>Harbor Changes</h2><p>${this.#t("intro")}</p></header>
 			<div class="card">${body}</div>
+			${this._file && changes ? this.#fileView() : nothing}
 			<footer class="powered"><a href="https://vns.dk" target="_blank" rel="noopener">
 				<img src="/App_Plugins/VNS.Harbor/vns-logo.png" width="30" height="21" alt="VNS - vital new software"><span>Powered by VNS</span></a></footer>
 		</div>`;
@@ -387,45 +441,70 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		header p { margin: 0; color: var(--uui-color-text-alt); }
 		.card { background: var(--uui-color-surface); border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius);
 			box-shadow: var(--uui-shadow-depth-1); padding: var(--uui-size-space-5); min-width: 0; }
-		.since { margin: 0 0 var(--uui-size-space-4); color: var(--uui-color-text-alt); font-size: 0.9rem; }
-		.section { display: flex; align-items: center; gap: 8px; margin: var(--uui-size-space-5) 0 var(--uui-size-space-3); font-size: 0.75rem;
+		/* Fixed sizes, as What differs in the Sync dashboard has them: the backoffice's rem is larger than its text */
+		.since { display: flex; align-items: center; gap: 6px; margin: 0 0 18px; color: var(--uui-color-text-alt); font-size: 13px; line-height: 20px; }
+		.since uui-icon { font-size: 14px; }
+		.section { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; font-size: 11px; line-height: 18px;
 			font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--uui-color-text-alt); }
-		.since + .section { margin-top: 0; }
-		.section uui-icon { font-size: 1rem; }
-		.section .count { padding: 0 7px; border-radius: 999px; background: var(--uui-color-surface-alt); letter-spacing: 0; }
+		.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
+		.list-head .since { margin: 0; }
+		.list-head + .section { margin-top: 0; }
+		.section uui-icon { font-size: 14px; }
+		.section .count { min-width: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--uui-color-surface-alt);
+			color: var(--uui-color-text); text-align: center; letter-spacing: 0; }
 		.files { display: grid; gap: 6px; }
-		.file { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto 16px; align-items: center; gap: 12px; width: 100%;
-			padding: 10px 12px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: none;
-			font: inherit; color: inherit; text-align: left; cursor: pointer; transition: background .15s, border-color .15s; }
+		/* The file's own icon (a template, a script …) in the colour of what happened to it: the state says the rest */
+		.file { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 14px; align-items: center; gap: 12px; width: 100%; box-sizing: border-box;
+			padding: 8px 12px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface);
+			font: inherit; font-size: 14px; line-height: 20px; color: inherit; text-align: left; cursor: pointer; transition: background .15s, border-color .15s; }
 		.file:hover { background: var(--uui-color-surface-emphasis); border-color: var(--uui-color-border-emphasis); }
-		.state-icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; --tone: #8a6d00;
+		.state-icon { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-size: 14px; --tone: #8a6d00;
 			background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); }
 		.file.added .state-icon { --tone: var(--vns-green); }
 		.file.deleted .state-icon { --tone: var(--vns-red); }
 		.path { display: grid; min-width: 0; }
-		.path .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-		.path .folder { color: var(--uui-color-text-alt); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-		.file .state { font-size: 0.72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #fff4dc; color: #7a4f00; }
+		.path .name { font-size: 14px; line-height: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.path .folder { color: var(--uui-color-text-alt); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.file .state { font-size: 11px; line-height: 18px; font-weight: 700; padding: 0 8px; border-radius: 999px; background: #fff4dc; color: #7a4f00; white-space: nowrap; }
 		.file.added .state { background: #e3f4e8; color: #1f7a3d; }
 		.file.deleted .state { background: #fde7e5; color: #a3261c; }
-		.file .when { color: var(--uui-color-text-alt); font-size: 0.85rem; white-space: nowrap; }
-		.file .open { color: var(--uui-color-text-alt); }
+		/* Its time, then its state: right-aligned together, so the states end on one line whatever the time says */
+		.file .meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+		.file .when { color: var(--uui-color-text-alt); font-size: 12px; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+		.file .open { color: var(--uui-color-text-alt); font-size: 12px; }
 		.empty { display: flex; align-items: center; gap: var(--uui-size-space-4); padding: var(--uui-size-space-4); }
-		.empty > uui-icon { font-size: 1.6rem; color: var(--uui-color-positive); }
+		.empty > uui-icon { font-size: 22px; color: var(--uui-color-positive); }
 		.empty div { display: grid; gap: 2px; }
-		.empty span { color: var(--uui-color-text-alt); font-size: 0.9rem; }
-		.file-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--uui-size-space-3) var(--uui-size-space-4); margin-bottom: var(--uui-size-space-4); }
-		.file-head .title { flex: 1 1 200px; display: grid; min-width: 0; }
-		.file-head .title strong { font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-		.file-head .title .kind { display: flex; align-items: center; gap: 6px; color: var(--uui-color-text-alt); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-		.file-head .actions { display: flex; flex-wrap: wrap; gap: var(--uui-size-space-2); }
+		.empty strong { font-size: 14px; line-height: 20px; }
+		.empty span { color: var(--uui-color-text-alt); font-size: 13px; line-height: 18px; }
+		/* A file's versions and changes: a dialog as the Sync dashboard's What differs is, wide and of one height */
+		dialog.modal { width: min(1080px, calc(100vw - 48px)); height: min(760px, calc(100vh - 48px)); max-width: none; max-height: none; padding: 0;
+			border: 0; border-radius: calc(var(--uui-border-radius) * 3); background: var(--uui-color-surface); color: var(--uui-color-text);
+			box-shadow: var(--uui-shadow-depth-5, 0 20px 60px rgba(0, 0, 0, .3)); font-size: 14px; overflow: hidden; }
+		dialog.modal[open] { display: flex; flex-direction: column; }
+		dialog.modal::backdrop { background: rgba(0, 0, 0, .4); }
+		.modal-head { display: flex; align-items: center; gap: 14px; padding: 18px 24px; border-bottom: 1px solid var(--uui-color-border); }
+		.modal-head .state-icon { width: 36px; height: 36px; border-radius: 9px; font-size: 16px; flex: none; }
+		.file-modal.added .state-icon { --tone: var(--vns-green); }
+		.file-modal.deleted .state-icon { --tone: var(--vns-red); }
+		.modal-head .title { flex: 1; display: grid; min-width: 0; }
+		.modal-head h3 { margin: 0; font-size: 17px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.modal-head .kind { color: var(--uui-color-text-alt); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.modal-head .state { flex: none; font-size: 11px; line-height: 22px; font-weight: 700; padding: 0 10px; border-radius: 999px; background: #fff4dc; color: #7a4f00; }
+		.file-modal.added .modal-head .state { background: #e3f4e8; color: #1f7a3d; }
+		.file-modal.deleted .modal-head .state { background: #fde7e5; color: #a3261c; }
+		.modal-body { flex: 1; min-height: 0; overflow: hidden; padding: 20px 24px; display: flex; flex-direction: column; }
+		.modal-foot { display: flex; justify-content: flex-end; gap: var(--uui-size-space-3); padding: 14px 24px; border-top: 1px solid var(--uui-color-border);
+			background: var(--uui-color-surface-alt); }
+		.modal-foot uui-button:first-child { margin-right: auto; }
 		uui-button uui-icon { margin-right: 4px; }
 		uui-button.accept { --uui-button-background-color: var(--vns-green); --uui-button-background-color-hover: #1a7f37;
 			--uui-button-contrast: #fff; --uui-button-contrast-hover: #fff; }
-		uui-button.rollback { --uui-button-border-color: var(--vns-purple); --uui-button-border-color-hover: var(--vns-purple);
-			--uui-button-contrast: var(--vns-purple); --uui-button-contrast-hover: var(--vns-purple); }
-		.compare { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: var(--uui-size-space-4); align-items: start; }
-		.versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 70vh; overflow-y: auto; }
+		/* Roll back brings an older version back: purple, filled, as Harbor's (it is the one action then) */
+		uui-button.rollback { --uui-button-background-color: var(--vns-purple); --uui-button-background-color-hover: #5b3fb0;
+			--uui-button-contrast: #fff; --uui-button-contrast-hover: #fff; }
+		.compare { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: var(--uui-size-space-4); }
+		.versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; }
 		.versions button { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--uui-border-radius);
 			background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 		.versions button:hover { background: var(--uui-color-surface-emphasis); }
@@ -436,9 +515,11 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		.lines .added { color: var(--vns-green); }
 		.lines .removed { color: var(--vns-red); }
 		.lines .none { opacity: .4; }
-		.diff-box { min-width: 0; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); overflow: hidden; }
-		.diff { overflow: auto; max-height: 70vh; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
-		.line { display: grid; grid-template-columns: 44px 44px 18px max-content; min-width: 100%; width: max-content; }
+		.diff-box { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-self: stretch; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); overflow: hidden; }
+		.diff { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
+		/* The lines as wide as the longest, at least the box: their colours reach across as it scrolls sideways */
+		.diff-lines { display: inline-block; min-width: 100%; vertical-align: top; }
+		.line { display: grid; grid-template-columns: 44px 44px 18px auto; }
 		.line .no { padding: 0 8px; text-align: right; color: var(--uui-color-text-alt); opacity: .7; user-select: none; }
 		.line .sign { text-align: center; user-select: none; }
 		.line .text { white-space: pre; padding-right: 16px; }
@@ -460,12 +541,17 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		@media (max-width: 720px) {
 			:host { padding: var(--uui-size-space-4); }
 			.card { padding: var(--uui-size-space-4); }
-			.compare { grid-template-columns: minmax(0, 1fr); }
-			.versions { max-height: 240px; }
+			dialog.modal { width: calc(100vw - 24px); height: calc(100vh - 24px); }
+			.modal-head, .modal-body, .modal-foot { padding-left: 16px; padding-right: 16px; }
+			.modal-body { overflow-y: auto; }
+			.compare { flex: none; grid-template-columns: minmax(0, 1fr); }
+			.versions { max-height: 200px; }
+			.diff { max-height: 60vh; }
 			.file { grid-template-columns: 32px minmax(0, 1fr) auto; }
 			.file .when, .file .open { display: none; }
 		}
 	`;
 }
 
-customElements.define("vns-harbor-changes", VnsHarborChanges);
+// Also imported by the Sync dashboard for its diffs (by the same address, so one module): defined once
+if (!customElements.get("vns-harbor-changes")) customElements.define("vns-harbor-changes", VnsHarborChanges);

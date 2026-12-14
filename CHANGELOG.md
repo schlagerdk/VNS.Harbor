@@ -2,6 +2,32 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.5.0] - 2026-12-14
+
+### Added
+- What differs in the Sync dialog, for settings and data: on each destination that is not up to date, with how many files on its button, what a sync would change there, file by file, compared with its files as they are now (rsync's own dry run of the sync: settings mirrored, so added, changed and deleted; data merged, so only added and changed, the media files by size and time as the sync sends them). A uSync file is named by what it is (Richtext editor, Data type; a page by its path, /Home/About), never by uSync's folders and key, and uSync's own usync.config is not listed. A text whose lines are the same (only its line endings, a BOM or its last line break differ) is not listed either. They are grouped by what they are, in Umbraco's order (Templates, Partial views, Scripts, Stylesheets, Document types, Element types, Data types … Content, Dictionary, Media), and a uSync item deleted there is named as it is there. Each file opens beside what the destination has, as Changes shows a file's versions. Nothing is changed by looking. Not for a site on Windows.
+- What differs in the dashboard in Umbraco too (VNS.Harbor package): its button on each environment's card, with how many files, opening a dialog with the files grouped by what they are, each kind with Umbraco's icon and its name in the user's language, each shown as Harbor Changes shows a change (Back or Esc in a file goes back to the list; Close and Sync are there with the list, not with a file, where Sync would read as syncing that file alone). A sync started there shows its steps in a dialog of the same kind over the cards, not under them. Every sync there is confirmed first, as Umbraco confirms what cannot be undone, saying what it does there and how many files differ: settings in red (what the destination has that this site has not is deleted), data in green (merged). Needs the next VNS.Harbor package.
+- A sync accepts what it sent in Changes, on the site it went from and on each site it reached (on their servers): syncing it was the choice of what they hold. The site's other changed files stay listed, and the accepted ones keep their versions, to compare with and roll back. Needs Harbor of this version on the destinations' servers; one with an older Harbor keeps listing them.
+- History: with nothing changed but earlier versions kept, a site's Changes button says History. It lists every file with earlier versions, also those accepted at once (in Umbraco, say), grouped as the changes are (Templates, Partial views, Scripts …), each opening its versions to roll back to. Clear history… stays where it was. When something has changed, the same files are listed under Earlier versions, below the changes.
+- Exclude… on a file's versions in Changes: that file left out of the site's Changes from then on (a project file no one edits on the site, say), asked first, by its path where the site runs, so its project's copy too. Added as a line to the site's Exclude… in Settings, Changes, where it is taken out again. An administrator's.
+- A sync in Umbraco lists what it sent once it went well, as What differs listed it (asked just before it started): under each kind's name (Templates, Partial views …), each file a line with its check, its folder beside it, listed one after the other as each is checked. It no longer says uSync imports at start: the package imports while the site runs. Needs the next VNS.Harbor package.
+- Accept all in Harbor Changes in Umbraco: every file listed accepted at once, asked first, as Harbor's Accept all changes is. Needs the next VNS.Harbor package.
+- Sync from What differs: once seen, it is synced from there. In Harbor, Sync to <destination> chooses that destination alone in the Sync dialog and sends it. In Umbraco, Sync settings or Sync <data> is confirmed, as a card's Sync is.
+
+### Changed
+- The README and the VNS.Harbor package's README tell of What differs, the confirmed syncs and what they sent, and Harbor Changes in Umbraco.
+- Clear history… and Turn off in a site's Changes are small buttons in its header, out of the way of Accept all changes at its foot.
+- Changes no longer has Exclude… at its foot: a site's list is in Settings, Changes, and one file is left out from its versions.
+- A file's versions in Changes have one action at their foot, for the version chosen: Accept with Now (while the file is listed), Roll back… with an older version, in the same place, purple in Harbor and in Umbraco. Accept is no longer there while an older version is looked at, nor Roll back at the top.
+- Accept all changes closes Changes: its button then says History while earlier versions are kept.
+- Harbor Changes in Umbraco opens a file in a dialog over the list, as What differs does: Esc or Close goes back to the list. Now is always at the top of its versions, as in Harbor (unchanged since the newest version: that one's time and why under it). Needs the next VNS.Harbor package.
+- Changes in Harbor lists a project's files by their paths where the site runs, without _publish/, as Umbraco does. An Umbraco site's files are grouped as its Settings has them: Templates (by their names), Partial views, Scripts, Stylesheets, then Other files.
+- Harbor Changes in Umbraco is tidier: fixed text sizes (the backoffice's rem made its names large), each file's path under its name, and its state, time and arrow on one line in columns of their own. Needs the next VNS.Harbor package.
+
+### Fixed
+- Content or settings saved on a site showed as waiting for a sync only up to a minute later: what a site has was kept 30 seconds between asks. A few seconds now (reading it takes a hundredth of a second), in the Sync dialog and in the dashboard in Umbraco.
+- Changes not synced on settings or data whose destination already has what a sync would send: the status compared the source with what it was at its last sync, so a change that reached the destination another way (a publish, an Umbraco upgrade on both) said it waited for a sync. Where the destination has the same, it is up to date, in the Sync dialog and in the dashboard in Umbraco (no new NuGet package needed).
+
 ## [1.0.313] - 2026-12-14
 
 ### Changed

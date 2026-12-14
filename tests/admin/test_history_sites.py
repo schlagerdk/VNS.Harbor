@@ -99,14 +99,14 @@ class HistorySitesTests(unittest.TestCase):
 		source = (ROOT / "admin/static/app.js").read_text()
 		start = source.index("function changesDraw(view)")
 		draw = source[start:source.index("function changesClearButton(view)", start)]
-		self.assertIn('className: "changes-file", title: `The versions of /${file.path}`, onclick: () => run(() => changesCompare(view, file))', draw)
+		self.assertIn('className: "changes-file", title: `The versions of /${where.shown}`, onclick: () => run(() => changesCompare(view, file))', draw)
 		rows = draw[draw.index("const rows = view.files.map("):draw.index("$(\"#changes-body\")")]
 		self.assertNotIn("tonedButton(", rows)
 		start = source.index("async function changesCompare(view, file)")
 		# Its path as the list says it, from the site's folder: /Views/Website.cshtml in both
-		self.assertIn("el(\"small\", { textContent: `/${file.path}`", draw)
-		self.assertIn("el(\"code\", { textContent: `/${file.path}`", source[start:start + 3000])
-		self.assertIn('tonedButton("Roll back…", "undo", "red", () => run(() => changesRollback(view, file, chosen)))', source[start:start + 3000])
+		self.assertIn("el(\"small\", { textContent: `/${where.shown}`", draw)
+		self.assertIn("el(\"code\", { textContent: `/${changesWhere(view, file.path).shown}`", source[start:start + 3000])
+		self.assertIn('tonedButton("Roll back…", "undo", "purple", () => run(() => changesRollback(view, file, chosen)))', source[start:start + 3000])
 
 	def test_accept_in_a_files_diff_accepts_that_file_alone(self):
 		"""Accept in a file's diff accepts that file, never the others not seen yet; the list's says how many it takes
@@ -128,7 +128,10 @@ class HistorySitesTests(unittest.TestCase):
 		"""An administrator clears a folder's history and turns its Changes off from Changes itself, as Settings does it,
 		through the same calls: never offered to a user (1.0.294)"""
 		source = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn("const admin = currentUser.admin && !view.since ? [el(\"li\", {}, changesExcludeButton(view)), ...(clearable ? [el(\"li\", {}, changesClearButton(view))] : []),\n\t\t...(view.settings ? [] : [el(\"li\", {}, changesOffButton(view))])] : [];", source)
+		# In its header, small, beside its title: not at its foot beside Accept all changes
+		self.assertIn("const admin = currentUser.admin && !view.since ? [...(clearable ? [changesClearButton(view)] : []),\n\t\t...(view.settings ? [] : [changesOffButton(view)])] : [];", source)
+		self.assertIn('$("#changes-head-actions").replaceChildren(...admin);', source)
+		self.assertIn('<div id="changes-head-actions" class="changes-head-actions"></div>', (ROOT / "admin/templates/index.html").read_text())
 		# Not left after it was cleared: its start alone with nothing changed has nothing to clear
 		self.assertIn("const clearable = !view.settings && (view.snapshots.length > 1 || count > 0);", source)
 
@@ -311,14 +314,12 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn('id="prompt-select-all" class="cancel-link sync-select-all">Select all</button>', (ROOT / "admin/templates/index.html").read_text())
 
 	def test_a_sites_excludes_are_set_where_its_changes_are_seen(self):
-		"""Exclude… in Changes: an administrator's, read and saved for the site (also on an environment's server), with the
-		folders of the files listed offered a click each; saved, its folders follow at once"""
+		"""Exclude…: a site's list in Settings, Changes (also sent to an environment's server), and one file from its
+		versions in Changes; not at the foot of Changes, beside Accept all changes"""
 		source = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn('[el("li", {}, changesExcludeButton(view)), ...(clearable ?', source)
-		body = source[source.index("function changesExcludeButton(view) {"):source.index("function changesClearButton(view) {")]
+		self.assertNotIn("changesExcludeButton", source)
 		self.assertIn('tonedButton("Exclude…", "eye-off", "gray"', source[source.index("function excludeButton("):])
-		self.assertIn('excludeButton(bindingLabel(view.env) || view.site.name, { ...excludeCalls("", view.site.name, view.server), files: view.files,', body)
-		calls = source[source.index("const excludeCalls = "):source.index("function changesExcludeButton(view) {")]
+		calls = source[source.index("const excludeCalls = "):source.index("function changesExcludeFile(")]
 		self.assertIn('{ method: "PUT", json: { site, excludes: lines }', calls)
 		# And in Settings, Changes, on each site that is on: here, and the same list sent to its environments on other servers
 		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), total, onOff(", source)
