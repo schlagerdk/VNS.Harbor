@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.307] - Unreleased
+## [1.0.307] - 2026-12-14
 
 ### Fixed
 - Changes lists only what was changed on the site, not what a publish put there: a folder being published is marked in its history on its own server (also an environment's on another server, told by the Harbor that publishes it), what changes while it runs is a version said as During a publish, and the files only a publish changed are not listed. Packages' files (App_Plugins) and the site's program are never listed as changed.
