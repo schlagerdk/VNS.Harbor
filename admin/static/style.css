@@ -1525,8 +1525,10 @@ dialog.newsite .data-sync-options ~ .hint { margin-top: 22px; }
 .remote-icon .os-logo svg { width: 16px; height: 16px; }
 .remote-icon .os-linux svg { width: 19px; height: 19px; margin: -2px 0; }
 .sync-options legend { display: flex; align-items: center; width: 100%; }
-dialog.newsite .sync-select-all { margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--blue); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; cursor: pointer; }
-dialog.newsite .sync-select-all:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; text-decoration: underline; }
+#prompt-options-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 8px; }
+#prompt-options-head[hidden] { display: none; }
+dialog.newsite .sync-select-all, #dlg-prompt .sync-select-all { margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--blue); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; cursor: pointer; }
+dialog.newsite .sync-select-all:hover:not(:where(:disabled, .disabled, .off)), #dlg-prompt .sync-select-all:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; text-decoration: underline; }
 .sync-choice:has(input:checked)::after { content: "\2713"; position: absolute; top: 10px; right: 12px; color: var(--env-tone); font-weight: 700; }
 #files.files-windows th:nth-child(4), #files.files-windows td:nth-child(4), #files.files-windows th:nth-child(5), #files.files-windows td:nth-child(5) { display: none; }
 /* The binding and its badge centred on one line: vertical-align middle set the badge by the x-height, a little low */

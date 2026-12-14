@@ -1292,7 +1292,7 @@ function focusOnceEnabled(dialog, button) {
 // options: what else is decided in the same dialog, as option cards ({title, sub, icon, tone, checked}), or a card that
 // says what is missing with a button of its own ({title, sub, icon, tone, action: {label, icon, run}}: it closes the
 // dialog, which answers null, and runs). With options, OK answers {value, options: [checked, …]}
-function ask({ title, message = "", value = "", placeholder = "", ok = "OK", danger = false, input = true, match = null, extra = null, checkbox = null, checkboxChecked = false, loginCheckbox = false, dns = null, dnsCheck = null, filter = null, valid = null, options = null, okFor = null }) {
+function ask({ title, message = "", value = "", placeholder = "", ok = "OK", danger = false, input = true, match = null, extra = null, checkbox = null, checkboxChecked = false, loginCheckbox = false, dns = null, dnsCheck = null, filter = null, valid = null, options = null, okFor = null, optionsLabel = "" }) {
 	const dlg = $("#dlg-prompt");
 	const field = $("#prompt-input");
 	// dnsCheck: names that must point to the server before OK can be used, as for a certificate
@@ -1403,14 +1403,32 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	}
 	okButton.value = "ok";
 	// Its check before its word, as the dialogs' own button has it; one that deletes is the plain red one, no icon
-	// okFor: its word as the options chosen say (Clear history, or Clear 2 files)
+	// okFor: its word as the options chosen say (Clear history, or Clear 2 files); none ("") while nothing is chosen, and
+	// the button is not there then
 	const okText = (ok) => {
+		okButton.hidden = !ok;
 		okButton.replaceChildren(...(danger ? [] : [svgIcon("check")]), ok);
 		// Its colour the kind of action it says, as the button that asked (Clear logs red, not green)
 		okButton.dataset.tone = toneFor(ok, danger ? "red" : "green");
 	};
 	okText(okFor ? okFor(boxes.map((box) => box ? box.checked : false)) : ok);
-	if (okFor) for (const box of boxes) if (box) box.addEventListener("change", () => okText(okFor(boxes.map((each) => each ? each.checked : false))));
+	// optionsLabel: a heading over the options, with Select all | Select none as Sync's list has, when there are several
+	const choices = boxes.filter(Boolean);
+	const head = $("#prompt-options-head");
+	head.hidden = !optionsLabel || choices.length < 2;
+	$("#prompt-options-label").textContent = optionsLabel;
+	const selectAll = $("#prompt-select-all");
+	const chosenChanged = () => {
+		selectAll.textContent = choices.length && choices.every((box) => box.checked) ? "Select none" : "Select all";
+		if (okFor) okText(okFor(boxes.map((each) => each ? each.checked : false)));
+	};
+	for (const box of choices) box.addEventListener("change", chosenChanged);
+	selectAll.onclick = () => {
+		const all = choices.every((box) => box.checked);
+		for (const box of choices) box.checked = !all;
+		chosenChanged();
+	};
+	selectAll.textContent = "Select all";
 	const updateConfirmation = () => { okButton.disabled = (match !== null && field.value !== match) || !dnsReady || Boolean(valid && !valid(field.value)); };
 	updateConfirmation();
 	dlg.classList.toggle("danger", danger);
@@ -1428,7 +1446,7 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	};
 	$("#form-prompt").onsubmit = (event) => {
 		updateConfirmation();
-		if (okButton.disabled) event.preventDefault();
+		if (okButton.disabled || okButton.hidden) event.preventDefault();
 	};
 	$("#prompt-cancel").onclick = () => dlg.close("cancel");
 	dlg.returnValue = "";
@@ -8115,14 +8133,16 @@ async function askClearHistory(button, name, call, message, done) {
 		const versions = file.versions ? `${file.versions} version${file.versions === 1 ? "" : "s"}` : "Changed now";
 		return { title: file.path.slice(cut + 1), sub: (cut > 0 ? file.path.slice(0, cut) + " · " : "") + versions, icon: "file", tone: "red" };
 	});
-	const answer = await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history", options,
-		message: options.length ? `${message} Or choose files: only theirs goes.` : message,
+	const answer = await ask({ title: `Clear the history of ${name}?`, input: false, danger: true, ok: "Clear history", options, optionsLabel: "Files",
+		message: options.length ? `Choose the files whose versions go: the others keep theirs. All of them clears the whole history: every snapshot goes, and while Changes is on it starts again from its files as they are now. It cannot be undone.` : message,
+		// Nothing chosen: no button. All: the whole history, as Clear history did before files could be chosen
 		okFor: options.length ? (chosen) => {
 			const count = chosen.filter(Boolean).length;
-			return count ? `Clear ${count} file${count === 1 ? "" : "s"}` : "Clear history";
+			return !count ? "" : count === chosen.length ? "Clear history" : `Clear ${count} file${count === 1 ? "" : "s"}`;
 		} : null });
 	if (!answer) return;
-	const paths = files.filter((_, index) => answer.options?.[index]).map((file) => file.path);
+	const chosen = files.filter((_, index) => answer.options?.[index]).map((file) => file.path);
+	const paths = chosen.length === files.length ? [] : chosen;
 	// A spinner in its icon's place while it is cleared, once asked (busyClick, as other buttons that wait have)
 	await busyClick(button, async () => {
 		await (paths.length ? call("clear-files", { paths }) : call("clear"));

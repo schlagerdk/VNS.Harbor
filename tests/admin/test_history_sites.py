@@ -281,6 +281,19 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn("list.style.minHeight = `${list.offsetHeight}px`;", helper)
 		self.assertIn("scroller.scrollTop = top;", helper)
 
+	def test_clear_history_files_can_all_be_chosen_at_once(self):
+		"""Clear history…'s files had no Select all: the confirmation has it over its options, as Sync's list has"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('options, optionsLabel: "Files",', source)
+		code = source[source.index("function ask({"):source.index("// ------------------------------------------------------------------ views")]
+		self.assertIn('head.hidden = !optionsLabel || choices.length < 2;', code)
+		self.assertIn('for (const box of choices) box.checked = !all;', code)
+		# No button while nothing is chosen; all of them clears the whole history
+		self.assertIn("okButton.hidden = !ok;", code)
+		self.assertIn('return !count ? "" : count === chosen.length ? "Clear history" : `Clear ${count} file${count === 1 ? "" : "s"}`;', source)
+		self.assertIn("const paths = chosen.length === files.length ? [] : chosen;", source)
+		self.assertIn('id="prompt-select-all" class="cancel-link sync-select-all">Select all</button>', (ROOT / "admin/templates/index.html").read_text())
+
 	def test_clear_history_shows_a_spinner_while_it_clears(self):
 		"""Clear history… said nothing while it worked: once asked, its button has a spinner (busyClick) until it is done,
 		in Settings, Changes and in a site's Changes"""
