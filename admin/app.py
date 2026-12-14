@@ -8094,7 +8094,7 @@ def api_site_changes_count(name):
 def api_site_changes_file(name):
     site, key, folder = history_folder(name, request.args.get("env", ""))
     try:
-        return jsonify(site_history.compare(folder, request.args.get("path", ""), request.args.get("since", "")))
+        return jsonify(site_history.compare(folder, request.args.get("path", ""), request.args.get("since", ""), request.args.get("until", "")))
     except ValueError as exc:
         return error(str(exc), 404)
 
@@ -8109,6 +8109,15 @@ def api_site_changes_versions(name):
         return error(str(exc), 404)
 
 
+def changes_who(data):
+    """Who an Accept or Roll back was for in Umbraco, as the Harbor that manages the environment sends it on
+    (harbor_api_changes there, as root over SSH): never from a call a user here makes"""
+    if not g.get("from_master"):
+        return ""
+    who = data.get("who") if isinstance(data.get("who"), str) else ""
+    return site_history.by("", who).lstrip(":")
+
+
 @app.route("/api/sites/<name>/changes/rollback", methods=["POST"])
 def api_site_changes_rollback(name):
     """A file back as it was at a snapshot, one of its versions (what it is now is kept as a snapshot first)"""
@@ -8116,11 +8125,21 @@ def api_site_changes_rollback(name):
     site, key, folder = history_folder(name, data.get("env", ""), "files")
     path = str(data.get("path") or "")
     try:
-        done = site_history.rollback(folder, path, str(data.get("since") or ""))
+        done = site_history.rollback(folder, path, str(data.get("since") or ""), changes_who(data))
     except (ValueError, subprocess.CalledProcessError) as exc:
         return error(str(exc) or "The file could not be rolled back.", 400)
-    audit(f"Rolled back {path} on {site}" + (f" · {key}" if key != "main" else ""))
+    audit(f"Rolled back {path} on {site}" + (f" · {key}" if key != "main" else "") + (f" (in Umbraco by {changes_who(data)})" if changes_who(data) else ""))
     return jsonify(ok=True, done=done)
+
+
+@app.route("/api/sites/<name>/changes/saved", methods=["POST"])
+def api_site_changes_saved(name):
+    """A file saved in Umbraco's backoffice, told by the Harbor that manages this environment (harbor_api_saved there):
+    a snapshot now, by whom, so each save is a version of its own"""
+    data = request.get_json(silent=True) or {}
+    site, key, folder = history_folder(name, data.get("env", ""))
+    history_snapshot(site, folder, site_history.umbraco_reason(data.get("who")))
+    return jsonify(ok=True)
 
 
 @app.route("/api/sites/<name>/changes/accept", methods=["POST"])
@@ -8132,10 +8151,11 @@ def api_site_changes_accept(name):
     path = str(data.get("path") or "").strip().lstrip("/")
     history_ready(site, folder)
     try:
-        site_history.accept(folder, path)
+        site_history.accept(folder, path, changes_who(data) if path else "")
     except ValueError as exc:
         return error(str(exc), 400)
-    audit(f"Accepted {'/' + path if path else 'the changes'} on {site}" + (f" · {key}" if key != "main" else ""))
+    audit(f"Accepted {'/' + path if path else 'the changes'} on {site}" + (f" · {key}" if key != "main" else "")
+          + (f" (in Umbraco by {changes_who(data)})" if path and changes_who(data) else ""))
     return jsonify(ok=True)
 
 
@@ -8228,8 +8248,14 @@ def api_history_clear():
     return jsonify(ok=True)
 
 
+# How often each site's folders are looked at for a change, each change found a version of its own. A look costs a
+# git status (some milliseconds a folder); a snapshot is taken only where something changed. A file saved in Umbraco's
+# backoffice is taken at once besides (harbor_api_saved)
+HISTORY_WATCH_SECONDS = 30
+
+
 def history_nightly():
-    """Every ten minutes, a snapshot of each site's folders where something changed (each change a version of its
+    """Every half minute, a snapshot of each site's folders where something changed (each change a version of its
     own); each night, the histories of folders that are gone go and those not started yet start"""
     # One of the admin site's own, started before its Changes were refused (its card's count did it), goes at once
     if ADMIN_SITE:
@@ -8237,10 +8263,10 @@ def history_nightly():
             if site_history.started(folder):
                 site_history.remove(folder)
     while True:
-        time.sleep(600)
+        time.sleep(HISTORY_WATCH_SECONDS)
         try:
             site_history.watch([folder for site, folder in history_tracked()])
-        except Exception:  # noqa: BLE001 - tried again in ten minutes
+        except Exception:  # noqa: BLE001 - tried again at the next look
             app.logger.exception("History snapshots")
         now = time.localtime()
         stamp = time.strftime("%Y-%m-%d", now)
@@ -8851,7 +8877,7 @@ def api_via(server, rest):
 
 # What of Harbor's admin where a remote environment is the admin here opens on it (env_via): its site's Changes, AI on
 # it (its chats and images), and the files of its folder the AI window's Add a file… reads
-ENV_VIA_CHANGES = re.compile(r"/api/sites/([^/?]+)/changes(?:/(?:count|file|versions|rollback|accept))?(?:\?.*)?")
+ENV_VIA_CHANGES = re.compile(r"/api/sites/([^/?]+)/changes(?:/(?:count|file|versions|rollback|accept|saved))?(?:\?.*)?")
 ENV_VIA_AI = re.compile(r"/api/ai/(chat|chats|image)(?:\?.*)?")
 ENV_VIA_FS = re.compile(r"/api/fs/(?:list|read)\?.*")
 ENV_VIA_HISTORY = re.compile(r"/api/history-sites\?site=([^&]+)")
@@ -10271,6 +10297,142 @@ def harbor_api_sync():
         SESSIONS[session_obj.id] = session_obj
     audit(f"Started from Umbraco ({site}, {source}): {title}")
     return jsonify(task=session_obj.id)
+
+
+@app.route(HARBOR_API + "saved", methods=["POST"])
+def harbor_api_saved():
+    """A file saved in the site's Umbraco backoffice (a template, partial view, script or stylesheet), told by the
+    package: a snapshot of its folder at once, by whom, so each save is a version of its own in Changes (the watch's
+    look every half minute would take saves close together as one, and not say who). Here, or on the server where the
+    environment runs, through its Harbor. Answered at once: Umbraco's save never waits for it"""
+    site, source = g.harbor_site
+    data = request.get_json(silent=True) or {}
+    reason = site_history.umbraco_reason(data.get("who") if isinstance(data.get("who"), str) else "")
+    if not os.path.isdir(os.path.join(WEB_ROOT, site)) or site == ADMIN_SITE:
+        return error("The site is not on this server", 404)
+    folder = history_folders(site).get(source)
+    if folder:
+        threading.Thread(target=history_snapshot, args=(site, folder, reason), daemon=True).start()
+        return jsonify(ok=True), 202
+    prod = parse_prod(os.path.join(WEB_ROOT, site), source)
+    if not prod or prod.get("PROD_LOCAL_PATH") or prod.get("PROD_TARGET") == "windows" or not prod.get("PROD_FOLDER"):
+        return jsonify(ok=True, kept=False), 202
+
+    def there():
+        from harbor.core.system import Stop, System
+        from harbor.environments import remote
+        body = json.dumps({"env": "main", "who": reason.partition(":")[2]}).encode()
+        try:
+            remote.ask(System(), site, source, "POST", f"/api/sites/{urllib.parse.quote(prod['PROD_FOLDER'], safe='')}/changes/saved",
+                       raw={"type": "application/json", "data": base64.b64encode(body).decode()})
+        except Stop as exc:
+            app.logger.info("Saved in Umbraco on %s · %s: its server did not take a snapshot (%s)", site, source, exc)
+        REMOTE_STATUS.pop(remote_key(site, source), None)
+
+    threading.Thread(target=there, daemon=True).start()
+    return jsonify(ok=True), 202
+
+
+# Changes in the site's own Umbraco (Settings, Harbor Changes): what each call is, by its method. Turning Changes off and
+# Clear stay in Harbor, as does Accept of everything at once
+HARBOR_CHANGES = {"": "GET", "versions": "GET", "file": "GET", "accept": "POST", "rollback": "POST"}
+
+
+@app.route(HARBOR_API + "changes", defaults={"action": ""})
+@app.route(HARBOR_API + "changes/<action>", methods=["GET", "POST"])
+def harbor_api_changes(action):
+    """Changes as Harbor shows them, asked by the site's Umbraco for its users with access to Settings there: what
+    changed in its folder, a file's versions and one of them, and Accept or Roll back of one file, by whom. Here, or
+    on the server where the environment runs, through its Harbor"""
+    site, source = g.harbor_site
+    if action not in HARBOR_CHANGES:
+        return error("Unknown call", 404)
+    if HARBOR_CHANGES[action] != request.method:
+        return error("Not allowed", 405)
+    if site == ADMIN_SITE or not os.path.isdir(os.path.join(WEB_ROOT, site)):
+        return error("The site is not on this server", 404)
+    sent = request.args if request.method == "GET" else request.get_json(silent=True)
+    sent = sent if hasattr(sent, "get") else {}
+    given = {key: str(sent.get(key) or "")[:4096] for key in ("path", "since", "until")}
+    given["path"] = given["path"].strip().lstrip("/")
+    if action and not given["path"]:
+        return error("Choose a file.", 400)
+    who = sent.get("who") if request.method == "POST" and isinstance(sent.get("who"), str) else ""
+    who = site_history.by("", who).lstrip(":")
+    who = f"{who} (Umbraco)" if who else "Umbraco"
+    folder = history_folders(site).get(source)
+    if folder:
+        return harbor_changes_here(site, source, folder, action, given, who)
+    prod = parse_prod(os.path.join(WEB_ROOT, site), source)
+    if not prod or prod.get("PROD_LOCAL_PATH") or prod.get("PROD_TARGET") == "windows" or not prod.get("PROD_FOLDER"):
+        return error("Harbor keeps no Changes of this site.", 404)
+    from harbor.core.system import Stop, System
+    from harbor.environments import remote
+    path = f"/api/sites/{urllib.parse.quote(prod['PROD_FOLDER'], safe='')}/changes" + (f"/{action}" if action else "")
+    raw = None
+    if request.method == "GET":
+        path += "?" + urllib.parse.urlencode({"env": "main", **{key: value for key, value in given.items() if value}})
+    else:
+        body = json.dumps({"env": "main", "path": given["path"], "since": given["since"], "who": who}).encode()
+        raw = {"type": "application/json", "data": base64.b64encode(body).decode()}
+    try:
+        answer = remote.ask(System(), site, source, request.method, path, raw=raw)
+    except Stop as exc:
+        return error(str(exc) or "The environment's server did not answer.", 502)
+    if request.method != "GET":
+        REMOTE_STATUS.pop(remote_key(site, source), None)
+    response = via_response(answer)
+    # Its folder there is not the site's to know
+    if not action and response.status_code == 200:
+        try:
+            found = json.loads(response.get_data())
+        except ValueError:
+            return response
+        if isinstance(found, dict):
+            found.pop("folder", None)
+            found.pop("snapshots", None)
+            return jsonify(found)
+    return response
+
+
+def harbor_changes_running(folder):
+    """Where in a folder whose history is kept the site runs, as its Umbraco sees its files: "_publish/" in a main
+    site's project folder (built there, its connection to Harbor in it), else "" (the folder itself)"""
+    if not os.path.isfile(os.path.join(folder, "vns-harbor.json")) and os.path.isfile(os.path.join(folder, "_publish", "vns-harbor.json")):
+        return "_publish/"
+    return ""
+
+
+def harbor_changes_here(site, key, folder, action, given, who):
+    """harbor_api_changes on a folder of this server: the files of the site as it runs, by their paths there (Umbraco
+    knows nothing of the project's folder it was built from)"""
+    if not site_history.tracked(site, key):
+        return error("Changes is turned off for this site in Harbor.", 409)
+    running = harbor_changes_running(folder)
+    path = running + given["path"]
+    where = site + (f" · {key}" if key != "main" else "")
+    try:
+        if action == "":
+            history_ready(site, folder)
+            start = site_history.start(folder)
+            files = [{**item, "path": item["path"][len(running):]} for item in site_history.changes(folder) if item["path"].startswith(running)]
+            return jsonify(env=key, since=start, base=site_history.about(folder, start), files=files)
+        if action == "versions":
+            return jsonify(versions=site_history.versions(folder, path))
+        if action == "file":
+            return jsonify(site_history.compare(folder, path, given["since"], given["until"]))
+        if action == "accept":
+            history_ready(site, folder)
+            site_history.accept(folder, path, who)
+            audit(f"Accepted /{path} on {where} (in Umbraco by {who})")
+            return jsonify(ok=True)
+        done = site_history.rollback(folder, path, given["since"], who)
+        audit(f"Rolled back {path} on {where} (in Umbraco by {who})")
+        return jsonify(ok=True, done=done)
+    except ValueError as exc:
+        return error(str(exc), 404 if action in ("versions", "file") else 400)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return error(str(exc) or "Harbor could not do it.", 500)
 
 
 HARBOR_EVENT = re.compile(rb"\x1b\]7777;harbor;(\{.*?\})\x07")

@@ -1713,6 +1713,8 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 
 /* .NET versions: each major its own colour. Outlined, so they are not taken for the Umbraco version next to them. */
 .badge.dotnet { --tone: #a371f7; text-transform: none; color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--muted)) 55%, transparent); }
+/* Standalone: no project here, outlined as .NET's beside it, in a quiet grey-blue of its own */
+.badge.standalone { --tone: #8fa3bf; text-transform: none; color: var(--tone); background: color-mix(in srgb, var(--tone) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
 .badge.dotnet[data-major="8"] { --tone: #8b949e; }
 .badge.dotnet[data-major="9"] { --tone: #d29922; }
 .badge.dotnet[data-major="10"] { --tone: #a371f7; }
@@ -6173,10 +6175,17 @@ button.changes-version:disabled { opacity: 1; cursor: default; }
 .changes-version-dot { flex: none; width: 9px; height: 9px; margin: 5px 0 0 3px; border: 2px solid var(--muted); border-radius: 50%; background: var(--panel); }
 .changes-version.chosen .changes-version-dot { border-color: var(--blue); background: var(--blue); }
 .changes-version.is-now .changes-version-dot { border-color: var(--green); background: var(--green); }
-.changes-version-text { display: grid; gap: 1px; min-width: 0; }
+.changes-version-text { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
 .changes-version-text strong { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* Wraps within the list's width (a button's text keeps to one line otherwise): Now says when and why, the longest */
 .changes-version-text small { overflow-wrap: anywhere; white-space: normal; color: var(--muted); font-size: 11.5px; }
+/* Its time with its lines added and removed on one line (never broken between + and −), why it was taken under them */
+.changes-version-when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+/* At the right end of its line, in a diff's colours: added green, removed red, a side with none faded */
+.changes-version-lines { display: inline-flex; flex: none; gap: 6px; margin-left: auto; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.changes-version-lines .added { color: var(--green); }
+.changes-version-lines .removed { color: var(--red); }
+.changes-version-lines .none { opacity: .4; }
 .changes-compare .changes-diff { min-height: 0; }
 button.changes-button .changes-count { margin-left: 2px; background: rgba(88, 166, 255, .2); color: var(--text); }
 @media (max-width: 640px) {

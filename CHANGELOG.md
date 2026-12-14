@@ -2,6 +2,21 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.0.305] - Unreleased
+
+### Added
+- Harbor Changes in Umbraco's Settings section (VNS.Harbor package): what has changed in the files of the site as it runs (by their paths there: a main site's _publish, not the project it is built from) since its last publish or Accept, grouped and named as Settings' tree has them (Templates, Partial Views, Scripts, Stylesheets, in the user's language) and other files after them, each file's versions and what changed in each, and Accept or Roll back of one file, said in its history as by that Umbraco user. Only users with access to Settings see it and may use it; turning Changes off and Clear stay in Harbor. Also on environments on another server, through its Harbor.
+
+### Fixed
+- Changes: a version's lines are counted as its diff shows them. Two lines deleted from the end of a file with Windows line endings said −3 +1 beside two red lines (the line left last lost its CRLF, which is not shown); a change of line endings alone says line endings only.
+- Changes: each of a file's versions shows its own change, the version before it beside it (Now: beside the file as it is), as its +/− says. Now showed the file alone, and then the same diff as the version under it; the first version is shown as it was. A file opens on Now (it opened on the version before it).
+- Changes: Now says its lines added and removed also when the file changed after the newest snapshot (it said none).
+- Changes: the files changed are listed newest first (they were by name, so the one just saved could be far down).
+- Changes: each site's folders are looked at every half minute, not every ten, so saves minutes apart are versions of their own (three saves in ten minutes were one).
+- Changes: a template, partial view, script or stylesheet saved in Umbraco's backoffice is a version of its own at once, said as Saved in Umbraco by its user, here or on the server where the environment runs (VNS.Harbor package, which tells Harbor; it does not hold the save up).
+- Changes: a version's lines added and removed stand at the right of its time, added green and removed red, and why it was taken (Saved in Umbraco by whom, Before an AI message …) on a line of its own under them, in full, with new or deleted when the file was made or deleted then.
+- An Umbraco or C# site with no project here (published from elsewhere, or copied as it runs) says Standalone beside its kind: it runs as it is, and is not built here.
+
 ## [1.0.304] - 2026-12-14
 
 ### Fixed

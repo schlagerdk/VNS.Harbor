@@ -2828,6 +2828,12 @@ function kindBadges(site) {
 		badges.append(badge);
 	}
 	if (site.dotnet) badges.append(dotnetBadge(site.dotnet, `Runs on .NET ${site.dotnet}`));
+	// A C# or Umbraco site with no project here (published from elsewhere, or copied as it runs): it runs as it is, not
+	// built here, so Publish and package updates are not for it. Not one managed from another server, which has it
+	if (site.has_project === false && (site.kind === "csharp" || site.kind === "umbraco") && !site.managed_by && !site.admin) {
+		badges.append(el("span", { className: "badge standalone", textContent: "Standalone",
+			title: "No project here: it runs as it was published, and is not built here. Publish and package updates come from where its project is" }));
+	}
 	if (site.admin) badges.append(el("span", { className: "badge admin", textContent: "this admin site" }));
 	if (site.not_set_up) badges.append(el("span", { className: "badge not-set-up", textContent: "Not set up", title: "A folder without a service, or a site whose setup was not finished. Open it and choose Set up site." }));
 	if (site.managed_by) badges.append(el("span", { className: "badge", textContent: "Managed from " + (site.managed_by.host || "another server"), title: `Environment of ${site.managed_by.site} on ${site.managed_by.host}. Publish and copy it from there.` }));
@@ -8126,7 +8132,7 @@ function changesRecount(view) {
 	}
 }
 // A file's versions (each snapshot it changed in) beside Monaco's diff of the one chosen and now, as Files shows code:
-// the one chosen is what Roll back… brings back. The newest before now is chosen first, never the start by itself
+// the one chosen is what Roll back… brings back. Now is chosen first, with its own change
 async function changesCompare(view, file) {
 	changesDialog.classList.add("comparing");
 	$("#changes-body").replaceChildren(loadingState("Reading the file's versions…"));
@@ -8153,7 +8159,8 @@ async function changesCompare(view, file) {
 	const box = el("div", { className: "changes-diff" });
 	const timeline = el("ol", { className: "changes-versions", ariaLabel: "Versions" });
 	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare" }, timeline, box));
-	let chosen = choices[0] || now || null;
+	// Now first, its own change: an older version is chosen from the list, to see it or roll back to it
+	let chosen = now || choices[0] || null;
 	// Now is shown as it is (nothing to go back to from it): Roll back… is for an older version. Now chosen keeps its
 	// place, unseen, so the diff below does not jump up and down; it is gone only where rolling back is not allowed
 	const showRollback = () => {
@@ -8162,20 +8169,33 @@ async function changesCompare(view, file) {
 	};
 	showRollback();
 	const lines = (version) => version.added === null ? "" : `+${version.added} −${version.removed}`;
+	// Its lines added and removed with its time, kept on one line; why it was taken (Saved in Umbraco by whom, Before an
+	// AI message …) on a line of its own under them, in full, with what became of the file when it is no count (new,
+	// deleted)
+	const stateOf = (version) => version.state === "deleted" ? "deleted" : version.state === "added" ? "new" : "";
+	const linesSpan = (version) => !stateOf(version) && version.added !== null && version.added !== undefined
+		// At the right, in the colours of a diff: added green, removed red (a side with none faded)
+		? [el("span", { className: "changes-version-lines", title: `${version.added} ${version.added === 1 ? "line" : "lines"} added, ${version.removed} removed` },
+			el("span", { className: "added" + (version.added ? "" : " none"), textContent: `+${version.added}` }),
+			el("span", { className: "removed" + (version.removed ? "" : " none"), textContent: `−${version.removed}` }))] : [];
+	// A version whose line endings alone changed (Windows' CRLF and Unix' LF) has no lines to count or show: it says so
+	const whyOf = (version, said) => [said, stateOf(version), version.endings ? "line endings only" : ""].filter(Boolean).join(" · ");
 	const drawTimeline = () => timeline.replaceChildren(
 		...(now ? [el("li", {}, el("button", { type: "button", className: "changes-version is-now" + (now === chosen ? " chosen" : ""), title: "The file as it is now",
 			onclick: () => { chosen = now; showRollback(); drawTimeline(); run(showDiff); } }, el("span", { className: "changes-version-dot" }),
 			// When the file was changed, as its time on the disk says: not when the snapshot that took it was made (minutes
 			// later, or the next night), which said a time the change was not made at
-			el("span", { className: "changes-version-text" }, el("strong", { textContent: "Now" }), el("small", { textContent: now.same
-				? [formatDate((file.changed || now.at) * 1000), now.said, now.state === "added" ? "new" : lines(now)].filter(Boolean).join(" · ")
-				: now.at ? formatDate(now.at * 1000) : (CHANGE_STATES[now.state] || [""])[0] }))))] : []),
+			el("span", { className: "changes-version-text" }, el("strong", { textContent: "Now" }),
+				el("span", { className: "changes-version-when" }, el("small", { textContent: now.same ? formatDate((file.changed || now.at) * 1000)
+					: now.at ? formatDate(now.at * 1000) : (CHANGE_STATES[now.state] || [""])[0] }), ...linesSpan(now)),
+				// Unchanged since the newest version: why that one was taken; changed since, nothing has said why yet
+				...(whyOf(now, now.same ? now.said : "") ? [el("small", { className: "changes-version-why", textContent: whyOf(now, now.same ? now.said : "") })] : []))))] : []),
 		...choices.map((version) => {
 			const item = el("button", { type: "button", className: "changes-version" + (version === chosen ? " chosen" : ""),
 				title: "Compare this version with now", onclick: () => { chosen = version; showRollback(); drawTimeline(); run(showDiff); } },
 			el("span", { className: "changes-version-dot" }),
-			el("span", { className: "changes-version-text" }, el("strong", { textContent: formatDate(version.at * 1000) }),
-				el("small", { textContent: [version.said, version.state === "deleted" ? "deleted" : version.state === "added" ? "new" : lines(version)].filter(Boolean).join(" · ") })));
+			el("span", { className: "changes-version-text" }, el("span", { className: "changes-version-when" }, el("strong", { textContent: formatDate(version.at * 1000) }), ...linesSpan(version)),
+				el("small", { className: "changes-version-why", textContent: whyOf(version, version.said) })));
 			if (version === chosen) item.setAttribute("aria-current", "true");
 			return el("li", {}, item);
 		}));
@@ -8193,17 +8213,21 @@ async function changesCompare(view, file) {
 	view.back = () => { dispose(); changesDraw(view); };
 	const showDiff = async () => {
 		const version = chosen;
-		// Now: the file as it is, read beside the newest version (its "after")
-		const data = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/file?${new URLSearchParams({ env: view.key, path: file.path, since: version.id || older[0]?.id || "" })}`, { server: view.server });
+		// Each its own change, as its +/− says: the version before it beside it (Now: beside the file as it is), so no two
+		// show the same. The first one, with none before it, is shown as it was, alone
+		const before = version.id ? older[older.indexOf(version) + 1] || null : choices[0] || null;
+		const until = version.id || "";
+		const data = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/file?${new URLSearchParams({ env: view.key, path: file.path,
+			since: before?.id || version.id || older[0]?.id || "", ...(until ? { until } : {}) })}`, { server: view.server });
 		if (changesView !== view || chosen !== version) return;
 		if (data.binary || !monaco) {
 			dispose();
 			box.replaceChildren(data.binary ? el("p", { className: "muted changes-note", textContent: "Not a text file: it can be rolled back, not shown." })
-				: el("pre", { className: "changes-plain", textContent: `--- ${formatDate(version.at * 1000)}\n${data.before ?? "(not there)"}\n\n+++ Now\n${data.after ?? "(deleted)"}` }));
+				: el("pre", { className: "changes-plain", textContent: before ? `--- ${formatDate(before.at * 1000)}\n${data.before ?? "(not there)"}\n\n+++ ${version.id ? formatDate(version.at * 1000) : "Now"}\n${data.after ?? "(deleted)"}` : data.after ?? "(deleted)" }));
 			return;
 		}
 		const language = languageFor(file.path) || monaco.languages.getLanguages().find((known) => (known.extensions || []).includes("." + file.path.split(".").pop().toLowerCase()))?.id;
-		const wanted = !version.id;
+		const wanted = !before;
 		if (editor && plain !== wanted) dispose();
 		if (!editor) {
 			box.replaceChildren();

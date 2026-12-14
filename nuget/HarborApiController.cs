@@ -67,11 +67,20 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
+	/// <summary>Harbor's answer, as Ask gives it: for the Harbor Changes dashboard</summary>
+	internal static async Task<(int Status, JsonElement? Body)> AskHarbor(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content) {
+		var (status, body, _, _) = await Ask(clients, connection, method, path, content);
+		return (status, body);
+	}
+
+	private Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(HarborConnection connection, HttpMethod method, string path, object? content) =>
+		Ask(clients, connection, method, path, content);
+
 	/// <summary>Harbor's answer as JSON, or status 0 when it could not be reached. Body is null unless Harbor itself
 	/// answered: its X-Harbor-Signature is an HMAC-SHA256 with this site's token over the nonce sent here and the answer's
 	/// bytes, so a page from elsewhere (a proxy's error, another server's JSON) or an earlier answer is never taken.
 	/// A redirect is not followed: where it pointed is told.</summary>
-	private async Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(HarborConnection connection, HttpMethod method, string path, object? content) {
+	private static async Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content) {
 		using var message = new HttpRequestMessage(method, connection.Harbor.TrimEnd('/') + "/api/harbor/v1/" + path);
 		message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.Token);
 		var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));

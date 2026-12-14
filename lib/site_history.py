@@ -19,6 +19,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 
 HISTORY = "/var/lib/harbor/history"
@@ -87,7 +88,32 @@ MAX_FILE = 5 * 1024 * 1024
 SNAPSHOTS_SHOWN = 60
 REASONS = {"start": "History started", "ai": "Before an AI message", "publish-before": "Before a publish",
            "publish-after": "After a publish", "nightly": "Nightly", "accept": "Accepted", "rollback": "Before a rollback",
-           "auto": "Changed", "accept-file": "A file accepted"}
+           "auto": "Changed", "accept-file": "A file accepted", "umbraco": "Saved in Umbraco"}
+# Who saved it, after the reason in its snapshot's message ("umbraco:Jane Doe"): said with it, by them
+WHO_MAX = 80
+
+
+def reason_of(subject):
+	"""(reason, said) of a snapshot's message: "umbraco:Jane Doe" is umbraco, Saved in Umbraco by Jane Doe"""
+	reason, _, who = subject.partition(":")
+	said = REASONS.get(reason, reason)
+	return reason, f"{said} by {who}" if who else said
+
+
+def by(reason, who):
+	"""A snapshot's message with who it was for after the reason (cleaned: one line), or the reason alone"""
+	who = "".join(ch for ch in str(who or "") if ch.isprintable()).strip()[:WHO_MAX]
+	return f"{reason}:{who}" if who else reason
+
+
+def umbraco_reason(who):
+	"""The message of a snapshot taken when a file was saved in Umbraco's backoffice, by whom"""
+	return by("umbraco", who)
+
+
+# One snapshot at a time in this Harbor: one taken when Umbraco saves a file, while the watch takes its own, would meet
+# in git's index (index.lock) and one of them be lost
+SNAPSHOT_LOCK = threading.RLock()
 # The snapshots the list of changes starts from: the others are versions between them
 STARTS = ("start", "accept", "publish-after")
 # A file's versions listed
@@ -184,6 +210,11 @@ def snapshot(folder, reason, force=False):
 	"""What is in the folder now, kept as a snapshot (when something changed, or force for the first). Its id, or "" """
 	if not os.path.isdir(folder):
 		return ""
+	with SNAPSHOT_LOCK:
+		return _snapshot(folder, reason, force)
+
+
+def _snapshot(folder, reason, force):
 	# Found before they are taken: once taken, git no longer lists them as new or changed
 	large = large_files(folder)
 	git(folder, "add", "-A", "--ignore-errors", check=False)
@@ -207,7 +238,7 @@ def snapshots(folder):
 	for line in found.stdout.splitlines():
 		parts = line.split("\t", 2)
 		if len(parts) == 3:
-			listed.append({"id": parts[0], "at": int(parts[1]), "reason": parts[2], "said": REASONS.get(parts[2], parts[2])})
+			listed.append({"id": parts[0], "at": int(parts[1]), "reason": reason_of(parts[2])[0], "said": reason_of(parts[2])[1]})
 	return listed
 
 
@@ -225,7 +256,7 @@ def about(folder, snapshot):
 	"""A snapshot as snapshots() lists it, or None"""
 	found = git(folder, "log", "-1", "--format=%H%x09%ct%x09%s", snapshot, check=False)
 	parts = found.stdout.strip().split("\t", 2)
-	return {"id": parts[0], "at": int(parts[1]), "reason": parts[2], "said": REASONS.get(parts[2], parts[2])} if len(parts) == 3 else None
+	return {"id": parts[0], "at": int(parts[1]), "reason": reason_of(parts[2])[0], "said": reason_of(parts[2])[1]} if len(parts) == 3 else None
 
 
 def known(folder, since):
@@ -262,15 +293,16 @@ def blob_of(folder, path):
 	return found.stdout.strip() if found.returncode == 0 else ""
 
 
-def accept(folder, path=""):
+def accept(folder, path="", who=""):
 	"""What is there now accepted: the whole folder (a new start: the list is emptied), or one file of it, left out of
-	the list while it holds what it holds now. Either way kept first as a snapshot, so it is in the history"""
+	the list while it holds what it holds now. Either way kept first as a snapshot, so it is in the history. who: one
+	file accepted in Umbraco, by whom (its snapshot says so)"""
 	if not path:
 		snapshot(folder, "accept", force=True)
 		return
 	if not inside(folder, path):
 		raise ValueError("Unknown file")
-	snapshot(folder, "accept-file")
+	snapshot(folder, by("accept-file", who))
 	mark_accepted(folder, path)
 
 
@@ -309,14 +341,16 @@ def changes(folder, since=""):
 			states.pop(path, None)
 		elif path not in large:
 			states[path] = "added" if not held else "deleted" if not now else "modified"
-	listed = []
+	listed, when = [], {}
 	for path, state in states.items():
 		try:
-			changed = int(os.lstat(os.path.join(folder, path)).st_mtime) if state != "deleted" else None
+			when[path] = os.lstat(os.path.join(folder, path)).st_mtime if state != "deleted" else None
 		except OSError:
-			changed = None
-		listed.append({"path": path, "state": state, "changed": changed})
-	listed.sort(key=lambda item: item["path"].lower())
+			when[path] = None
+		listed.append({"path": path, "state": state, "changed": int(when[path]) if when[path] is not None else None})
+	# The newest change first, as its time on the disk says to the part of a second (two saved in one minute in the
+	# order they were saved); a deleted file (no time) after them, each by its path
+	listed.sort(key=lambda item: (when[item["path"]] is None, -(when[item["path"]] or 0), item["path"].lower()))
 	return listed
 
 
@@ -325,17 +359,21 @@ def versions(folder, path):
 	added and removed), and now first when it differs from the newest"""
 	if not inside(folder, path):
 		raise ValueError("Unknown file")
-	found = git(folder, "log", f"-{VERSIONS_SHOWN}", "--format=%x1e%H%x09%ct%x09%s", "--raw", "--numstat", "--no-renames", "--", path, check=False)
+	# Lines counted as the diff shows them: a line whose ending alone changed (Windows' CRLF, or the last line's newline
+	# when lines after it went) is not counted, as it is not seen there
+	found = git(folder, "log", f"-{VERSIONS_SHOWN}", "--format=%x1e%H%x09%ct%x09%s", "--raw", "--numstat", "--ignore-cr-at-eol", "--no-renames", "--", path, check=False)
 	listed = []
 	for block in found.stdout.split("\x1e")[1:]:
 		lines = block.strip("\n").split("\n")
 		parts = lines[0].split("\t", 2)
 		if len(parts) != 3:
 			continue
-		item = {"id": parts[0], "at": int(parts[1]), "reason": parts[2], "said": REASONS.get(parts[2], parts[2]),
-				"state": "modified", "added": None, "removed": None}
+		item = {"id": parts[0], "at": int(parts[1]), "reason": reason_of(parts[2])[0], "said": reason_of(parts[2])[1],
+				"state": "modified", "added": None, "removed": None, "endings": True}
 		for line in lines[1:]:
 			if line.startswith(":"):
+				# Its line endings alone changed: git says nothing of it with them left out
+				item["endings"] = False
 				code = line.split("\t", 1)[0].split()[-1][:1]
 				item["state"] = {"A": "added", "D": "deleted"}.get(code, "modified")
 			elif line.count("\t") >= 2:
@@ -347,10 +385,28 @@ def versions(folder, path):
 	changed = git(folder, "status", "--porcelain", "-z", "--untracked-files=all", "--", path, check=False).stdout.strip("\0")
 	if changed and path not in set(large_files(folder)):
 		exists = os.path.lexists(full)
+		added, removed, endings = now_lines(folder, path, full, tracked=bool(listed) and listed[0]["state"] != "deleted")
 		listed.insert(0, {"id": "", "at": int(os.lstat(full).st_mtime) if exists else None, "reason": "now", "said": "Now",
 						  "state": "deleted" if not exists else "modified" if listed and listed[0]["state"] != "deleted" else "added",
-						  "added": None, "removed": None})
+						  "added": added, "removed": removed, "endings": exists and endings})
 	return listed
+
+
+def now_lines(folder, path, full, tracked):
+	"""The lines added and removed in a file now, since its newest snapshot, as each version says its own, and whether
+	its line endings alone changed: (None, None, False) for a binary file. tracked: it is in the newest snapshot (else all
+	its lines are new)"""
+	if tracked:
+		found = git(folder, "diff", "--numstat", "--ignore-cr-at-eol", "--no-renames", "HEAD", "--", path, check=False).stdout
+	else:
+		# Not in the snapshot: compared with nothing (git diff --no-index says 1 when they differ)
+		found = git(folder, "diff", "--no-index", "--numstat", "--ignore-cr-at-eol", "--", os.devnull, full, check=False).stdout
+	for line in found.splitlines():
+		plus, minus = (line.split("\t") + ["", ""])[:2]
+		if plus.isdigit() and minus.isdigit():
+			return int(plus), int(minus), False
+		return None, None, False
+	return None, None, tracked
 
 
 def inside(folder, path):
@@ -369,14 +425,23 @@ def text_of(data):
 		return data.decode("latin-1")
 
 
-def compare(folder, path, since=""):
-	"""A file then (at the snapshot) and now, as text; None for a side where it is not (or is not text)"""
+def compare(folder, path, since="", until=""):
+	"""A file then (at the snapshot) and now, as text; None for a side where it is not (or is not text). until: a later
+	snapshot instead of now, so a version is shown with its own change (the one before it beside it)"""
 	base = known(folder, since)
 	full = inside(folder, path)
 	if not base or not full:
 		raise ValueError("Unknown file or snapshot")
 	then = git(folder, "show", f"{base}:{path}", check=False, text=False)
 	before = text_of(then.stdout) if then.returncode == 0 else None
+	if until:
+		later = known(folder, until)
+		if not later:
+			raise ValueError("Unknown file or snapshot")
+		there = git(folder, "show", f"{later}:{path}", check=False, text=False)
+		after = text_of(there.stdout) if there.returncode == 0 else None
+		return {"before": before, "after": after, "existed": then.returncode == 0, "exists": there.returncode == 0,
+				"binary": (then.returncode == 0 and before is None) or (there.returncode == 0 and after is None)}
 	now = None
 	if os.path.isfile(full) and not os.path.islink(full):
 		with open(full, "rb") as handle:
@@ -385,16 +450,16 @@ def compare(folder, path, since=""):
 			"binary": (then.returncode == 0 and before is None) or (os.path.isfile(full) and now is None)}
 
 
-def rollback(folder, path, since=""):
+def rollback(folder, path, since="", who=""):
 	"""A file as it was at the snapshot: changed back, made again, or (new since) removed. It keeps the owner and mode
 	it had; one made again gets its folder's owner. What it was is kept first as a snapshot (Before a rollback), so a
 	rollback can be undone from the file's versions. The version gone back to is chosen, so it is accepted: the file
-	leaves the list of changes (the others stay in it)"""
+	leaves the list of changes (the others stay in it). who: rolled back in Umbraco, by whom (its snapshot says so)"""
 	base = known(folder, since)
 	full = inside(folder, path)
 	if not base or not full:
 		raise ValueError("Unknown file or snapshot")
-	snapshot(folder, "rollback")
+	snapshot(folder, by("rollback", who))
 	existed = git(folder, "cat-file", "-e", f"{base}:{path}", check=False).returncode == 0
 	if not existed:
 		if os.path.isfile(full) or os.path.islink(full):

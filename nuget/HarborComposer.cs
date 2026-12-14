@@ -16,6 +16,11 @@ public sealed class HarborComposer: IComposer {
 		// elsewhere (a page that answers 200), which must be seen as Harbor not reached
 		builder.Services.AddHttpClient("VNS.Harbor").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 		builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, HarborGroup>();
+		// A file saved in the backoffice: Harbor told at once, so each save is a version of its own in its Changes
+		builder.AddNotificationHandler<TemplateSavedNotification, HarborSaved>();
+		builder.AddNotificationHandler<PartialViewSavedNotification, HarborSaved>();
+		builder.AddNotificationHandler<ScriptSavedNotification, HarborSaved>();
+		builder.AddNotificationHandler<StylesheetSavedNotification, HarborSaved>();
 	}
 }
 

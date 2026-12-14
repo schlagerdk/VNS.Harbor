@@ -39,10 +39,10 @@ class SiteHistoryTests(unittest.TestCase):
 		(self.site / "bin" / "other.dll").write_bytes(b"\0")
 		os.utime(self.site / "Views" / "Home.cshtml", (1765400000, 1765400000))
 		changed = int(os.stat(self.site / "new.js").st_mtime)
-		# When each was changed, as the disk says: none for the one deleted
+		# When each was changed, as the disk says: none for the one deleted. The newest change first, a deleted file last
 		self.assertEqual(site_history.changes(self.site), [
-			{"path": "appsettings.json", "state": "deleted", "changed": None}, {"path": "new.js", "state": "added", "changed": changed},
-			{"path": "Views/Home.cshtml", "state": "modified", "changed": 1765400000}])
+			{"path": "new.js", "state": "added", "changed": changed}, {"path": "Views/Home.cshtml", "state": "modified", "changed": 1765400000},
+			{"path": "appsettings.json", "state": "deleted", "changed": None}])
 		# The site has no .git of its own
 		self.assertFalse((self.site / ".git").exists())
 		said = site_history.compare(self.site, "Views/Home.cshtml")
@@ -81,7 +81,7 @@ class SiteHistoryTests(unittest.TestCase):
 		(publish / "wwwroot" / "scripts" / "site.js").write_text("let b;\n")
 		(publish / "uSync" / "Root" / "Templates").mkdir(parents=True)
 		(publish / "uSync" / "Root" / "Templates" / "78eb786a.config").write_text("<Template />\n")
-		self.assertEqual([item["path"] for item in site_history.changes(self.site)],
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)),
 			["_publish/Views/Angular.cshtml", "_publish/wwwroot/scripts/site.js"])
 
 	def test_a_history_whose_exclude_list_changed_starts_again_from_what_it_takes_in_now(self):
@@ -230,11 +230,12 @@ class SiteHistoryTests(unittest.TestCase):
 		# Its change kept in the history: its versions have it
 		self.assertEqual(site_history.versions(self.site, "Views/Home.cshtml")[0]["reason"], "accept-file")
 		home.write_text("<h1>Again</h1>\n")
-		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json", "Views/Home.cshtml"])
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), ["Views/Home.cshtml", "appsettings.json"])
 		site_history.accept(self.site, "Views/Home.cshtml")
 		# Changed back to what the start had: a change from what was accepted, so it is listed (1.0.294)
 		home.write_text("<h1>Hello</h1>\n")
-		self.assertEqual(site_history.changes(self.site)[-1], {"path": "Views/Home.cshtml", "state": "modified", "changed": int(home.stat().st_mtime)})
+		# The newest change first
+		self.assertEqual(site_history.changes(self.site)[0], {"path": "Views/Home.cshtml", "state": "modified", "changed": int(home.stat().st_mtime)})
 		site_history.accept(self.site, "Views/Home.cshtml")
 		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["appsettings.json"])
 		# Accepted deleted, then made again: new since it was accepted
@@ -358,6 +359,84 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertIn("const choices = changedNow ? older : older.slice(1);", body)
 		self.assertIn("...choices.map((version) =>", body)
 		self.assertNotIn("disabled: !choosable", body)
+		# Opened on Now, its own change (an older one was chosen first)
+		self.assertIn("let chosen = now || choices[0] || null;", body)
+
+	def test_now_says_its_lines_as_each_version_does(self):
+		"""A file changed since its newest snapshot showed Now with no +/−, as if nothing were counted: its lines added and
+		removed since that snapshot, and a new file's all added"""
+		site_history.ensure(self.site)
+		page = self.site / "Views" / "Home.cshtml"
+		page.write_text("<h1>Hello</h1>\n<br>\n<p>More</p>\n")
+		now = site_history.versions(self.site, "Views/Home.cshtml")[0]
+		self.assertEqual((now["said"], now["added"], now["removed"]), ("Now", 2, 0))
+		(self.site / "Views" / "New.cshtml").write_text("a\nb\nc\n")
+		now = site_history.versions(self.site, "Views/New.cshtml")[0]
+		self.assertEqual((now["state"], now["added"], now["removed"]), ("added", 3, 0))
+		(self.site / "bin" / "shop.dll").unlink()
+		(self.site / "Views" / "Pic.bin").write_bytes(b"\0\1\2")
+		self.assertEqual(site_history.versions(self.site, "Views/Pic.bin")[0]["added"], None)
+
+	def test_lines_are_counted_as_the_diff_shows_them(self):
+		"""Two lines deleted from the end of a file with Windows line endings said −3 +1 beside two red lines: the line
+		left last lost its CRLF, which the diff does not show. A change of line endings alone says so, with no count"""
+		page = self.site / "Views" / "Home.cshtml"
+		page.write_bytes(b"@{\r\n}\r\nWelcome\r\n<br>\r\nGreat!")
+		site_history.ensure(self.site)
+		page.write_bytes(b"@{\r\n}\r\nWelcome")
+		now = site_history.versions(self.site, "Views/Home.cshtml")[0]
+		self.assertEqual((now["added"], now["removed"], now["endings"]), (0, 2, False))
+		site_history.snapshot(self.site, "auto")
+		page.write_bytes(b"@{\n}\nWelcome")
+		now = site_history.versions(self.site, "Views/Home.cshtml")[0]
+		self.assertEqual((now["said"], now["added"], now["endings"]), ("Now", None, True))
+		site_history.snapshot(self.site, "auto")
+		listed = site_history.versions(self.site, "Views/Home.cshtml")
+		self.assertEqual([(item["added"], item["removed"], item["endings"]) for item in listed[:2]], [(None, None, True), (0, 2, False)])
+
+	def test_the_newest_change_is_listed_first(self):
+		"""ROOT.cshtml changed last stood under ErrorPage.cshtml, the list was by name: by when each was changed, to the
+		part of a second"""
+		site_history.ensure(self.site)
+		root, error = self.site / "Views" / "ROOT.cshtml", self.site / "Views" / "ErrorPage.cshtml"
+		error.write_text("error\n")
+		root.write_text("root\n")
+		os.utime(error, (1765400000.2, 1765400000.2))
+		os.utime(root, (1765400000.7, 1765400000.7))
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)][:2], ["Views/ROOT.cshtml", "Views/ErrorPage.cshtml"])
+
+	def test_a_version_is_shown_with_its_own_change(self):
+		"""Now and the version under it showed the same diff (each beside the file as it is now): a version beside the
+		one before it, until= the version"""
+		site_history.ensure(self.site)
+		first = site_history.head(self.site)
+		page = self.site / "Views" / "Home.cshtml"
+		page.write_text("<h1>Two</h1>\n")
+		site_history.watch([str(self.site)])
+		second = site_history.head(self.site)
+		page.write_text("<h1>Three</h1>\n")
+		own = site_history.compare(self.site, "Views/Home.cshtml", first, second)
+		self.assertEqual((own["before"], own["after"]), ("<h1>Hello</h1>\n", "<h1>Two</h1>\n"))
+		self.assertEqual(site_history.compare(self.site, "Views/Home.cshtml", second)["after"], "<h1>Three</h1>\n")
+		with self.assertRaises(ValueError):
+			site_history.compare(self.site, "Views/Home.cshtml", first, "nothere")
+
+	def test_a_file_saved_in_umbraco_is_a_version_by_whom(self):
+		"""Three saves in Umbraco within ten minutes were one version, and it said Changed: each save told by the package
+		is a snapshot of its own, said as Saved in Umbraco by its user"""
+		site_history.ensure(self.site)
+		page = self.site / "Views" / "Home.cshtml"
+		for text in ("<h1>One</h1>\n", "<h1>Two</h1>\n", "<h1>Three</h1>\n"):
+			page.write_text(text)
+			self.assertTrue(site_history.snapshot(self.site, site_history.umbraco_reason("Jane Doe")))
+		versions = site_history.versions(self.site, "Views/Home.cshtml")
+		self.assertEqual([item["said"] for item in versions], ["Saved in Umbraco by Jane Doe"] * 3 + ["History started"])
+		self.assertEqual(versions[0]["reason"], "umbraco")
+		# One line, said as it is, however it was sent; nobody named: Saved in Umbraco
+		self.assertEqual(site_history.umbraco_reason("Jane\nDoe\x07"), "umbraco:JaneDoe")
+		self.assertEqual(site_history.umbraco_reason(""), "umbraco")
+		self.assertEqual(site_history.reason_of("umbraco"), ("umbraco", "Saved in Umbraco"))
+		self.assertEqual(site_history.reason_of("auto"), ("auto", "Changed"))
 
 	def test_now_chosen_keeps_roll_backs_place(self):
 		"""Roll back… was hidden when Now was chosen, so the diff jumped up and down between Now and a version: it keeps

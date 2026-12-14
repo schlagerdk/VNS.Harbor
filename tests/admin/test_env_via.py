@@ -77,7 +77,9 @@ class EnvViaTests(unittest.TestCase):
 		# Accept or Roll back there: the count kept with its status is read anew (it said 1 after the file was accepted)
 		self.assertIn("REMOTE_STATUS.pop(remote_key(name, target or \"prod\"), None)", body)
 		js = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn("if (view.env.button && !view.since) {", js)
+		# Its buttons (the card's and Settings, Changes') with the count the list now says, a remote one's by how it is reached
+		self.assertIn("if (!view.since) changesRecount(view);", js)
+		self.assertIn("button === view.env.button\n\t|| (button.dataset.via ? button.dataset.via === view.server", js)
 
 	def test_its_server_is_asked_over_the_environments_ssh(self):
 		from harbor.environments import remote

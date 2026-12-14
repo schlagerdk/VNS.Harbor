@@ -90,7 +90,7 @@ class HistorySitesTests(unittest.TestCase):
 		self.assertIn("json: { env: view.key, path: file.path }", source)
 		self.assertIn('tonedButton("Accept all changes", "check", "green", () => run(() => changesAccept(view)))', source)
 		app = (ROOT / "admin/app.py").read_text()
-		self.assertIn("site_history.accept(folder, path)", app)
+		self.assertIn("site_history.accept(folder, path, changes_who(data) if path else \"\")", app)
 
 	def test_changes_can_be_cleared_and_turned_off_where_they_are_seen(self):
 		"""An administrator clears a folder's history and turns its Changes off from Changes itself, as Settings does it,
