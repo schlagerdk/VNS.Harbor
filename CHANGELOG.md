@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.303] - Unreleased
+## [1.0.303] - 2026-12-14
 
 ### Fixed
 - Settings, Changes: a site's total takes its environments' histories on other servers too (it said only what was kept here, and nothing when all was there).
