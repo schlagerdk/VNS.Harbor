@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.0.304] - Unreleased
+## [1.0.304] - 2026-12-14
 
 ### Fixed
 - Changes: what is accepted, rolled back, cleared or turned off in its window is seen at once in Settings, Changes (drawn again when the window closes) and on every Changes button of it, its card's and Settings', with its count (it took a reload).
