@@ -1860,6 +1860,7 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 .chip.version-chip { padding: 4px 10px; border-style: dashed; }
 .chip.version-chip.active { border-style: solid; }
 .chip.version-chip b { font-size: 14px; }
+.chip.version-chip > .ico { width: 13px; height: 13px; margin: 0; color: #d29922; flex: none; }
 .version-dot { width: 8px; height: 8px; border-radius: 50%; background: #57606a; flex: none; }
 .version-dot[data-major="0"] { background: #8250df; }
 .version-dot[data-major="1"] { background: #0969da; }
@@ -2649,7 +2650,7 @@ button.primary.danger-primary:disabled { opacity: .5; }
 	#view-sites > .toolbar .stats::-webkit-scrollbar { display: none; }
 	.chip { flex: none; padding: 5px 10px; }
 	/* What needs attention first on a phone, so something stuck, missing or stopped shows without scrolling */
-	#stats .chip.attention { order: -2; }
+	#stats .chip.attention:not(.version-chip) { order: -2; }
 	#stats .chip-divider { order: -1; }
 	#site-layout-toggle, #btn-multi, #btn-multi-all, #btn-multi-action, #btn-multi-cancel, .site-targets-head .layout-toggle { display: none !important; }
 	/* Cards are as tall as their content, not as the tallest in the grid */

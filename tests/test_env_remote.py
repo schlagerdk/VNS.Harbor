@@ -15,7 +15,7 @@ from harbor.core.system import RecordingSystem, Result  # noqa: E402
 from tests.test_actions import legacy_script  # noqa: E402
 from tests.test_core_bindings import NEEDS_BASH_4  # noqa: E402
 from tests.test_environments import Fake, split_call  # noqa: E402
-from tests.harness import without_apache_lock  # noqa: E402
+from tests.harness import without_apache_lock, without_wake  # noqa: E402
 
 ACTIONS = ("status", "start", "stop", "restart", "logs", "check_service", "edit_service", "edit_conf", "shell", "files", "config")
 
@@ -91,7 +91,12 @@ class RemoteSiteTests(unittest.TestCase):
                 self.assertEqual(words(remote), expected)
                 self.assertEqual(system.environments[index], variables)
                 # A script on stdin, or none (the fake ssh got an empty stdin from the script)
-                self.assertEqual(without_apache_lock(system.inputs[index] or ""), sent)
+                script = without_apache_lock(system.inputs[index] or "")
+                if action in ("start", "stop", "restart"):
+                    # The site is woken after a start, which the script did not do
+                    self.assertIn("keep_alive.py --wake", script)
+                    script = without_wake(script)
+                self.assertEqual(script, sent)
 
     def test_a_failure_where_it_is_keeps_its_code(self):
         self.settings()

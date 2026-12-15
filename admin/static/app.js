@@ -1672,7 +1672,8 @@ function keepFilter(name, value, fallback) {
 // The chip chosen (filterChosen, kept) and the one shown (filter: All while the chosen one is not there)
 let filterChosen = keptFilter("sites", "all");
 let filter = filterChosen;
-// Under the Umbraco filter: one major version (e.g. 17), so a selection does not mix sites on different versions
+// Under the Umbraco filter: one major version (e.g. 17), so a selection does not mix sites on different versions, or
+// what waits to be synced ("settings", "data")
 let umbracoChosen = keptFilter("sites-umbraco", null);
 let umbracoMajor = umbracoChosen;
 let query = "";
@@ -1875,6 +1876,8 @@ async function loadSites() {
 	sitesFirstShown = null;
 	// The Windows servers' sites come when their shares have answered: the list is drawn again then
 	if (currentUser.admin) refreshWindowsSites();
+	// Nor for what waits to be synced on each server
+	refreshSyncWaiting([serverContext || "", ...siteMembers]);
 	if (currentView === "site") renderSite(decodeURIComponent(location.hash.slice(6)));
 	if (currentView === "sql") await refreshSql();
 	// Done when every member has answered or been waited for: what awaits loadSites finds the whole list. One that did not
@@ -2016,7 +2019,9 @@ function renderStats(one = false) {
 	filter = !one && [...usefulChips, ...pending].some(([key]) => key === filterChosen) ? filterChosen : "all";
 	// The Umbraco filter splits into its major versions when the sites are on more than one
 	const majors = filter === "umbraco" ? umbracoMajors([...searched, ...windows], umbracoMajor, multiSelecting) : [];
-	umbracoMajor = majors.some(([major]) => major === umbracoChosen) ? umbracoChosen : null;
+	const waiting = filter === "umbraco" ? syncWaitChips(searched) : [];
+	umbracoMajor = [...majors, ...waiting].some(([key]) => key === umbracoChosen) ? umbracoChosen : null;
+	const pickUnder = (key) => { umbracoChosen = umbracoMajor = umbracoMajor === key ? null : key; keepFilter("sites-umbraco", umbracoChosen, null); renderSites(); };
 	const box = $("#stats");
 	box.hidden = listedSites().length + windows.length <= 1 || (usefulChips.length <= 1 && !pending.length);
 	box.replaceChildren();
@@ -2036,13 +2041,42 @@ function renderStats(one = false) {
 			dot.dataset.major = String(major % versionColors);
 			box.append(el("div", {
 				className: "chip version-chip" + (umbracoMajor === major ? " active" : ""), title: `Only Umbraco ${major} sites (click again for every version)`,
-				onclick: () => { umbracoChosen = umbracoMajor = umbracoMajor === major ? null : major; keepFilter("sites-umbraco", umbracoChosen, null); renderSites(); },
+				onclick: () => pickUnder(major),
 			}, dot, el("b", { textContent: n }), el("span", { textContent: "v" + major })));
+		}
+		for (const [kind, n] of waiting) {
+			box.append(el("div", { className: "chip version-chip attention" + (umbracoMajor === kind ? " active" : ""), title: `${syncWaitKinds[kind][1]} (click again for every site)`,
+				onclick: () => pickUnder(kind) }, svgIcon("sync"), el("b", { textContent: n }), el("span", { textContent: syncWaitKinds[kind][0] })));
 		}
 	}
 	if (pending.length) {
 		box.append(el("span", { className: "chip-divider", ariaHidden: "true" }));
 		for (const item of pending) box.append(chip(item, " attention"));
+	}
+}
+
+// Under the Umbraco filter too: the sites with settings or data changed since they were last synced, as the Sync dialog's
+// Changes not synced. Each server is asked beside its sites, never waited for, at most once a minute and again after a
+// task (a sync): {server: {site: ["settings", "data"]}}
+const syncWaitKinds = { settings: ["Settings to sync", "Sites with settings changed since they were last synced"],
+	data: ["Data to sync", "Sites with content or media changed since they were last synced"] };
+const syncWaiting = {};
+const syncWaitingAsked = new Map();
+const syncWaits = (site, kind) => Boolean(syncWaiting[site.harbor_server || serverContext || ""]?.[site.name]?.includes(kind));
+const syncWaitChips = (sites) => Object.keys(syncWaitKinds)
+	.map((kind) => [kind, sites.filter((site) => site.kind === "umbraco" && syncWaits(site, kind)).length]).filter(([, n]) => n > 0);
+function refreshSyncWaiting(servers) {
+	for (const server of servers) {
+		if (Date.now() - (syncWaitingAsked.get(server) || 0) < 60000) continue;
+		const asked = Date.now();
+		syncWaitingAsked.set(server, asked);
+		api(viaPath(server, "/api/sync-waiting")).then((found) => {
+			// Asked again since (a sync has ended): that answer is the one to show
+			if (syncWaitingAsked.get(server) !== asked && syncWaitingAsked.has(server)) return;
+			const before = JSON.stringify(syncWaiting[server] || {});
+			syncWaiting[server] = found.sites || {};
+			if (JSON.stringify(syncWaiting[server]) !== before && currentView === "sites") renderSites();
+		}).catch(() => { /* a server that does not answer, or an older Harbor: what it last said stays */ });
 	}
 }
 
@@ -2102,7 +2136,7 @@ function matches(site) {
 	if (filter === "managed" && !site.managed_by) return false;
 	if (filter === "own" && site.managed_by) return false;
 	if (kindLabel[filter] && site.kind !== filter) return false;
-	if (filter === "umbraco" && umbracoMajor !== null && umbracoMajorOf(site) !== umbracoMajor) return false;
+	if (filter === "umbraco" && umbracoMajor !== null && !(syncWaitKinds[umbracoMajor] ? syncWaits(site, umbracoMajor) : umbracoMajorOf(site) === umbracoMajor)) return false;
 	if (attentionFilters[filter] && !attentionFilters[filter][1](site)) return false;
 	return matchesQuery(site);
 }
@@ -10389,6 +10423,8 @@ function finishTask(t, code, problem) {
 		t.exitCode = 0;
 	}
 	t.taskState = code === 0 && !problem ? "done" : code === 0 ? "warning" : "failed";
+	// A sync may have sent what waited: asked anew with the sites
+	syncWaitingAsked.clear();
 	t.ended = Date.now();
 	updateProcesses();
 	// What waits in Settings read again: an update, a restart or a job may have put it right (the members' too)

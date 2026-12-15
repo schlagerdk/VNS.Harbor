@@ -135,7 +135,8 @@ public static class UsyncContent {
 					if (!action.Success) {
 						good = false;
 						Tell(problems, action.Name, action.Message ?? action.Exception?.Message ?? "not imported");
-					} else if (action.Change > ChangeType.NoChange) {
+					// As uSync counts them: Hidden is only a deleted item's file passed over, said again at every import
+					} else if (action.Change > ChangeType.NoChange && action.Change < ChangeType.Hidden) {
 						changed++;
 						content |= file.Kind is "Content" or "Element";
 						if (items.Count < 30) {

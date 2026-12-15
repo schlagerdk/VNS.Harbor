@@ -23,6 +23,14 @@ class UsyncOptionalTests(unittest.TestCase):
 			if path.name not in USES_USYNC:
 				self.assertNotRegex(path.read_text(), r"using uSync", path.name)
 
+	def test_a_deleted_items_file_is_no_change(self):
+		"""Every import said 2 items changed: uSync answers Hidden for a deleted item's file it passes over, above
+		every real change in ChangeType, and does not count it itself"""
+		for name in USES_USYNC:
+			code = re.sub(r"//.*", "", (ROOT / "nuget" / name).read_text())
+			self.assertEqual(re.findall(r"if \((action\.Change > [^{]*)\) \{", code),
+				["action.Change > ChangeType.NoChange && action.Change < ChangeType.Hidden"], name)
+
 
 if __name__ == "__main__":
 	unittest.main()

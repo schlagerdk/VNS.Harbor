@@ -109,6 +109,34 @@ console.log(JSON.stringify(out));
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(json.loads(result.stdout), {"all": "abc", "umbraco": "ab", "v7": "a", "csharp": "c", "running": "", "choosing": 0, "kept": 1, "single": 0, "choosingOne": [18], "majors": [18, 13, 7]})
 
+	def test_what_waits_to_be_synced_is_filtered_under_umbraco(self):
+		"""Settings to sync and Data to sync: counted and listed by the server each site is on, and never a Windows site"""
+		text = (ADMIN / "static/app.js").read_text()
+		parts = [text[text.index("const syncWaitKinds = "):text.index("function refreshSyncWaiting(")], function_source(text, "matches")]
+		for name in ("const umbracoMajorOf = ", "const windowsMatches = "):
+			start = text.index(name)
+			parts.append(text[start:text.index(";\n", start) + 2])
+		harness = """
+let filter = "umbraco", umbracoMajor = null, serverContext = "";
+const kindLabel = { umbraco: "Umbraco" }, attentionFilters = {};
+const siteState = () => "active", matchesQuery = () => true;
+%s
+syncWaiting[""] = { a: ["settings", "data"], b: ["data"] };
+syncWaiting.member = { a: ["settings"] };
+const sites = [{ name: "a", kind: "umbraco", umbraco_version: "18.4.0" }, { name: "b", kind: "umbraco", umbraco_version: "17.1.0" },
+	{ name: "c", kind: "umbraco", umbraco_version: "18.4.0" }, { name: "a", kind: "umbraco", umbraco_version: "18.4.0", harbor_server: "member" }];
+const shown = () => sites.filter(matches).map((site) => site.name + (site.harbor_server ? "@" + site.harbor_server : "")).join(" ");
+const out = { chips: syncWaitChips(sites), all: shown() };
+umbracoMajor = "settings"; out.settings = shown(); out.windows = windowsMatches({ kind: "umbraco", umbraco_version: "18.4.0" });
+umbracoMajor = "data"; out.data = shown();
+umbracoMajor = 18; out.v18 = shown();
+console.log(JSON.stringify(out));
+""" % "\n".join(parts)
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), {"chips": [["settings", 2], ["data", 2]], "all": "a b c a@member", "settings": "a a@member",
+			"windows": False, "data": "a b", "v18": "a c a@member"})
+
 
 if __name__ == "__main__":
 	unittest.main()

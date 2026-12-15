@@ -18094,6 +18094,62 @@ def sync_status(site):
     return jsonify(destinations=found, recent=recent)
 
 
+SYNC_WAITING_LOCK = threading.Lock()
+
+
+def sync_waits(site, may):
+    """What a site has changed since it was last synced, "settings" and "data": as the Sync dialog's Changes not synced.
+    From any of its environments whose files are here to any it may sync to. Never synced is nothing waiting, and only
+    what has changed by its fingerprint is compared with the destination. may(source, action): what the user may sync"""
+    from harbor.core.system import System
+    from harbor.environments import history
+    system = System()
+    synced = {(entry.get("from"), entry.get("to")) for entry in history.entries(system, site) if entry.get("ok")}
+    if not synced:
+        return []
+    root = os.path.join(WEB_ROOT, site)
+    config = _data_sync_module.load(root)
+    ids = ["main", *target_ids(root)]
+    waiting = set()
+    for source, destination in sorted((source, destination) for source, destination in synced if source in ids and destination in ids):
+        kinds = []
+        try:
+            _data_sync_module.settings_allowed(config, source, destination)
+            kinds += ["settings"] if may(source, "sync_settings") else []
+        except ValueError:
+            pass
+        try:
+            kinds += _data_sync_module.kinds(config, source, destination) if may(source, "sync_data") else []
+        except ValueError:
+            pass
+        # One known already is not compared again: the list asks whether, not where
+        kinds = [kind for kind in kinds if ("settings" if kind == "settings" else "data") not in waiting]
+        prints = current_prints(site, source) if kinds else {}
+        changed = {kind: found for kind, found in history.between(system, site, source, destination, kinds, prints).items() if found["changed"]}
+        for kind, found in confirm_history(site, source, destination, changed, prints).items():
+            if found["changed"]:
+                waiting.add("settings" if kind == "settings" else "data")
+    return sorted(waiting, reverse=True)
+
+
+@app.route("/api/sync-waiting")
+def api_sync_waiting():
+    """The sites with changes not synced, for the filter above the sites: {site: ["settings", "data"]}, those with none
+    left out. Asked beside the sites, never with them: what has changed is compared with its destination, over SSH where
+    that is another server. One at a time, as the next finds what the first compared"""
+    user = me()
+
+    def waits(site):
+        try:
+            return sync_waits(site, lambda source, action: access.can(user, site, source, action))
+        except Exception:  # noqa: BLE001  (one site that cannot be read does not hide the others)
+            app.logger.exception("What waits to be synced on %s", site)
+            return []
+    names = [name for name in site_dirs() if name != ADMIN_SITE]
+    with SYNC_WAITING_LOCK, ThreadPoolExecutor(max_workers=4) as executor:
+        return jsonify(sites={name: found for name, found in zip(names, executor.map(waits, names)) if found})
+
+
 @app.route("/api/sites/<site>/config/<kind>", methods=["GET", "POST"])
 def managed_config(site, kind):
     # A service file or an Apache config can start programs as root: administrators only

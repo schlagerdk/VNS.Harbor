@@ -111,6 +111,48 @@ class ConfirmTests(unittest.TestCase):
 		self.assertEqual(len(self.asked), 2)
 
 
+class WaitingTests(unittest.TestCase):
+	"""The filter above the sites: which have settings or data changed since they were last synced"""
+	def waits(self, entries, changed, differs=3, may=lambda source, action: True, kinds=("content",)):
+		self.asked = []
+
+		def allowed(config, source, destination):
+			if destination == "main":
+				raise ValueError("The main site does not receive settings")
+
+		def counted(site, source, destination, kind, prints):
+			self.asked.append((source, destination, kind))
+			return differs, "print"
+		ns = lifted({"sync_waits", "confirm_history"}, os=__import__("os"), WEB_ROOT="/var/www", target_ids=lambda root: ["prod", "stage"],
+			current_prints=lambda site, source: {"settings": "now"}, sync_differs=counted,
+			_data_sync_module=mock.Mock(settings_allowed=allowed, kinds=lambda config, source, destination: list(kinds)))
+		with mock.patch("harbor.core.system.System", lambda: None), mock.patch("harbor.environments.history.entries", lambda system, site: entries), \
+				mock.patch("harbor.environments.history.between", lambda system, site, source, destination, kinds, now:
+					{kind: {"last": {"ok": True}, "changed": changed.get(kind)} for kind in kinds}):
+			return ns["sync_waits"]("shop.example.com", may)
+
+	def test_settings_and_data_that_changed_wait(self):
+		entries = [{"from": "main", "to": "prod", "ok": True}]
+		self.assertEqual(self.waits(entries, {"settings": True, "content": True}), ["settings", "data"])
+		self.assertEqual(self.waits(entries, {"settings": False, "content": True}), ["data"])
+		self.assertEqual(self.asked, [("main", "prod", "content")], "what has not changed is not compared")
+
+	def test_nothing_waits_where_the_files_are_the_same_or_it_was_never_synced(self):
+		self.assertEqual(self.waits([{"from": "main", "to": "prod", "ok": True}], {"settings": True}, differs=0), [])
+		for entries in ([], [{"from": "main", "to": "prod", "ok": False}], [{"from": "main", "to": "gone", "ok": True}]):
+			self.assertEqual(self.waits(entries, {"settings": True}), [])
+			self.assertEqual(self.asked, [])
+
+	def test_one_known_to_wait_is_not_compared_again(self):
+		entries = [{"from": "main", "to": "prod", "ok": True}, {"from": "main", "to": "stage", "ok": True}]
+		self.assertEqual(self.waits(entries, {"settings": True}), ["settings"])
+		self.assertEqual(len(self.asked), 1)
+
+	def test_a_user_is_told_only_of_what_they_may_sync(self):
+		entries = [{"from": "main", "to": "prod", "ok": True}]
+		self.assertEqual(self.waits(entries, {"settings": True, "content": True}, may=lambda source, action: action == "sync_data"), ["data"])
+
+
 class DialogTests(unittest.TestCase):
 	def test_each_destination_says_it_is_checked_until_its_status_is_there(self):
 		source = (ROOT / "admin/static/app.js").read_text()

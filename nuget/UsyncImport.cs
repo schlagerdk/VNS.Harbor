@@ -67,7 +67,8 @@ public static class UsyncImport {
 				if (problems.Count < 20) {
 					problems.Add($"{action.Name}: {action.Message ?? action.Exception?.Message ?? "not imported"}");
 				}
-			} else if (action.Change > ChangeType.NoChange) {
+			// As uSync counts them: Hidden is only a deleted item's file passed over, said again at every import
+			} else if (action.Change > ChangeType.NoChange && action.Change < ChangeType.Hidden) {
 				changed++;
 				if (items.Count < 30) {
 					items.Add($"{action.Name} ({action.ItemType}, {action.Change})");

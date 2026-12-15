@@ -171,6 +171,12 @@ def without_apache_lock(text):
     return text.replace(SHELL, "").replace("harbor_apache ", "")
 
 
+def without_wake(text):
+    """Start, stop and restart on a server as the frozen scripts had them: without the site woken after a start
+    (lib/keep_alive.py, 1.6.16), which a stop leaves out"""
+    return re.sub(r"(?m)^# Started: asked until it answers, .*\nif \[\[ \$\{ACTION\} != stop \]\]; then\n\tsystemd-run .*keep_alive\.py --wake .*\nfi\n", "", text)
+
+
 def without_acme_folders(text):
     """A command or a script of harbor's as the frozen scripts had it: acme.sh without its folders (and without
     Apache's lock)"""

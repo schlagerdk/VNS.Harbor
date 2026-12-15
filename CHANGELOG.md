@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.17] - Unreleased
+
+### Added
+- Web Server: under the Umbraco filter, beside the versions, Settings to sync and Data to sync list the sites with changes since they were last synced, as the Sync dialog says it, also the members' on Harbor Master. They come a moment after the sites, and are only there while a site has something waiting. A site never synced, one on Windows, and an environment on another server as the sender are not counted.
+
+### Fixed
+- uSync's import (VNS.Harbor 18.4.0.8): a deleted data type or template whose file is still in the uSync folder is no longer counted as changed at every import ("2 items changed"). Changes are counted as uSync counts them.
+
 ## [1.6.16] - 2026-12-15
 
 ### Changed
