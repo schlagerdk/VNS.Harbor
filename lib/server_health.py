@@ -600,11 +600,25 @@ def mail_tried(path, now, error):
 
 
 # ---- what the admin shows
+def open_now(opened, current, settings):
+	"""The open alerts as it is now: a disk, memory or swap that is fine again (a disk made bigger) is not shown as wrong
+	until the next run, minutes later, and one still wrong says what it is now. Only shown: the run closes and mails them"""
+	wrong = problems(current, None, settings, {"memory_high": True})
+	shown = {}
+	for key, value in opened.items():
+		if check_of(key) not in ("disk", "memory", "swap"):
+			shown[key] = value
+		elif key in wrong:
+			shown[key] = {**value, "why": wrong[key]}
+	return shown
+
+
 def overview(state=STATE):
 	saved = read_json(Path(state) / "alerts.json", {})
-	return {"now": sample(state=state), "samples": read_json(Path(state) / "samples.json", []), "updates": read_json(Path(state) / "updates.json", None),
+	current, settings = sample(state=state), load_settings()
+	return {"now": current, "samples": read_json(Path(state) / "samples.json", []), "updates": read_json(Path(state) / "updates.json", None),
 			"sites": site_overview(read_json(Path(state) / "sites.json", []), sites_now(), int(time.time())),
-			"open": saved.get("open") or {}, "mail_error": saved.get("mail_error"), "installed": CRON.is_file(), "settings": load_settings()}
+			"open": open_now(saved.get("open") or {}, current, settings), "mail_error": saved.get("mail_error"), "installed": CRON.is_file(), "settings": settings}
 
 
 def install(cron=CRON):

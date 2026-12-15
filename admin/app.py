@@ -8524,6 +8524,18 @@ def api_history_cleanup():
     return jsonify(ok=True, **done, size=used)
 
 
+def wake_site(unit):
+    """A site or environment here asked until it answers, so its slow first request is not a visitor's. Beside this, which
+    does not wait for it nor fail with it (lib/keep_alive.py; nothing when keep-alive is turned off). Harbor itself is not"""
+    if unit == ADMIN_SITE:
+        return
+    try:
+        subprocess.run(["systemd-run", "--quiet", "--collect", "/usr/bin/python3", os.path.join(LIB_DIR, "keep_alive.py"), "--wake", unit],
+                       capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        app.logger.warning("Could not wake %s: %s", unit, exc)
+
+
 @app.route("/api/sites/<name>/service", methods=["POST"])
 def api_service(name):
     data = request.get_json(silent=True) or {}
@@ -8552,6 +8564,7 @@ def api_service(name):
     # down until started again here, each time (test.koegefestuge.dk on test-01)
     if action in ("start", "restart"):
         subprocess.run(["systemctl", "enable", service_name(unit)], capture_output=True, text=True, timeout=60)
+        wake_site(unit)
     return jsonify(ok=True)
 
 

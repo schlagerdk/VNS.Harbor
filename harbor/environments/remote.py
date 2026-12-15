@@ -208,6 +208,10 @@ else:
 
 SERVICE = r'''set -euo pipefail
 systemctl "${ACTION}" "${UNIT}.service"
+# Started: asked until it answers, so its slow first request is not a visitor's. Nothing waits for it
+if [[ ${ACTION} != stop ]]; then
+	systemd-run --quiet --collect /usr/bin/python3 /opt/harbor/current/lib/keep_alive.py --wake "${SITE}" >/dev/null 2>&1 || true
+fi
 '''
 
 LOGS = r'''set -euo pipefail

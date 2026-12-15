@@ -64,6 +64,7 @@ def restart_service(system, name):
     system.run("systemctl", "status", site.service_name, "--no-pager", check=False)
     if system.run("systemctl", "is-active", "--quiet", site.service_name, check=False).ok:
         system.say(f"OK: {site.service_name} is running")
+        wake(system, site.name)
     else:
         system.say(f"FAILED: {site.service_name} is not running. Last log lines:")
         system.run("journalctl", "-u", site.service_name, "-n", "20", "--no-pager", check=False)
@@ -93,6 +94,7 @@ def clear_logs(system, name):
     system.run("systemctl", "stop", site.service_name, check=False)
     shutil.rmtree(system.path(f"{working_folder(system, site)}/umbraco/Logs"), ignore_errors=True)
     system.run("systemctl", "start", site.service_name, check=False)
+    wake(system, site.name)
     system.run("systemctl", "status", site.service_name, "--no-pager", check=False)
 
 
@@ -289,6 +291,7 @@ def build_and_start(system, site, project, working, folder, configuration, envir
     system.run("systemctl", "status", unit, "--no-pager", check=False)
     if system.run("systemctl", "is-active", "--quiet", unit, check=False).ok:
         system.say(f"OK: {unit} is running")
+        wake(system, site.name)
         # The settings it brought imported by uSync, now that it runs (no import at startup since 1.0.92)
         if "Umbraco.Cms" in project.read_text(errors="replace"):
             from harbor.umbraco.backoffice import import_after_publish
@@ -297,6 +300,13 @@ def build_and_start(system, site, project, working, folder, configuration, envir
         system.say(f"FAILED: {unit} is not running. Last log lines:")
         system.run("journalctl", "-u", unit, "-n", "20", "--no-pager", check=False)
         raise Stop("", 1)
+
+
+def wake(system, name):
+    """The site asked until it answers, after a publish, a restart or its logs cleared, so its slow first request is not a
+    visitor's. Beside what started it, which does not wait for it; nothing is done when keep-alive is turned off
+    (lib/keep_alive.py)"""
+    system.run("systemd-run", "--quiet", "--collect", "/usr/bin/python3", str(LIB / "keep_alive.py"), "--wake", name, check=False)
 
 
 def run_built_dll(system, site, working, project):
@@ -337,6 +347,7 @@ else
 	echo "Nothing to delete: ${{_dir}} not found"
 fi
 systemctl start '{folder}'
+systemd-run --quiet --collect /usr/bin/python3 /opt/harbor/current/lib/keep_alive.py --wake '{folder}' >/dev/null 2>&1 || true
 systemctl status '{folder}' --no-pager
 '''
 
@@ -364,6 +375,9 @@ def clear_environment_logs(system, name, target="prod"):
         finally:
             # Always bring the site back up, also if deleting fails
             share.bring_online()
+        # IIS starts the app at its first request: asked for here, beside this, so it is not a visitor's
+        scheme = "http" if environment.HTTPS == "n" else "https"
+        system.run("systemd-run", "--quiet", "--collect", "curl", "-sS", "-o", "/dev/null", "--max-time", "180", f"{scheme}://{environment.BINDING}", check=False)
         return
     if environment.LOCAL_PATH:
         # Local folder: no service is managed, only the log folder is deleted

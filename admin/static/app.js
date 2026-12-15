@@ -14533,8 +14533,9 @@ function healthLine(data, server, label) {
 			el("strong", { textContent: item.value, style: item.level === "ok" ? "" : `color:${tone}` }), healthBar(item.percent, tone, item.limit),
 			el("small", { className: "health-line-detail", textContent: item.detail }));
 	});
-	const state = open.length === 1 ? el("span", { className: "tool-state bad", textContent: open[0][1].why })
-		: open.length ? el("span", { className: "tool-state bad", textContent: `${open.length} things need someone` })
+	// Short, as there is little room: the numbers are in its measures, the whole of it under the pointer
+	const state = open.length === 1 ? el("span", { className: "tool-state bad", textContent: HEALTH_NAMES[open[0][0].split(":")[0]], title: open[0][1].why })
+		: open.length ? el("span", { className: "tool-state bad", textContent: `${open.length} alerts`, title: open.map(([, item]) => item.why).join("\n") })
 		: el("span", { className: "tool-state ok", textContent: "Fine" });
 	return el("div", { className: "health-line" },
 		el("div", { className: "health-line-row" }, el("span", { className: "health-line-who" }, head, state),

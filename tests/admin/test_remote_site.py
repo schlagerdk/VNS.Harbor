@@ -124,7 +124,7 @@ class RemoteApiTests(unittest.TestCase):
             parse_prod=lambda root, target="prod": {"PROD_LOCAL_PATH": "", "PROD_FOLDER": "production.test"},
             site_arg=lambda data: "example.test",
         )
-        functions = {"error", "remote_command", "remote_status", "read_remote_status", "remote_site", "api_service", "api_logs", "build_command", "remote_fs",
+        functions = {"error", "remote_command", "remote_status", "read_remote_status", "remote_site", "api_service", "wake_site", "api_logs", "build_command", "remote_fs",
                      "service_environment", "server_aliases", "environment_info", "managed_config", "fs_list",
                      "server_files", "fs_root", "fs_path", "fs_relative"}
         nodes = [node for node in ast.parse(APP_SOURCE.read_text()).body
@@ -162,7 +162,9 @@ class RemoteApiTests(unittest.TestCase):
         for action in ("start", "restart"):
             ran.clear()
             self.assertEqual(self.client.post("/api/sites/example.test/service", json={"action": action}).status_code, 200)
-            self.assertEqual(ran, [["systemctl", action, "example.test"], ["systemctl", "enable", "example.test"]])
+            self.assertEqual(ran[:2], [["systemctl", action, "example.test"], ["systemctl", "enable", "example.test"]])
+            # And woken, so its slow first request is not a visitor's
+            self.assertEqual((ran[2][0], ran[2][-2:], len(ran)), ("systemd-run", ["--wake", "example.test"], 3))
         # Stopped: left as it is at boot
         ran.clear()
         self.client.post("/api/sites/example.test/service", json={"action": "stop"})

@@ -9,7 +9,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from contextlib import redirect_stderr
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from flask import Flask, jsonify, request
 
@@ -238,13 +238,25 @@ class KeepAliveTests(unittest.TestCase):
         self.assertIn("production-login.test: awake after 0s", output.getvalue())
         self.assertEqual(tries.get("4005"), 1)
         self.assertNotIn("4006", tries)
-        self.assertIn("slow.test: awake after 6s", output.getvalue())
+        self.assertIn("slow.test: awake after 2s", output.getvalue())
         # One that never answers is asked until the deadline, then given up on
         dead = helper.urllib.request.Request("http://127.0.0.1:4003/")
         now[0] = 0.0
         self.assertIsNone(helper.wake_one("dead.test", dead, opener, helper.WAKE_FOR, clock=lambda: now[0], pause=pause))
-        # Every 3 seconds from the start to the deadline, both asked
-        self.assertEqual(tries["4003"], helper.WAKE_FOR // 3 + 1)
+        # Every second from the start to the deadline, both asked
+        self.assertEqual(tries["4003"], helper.WAKE_FOR // helper.WAKE_EVERY + 1)
+
+    def test_one_site_or_environment_is_woken_after_its_publish(self):
+        self.site("one.test", "/usr/lib/dotnet/dotnet app.dll --urls http://127.0.0.1:4001")
+        self.site("two.test", "/usr/lib/dotnet/dotnet app.dll --urls http://127.0.0.1:4002")
+        (self.units / "staging-one.test.service").write_text(
+            "RootDirectory=/var/lib/vns-roots/staging-one.test\nExecStart=/usr/lib/dotnet/dotnet x.dll --urls http://localhost:4005\n")
+        (self.configs / "staging-one.test.conf").write_text("<VirtualHost *:80>\nServerName staging-one.test\n")
+        for name, port in (("one.test", "4001"), ("staging-one.test", "4005")):
+            with self.subTest(name=name), patch("sys.stdout", io.StringIO()):
+                opener = MagicMock()
+                self.assertTrue(helper.wake(self.web, self.units, self.configs, config=self.root / "none.json", opener=opener, only=name))
+                self.assertEqual([call.args[0].full_url for call in opener.open.call_args_list], [f"http://127.0.0.1:{port}/"])
 
     def test_the_sites_are_not_woken_while_keep_alive_is_off(self):
         config = self.root / "settings.json"

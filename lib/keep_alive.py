@@ -315,6 +315,8 @@ def environment_states(state=STATE, max_age=1800):
 # a few side by side; given up on after WAKE_FOR. Nothing is reported: the keep-alive job does that, as always
 WAKE_FOR = 10 * 60
 WAKE_SIDE_BY_SIDE = 6
+# Seconds between two tries: short, as its first request only starts the slow part once the app listens
+WAKE_EVERY = 1
 
 
 def wake_one(name, request, opener, deadline, clock=time.monotonic, pause=time.sleep):
@@ -332,16 +334,16 @@ def wake_one(name, request, opener, deadline, clock=time.monotonic, pause=time.s
                 return clock() - began
         except (OSError, urllib.error.URLError):
             pass
-        if clock() + 3 > deadline:
+        if clock() + WAKE_EVERY > deadline:
             return None
-        pause(3)
+        pause(WAKE_EVERY)
 
 
 def wake(web_root=Path("/var/www"), services=Path("/etc/systemd/system"), configs=Path("/etc/apache2/sites-available"),
-         config=CONFIG, opener=None, clock=time.monotonic, pause=time.sleep):
+         config=CONFIG, opener=None, clock=time.monotonic, pause=time.sleep, only=""):
     """Every .NET and Python site and environment here woken right after the server starts (harbor-wake.service), not when the
-    keep-alive job comes round: their first request is the slow one (Umbraco builds its caches and views). Not when
-    keep-alive is turned off. Whether every one answered"""
+    keep-alive job comes round: their first request is the slow one (Umbraco builds its caches and views). With only, that
+    one site or environment, after its publish. Not when keep-alive is turned off. Whether every one answered"""
     from concurrent.futures import ThreadPoolExecutor
     try:
         if not load(config)["enabled"]:
@@ -350,6 +352,7 @@ def wake(web_root=Path("/var/www"), services=Path("/etc/systemd/system"), config
     except (OSError, ValueError):
         pass
     opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    wanted = service_name(only) if only else ""
     sites = []
     seen = set()
     for folder in sorted(web_root.iterdir()) if web_root.is_dir() else []:
@@ -357,6 +360,8 @@ def wake(web_root=Path("/var/www"), services=Path("/etc/systemd/system"), config
             continue
         try:
             unit = service_name(folder.name)
+            if wanted and unit != wanted:
+                continue
             command = dynamic_command(services / (unit + ".service"))
             if command:
                 seen.add(unit)
@@ -368,7 +373,7 @@ def wake(web_root=Path("/var/www"), services=Path("/etc/systemd/system"), config
     for service in sorted(services.glob("*.service")) if services.is_dir() else []:
         unit = service.name[:-len(".service")]
         try:
-            if unit in seen or not re.search(r"(?m)^RootDirectory=/var/lib/vns-roots/", service.read_text(encoding="utf-8")):
+            if unit in seen or wanted and unit != wanted or not re.search(r"(?m)^RootDirectory=/var/lib/vns-roots/", service.read_text(encoding="utf-8")):
                 continue
             command = dynamic_command(service)
             if command and (configs / (unit + ".conf")).is_file():
@@ -452,15 +457,16 @@ def install(config=CONFIG, cron=Path("/etc/cron.d/vns-keep-alive")):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true")
-    parser.add_argument("--wake", action="store_true", help="wake every site now, each asked until it answers (run after the server starts)")
+    parser.add_argument("--wake", nargs="?", const="", metavar="SITE",
+                        help="wake every site now, each asked until it answers (run after the server starts), or one site (after its publish)")
     parser.add_argument("--test-report", action="store_true", help="check every site now, mail a test report, and print it as JSON")
     args = parser.parse_args()
     try:
         if args.install:
             install()
             return 0
-        if args.wake:
-            return 0 if wake() else 1
+        if args.wake is not None:
+            return 0 if wake(only=args.wake) else 1
         if args.test_report:
             found = []
             warm_sites(results=found)

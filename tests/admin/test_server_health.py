@@ -83,6 +83,14 @@ class ServerHealthTests(unittest.TestCase):
 		self.assertIn("Still:", self.sent[1][2], "the update still waits")
 		self.assertIn("<!doctype html>", self.sent[1][3])
 
+	def test_a_disk_made_bigger_is_fine_at_once_not_at_the_next_sample(self):
+		# The disk said 69.5 % in red, with "/ is 88 % full" beside it, until the job ran again
+		opened = {"disk:/": {"why": "/ is 88 % full, 2.2 GB free", "since": 5}, "updates": {"why": "3 updates waiting", "since": 6}}
+		self.assertEqual(health.open_now(opened, sample(10, disk=69.5), ON), {"updates": opened["updates"]})
+		# Still past its limit: what it is now, and since when as before
+		still = health.open_now(opened, sample(10, disk=95.0), ON)["disk:/"]
+		self.assertEqual((still["since"], "95 % full" in still["why"]), (5, True))
+
 	def test_memory_past_its_limit_once_is_a_peak_twice_is_told(self):
 		quiet = {**UPDATES, "security": 0, "count": 0}
 		self.run_at(1000, updates=quiet, memory=95)

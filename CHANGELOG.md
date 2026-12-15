@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.16] - Unreleased
+
+### Changed
+- A C# or Umbraco site, and an environment of one on Linux, is woken as soon as it is published, as every site is when its server starts: it is asked until it answers, so the slow first request is not a visitor's. It slept until someone visited it or keep-alive came round. The publish does not wait for it, and nothing is woken where keep-alive is turned off. An environment on another server needs this version of Harbor there too.
+- Start, Restart and Clear logs wake the site in the same way, also an environment on another Linux server. On Windows, Clear logs does.
+
+### Fixed
+- Health: a disk that was almost full and is made bigger is fine at once. Its size was right, but it stayed red with its alert beside it until the next sample, up to 5 minutes later. The alert beside a server's name is short and no longer cut off; its numbers are under the pointer.
+
 ## [1.6.15] - 2026-12-15
 
 ### Fixed

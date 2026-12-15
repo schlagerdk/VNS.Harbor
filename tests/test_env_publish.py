@@ -174,6 +174,37 @@ esac
                 self.assertEqual((server.root / "remote/var/www/shop.dk/appsettings.json").read_text() == "{}", not first)
 
 
+class WakeTests(unittest.TestCase):
+    def test_an_environment_is_woken_after_its_publish_and_never_stops_it(self):
+        from harbor.environments.publish import START
+        lines = START.splitlines()
+        wake = next(index for index, line in enumerate(lines) if "keep_alive.py" in line)
+        self.assertTrue(lines[wake].startswith("systemd-run --quiet --collect "))
+        self.assertIn('--wake "${SITE}"', lines[wake])
+        self.assertTrue(lines[wake].endswith("|| true"), "a server that cannot wake it is published to all the same")
+        self.assertGreater(wake, next(index for index, line in enumerate(lines) if line.startswith("systemctl start ")))
+
+    def test_started_restarted_or_its_logs_cleared_on_another_server(self):
+        """What is sent, run with programs that only say they ran: woken after a start, never after a stop"""
+        from harbor.environments.remote import SERVICE
+        from harbor.sites.tools import CLEAR_REMOTE_LOGS
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("systemctl", "systemd-run"):
+                path = Path(folder, name)
+                # A server that cannot wake it: what was asked for goes on all the same
+                path.write_text(f'#!/bin/bash\necho "{name} $*" >>"{folder}/log"\n' + ("exit 1\n" if name == "systemd-run" else ""))
+                path.chmod(0o755)
+            for script, action, woken in ((SERVICE, "restart", True), (SERVICE, "start", True), (SERVICE, "stop", False),
+                                          (CLEAR_REMOTE_LOGS.format(folder="shop.dk"), "", True)):
+                with self.subTest(action=action):
+                    Path(folder, "log").write_text("")
+                    result = subprocess.run(["bash", "-s"], input=script, capture_output=True, text=True,
+                                            env=os.environ | {"PATH": f"{folder}:{os.environ['PATH']}", "ACTION": action, "UNIT": "shop.dk", "SITE": "shop.dk"})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    ran = Path(folder, "log").read_text().splitlines()
+                    self.assertEqual(any(line.startswith("systemd-run ") and line.endswith("--wake shop.dk") for line in ran), woken, ran)
+
+
 class BuildConfigurationTests(unittest.TestCase):
     def test_as_the_main_site_by_its_environment(self):
         """mhs on linux-01: Test was published as Release, as every environment was"""

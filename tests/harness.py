@@ -181,9 +181,10 @@ def without_acme_folders(text):
 
 def harbor_commands(system):
     """harbor's commands as the script's are compared: the apache folder as APACHE. Without the service's security
-    settings (lib/harden_service.py), a step harbor has that the scripts never did, and without acme.sh's folders."""
+    settings (lib/harden_service.py) and the site woken after a publish (lib/keep_alive.py), steps harbor has that the
+    scripts never did, and without acme.sh's folders."""
     return [without_acme_folders(line.replace(str(APACHE), "APACHE").replace(str(system.root), "")) for line in system.commands
-            if "harden_service.py" not in line]
+            if "harden_service.py" not in line and "keep_alive.py --wake" not in line]
 
 
 def without_temporary(commands):
@@ -206,6 +207,8 @@ def as_frozen(script):
     script = script.replace(today + "\ndir=${ROOT}\n", "dir=${ROOT}\n").replace(today, "source /vns/apache/lib/common.sh").replace("Run harbor server init there first.", "Run apache/init.sh there first.")
     # The service's security settings (lib/harden_service.py) are a step harbor has that the script never did
     script = re.sub(r'(?m)^python3 "\$\{_apacheDir\}/lib/harden_service\.py" .*\n', "", script)
+    # Nor did it wake the site after a publish (lib/keep_alive.py)
+    script = re.sub(r'(?m)^# Asked until it answers, .*\nsystemd-run .*keep_alive\.py" --wake .*\n', "", script)
     # As its service running the dll the build has now, after a project renamed (Rename…): another step it never did
     script = re.sub(r"(?ms)^# The project renamed on the main site \(Rename…\).*?^fi\n", "", script)
     script = without_acme_folders(script)

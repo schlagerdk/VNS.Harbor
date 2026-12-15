@@ -3180,7 +3180,7 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .field-missing, .field-missing:focus, .field-missing:focus-visible { border-color: var(--red) !important; box-shadow: 0 0 0 3px rgba(248, 81, 73, .18) !important; outline: none; }
 .tool-state { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
 	color: var(--muted); background: var(--hover); }
-.tool-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.tool-state::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .tool-state.ok { color: var(--green); background: rgba(63, 185, 80, .12); }
 .tool-state.warn { color: #d29922; background: rgba(210, 153, 34, .13); }
 .tool-state.bad { color: var(--red); background: rgba(248, 81, 73, .12); }

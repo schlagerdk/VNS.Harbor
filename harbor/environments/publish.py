@@ -302,6 +302,8 @@ chown -R www-data:www-data "${dir}"
 python3 "${_apacheDir}/lib/sql_startup.py" "${SITE}"
 python3 "${_apacheDir}/lib/harden_service.py" "$(python3 "${_apacheDir}/lib/domain_names.py" "${SITE}" unit)" || true
 systemctl start "$(python3 "${_apacheDir}/lib/domain_names.py" "${SITE}" unit)"
+# Asked until it answers, so its slow first request is not a visitor's; beside the publish, which does not wait for it
+systemd-run --quiet --collect /usr/bin/python3 "${_apacheDir}/lib/keep_alive.py" --wake "${SITE}" >/dev/null 2>&1 || true
 sleep 2
 systemctl status "$(python3 "${_apacheDir}/lib/domain_names.py" "${SITE}" unit)" --no-pager
 '''

@@ -115,6 +115,10 @@ class SiteToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.new.root / "var/www/shop.dk/App_Plugins").exists())
         self.assertTrue(any("dotnet publish Shop.csproj -c Release -p:PublishDir=_publish" in line for line in system.commands))
+        # Woken once it runs, beside the publish: it slept until its first visitor
+        woken = [index for index, line in enumerate(system.commands) if line.startswith("systemd-run ") and line.endswith("lib/keep_alive.py --wake shop.dk")]
+        self.assertEqual(len(woken), 1, system.commands)
+        self.assertGreater(woken[0], system.commands.index("systemctl start shop.dk"))
 
 
 class ConfigurationTests(unittest.TestCase):
