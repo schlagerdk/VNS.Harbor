@@ -10750,11 +10750,17 @@ HARBOR_AI_WAIT = 10
 
 def umbraco_ai_folder(site, env):
     """The folder Harbor AI works in from an environment's Umbraco, or "" where it is not offered: only a site that is
-    this Harbor's own, here, not locked, and never one that runs as Production"""
-    if site == ADMIN_SITE or managed_by(site) or site_lock(site) or env_lock(site, env):
-        return ""
-    folder = history_folders(site).get(env)
-    return folder if folder and environment_name(site, env).lower() != "production" else ""
+    this Harbor's own, here, and not locked. Production too: whether to have it there is the administrator's to choose"""
+    return "" if umbraco_ai_why(site, env) else history_folders(site).get(env) or ""
+
+
+def umbraco_ai_why(site, env):
+    """Why Harbor AI cannot be turned on in an environment's Umbraco, as Backoffice login… says it; nothing where it can"""
+    if site == ADMIN_SITE or managed_by(site):
+        return "This site is managed from another server: Harbor AI is turned on there."
+    if site_lock(site) or env_lock(site, env):
+        return "It is locked: unlock it to turn on Harbor AI in Umbraco."
+    return "" if history_folders(site).get(env) else "Harbor AI in Umbraco is only for an environment on this server."
 
 
 def umbraco_ai_user(site, env):
@@ -11120,7 +11126,7 @@ def api_backoffice_user(name):
     system = System()
     if request.method == "GET":
         return jsonify(user=backoffice.backoffice_user(system, site, environment), package=backoffice.uses_package(system, _harbor_site(site)),
-                       ai={"offered": bool(umbraco_ai_folder(site, environment)), "mode": ai.mode(system, site, environment),
+                       ai={"offered": bool(umbraco_ai_folder(site, environment)), "why": umbraco_ai_why(site, environment), "mode": ai.mode(system, site, environment),
                            "links": [{**item, "user": access.label(cfg, item["user"]) or "a removed user"} for item in ai.links(system, site, environment)]})
     data = request.get_json(silent=True) or {}
     user = data.get("user", "")
@@ -11130,7 +11136,7 @@ def api_backoffice_user(name):
     if wanted is not None and wanted not in ("", *ai.MODES):
         abort(400, "Invalid choice")
     if wanted and not umbraco_ai_folder(site, environment):
-        return error("Harbor AI is not offered in this site's Umbraco.", 400)
+        return error(umbraco_ai_why(site, environment), 400)
     if wanted and not user.strip():
         return error("Harbor AI in Umbraco needs the Umbraco user the Backend button logs in as.", 400)
     # Saving connects the site to this Harbor: never one managed from another server, which knows it and its token

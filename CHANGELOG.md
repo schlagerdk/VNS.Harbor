@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.2] - 2026-12-15
+
+### Changed
+- Harbor AI in Umbraco can be turned on for an environment that runs as Production too: it was left out, also on a site whose main site is Production. Backoffice login… says that what it changes there is live at once, and where Harbor AI cannot be turned on (a locked site, an environment on another server) it says why instead of leaving the choice out.
+
+### Fixed
+- Escape hid the window of a task that still ran, as if it had stopped (an Escape meant for a screenshot tool was enough). It stays until the task is done or Run in background is clicked; Escape still closes a finished one.
+
 ## [1.6.1] - 2026-12-15
 
 ### Fixed

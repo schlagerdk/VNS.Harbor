@@ -30,7 +30,7 @@ class HarborApiAiTests(unittest.TestCase):
 		self.addCleanup(folder.cleanup)
 		self.system = RecordingSystem(root=Path(folder.name))
 		self.app, self.g = Flask(__name__), g
-		names = {"harbor_api_ai", "umbraco_ai_user", "umbraco_ai_folder", "ai_given", "HARBOR_AI", "HARBOR_AI_WAIT",
+		names = {"harbor_api_ai", "umbraco_ai_user", "umbraco_ai_folder", "umbraco_ai_why", "ai_given", "HARBOR_AI", "HARBOR_AI_WAIT",
 				 "umbraco_ai_path", "umbraco_ai_files", "umbraco_ai_file", "UMBRACO_AI_SKIP", "UMBRACO_AI_SKIP_FILES", "harbor_changes_running", "history_skip"}
 		tree = ast.parse((ROOT / "admin/app.py").read_text())
 		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
@@ -158,16 +158,19 @@ class HarborApiAiTests(unittest.TestCase):
 		anna["sites"][SITE]["actions"] = ["ai"]
 		self.assertTrue(self.call()[1]["available"])
 
-	def test_never_in_production_nor_on_a_locked_or_managed_site(self):
+	def test_also_in_production_but_not_on_a_locked_or_managed_site(self):
+		"""Production was left out without a word: a site whose main site is Production had no choice in Backoffice login…"""
 		ai.set_mode(self.system, SITE, "main", "any")
 		self.login()
 		self.assertTrue(self.call()[1]["available"])
 		self.environment = "Production"
-		self.assertFalse(self.call()[1]["available"])
-		self.assertEqual(self.login()[0], 403)
-		self.environment = "Development"
+		self.assertTrue(self.call()[1]["available"])
+		self.assertEqual(self.login()[0], 200)
+		self.assertEqual(self.ns["umbraco_ai_why"](SITE, "main"), "")
 		self.locked = {"by": "anna"}
 		self.assertFalse(self.call()[1]["available"])
+		self.assertEqual(self.login()[0], 403)
+		self.assertIn("locked", self.ns["umbraco_ai_why"](SITE, "main"))
 		self.locked, self.managed = None, {"host": "other.example.com"}
 		self.assertFalse(self.call()[1]["available"])
 

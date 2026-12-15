@@ -132,8 +132,8 @@ It is off until a Harbor administrator turns it on for the environment, in **Bac
 - **Any login**: also for an ordinary login as the Umbraco user who came from Harbor before. Whoever can log in as that
   user then has that Harbor user's AI on the site, so use a personal user with two-factor login.
 
-No other Umbraco user sees the tab, administrators neither, and Harbor refuses their calls. It is not offered for an
-environment that runs as Production or that is on another server than Harbor.
+No other Umbraco user sees the tab, administrators neither, and Harbor refuses their calls. It is not offered for a
+locked site or an environment on another server than Harbor. In Production, what it changes is live at once.
 
 ## Requirements
 

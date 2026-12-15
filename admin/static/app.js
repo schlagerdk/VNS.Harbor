@@ -2796,12 +2796,12 @@ async function backofficeLoginDialog(site, env) {
 	const url = `/api/sites/${encodeURIComponent(site.name)}/backoffice-user?target=${encodeURIComponent(target)}`;
 	const current = await api(url);
 	const field = el("input", { name: "user", value: current.user || "", placeholder: "name@example.com", spellcheck: false });
-	const ai = umbracoAiChoice(site, target, current, field);
+	const ai = umbracoAiChoice(site, target, current, field, environmentLabel(site, env) === "Production");
 	openFormDialog({ icon: "key", title: `Backoffice login · ${environmentLabel(site, env)}`, ok: "Save",
 		text: current.package
 			? "The Backend button logs straight in as this Umbraco user, with a link that works once. Leave it empty to open the backoffice's own login."
 			: `${siteLabel(site)} does not have the VNS.Harbor package yet. Add it to the project and publish, then the Backend button can log straight in as this Umbraco user.`,
-		fields: [el("label", {}, "Umbraco user", field), ...(ai ? [ai.part] : [])],
+		fields: [el("label", {}, "Umbraco user", field), ...(ai ? [ai.part] : umbracoAiWhy(current))],
 		submit: async () => {
 			const user = field.value.trim();
 			await api(url, { json: { user, ...(ai ? { ai: user ? ai.chosen() : "" } : {}) } });
@@ -2809,14 +2809,16 @@ async function backofficeLoginDialog(site, env) {
 		} });
 }
 // Harbor AI in that Umbraco (phase 18): off, only for a login that came from Harbor, or also for the linked user's ordinary
-// login, with what that means; and who is linked, each with Unlink. Only where Harbor offers it (never in Production), and
-// with a user to log in as. What it says follows what is chosen
+// login, with what that means; and who is linked, each with Unlink. Only where Harbor offers it (else why not, in its
+// place), and with a user to log in as. What it says follows what is chosen, and in Production that it is live
 const UMBRACO_AI = [["", "Off", "Not in Umbraco"], ["harbor", "Through Harbor", "With the Backend button"], ["any", "Any login", "As the linked user"]];
 const UMBRACO_AI_SAYS = {
 	harbor: "The Harbor AI tab is there for you when you open Umbraco with the Backend button, for up to 12 hours or until you log out. Other Umbraco users never see it.",
 	any: "Also when you log in to Umbraco itself, once you have opened it with the Backend button. Whoever can log in as that Umbraco user then has your AI on this site, also an administrator who resets its password: use a personal user with two-factor login.",
 };
-function umbracoAiChoice(site, target, current, field) {
+const umbracoAiWhy = (current) => current.package && current.ai?.why
+	? [el("div", { className: "samba-field umbraco-ai" }, el("span", { className: "samba-field-label", textContent: "Harbor AI in Umbraco" }), el("p", { className: "hint", textContent: current.ai.why }))] : [];
+function umbracoAiChoice(site, target, current, field, live) {
 	if (!current.package || !current.ai?.offered) return null;
 	const inputs = UMBRACO_AI.map(([value]) => el("input", { type: "radio", name: "umbraco_ai", value, checked: value === current.ai.mode }));
 	const chosen = () => inputs.find((input) => input.checked)?.value || "";
@@ -2829,7 +2831,7 @@ function umbracoAiChoice(site, target, current, field) {
 	const draw = () => {
 		part.hidden = !field.value.trim();
 		says.hidden = !chosen();
-		says.textContent = UMBRACO_AI_SAYS[chosen()] || "";
+		says.textContent = (UMBRACO_AI_SAYS[chosen()] || "") + (live ? " This is Production: what it changes is live at once." : "");
 		linked.hidden = !chosen() || !links.length;
 		linked.replaceChildren(...links.map((link) => {
 			const unlink = tonedButton("Unlink", "x", "red", () => run(() => busyClick(unlink, async () => {
@@ -10389,10 +10391,13 @@ $("#task-close").onclick = () => {
 	if (t && t.exited && terminals[t.id]) t.remove();
 };
 taskDialog.addEventListener("cancel", (event) => {
-	// Escape hides a running task, and closes a finished one
+	// Escape closes a finished task. One that runs stays: only Run in background hides it, as an Escape meant for something
+	// else (a screenshot tool) looked as if the task had stopped
 	event.preventDefault();
-	(taskShown?.exited ? $("#task-close") : $("#task-background")).click();
+	if (taskShown?.exited) $("#task-close").click();
 });
+// The browser closes a dialog by itself at a second Escape, whatever the first was answered: shown again
+taskDialog.addEventListener("close", () => { if (taskShown && !taskDialog.open) taskDialog.showModal(); });
 
 function fitActive() {
 	const t = terminals[activeTerminal];
