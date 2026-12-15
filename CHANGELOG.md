@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.13] - Unreleased
+
+### Added
+- Proxmox: New template… on its card makes one more template from Ubuntu's newest cloud image. It could only be made where Proxmox had none. It can be given a name of its own; without one it is named after Ubuntu's version, numbered where that name is taken. New VM lists them all.
+
+### Changed
+- Proxmox, New VM: the same low window in parts as New template's, with shorter texts.
+- Making a template: the root password its VMs get on Proxmox's console is called that in the window (it was "Root's console login"), apart from Proxmox's own login. The window is in parts under headings (the template, its node, network, storage and Proxmox's login), with nodes and bridges side by side, so it is lower and easier to read.
+
+### Fixed
+- Proxmox: a template Harbor makes has the CPU type host. Harbor asked for none, and Proxmox then gave it kvm64, which hides AES, SSE4 and AVX from the VMs made from it. New VM gives host too where its template has kvm64 or no type; another type chosen is kept. VMs there already are not changed.
+
 ## [1.6.12] - 2026-12-15
 
 ### Fixed

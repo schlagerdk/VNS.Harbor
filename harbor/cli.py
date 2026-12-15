@@ -537,7 +537,7 @@ def _servers(args, system):
             raise Stop("No Proxmox cluster is connected (Servers, Proxmox).")
         proxmox.make_template(system, settings, {"node": args.node, "storage": args.storage, "disk_storage": args.disk_storage, "vmid": args.vmid,
                                                   "bridge": args.bridge, "disk": args.disk, "address": args.address, "gateway": args.gateway,
-                                                  "cipassword": os.environ.get("HARBOR_TEMPLATE_PASSWORD", "")},
+                                                  "name": args.called, "cipassword": os.environ.get("HARBOR_TEMPLATE_PASSWORD", "")},
                               os.environ.get("HARBOR_PROXMOX_LOGIN", "root@pam"), os.environ.get("HARBOR_PROXMOX_PASSWORD", ""))
     elif args.command == "setup":
         from harbor.server.server_move import setup
@@ -1627,7 +1627,8 @@ def parser():
     command.set_defaults(handler=_servers)
     command = other.add_parser("proxmox-template", help="Ubuntu's newest cloud image made a template in Proxmox, its image deleted after (root's "
                                                         "login from HARBOR_PROXMOX_LOGIN and HARBOR_PROXMOX_PASSWORD)")
-    command.add_argument("name", help="the template's name, as Harbor gives it (ubuntu-2604-template)")
+    command.add_argument("name", help="what it is made from (ubuntu)")
+    command.add_argument("--called", default="", help="the template's name in Proxmox (none: ubuntu-2604-template, numbered where there is one)")
     command.add_argument("--node", required=True)
     command.add_argument("--storage", required=True, help="where the image is fetched to (it is let hold images to import)")
     command.add_argument("--disk-storage", required=True, help="where the template's disk is")

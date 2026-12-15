@@ -9387,9 +9387,12 @@ def servers_command(data):
         address, gateway = str(data.get("address") or "").strip(), str(data.get("gateway") or "").strip()
         if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?", address) or not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", gateway):
             abort(400, "Give an address it may have while it is made ready, and its gateway")
+        called = str(data.get("template_name") or "").strip()
+        if called and not proxmox.NAME.fullmatch(called):
+            abort(400, "Give it a name of lower case letters, digits and -, such as ubuntu-2604-web")
         return (f"Make a template ({name})", harbor + ["proxmox-template", name, "--node", data["node"], "--storage", data["storage"],
                 "--disk-storage", data["disk_storage"], "--vmid", str(vmid), "--bridge", data["bridge"], "--disk", str(disk),
-                "--address", address, "--gateway", gateway],
+                "--address", address, "--gateway", gateway, *(["--called", called] if called else [])],
                 {"HARBOR_PROXMOX_LOGIN": login, "HARBOR_PROXMOX_PASSWORD": password,
                  # Root's password on the template's console (and its clones'), where one is given
                  **({"HARBOR_TEMPLATE_PASSWORD": data["console_password"]} if isinstance(data.get("console_password"), str)

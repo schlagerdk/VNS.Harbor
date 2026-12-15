@@ -117,6 +117,8 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(config["ipconfig0"], "ip=10.0.0.15/24,gw=10.0.0.1")
 		self.assertEqual(config["memory"], 16384)
 		self.assertEqual(config["sockets"], 2)
+		# Its template has no CPU type, which Proxmox's API makes kvm64: the node's own instead
+		self.assertEqual(config["cpu"], "host")
 		# Its hotplug is its template's, which has none: nothing of it set, its cores those chosen
 		self.assertEqual(config["cores"], 8)
 		self.assertNotIn("vcpus", config)
@@ -758,6 +760,8 @@ class TemplateTests(unittest.TestCase):
 		self.assertEqual((made["ciuser"], made["ipconfig0"], made["pool"]), ("root", "ip=192.168.0.11/24,gw=192.168.0.1", "harbor"))
 		self.assertIn("AAAAharbor", urllib.parse.unquote(made["sshkeys"]))
 		self.assertNotIn("cipassword", made, "no console password unless one is given")
+		# The node's own CPU: Proxmox's API gives kvm64 where none is asked for
+		self.assertEqual(made["cpu"], "host")
 		# No hotplug of CPUs or memory (1.0.267): Proxmox's own
 		self.assertNotIn("hotplug", made)
 		self.assertNotIn("numa", made)
@@ -779,6 +783,37 @@ class TemplateTests(unittest.TestCase):
 			sleep=lambda seconds: None)
 		made = next(body for method, path, body in fake.calls if path == "/nodes/pve01/qemu" and method == "POST")
 		self.assertEqual(made["cipassword"], "s3cret-console")
+
+	def test_a_clone_of_a_kvm64_template_gets_the_nodes_cpu(self):
+		self.assertEqual(proxmox.cpu_type({}), {"cpu": "host"})
+		self.assertEqual(proxmox.cpu_type({"cpu": "kvm64"}), {"cpu": "host"})
+		self.assertEqual(proxmox.cpu_type({"cpu": "cputype=kvm64,flags=+aes"}), {"cpu": "host,flags=+aes"})
+		# One chosen is left
+		for chosen in ("host", "x86-64-v2-AES", "cputype=x86-64-v3,flags=+aes"):
+			self.assertEqual(proxmox.cpu_type({"cpu": chosen}), {})
+
+	def named(self, existing, **values):
+		"""The name a template is made with where Proxmox has these names already"""
+		fake = self.Fake()
+		answer = fake.request
+
+		def request(method, path, body=None):
+			if path == "/cluster/resources?type=vm":
+				return 200, "OK", json.dumps({"data": [{"type": "qemu", "vmid": 9000 + index, "node": "pve01", "template": 1, "name": name}
+					for index, name in enumerate(existing)]})
+			return answer(method, path, body)
+		fake.request = request
+		proxmox.make_template(RecordingSystem(root=Path(tempfile.mkdtemp())), SETTINGS, {**self.VALUES, **values}, "root@pam", "s3cret", connection=fake,
+			fetch=self.fetch, sleep=lambda seconds: None)
+		return next(body for method, path, body in fake.calls if path == "/nodes/pve01/qemu" and method == "POST")["name"]
+
+	def test_one_more_template_has_a_name_of_its_own(self):
+		from harbor.core.system import Stop
+		self.assertEqual(self.named(["other"]), "ubuntu-2604-template")
+		self.assertEqual(self.named(["ubuntu-2604-template", "ubuntu-2604-template-2"], vmid=9002), "ubuntu-2604-template-3")
+		self.assertEqual(self.named(["ubuntu-2604-template"], vmid=9001, name="ubuntu-web"), "ubuntu-web")
+		with self.assertRaisesRegex(Stop, "already"):
+			self.named(["ubuntu-web"], vmid=9001, name="ubuntu-web")
 
 	def test_a_storage_that_holds_images_already_is_left(self):
 		self.assertNotIn(("PUT", "/storage/local"), self.make(self.Fake(content="iso,import")))

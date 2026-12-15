@@ -195,6 +195,13 @@ check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, disks:
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_one_more_templates_id_is_the_first_free_from_9000(self):
+        source = APP.read_text()
+        code = source[source.index("function templateId("):source.index("// A template made where Proxmox has none")]
+        harness = "console.log(templateId(new Set([101])), templateId(new Set([9000, 9001, 9003])));"
+        result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), "9000 9002", result.stderr)
+
     def test_a_new_vms_disk_has_no_smallest_but_its_templates(self):
         source = APP.read_text()
         words = source[source.index("function newVmDiskProblem("):source.index("async function askNewVm(")]

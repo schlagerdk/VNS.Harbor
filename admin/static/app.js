@@ -26591,7 +26591,8 @@ async function proxmoxCard() {
 			toolRow("Pool", proxmoxSettings.pool || "None: new VMs are in no pool", { on: Boolean(proxmoxSettings.pool) }),
 			toolRow("Certificate", `${proxmoxSettings.fingerprint.slice(0, 23)}…`, { on: reached }),
 			...(reached ? [] : [toolRow("Error", proxmoxSettings.error, { full: true })])] : [],
-		actions: [...(reached ? [tonedButton("New VM…", "plus", "green", () => run(askNewVm))] : []),
+		actions: [...(reached ? [tonedButton("New VM…", "plus", "green", () => run(askNewVm)),
+			tonedButton("New template…", "package", "green", () => run(askNewTemplate))] : []),
 			tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "cloud", configured ? "blue" : "green", askProxmox),
 			...(configured ? [tonedButton("Remove…", "trash", "red", () => run(removeProxmox))] : [])] });
 	card.classList.add("tool-card-wide");
@@ -26724,10 +26725,28 @@ function pickCards(name, items, icon, label, chosen = "", onpick = null) {
 	draw();
 	return [box, field];
 }
-// A template made where Proxmox has none: Ubuntu's newest cloud image fetched by a node, a VM made from it with a
+// A part of New VM's and New template's window: its heading, and what is chosen in it
+function formPart(title, ...body) {
+	return el("section", { className: "tpl-part" }, el("div", { className: "ns-section", textContent: title }), ...body);
+}
+// One more template, from the Proxmox card: New VM then has them all to choose among
+async function askNewTemplate() {
+	const choices = await openLoadingDialog({ icon: "cloud", title: "New template", waiting: "Asking Proxmox for its nodes and storage…" },
+		() => api("/api/proxmox/choices"));
+	if (!choices) return;
+	delete formDialog.dataset.loading;
+	askProxmoxTemplate(choices, { extra: true });
+}
+// The VM ID suggested for a template: 9000, or the first free one after it
+function templateId(taken) {
+	let id = 9000;
+	while (taken.has(id)) id += 1;
+	return id;
+}
+// A template made where Proxmox has none, or one more (extra): Ubuntu's newest cloud image fetched by a node, a VM made from it with a
 // cloud-init drive and the guest agent, made a template, the image deleted after. Root's login once (fetching a file to
 // a node is beyond Harbor's own role), in the task's environment only
-function askProxmoxTemplate(choices) {
+function askProxmoxTemplate(choices, { extra = false } = {}) {
 	const size = (bytes) => bytes >= 2 ** 40 ? `${(bytes / 2 ** 40).toFixed(1)} TB` : `${Math.round(bytes / 2 ** 30)} GB`;
 	const storageCards = (node, wanted, name, label) => {
 		const listed = (choices.storages?.[node] || []).filter((item) => wanted(item));
@@ -26740,7 +26759,7 @@ function askProxmoxTemplate(choices) {
 			"archive", label, first);
 	};
 	const nodeNames = choices.nodes;
-	const [nodes, node] = pickCards("tpl_node", nodeNames.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node", nodeNames[0] || "", () => drawStorage());
+	const [nodes, node] = pickCards("tpl_node", nodeNames.map((name) => ({ value: name, title: name, sub: "" })), "server", "Node", nodeNames[0] || "", () => drawStorage());
 	const storageBox = el("div"), diskBox = el("div");
 	let storage, diskStorage;
 	const drawStorage = () => {
@@ -26754,11 +26773,13 @@ function askProxmoxTemplate(choices) {
 	// While it is made ready it has a passing address on the bridge: suggested from its network, as New VM does
 	const tplAddress = el("input", { name: "tpl_address", autocomplete: "off", spellcheck: false, required: true, placeholder: "192.0.2.15", pattern: "\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?" });
 	const tplGateway = el("input", { name: "tpl_gateway", autocomplete: "off", spellcheck: false, required: true, placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" });
-	const [bridges, bridge] = pickCards("tpl_bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "Network bridge" })), "link", "Bridge", choices.bridges[0] || "",
+	const [bridges, bridge] = pickCards("tpl_bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "" })), "link", "Bridge", choices.bridges[0] || "",
 		(picked) => suggestOnBridge(choices, picked, tplAddress, tplGateway));
 	if (bridge.value) suggestOnBridge(choices, bridge.value, tplAddress, tplGateway);
 	const taken = new Set((choices.guests || []).map((item) => item.vmid));
-	const vmid = el("input", { name: "tpl_vmid", type: "number", min: 100, step: 1, inputMode: "numeric", required: true, value: String(taken.has(9000) ? choices.next_id : 9000) });
+	const vmid = el("input", { name: "tpl_vmid", type: "number", min: 100, step: 1, inputMode: "numeric", required: true, value: String(templateId(taken)) });
+	const tplName = el("input", { name: "tpl_name", autocomplete: "off", spellcheck: false, autocapitalize: "off", maxLength: 63, pattern: "[a-z0-9][a-z0-9\\-]{0,62}", placeholder: "Optional" });
+	tplName.oninput = () => { tplName.value = tplName.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-"); };
 	const ignore = { autocomplete: "off", spellcheck: false, "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" };
 	const login = el("input", { name: "tpl_login", type: "text", ...ignore, autocapitalize: "off", value: "root@pam", required: true });
 	const password = el("input", { name: "tpl_root_password", type: "password", ...ignore, placeholder: "Used once, never kept", required: true });
@@ -26767,25 +26788,30 @@ function askProxmoxTemplate(choices) {
 	// Shown as dots by Harbor (a masked text field), not a password field: with two of those, Safari takes the window for
 	// one that makes a new password, and no longer offers root's saved one in the login's field
 	const consolePassword = el("input", { name: "tpl_console_secret", type: "text", className: "masked-password", ...ignore, autocapitalize: "off",
-		placeholder: "Optional: SSH keys log in without it" });
-	// Side by side, two to a row, so the window is no larger than the others: node and network, where the image and the
-	// disk go, then the ID and root's login on one line
-	const column = (title, ...body) => el("div", { className: "tpl-column" }, el("div", { className: "ns-section", textContent: title }), ...body);
-	openFormDialog({ icon: "cloud", title: "Make a template", ok: "Make template",
-		text: "Proxmox has no template to clone. Harbor makes one from Ubuntu's newest cloud image: started once at a passing address, made ready (time, keyboard, updates, guest agent, no network in its initrd), cleared for its clones and made a template. The image is deleted once its disk is made.",
-		fields: [el("div", { className: "tpl-grid" }, column("Node", nodes, node), column("Network", bridges, bridge)),
-			el("div", { className: "tpl-grid" }, column("Image, fetched to", storageBox), column("Disk", diskBox)),
-			el("div", { className: "tpl-grid" }, el("label", {}, "Address while made ready", tplAddress), el("label", {}, "Gateway", tplGateway)),
-			el("label", {}, "Root's console login, on it and its clones", consolePassword),
-			el("div", { className: "tpl-grid tpl-login" }, el("label", {}, "VM ID", vmid), el("label", {}, "Login", login), el("label", {}, "Password", password))],
+		placeholder: "Optional, for the console" });
+	// In parts, each under its heading: what it is, where it runs, its network, its storage, and root's login at Proxmox
+	const row = (...body) => el("div", { className: "tpl-grid" }, ...body);
+	openFormDialog({ icon: "cloud", title: extra ? "New template" : "Make a template", ok: "Make template",
+		text: (extra ? "" : "Proxmox has no template to clone. ") + "Made from Ubuntu's newest cloud image, updated and ready for New VM to clone.",
+		fields: [el("div", { className: "tpl-form" },
+			formPart("Template", el("div", { className: "tpl-grid tpl-about" }, el("label", {}, "VM ID", vmid), el("label", {}, "Name", tplName),
+				el("label", {}, "Root password for its VMs", consolePassword))),
+			formPart("Node", nodes, node),
+			formPart("Network", bridges, bridge, row(el("label", {}, "Address while it is made", tplAddress), el("label", {}, "Gateway", tplGateway))),
+			row(formPart("Image is fetched to", storageBox), formPart("Disk is kept on", diskBox)),
+			formPart("Proxmox login", row(el("label", {}, "User", login), el("label", {}, "Password", password))))],
 		submit: async () => {
 			if (!storage.value || !diskStorage.value || !bridge.value) throw new Error("Choose where the image goes, where the disk goes, and the bridge.");
 			if (taken.has(Number(vmid.value))) throw new Error(`${vmid.value} is taken: choose another VM ID.`);
+			const called = tplName.value.trim();
+			if (called && (choices.guests || []).some((item) => (item.name || "").toLowerCase() === called)) throw new Error(`Proxmox has ${called} already: choose another name.`);
 			const t = await openTask({ kind: "servers", action: "proxmox_template", name: "ubuntu", node: node.value, storage: storage.value, disk_storage: diskStorage.value,
 				bridge: bridge.value, vmid: Number(vmid.value), address: tplAddress.value.trim(), gateway: tplGateway.value.trim(),
+				...(called ? { template_name: called } : {}),
 				...(consolePassword.value ? { console_password: consolePassword.value } : {}), login: login.value.trim(), password: password.value });
 			// Made: New VM again, with the template to clone; only when Proxmox has one now, never this window again
-			if (t) t.afterTask = () => run(async () => {
+			// (one more, from the card: its window says how it went)
+			if (t && !extra) t.afterTask = () => run(async () => {
 				// Proxmox lists a new template a few seconds after it is made: asked again a little while
 				let now = await api("/api/proxmox/choices");
 				for (let tries = 0; !now.templates.length && t.taskState !== "failed" && tries < 5; tries++) {
@@ -26866,14 +26892,14 @@ async function askNewVm() {
 	};
 	disk.addEventListener("input", judgeDisk);
 	const only = (list) => list.length === 1 ? String(list[0]) : "";
-	const [nodes, node] = pickCards("node", choices.nodes.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node", only(choices.nodes));
+	const [nodes, node] = pickCards("node", choices.nodes.map((name) => ({ value: name, title: name, sub: "" })), "server", "Node", only(choices.nodes));
 	// The bridges as cards, as the template and node are
 	// A bridge chosen: on to its address, the next thing to type
 	const suggest = (name) => {
 		const form = $("#form-dialog");
 		if (form?.elements.address) suggestOnBridge(choices, name, form.elements.address, form.elements.gateway);
 	};
-	const [bridges, bridge] = pickCards("bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "Network bridge" })), "link", "Bridge", only(choices.bridges), (picked) => {
+	const [bridges, bridge] = pickCards("bridge", choices.bridges.map((name) => ({ value: name, title: name, sub: "" })), "link", "Bridge", only(choices.bridges), (picked) => {
 		suggest(picked);
 		const address = $("#form-dialog").elements.address;
 		address.focus({ preventScroll: true });
@@ -26896,24 +26922,25 @@ async function askNewVm() {
 		gateway.dataset.filled = gateway.value;
 	};
 	openFormDialog({ icon: "cloud", title: "New VM", ok: "Make VM",
-		text: "Cloned from the template, given its address, size and Harbor's key, started, and added under Servers as an empty server, to be set up as a new Harbor or with another server moved there.",
-		fields: [el("div", { className: "ns-section", textContent: "Template" }), templates, template,
-			el("div", { className: "ns-section", textContent: "Node" }), nodes, node,
-			el("div", { className: "ns-section", textContent: "The server" }),
-			el("div", { className: "ns-grid id-name" }, field("VM ID", { name: "vmid", inputMode: "numeric", pattern: "[0-9]{3,9}", value: String(choices.next_id) }), name),
-			// Its size: four short numbers side by side in one row (two by two on a phone)
-			el("div", { className: "ns-grid new-vm-size" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
-				field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" }),
-				field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
-				diskField),
-			el("div", { className: "ns-section", textContent: "Network" }), bridges, bridge,
-			el("div", { className: "ns-grid three new-vm-address" },
-				// Examples from the range kept for documentation (192.0.2.0/24), nobody's network
-				field("Address", { name: "address", placeholder: "192.0.2.15", pattern: "\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?" }),
-				field("Gateway", { name: "gateway", placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" }),
-				el("label", {}, "VLAN", el("input", { name: "vlan", type: "number", min: 1, max: 4094, placeholder: "None", autocomplete: "off" }))),
-			el("p", { className: "new-vm-address-state", hidden: true, ariaLive: "polite" }),
-			el("p", { className: "hint", textContent: "The address is a /24 unless another prefix is typed (10.0.0.15/16). Its VLAN and gateway are filled in from its network (Settings, Network, or the VMs in it); leave VLAN empty for none. The VM gets the template's SSH keys, with this Harbor's added." })],
+		text: "Cloned from a template, started and added under Servers, ready to be set up.",
+		fields: [el("div", { className: "tpl-form" },
+			formPart("Template", templates, template),
+			formPart("Node", nodes, node),
+			formPart("The server",
+				el("div", { className: "ns-grid id-name" }, field("VM ID", { name: "vmid", inputMode: "numeric", pattern: "[0-9]{3,9}", value: String(choices.next_id) }), name),
+				// Its size: four short numbers side by side in one row (two by two on a phone)
+				el("div", { className: "ns-grid new-vm-size" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
+					field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" }),
+					field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
+					diskField)),
+			formPart("Network", bridges, bridge,
+				el("div", { className: "ns-grid three new-vm-address" },
+					// Examples from the range kept for documentation (192.0.2.0/24), nobody's network
+					field("Address", { name: "address", placeholder: "192.0.2.15", pattern: "\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?" }),
+					field("Gateway", { name: "gateway", placeholder: "192.0.2.1", pattern: "\\d{1,3}(\\.\\d{1,3}){3}" }),
+					el("label", {}, "VLAN", el("input", { name: "vlan", type: "number", min: 1, max: 4094, placeholder: "None", autocomplete: "off" }))),
+				el("p", { className: "new-vm-address-state", hidden: true, ariaLive: "polite" }),
+				el("p", { className: "hint", textContent: "A /24 unless typed otherwise (10.0.0.15/16). Gateway and VLAN are filled in when known." })))],
 		submit: async (form) => {
 			if (!template.value) throw new Error("Choose the template.");
 			if (!node.value) throw new Error("Choose the node it runs on.");

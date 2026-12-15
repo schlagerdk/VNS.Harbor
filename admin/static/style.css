@@ -3746,6 +3746,7 @@ dialog .windows-field input, dialog .windows-field select { width: 100%; min-hei
 /* A password in a dialog: a plain text field holding only dots, the password kept by app.js (secretField), so no browser
    takes it for a password to save. The dots a little apart, as a password field shows them. */
 input.masked-password { letter-spacing: .12em; }
+input.masked-password:placeholder-shown { letter-spacing: normal; }
 /* A new site's temporary address: an option card, and a chip for each domain when there is more than one */
 .temp-address { display: grid; gap: 10px; margin: 2px 0 12px; }
 .temp-address[hidden], .temp-pick[hidden] { display: none; }
@@ -5373,14 +5374,22 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .dns-simply-text strong { font-size: 13.5px; }
 .dns-simply-text small { color: var(--muted); font-size: 12.5px; }
 /* Where a domain given is, on its chip in the user window (both accounts set up) */
-/* Make a template: its choices two to a row, each column's cards one under another, the ID and login on one line */
+/* New VM and New template: parts under their headings, the same air between them all; the cards low, a name and what it is */
+.tpl-form { display: grid; gap: 20px; padding-top: 6px; }
+.tpl-part { display: grid; gap: 10px; min-width: 0; }
+.tpl-part .ns-section { margin: 0; }
+.tpl-form label { min-width: 0; margin: 0; }
+.tpl-form .ns-grid { gap: 12px 16px; }
+.tpl-form :is(.hint, .new-vm-address, .new-vm-address-state) { margin: 0; }
 .tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
-.tpl-grid + .tpl-grid { margin-top: 4px; }
-.tpl-column { display: grid; gap: 8px; min-width: 0; }
-.tpl-column .ns-section { margin: 0; }
-.tpl-column .server-cards, .tpl-column .server-cards.in-a-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.tpl-login { grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr); }
-@media (max-width: 640px) { .tpl-grid, .tpl-login { grid-template-columns: minmax(0, 1fr); } }
+.tpl-grid.tpl-about { grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr); }
+.tpl-form .server-card { gap: 8px; padding: 7px 10px; border-radius: 9px; }
+.tpl-form .server-card-icon { width: 24px; height: 24px; border-radius: 7px; }
+.tpl-form .server-card-icon .ico { width: 13px; height: 13px; }
+.tpl-form .server-card-text small:empty { display: none; }
+.tpl-form .server-card-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpl-grid .server-cards, .tpl-grid .server-cards.in-a-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+@media (max-width: 640px) { .tpl-grid, .tpl-grid.tpl-about { grid-template-columns: minmax(0, 1fr); } }
 .grant-chip-where { margin-left: 2px; color: var(--muted); font-size: 10.5px; }
 /* A domain where none of the user's parts are (Cloudflare's or Simply.com's): not offered */
 #dlg-user .grant-chip.off-host { display: none; }

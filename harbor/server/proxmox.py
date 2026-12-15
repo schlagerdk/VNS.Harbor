@@ -528,12 +528,28 @@ def template_name(version):
 TEMPLATE_DISK = 4
 
 
+# The CPU a VM is given: the node's own, with all it can do. Proxmox's API gives kvm64 where none is asked for, which
+# hides AES, SSE4 and AVX from the VM
+CPU_TYPE = "host"
+
+
+def cpu_type(config):
+	"""What a new VM's CPU is set to: {"cpu": "host"} where its template has none or kvm64, {} where one was chosen"""
+	parts = [part for part in str(config.get("cpu") or "").split(",") if part]
+	kind = next((part.removeprefix("cputype=") for part in parts if part.startswith("cputype=") or "=" not in part), "")
+	if kind not in ("", "kvm64"):
+		return {}
+	# What else is set on it (flags=…) is kept
+	return {"cpu": ",".join([CPU_TYPE, *[part for part in parts if "=" in part and not part.startswith("cputype=")]])}
+
+
 def make_template(system, settings, values, login, password, connection=None, fetch=None, sleep=None):
 	"""harbor servers proxmox-template: the newest Ubuntu made a template on a node, as template 9000 was made by hand: a
 	VM made from the cloud image, started once at a passing address with Harbor's key, made ready (the time zone and
 	keyboard of the others, no network in its initrd, up to date with the guest agent), cleared of what each clone makes
 	anew, shut down and made a template; the image deleted once its disk is made. values: {node, storage (where the
-	image is fetched to), disk_storage, vmid, bridge, disk (GB), address (with its prefix), gateway}"""
+	image is fetched to), disk_storage, vmid, bridge, disk (GB), address (with its prefix), gateway, name (none: Ubuntu's
+	version, numbered where a template has that name already)}"""
 	from harbor.core.system import Stop
 	from harbor.server import servers
 	sleep = sleep or system.sleep
@@ -546,6 +562,9 @@ def make_template(system, settings, values, login, password, connection=None, fe
 		address += "/24"
 	if not ADDRESS.fullmatch(address) or not IP.fullmatch(gateway):
 		raise Stop("Give an address it may have while it is made ready, and its gateway.")
+	given = str(values.get("name") or "")
+	if given and not NAME.fullmatch(given):
+		raise Stop("Give it a name of lower case letters, digits and -, such as ubuntu-2604-web.")
 	host = address.split("/")[0]
 	find, allow, fetch_step = "Find Ubuntu's newest cloud image", f"Let {storage} hold disk images to import", f"Fetch the image to {storage} on {node}"
 	make, clean, start = f"Make the VM {vmid} from it", "Delete the image", f"Start {vmid} once at {host}"
@@ -553,7 +572,7 @@ def make_template(system, settings, values, login, password, connection=None, fe
 	system.plan([find, allow, fetch_step, make, clean, start, ready, clear, turn])
 	system.step(find)
 	image = newest_ubuntu(fetch)
-	name = template_name(image["version"])
+	name = given or template_name(image["version"])
 	system.say(f"Ubuntu {image['version']}: {image['url']}")
 	# Kept as Proxmox takes a disk image to import (qcow2, as Ubuntu's .img is)
 	file = f"ubuntu-{image['version']}-server-cloudimg-amd64.qcow2"
@@ -561,6 +580,13 @@ def make_template(system, settings, values, login, password, connection=None, fe
 	entry = {"host": host, "user": "root", "port": 22}
 	try:
 		logged_in = root_login(settings, login, password, connection)
+		# One more template than Proxmox has: told apart by its name
+		names = {guest["name"].lower() for guest in guests(settings, logged_in)}
+		if given and given in names:
+			raise Stop(f"Proxmox has {given} already: give the template another name.")
+		number = 2
+		while name in names:
+			name, number = f"{template_name(image['version'])}-{number}", number + 1
 		config = call(settings, "GET", f"/storage/{storage}", connection=logged_in) or {}
 		content = [part for part in str(config.get("content") or "").split(",") if part]
 		if "import" in content:
@@ -578,7 +604,7 @@ def make_template(system, settings, values, login, password, connection=None, fe
 			system.step(make)
 			# As template 9000 is: its standard display (the console shows it), its card on the bridge with no VLAN (New VM
 			# sets one), the guest agent, root logging in with the keys cloud-init is given
-			body = {"vmid": vmid, "name": name, "memory": 2048, "cores": 2, "ostype": "l26", "scsihw": "virtio-scsi-single",
+			body = {"vmid": vmid, "name": name, "memory": 2048, "cores": 2, "cpu": CPU_TYPE, "ostype": "l26", "scsihw": "virtio-scsi-single",
 				"scsi0": f"{disk_storage}:0,import-from={volume},discard=on", "ide2": f"{disk_storage}:cloudinit", "boot": "order=scsi0",
 				"agent": "enabled=1", "net0": f"virtio,bridge={bridge}", "ciuser": "root", "ipconfig0": f"ip={address},gw={gateway}",
 				"sshkeys": urllib.parse.quote(servers.key(system) + "\n", safe=""), "ciupgrade": 0}
@@ -738,6 +764,7 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 		"sockets": values["sockets"], "cores": values["cores"], "memory": values["memory"] * 1024,
 		# Its template's hotplug of CPUs and memory (the clone has it as its template has) turned off
 		**{key: value for key, value in hotplug_off({**source, **clone}).items() if key not in ("cores",)},
+		**cpu_type({**source, **clone}),
 		"net0": network(clone.get("net0") or source.get("net0") or "virtio", values["bridge"], values["vlan"]),
 		"ipconfig0": f"ip={values['address']},gw={values['gateway']}",
 		# The API takes the keys URL-encoded, as they are kept

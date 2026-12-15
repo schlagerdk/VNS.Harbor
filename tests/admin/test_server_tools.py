@@ -146,6 +146,14 @@ class ServerToolCommandTests(unittest.TestCase):
         command = self.ns["servers_command"](data)[1]
         self.assertEqual(command[command.index("--disk") + 1], "4")
         self.assertNotIn("secret", command)
+        # A name of its own where one is given; the console's root password only in the task's environment
+        self.assertNotIn("--called", command)
+        _title, command, environment = self.ns["servers_command"]({**data, "template_name": "ubuntu-web", "console_password": "console-word"})
+        self.assertEqual(command[command.index("--called") + 1], "ubuntu-web")
+        self.assertNotIn("console-word", command)
+        self.assertEqual(environment["HARBOR_TEMPLATE_PASSWORD"], "console-word")
+        with self.assertRaises(BadRequest):
+            self.ns["servers_command"]({**data, "template_name": "web; id"})
 
     def test_proxmox_migrate(self):
         self.assertEqual(self.ns["servers_command"]({"action": "proxmox_migrate", "name": "test-01", "node": "pve01"})[1][2:],
