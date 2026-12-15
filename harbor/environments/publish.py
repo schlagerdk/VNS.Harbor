@@ -8,6 +8,7 @@ settings and data are never overwritten or deleted by a publish. VNS_MIGRATE_ONL
 and Apache config and starts it, as the whole site was copied there already.
 """
 import base64
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ from harbor.core.dotnet import runtime_identifier
 from harbor.core.system import CommandFailed, Stop
 from harbor.environments import settings
 from harbor.sites.actions import site_named
+from harbor.sites.publish_mark import during_publish
 from harbor.core.paths import BIN, LIB
 from harbor.core import apache_lock
 
@@ -383,7 +385,7 @@ class Publish:
 
     def history_publishing(self, on):
         """The environment's folder on another server where Harbor runs, told a publish starts or is done with it (its
-        Changes then lists only what is changed on the site). One here is told by the admin that runs the publish; one
+        Changes then lists only what is changed on the site). One here is told by during_publish; one
         without Harbor there has no history to tell"""
         if self.local:
             return
@@ -484,7 +486,8 @@ class Publish:
                 # Its history there told that what changes now is the publish's, not a change made on the site (Changes)
                 self.history_publishing(True)
                 try:
-                    self.rsync("-az", "--delete", *keep, f"{output}/", destination)
+                    with during_publish(system, self.root) if self.local else nullcontext():
+                        self.rsync("-az", "--delete", *keep, f"{output}/", destination)
                 finally:
                     self.history_publishing(False)
                 if exists:

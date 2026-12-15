@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.10] - Unreleased
+
+### Fixed
+- Changes: a site has a history only once a file Changes lists was changed. Until then what else is written (a publish's builds, packages' files, the schemas a build writes, what Exclude… leaves out) makes none: it took room though nothing was listed, and a history just cleared was back after the next publish. Those that have only such snapshots from before are cleaned up the next night. Also for a publish from a machine (and its rollback) and one from the command line, whose files were listed as changed on the site. A history with changes made on the site is kept as it is.
+- Changes: a project's own files are listed whoever changed them, also while a publish or a package update runs: the project file after a package update, or a file AI wrote meanwhile, was taken for the publish's and not listed.
+- Changes follows every file that can be edited, wherever it lies: files in `scripts/` in a site's root were left out (now only Harbor's own there are), and HTML and Python sites left out folders only a C# or Umbraco site has (`bin/`, `obj/`, `refs/`, `media/`, `uSync/`, `App_Data/`). Programs, databases, logs, caches, packages and Umbraco's own folders are still left out. The histories there are go on as they were, and the files taken in are listed from their next change; a history no longer starts again when Harbor changes what it leaves out.
+
 ## [1.6.9] - 2026-12-15
 
 ### Fixed

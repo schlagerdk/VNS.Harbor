@@ -13132,10 +13132,10 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			await redraw();
 		};
 		// On | Off, as Settings' other choices are (Keep's months): the one it is lit, green on and red off
-		// A history with more than its start: a snapshot since, or files changed since that the next one takes (an older
-		// Harbor says neither: by its size then)
+		// A history is there once a file Changes lists was changed: one with earlier versions, or changed since the start (an
+		// older Harbor says neither: by its snapshots or its size then)
 		// Files changed while it is off are no history: nothing is taken of them
-		const hasHistory = (folder) => Boolean(folder?.size) && (folder.snapshots === undefined || folder.snapshots > 1 || (folder.on !== false && folder.changed > 0));
+		const hasHistory = (folder) => Boolean(folder?.size) && (folder.snapshots === undefined || (folder.kept === undefined ? folder.snapshots > 1 : folder.kept > 0) || (folder.on !== false && folder.changed > 0));
 		const historySize = (folder) => hasHistory(folder) ? sizeText(folder.size) : folder.started ? "Nothing changed yet" : "Nothing kept";
 		// Clear history…: a folder's snapshots go, and it starts again from its files as they are now (asked with its name)
 		// call: historyCall of the folder, here or on its server

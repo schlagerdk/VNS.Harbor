@@ -167,6 +167,27 @@ class ReceiveBuildTests(unittest.TestCase):
         self.assertEqual(main(["site", "receive-build", "shop.dk"], self.system()), 1)
         self.assertEqual(main(["site", "receive-build", "shop.dk", "--keep", "/../etc/"], RecordingSystem(root=self.root)), 1, "never out of the site")
 
+    @unittest.skipUnless(shutil.which("git"), "Needs git")
+    def test_a_publish_from_a_machine_makes_no_history(self):
+        """Its files were listed in Changes as changed on the site: only a publish the admin started was said to be one"""
+        from unittest import mock
+        from harbor.sites.publish_mark import site_history
+        history = site_history()
+        site = self.running_site()
+        (site / "Views").mkdir()
+        (site / "Views/Home.cshtml").write_text("one")
+        with mock.patch.object(history, "HISTORY", str(self.root / "history")), mock.patch.object(history, "SETTINGS", str(self.root / "history.json")):
+            history.ensure(str(site))
+            self.build({"Shop.dll": "v2", "Shop.runtimeconfig.json": "{}", "Views/Home.cshtml": "two"})
+            self.assertEqual(main(["site", "receive-build", "shop.dk", "--keep", "/wwwroot/"], self.system()), 0)
+            self.assertEqual((site / "Views/Home.cshtml").read_text(), "two")
+            self.assertEqual((history.count(str(site)), history.changes(str(site)), history.is_publishing(str(site))), (1, [], False))
+            self.assertEqual(main(["site", "rollback", "shop.dk"], self.system()), 0)
+            self.assertEqual((history.count(str(site)), history.changes(str(site))), (1, []))
+            # Changed on the site after it: listed as ever
+            (site / "Views/Home.cshtml").write_text("edited")
+            self.assertEqual([item["path"] for item in history.changes(str(site))], ["Views/Home.cshtml"])
+
     def test_the_scripts_of_a_users_publish_wait_for_an_administrator(self):
         """A user who may publish may not run what they like as root: their scripts are nobody's and read-only, so the
         admin does not run them until an administrator has made them root's"""

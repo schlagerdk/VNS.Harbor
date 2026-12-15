@@ -15,6 +15,7 @@ from harbor.core.dotnet import runtime_identifier
 from harbor.core.site_config import ACME, ACME_FOLDERS, ACME_SERVER, require_acme
 from harbor.core.system import CommandFailed, Stop
 from harbor.sites.actions import site_named
+from harbor.sites.publish_mark import during_publish
 from harbor.core.paths import BIN, LIB
 
 SCHEMA_FILES = ("appsettings-schema.json", "appsettings-schema.usync.json", "appsettings-schema.Umbraco.Cms.json", "umbraco-package-schema.json")
@@ -236,6 +237,13 @@ def publish(system, name, configuration="", folder="", environment_name=""):
     project = projects[0]
     working = f"{site.site_root}/{folder}" if folder else working_folder(system, site)
     folder = os.path.relpath(working, site.site_root) if working != site.site_root else "."
+    # Said to its history: what is built into its folder is the publish's
+    with during_publish(system, site.site_root):
+        build_and_start(system, site, project, working, folder, configuration, environment_name)
+
+
+def build_and_start(system, site, project, working, folder, configuration, environment_name):
+    """publish's work: the site stopped, built into its folder, and started again"""
     unit = site.service_name
     stopped = False
     # Which site, as it reads in Publish all among its environments

@@ -141,8 +141,8 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertIn("wwwroot/uploads/a1/third.json", [item["path"] for item in site_history.changes(self.site)])
 		self.assertEqual(site_history.clean_excludes(["*.js, *.map", "/wwwroot/uploads/"]), ["*.js", "*.map", "wwwroot/uploads/"])
 		shown = {kind["title"]: kind["items"] for kind in site_history.system_excludes()}
-		self.assertIn("uSync/", shown["Folders"])
-		self.assertIn("umbraco/Data/", shown["Folders"])
+		self.assertIn("uSync/", shown["C# and Umbraco"])
+		self.assertIn("umbraco/Data/", shown["C# and Umbraco"])
 		self.assertIn("*.dll", shown["Files"])
 		self.assertIn("*.pdf", shown["Documents"])
 		# A list for every site: followed by each history, and shown with Harbor's own
@@ -251,10 +251,9 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)),
 			["_publish/Views/Angular.cshtml", "_publish/wwwroot/scripts/site.js"])
 
-	def test_a_history_whose_exclude_list_changed_starts_again_from_what_it_takes_in_now(self):
-		"""After an update that keeps more (the main site's _publish) or less (uSync), the history starts again: nothing is
-		listed as changed, and the earlier snapshots go with what they held that is left out now (mhs's staging took
-		16.7 MB of files left out since, with nothing changed in it)"""
+	def test_a_history_whose_exclude_list_changed_goes_on_with_what_it_takes_in_now(self):
+		"""After an update that keeps more (the main site's _publish) or less (uSync): nothing of it is listed as changed,
+		and what is left out now goes from the earlier snapshots (it took 16.7 MB with nothing changed)"""
 		(self.site / "uSync").mkdir()
 		(self.site / "uSync" / "a.config").write_text("one\n")
 		site_history.ensure(self.site)
@@ -264,15 +263,72 @@ class SiteHistoryTests(unittest.TestCase):
 		(self.site / "_publish").mkdir()
 		(self.site / "_publish" / "page.cshtml").write_text("x\n")
 		site_history.snapshot(self.site, "auto")
-		self.assertTrue(site_history.ensure(self.site))
+		self.assertFalse(site_history.ensure(self.site))
 		self.assertEqual(site_history.changes(self.site), [])
 		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start"])
+		self.assertEqual(site_history.versions(self.site, "_publish/page.cshtml")[0]["reason"], "start")
 		(self.site / "uSync" / "a.config").write_text("two\n")
 		self.assertEqual(site_history.changes(self.site), [])
 		self.assertNotIn("uSync/a.config", site_history.git(self.site, "ls-tree", "-r", "--name-only", "HEAD").stdout)
 		# An environment's folder skipped (one added): written, the history goes on
 		self.assertFalse(site_history.ensure(self.site, ["_production"]))
 		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start"])
+
+	def plain_site(self):
+		"""An HTML or Python site: no project, no Umbraco"""
+		for folder in ("umbraco", "bin"):
+			shutil.rmtree(self.site / folder)
+		return self.site
+
+	def write(self, names, text):
+		for name in names:
+			(self.site / name).parent.mkdir(parents=True, exist_ok=True)
+			(self.site / name).write_text(text)
+
+	def test_every_file_that_can_be_edited_is_followed_wherever_it_lies(self):
+		"""scripts/ in a site's root was left out (Harbor's own lay there), and folders only a C# site builds were left out
+		of HTML and Python sites too"""
+		self.plain_site()
+		followed = ["index.html", "css/site.css", "style/a.css", "scripts/menu.js", "scripts/import.py", "js/app.js", "pages/scripts/b.js",
+			"bin/run.py", "media/player.js", "refs/notes.txt", "app/templates/base.html", "requirements.txt", "data/list.json", "img/logo.svg"]
+		left = ["scripts/publish.sh", "scripts/data_sync.json", "scripts/targets/production/publish_prod.sh", "bin/tool.exe", "bin/a.dll", "img/a.png",
+			"venv/lib/x.py", "node_modules/a/index.js", "app/__pycache__/a.txt", "logs/a.txt", "db.sqlite3", "app.db-wal", "lib/mod.pyd"]
+		self.write(followed + left, "one\n")
+		site_history.ensure(self.site)
+		self.write(followed + left, "two\n")
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), sorted(followed))
+		self.assertNotIn("C# and Umbraco", [kind["title"] for kind in site_history.system_excludes(str(self.site))])
+
+	def test_an_umbraco_sites_own_scripts_are_followed_its_system_folders_not(self):
+		names = ["scripts/pack.sh", "wwwroot/css/site.css", "wwwroot/scripts/a.js"]
+		left = ["bin/a.json", "obj/a.json", "umbraco/Data/a.json", "umbraco/Logs/a.json", "uSync/v17/a.config", "wwwroot/media/1/a.txt", "App_Data/a.txt"]
+		self.write(names + left, "one\n")
+		site_history.ensure(self.site)
+		self.write(names + left, "two\n")
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), sorted(names))
+
+	def test_a_history_from_before_goes_on_and_takes_in_what_was_left_out(self):
+		"""An older Harbor's history, with changes made on the site: its versions stay, and what it follows from now on is
+		not listed until it is changed"""
+		self.plain_site()
+		self.write(["scripts/menu.js", "bin/run.py"], "one\n")
+		site_history.ensure(self.site)
+		with open(os.path.join(site_history.git_dir(self.site), "info", "exclude"), "w", encoding="utf-8") as out:
+			out.write("# older\n/scripts/\nbin/\n")
+		site_history.clear_files(self.site, ["index.html"])
+		site_history.git(self.site, "rm", "-r", "-q", "--cached", "scripts", "bin")
+		site_history.git(self.site, "commit", "-q", "--amend", "-m", "start")
+		home = self.site / "Views" / "Home.cshtml"
+		home.write_text("<h1>Edited</h1>\n")
+		site_history.snapshot(self.site, "auto")
+		# Not yet taken as a snapshot: still listed after it
+		(self.site / "appsettings.json").write_text('{"a": 2}\n')
+		site_history.ensure(self.site)
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), ["Views/Home.cshtml", "appsettings.json"])
+		self.assertEqual([item["reason"] for item in site_history.versions(self.site, "Views/Home.cshtml")], ["auto", "start"])
+		(self.site / "scripts" / "menu.js").write_text("two\n")
+		self.assertIn("scripts/menu.js", [item["path"] for item in site_history.changes(self.site)])
+		self.assertEqual(site_history.compare(self.site, "scripts/menu.js")["before"], "one\n")
 
 	def test_a_history_cleared_holds_its_start_alone(self):
 		"""Clear history… left 38 KB and its button: the start taken again is the files as they are, not a history yet"""
@@ -566,8 +622,8 @@ class SiteHistoryTests(unittest.TestCase):
 		now = site_history.versions(self.site, "Views/New.cshtml")[0]
 		self.assertEqual((now["state"], now["added"], now["removed"]), ("added", 3, 0))
 		(self.site / "bin" / "shop.dll").unlink()
-		(self.site / "Views" / "Pic.bin").write_bytes(b"\0\1\2")
-		self.assertEqual(site_history.versions(self.site, "Views/Pic.bin")[0]["added"], None)
+		(self.site / "Views" / "Pic.dat").write_bytes(b"\0\1\2")
+		self.assertEqual(site_history.versions(self.site, "Views/Pic.dat")[0]["added"], None)
 
 	def test_lines_are_counted_as_the_diff_shows_them(self):
 		"""Two lines deleted from the end of a file with Windows line endings said −3 +1 beside two red lines: the line
@@ -611,6 +667,122 @@ class SiteHistoryTests(unittest.TestCase):
 		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), ["Site.json", "Views/Home.cshtml"])
 		site_history.accept(self.site)
 		self.assertEqual(site_history.changes(self.site), [])
+
+	def publish(self, version, home=None):
+		site_history.publishing(self.site, True)
+		(self.site / "appsettings-schema.json").write_text(f'{{"v": {version}}}\n')
+		plugin = self.site / "_publish" / "wwwroot" / "App_Plugins" / "Some.Package"
+		plugin.mkdir(parents=True, exist_ok=True)
+		(plugin / "package.js").write_text(f"let version = {version};\n")
+		site_history.watch([self.site])
+		if home:
+			(self.site / "Views" / "Home.cshtml").write_text(home)
+		site_history.publishing(self.site, False)
+
+	def test_a_publish_alone_makes_no_history(self):
+		"""The bug: a history just cleared was back after the next publish, with nothing changed on the site"""
+		site_history.ensure(self.site)
+		old = site_history.git(self.site, "rev-parse", "HEAD:Views/Home.cshtml").stdout.strip()
+		self.publish(1)
+		self.publish(2, "<h1>Published</h1>\n")
+		self.assertEqual([item["reason"] for item in site_history.snapshots(self.site)], ["start"])
+		self.assertEqual((site_history.changes(self.site), site_history.kept_files(self.site)), ([], []))
+		# From the files as they are now, the old ones gone from the disk too, and a file still said to be a publish's
+		self.assertEqual(site_history.git(self.site, "show", "HEAD:Views/Home.cshtml").stdout, "<h1>Published</h1>\n")
+		self.assertNotEqual(site_history.git(self.site, "cat-file", "-e", old, check=False).returncode, 0)
+		found = site_history.last_changes(str(self.site), ["Views/Home.cshtml", "appsettings.json"])
+		self.assertEqual({path: item["what"] for path, item in found.items()}, {"Views/Home.cshtml": "publish"})
+		# What a package writes after the publish is not the site's either
+		(self.site / "_publish" / "wwwroot" / "App_Plugins" / "Some.Package" / "late.js").write_text("x\n")
+		site_history.watch([self.site])
+		self.assertEqual(site_history.count(self.site), 1)
+
+	def test_a_publish_keeps_the_history_of_what_was_changed_on_the_site(self):
+		site_history.ensure(self.site)
+		home = self.site / "Views" / "Home.cshtml"
+		home.write_text("<h1>Edited on the site</h1>\n")
+		self.publish(1, "<h1>Published over it</h1>\n")
+		said = [item["reason"] for item in site_history.snapshots(self.site)]
+		self.assertEqual(said, ["publish-after", "publish", "publish-before", "start"])
+		site_history.nightly({str(self.site): ()})
+		self.assertEqual(len(site_history.versions(self.site, "Views/Home.cshtml")), 3)
+		# Accepted is kept too: its earlier versions are still there to go back to
+		site_history.accept(self.site)
+		self.publish(2)
+		self.assertIn("Views/Home.cshtml", [item["path"] for item in site_history.kept_files(self.site)])
+
+	def test_no_history_comes_to_be_before_a_file_was_in_changes(self):
+		"""Nor while a publish runs, by an AI message, by Accept with nothing to accept, or by Exclude… and back"""
+		site_history.ensure(self.site)
+		home, plugin = self.site / "Views" / "Home.cshtml", self.site / "App_Plugins" / "Some.Package"
+		plugin.mkdir(parents=True)
+		site_history.publishing(self.site, True)
+		home.write_text("<h1>Published</h1>\n")
+		site_history.watch([self.site])
+		self.assertEqual(site_history.count(self.site), 1)
+		site_history.publishing(self.site, False)
+		for reason in ("ai", "auto", "nightly", "publish-before"):
+			(plugin / "package.js").write_text(reason)
+			site_history.snapshot(self.site, reason)
+			self.assertEqual(site_history.count(self.site), 1, reason)
+		site_history.accept(self.site)
+		self.assertEqual(site_history.count(self.site), 1)
+		self.leave_out("Views/Home.cshtml")
+		self.assertEqual(site_history.count(self.site), 1)
+		site_history.publishing(self.site, True)
+		(self.site / "Site.json").write_text("built\n")
+		site_history.publishing(self.site, False)
+		self.leave_out()
+		self.assertEqual((site_history.count(self.site), site_history.changes(self.site), site_history.kept_files(self.site)), (1, [], []))
+		# The first file in Changes is what makes one, with the version before it to go back to
+		home.write_text("<h1>Edited on the site</h1>\n")
+		self.assertEqual([item["path"] for item in site_history.changes(self.site)], ["Views/Home.cshtml"])
+		site_history.watch([self.site])
+		self.assertEqual([item["reason"] for item in site_history.versions(self.site, "Views/Home.cshtml")], ["auto", "start"])
+
+	def test_a_projects_own_files_are_changes_whoever_changed_them(self):
+		"""The project file changed by a package update, or a file AI wrote while a publish ran, was said to be the
+		publish's: not in Changes, so with the history only of what is there, its versions would be lost"""
+		project, home, built = self.site / "shop.csproj", self.site / "Views" / "Home.cshtml", self.site / "_publish" / "Views"
+		project.write_text("<Package Version=\"1\" />\n")
+		built.mkdir(parents=True)
+		(built / "Home.cshtml").write_text("<h1>Hello</h1>\n")
+		site_history.ensure(self.site)
+		site_history.snapshot(self.site, "ai")
+		site_history.publishing(self.site, True)
+		project.write_text("<Package Version=\"2\" />\n")
+		home.write_text("<h1>By AI</h1>\n")
+		self.assertEqual(sorted(item["path"] for item in site_history.changes(self.site)), ["Views/Home.cshtml", "shop.csproj"])
+		site_history.watch([self.site])
+		(built / "Home.cshtml").write_text("<h1>By AI</h1>\n")
+		(self.site / "appsettings-schema.json").write_text("{}\n")
+		site_history.publishing(self.site, False)
+		for listed in (site_history.changes(self.site), site_history.kept_files(self.site)):
+			self.assertEqual(sorted(item["path"] for item in listed), ["Views/Home.cshtml", "shop.csproj"])
+		self.assertEqual(len(site_history.versions(self.site, "shop.csproj")), 2)
+		self.assertEqual(site_history.last_changes(str(self.site), ["shop.csproj"])["shop.csproj"]["what"], "changed")
+
+	def test_a_publish_is_said_once_by_whoever_starts_it(self):
+		"""By the admin that runs it and by the publish itself: the inner one leaves the outer's mark, and none where it is off"""
+		self.assertEqual(site_history.publish_starts(str(self.site)), "")
+		site_history.ensure(self.site)
+		folder = site_history.publish_starts(str(self.site))
+		self.assertTrue(site_history.is_publishing(self.site))
+		self.assertEqual(site_history.publish_starts(str(self.site)), "")
+		site_history.publishing(folder, False)
+		self.assertFalse(site_history.is_publishing(self.site))
+		site_history.track("shop.example.com", False)
+		self.assertEqual(site_history.publish_starts(str(self.site)), "")
+
+	def test_a_history_of_publishes_from_before_is_cleaned_up_at_night(self):
+		site_history.ensure(self.site)
+		for version in (1, 2):
+			(self.site / "Site.json").write_text(f"{version}\n")
+			site_history.git(self.site, "add", "-A")
+			site_history.git(self.site, "commit", "-q", "-m", "publish-after")
+		self.assertEqual(site_history.count(self.site), 3)
+		site_history.nightly({str(self.site): ()})
+		self.assertEqual(site_history.count(self.site), 1)
 
 	def test_the_newest_change_is_listed_first(self):
 		"""ROOT.cshtml changed last stood under ErrorPage.cshtml, the list was by name: by when each was changed, to the

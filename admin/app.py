@@ -8314,7 +8314,7 @@ def api_history_excludes():
     require_admin()
     if request.method == "GET":
         site = site_arg(request.args)
-        return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes())
+        return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes(os.path.join(WEB_ROOT, site)))
     data = request.get_json(silent=True) or {}
     site = site_arg(data)
     lines = data.get("excludes")

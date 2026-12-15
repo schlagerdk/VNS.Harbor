@@ -228,7 +228,7 @@ class PublishMarkTests(unittest.TestCase):
 		with mock.patch("harbor.environments.remote.ask", side_effect=RuntimeError("no Harbor")):
 			publish.history_publishing(True)
 		source = (ROOT / "harbor/environments/publish.py").read_text()
-		self.assertIn("self.history_publishing(True)\n                try:\n                    self.rsync(\"-az\", \"--delete\"", source)
+		self.assertIn("self.history_publishing(True)\n                try:\n                    with during_publish(system, self.root) if self.local else nullcontext():\n                        self.rsync(\"-az\", \"--delete\"", source)
 		app = (ROOT / "admin/app.py").read_text()
 		self.assertIn('@app.route("/api/sites/<name>/changes/publishing", methods=["POST"])', app)
 		self.assertIn("threading.Thread(target=history_take_before, args=(session_obj.history_sites,), daemon=True).start()", app)

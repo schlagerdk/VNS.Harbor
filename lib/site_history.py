@@ -12,7 +12,8 @@ Logs, builds, caches, media and databases are left out (EXCLUDE): they are not t
 main site's _publish is kept: Umbraco runs there, so what is changed in its backoffice (templates, views, uSync) is
 written there (uSync's own files left out: they are Umbraco's record of it, not the site's work). Its folders are left out at any depth, there as in an environment's own folder.
 Snapshots older than the months chosen under Settings (KEEP_CHOICES) go each night: the one at the limit becomes the
-history's first, so nothing after it changes (prune).
+history's first, so nothing after it changes (prune). There is a history only once a file Changes lists was
+changed: until then whatever else is written (a publish, packages, what is left out) moves its start (fold).
 """
 import hashlib
 import json
@@ -24,14 +25,16 @@ import threading
 import time
 
 HISTORY = "/var/lib/harbor/history"
-# What a site's history leaves out: written by Harbor into the repository (info/exclude), never into the site
-EXCLUDE = """# Written by Harbor: logs, builds, caches, media, databases and Harbor's own files are not a site's history
+# What every site's history leaves out: written by Harbor into the repository (info/exclude), never into the site. Any
+# other file that can be edited is followed wherever it lies (css/, js/, scripts/, any folder of the site's own)
+EXCLUDE = """# Written by Harbor: logs, caches, packages, programs, databases and Harbor's own files are not a site's history
 *.log
 logs/
 Logs/
 log/
-bin/
-obj/
+TEMP/
+temp/
+cache/
 node_modules/
 __pycache__/
 *.pyc
@@ -44,20 +47,6 @@ venv/
 .vs/
 .idea/
 .vscode/
-.vns-publish/
-/scripts/
-uSync/
-**/umbraco/Data/
-**/umbraco/Logs/
-**/umbraco/mediacache/
-**/wwwroot/umbraco/
-App_Data/
-**/wwwroot/media/
-/media/
-refs/
-TEMP/
-temp/
-cache/
 *.dll
 *.pdb
 *.exe
@@ -71,18 +60,60 @@ cache/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.sqlite3
+*.sqlite3-*
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 *.mdf
 *.ldf
 *.bak
+.vns-publish/
 .harbor*
 vns-harbor.json
+"""
+# What a C# or Umbraco site's leaves out besides: what is built, and Umbraco's own folders
+EXCLUDE_DOTNET = """# C# and Umbraco
+bin/
+obj/
+refs/
+uSync/
+**/umbraco/Data/
+**/umbraco/Logs/
+**/umbraco/mediacache/
+**/wwwroot/umbraco/
+**/wwwroot/media/
+/media/
+App_Data/
 *.deps.json
 *.runtimeconfig.json
 *.runtimeconfig.*.json
 *.staticwebassets*.json
 """
+# The scripts Harbor put in a site's scripts folder, and their settings (harbor/state/migrate.py): the rest there is the
+# site's own
+HARBOR_SCRIPTS = ("change_env.sh", "check_service.sh", "clear_logs.sh", "clear_logs_local.sh", "clear_logs_prod.sh", "create_prod.sh", "data_sync.json",
+                  "edit_conf.sh", "edit_service.sh", "fix_permissions.sh", "issue_certificat.sh", "outdated.sh", "publish.sh", "publish_local.sh",
+                  "publish_prod.sh", "restart_apache.sh", "restart_service.sh", "set_password.sh", "sync_prod.sh", "update_packages.sh")
+EXCLUDE_SCRIPTS = "# Harbor's scripts\n/scripts/targets/\n" + "".join(f"/scripts/{name}\n" for name in HARBOR_SCRIPTS)
+# After it, the folders in the site's that have a history of their own (an environment's)
+SKIPPED = "# Folders with a history of their own\n"
+
+
+def is_dotnet(folder):
+	"""A C# or Umbraco site's folder: its project, its build (an environment's), or Umbraco's own folder in it"""
+	try:
+		names = os.listdir(folder)
+	except OSError:
+		return False
+	return "umbraco" in names or any(name.endswith((".csproj", ".deps.json", ".runtimeconfig.json")) for name in names)
+
+
+def excludes_for(folder):
+	return EXCLUDE + (EXCLUDE_DOTNET if is_dotnet(folder) else "") + EXCLUDE_SCRIPTS + SKIPPED
+
+
 # A file larger than this is not kept (git would hold every version of it)
 MAX_FILE = 5 * 1024 * 1024
 # Snapshots listed to compare with
@@ -160,18 +191,15 @@ def ensure(folder, skip=(), own=None):
 	site leaves out besides (site_excludes), followed without starting again; None keeps what it follows"""
 	gitdir = git_dir(folder)
 	if started(folder):
-		# What is left out changed (a Harbor update): the history starts again from the folder as it is now, so neither
-		# what it takes in now is listed as changed, nor do the earlier snapshots keep (and take room for) what it leaves out
-		if not write_exclude(gitdir, skip):
-			write_own_excludes(folder, own)
-			return False
-		shutil.rmtree(gitdir, ignore_errors=True)
+		write_own_excludes(folder, own)
+		follow_excludes(folder, skip)
+		return False
 	os.makedirs(HISTORY, mode=0o700, exist_ok=True)
 	os.chmod(HISTORY, 0o700)
 	if not os.path.isfile(os.path.join(gitdir, "HEAD")):
 		subprocess.run(["git", "init", "-q", "--bare", gitdir], capture_output=True, text=True, check=True, timeout=60)
 		git(folder, "config", "core.bare", "false")
-	write_exclude(gitdir, skip)
+	write_exclude(folder, skip)
 	write_own_excludes(folder, own)
 	with open(os.path.join(gitdir, "harbor-folder"), "w", encoding="utf-8") as out:
 		out.write(os.path.realpath(folder) + "\n")
@@ -179,48 +207,78 @@ def ensure(folder, skip=(), own=None):
 	return True
 
 
-def write_exclude(gitdir, skip=()):
-	"""What the history leaves out, written when it differs. True when an older list was there and Harbor's own part of it
-	changed (an update); the folders skipped alone (an environment added or gone) are written without it"""
-	path = os.path.join(gitdir, "info", "exclude")
+def write_exclude(folder, skip=()):
+	path = os.path.join(git_dir(folder), "info", "exclude")
 	os.makedirs(os.path.dirname(path), exist_ok=True)
-	wanted = EXCLUDE + "".join(f"/{name.strip('/')}/\n" for name in sorted(skip) if name.strip("/"))
+	with open(path, "w", encoding="utf-8") as out:
+		out.write(excludes_for(folder) + "".join(f"/{name.strip('/')}/\n" for name in sorted(skip) if name.strip("/")))
+
+
+def untracked(folder):
+	return set(filter(None, git(folder, "ls-files", "-z", "--others", "--exclude-standard", check=False).stdout.split("\0")))
+
+
+def follow_excludes(folder, skip=()):
+	"""What the history leaves out, brought up to date, and the history goes on: a Harbor update changed the list, or the
+	site became a C# one. What it takes in from now on is held by every snapshot as it is now, so it is not listed as
+	changed; what it now leaves out goes from every snapshot, with the room it took. The folders skipped alone (an environment added or
+	gone) are only written"""
+	path = os.path.join(git_dir(folder), "info", "exclude")
 	try:
 		with open(path, encoding="utf-8") as kept:
 			before = kept.read()
-		if before == wanted:
-			return False
-		older = not before.startswith(EXCLUDE)
 	except OSError:
-		older = False
-	with open(path, "w", encoding="utf-8") as out:
-		out.write(wanted)
-	return older
+		before = ""
+	if before.startswith(excludes_for(folder)):
+		write_exclude(folder, skip)
+		return
+	# A publish puts the files there one by one: what kind of site it is is not asked meanwhile
+	if is_publishing(folder):
+		return
+	with SNAPSHOT_LOCK:
+		known_before = untracked(folder)
+		write_exclude(folder, skip)
+		try:
+			held = git(folder, "ls-files", "-z", "--cached", "--ignored", f"--exclude-from={path}", check=False).stdout
+			if held.strip("\0"):
+				git(folder, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul", input=held, check=False)
+			taken = untracked(folder) - known_before - set(large_files(folder))
+			changed = [name for name in (*taken, *held.split("\0")) if name and inside(folder, name)]
+			if changed:
+				clear_files(folder, changed)
+		except (OSError, ValueError, subprocess.SubprocessError):
+			# Tried again the next time: not half done, with what is new in it listed as changed
+			with open(path, "w", encoding="utf-8") as out:
+				out.write(before)
+			raise
 
 
 OWN_EXCLUDE = "harbor-site-exclude"
 # Files no one edits, left out of every history (uploads people send a site, its images): pictures, documents, sound,
-# video, fonts and archives, in any case (.JPG too). Followed as a site's own list is (EXCLUDE would start every history
-# again): what a history held of them goes from its next snapshot on, its earlier ones keep them
+# video, fonts and archives, in any case (.JPG too). Followed as a site's own list is: what a history held of them goes from its next snapshot on, its earlier ones keep them
 UNEDITABLE_KINDS = {
 	"Pictures": ("png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "psd", "ai", "eps"),
 	"Documents": ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key"),
 	"Sound and video": ("mp3", "mp4", "m4a", "m4v", "mov", "avi", "wmv", "mkv", "webm", "wav", "ogg", "flac"),
 	"Fonts": ("woff", "woff2", "ttf", "otf", "eot"),
+	"Programs": ("pyd", "class", "wasm", "o", "a", "lib", "swf", "bin", "deb", "rpm", "apk"),
 	"Archives, installers and certificates": ("rar", "tgz", "bz2", "xz", "jar", "msi", "iso", "dmg", "pfx", "p12"),
 }
 UNEDITABLE = tuple(ext for kind in UNEDITABLE_KINDS.values() for ext in kind)
 
 
-def system_excludes():
-	"""What every history leaves out, as Exclude… shows it beside a site's own: Harbor's folders and files (EXCLUDE),
+def system_excludes(folder=""):
+	"""What every history leaves out (a site's, by its folder: what its kind of site does), as Exclude… shows it beside a
+	site's own: Harbor's folders and files (EXCLUDE), what a C# or Umbraco site's does besides,
 	what Changes never lists (packages' files), and the files no one edits by kind"""
-	lines = [line.strip().removeprefix("**/").lstrip("/") for line in EXCLUDE.splitlines() if line.strip() and not line.startswith("#")]
+	lines, built = ([line.removeprefix("**/").lstrip("/") for line in text.splitlines() if not line.startswith("#")] for text in (EXCLUDE, EXCLUDE_DOTNET))
+	dotnet = not folder or is_dotnet(folder)
 	shared = settings()["all_excludes"]
 	return [*([{"title": "Every site", "items": shared}] if shared else []),
 	        {"title": "Folders", "items": [line for line in lines if line.endswith("/")]},
 	        {"title": "Files", "items": [line for line in lines if not line.endswith("/")]},
-	        {"title": "Not listed", "items": ["App_Plugins/", "The site's program"]},
+	        *([{"title": "C# and Umbraco", "items": built}] if dotnet else []),
+	        {"title": "Not listed", "items": ["App_Plugins/", "appsettings-schema*.json", "umbraco-package-schema.json", "The site's program"]},
 	        *({"title": title, "items": [f"*.{ext}" for ext in kind]} for title, kind in UNEDITABLE_KINDS.items())]
 OWN_MARK = "# The site's own\n"
 
@@ -345,12 +403,17 @@ def snapshot(folder, reason, force=False):
 		return _snapshot(folder, reason, force)
 
 
-def _snapshot(folder, reason, force):
+def stage(folder):
+	"""What is in the folder now into git's index, but for files too large to keep"""
 	# Found before they are taken: once taken, git no longer lists them as new or changed
 	large = large_files(folder)
 	git(folder, "add", "-A", "--ignore-errors", check=False)
 	for path in large:
 		git(folder, "rm", "-q", "--cached", "--ignore-unmatch", "--", path, check=False)
+
+
+def _snapshot(folder, reason, force):
+	stage(folder)
 	if head(folder) and git(folder, "diff", "--cached", "--quiet", check=False).returncode == 0:
 		if not force:
 			return ""
@@ -359,7 +422,10 @@ def _snapshot(folder, reason, force):
 		if git(folder, "log", "-1", "--format=%s", check=False).stdout.strip() in STARTS:
 			return head(folder)
 	made = git(folder, "commit", "-q", *(["--allow-empty"] if force else []), "-m", reason, check=False)
-	return head(folder) if made.returncode == 0 else ""
+	if made.returncode:
+		return ""
+	fold(folder)
+	return head(folder)
 
 
 def snapshots(folder):
@@ -448,10 +514,10 @@ def mark_accepted(folder, path):
 	os.replace(saved + ".tmp", saved)
 
 
-# Files no one changes on the site, which its packages and builds put there: App_Plugins (each package's own) and the
-# site's program (its apphost, named as the site, an ELF file). Never listed as changed: left out of the list, not out of
-# the history (a new line in EXCLUDE would start every site's history again)
-PACKAGES_OWN = re.compile(r"(^|/)App_Plugins/", re.IGNORECASE)
+# Files no one changes on the site, which its packages and builds put there: App_Plugins (each package's own), the
+# schemas a build writes and the site's program (its apphost, named as the site, an ELF file). Never listed as changed: left out of the list, not out of
+# the history
+PACKAGES_OWN = re.compile(r"(^|/)(App_Plugins/|(appsettings-schema[^/]*|umbraco-package-schema)\.json$)", re.IGNORECASE)
 # The snapshots of what a publish changed (taken while it ran, and when it was done): not changes made on the site
 PUBLISHED = ("publish", "publish-after")
 # A folder being published (publishing): marked in its history while it runs, for at most this long (one that never
@@ -468,7 +534,9 @@ def publishing(folder, on):
 		return
 	marker = os.path.join(git_dir(folder), PUBLISHING)
 	if on:
-		snapshot(folder, "publish-before")
+		# Said already (by the publish itself, and by the admin that runs it): what is there now may be the publish's
+		if not is_publishing(folder):
+			snapshot(folder, "publish-before")
 		with open(marker, "w", encoding="utf-8") as out:
 			out.write(str(int(time.time())) + "\n")
 		return
@@ -477,6 +545,103 @@ def publishing(folder, on):
 		os.remove(marker)
 	except FileNotFoundError:
 		pass
+	fold(folder)
+
+
+def publish_starts(root):
+	"""publishing on, by the publish itself, for the history that holds root: its folder, for publishing off when it is
+	done, or "" where there is none, it is turned off, or the publish is said by the one that runs it"""
+	folder = history_of(root)
+	if not folder or is_publishing(folder):
+		return ""
+	names = set(os.path.realpath(folder).split(os.sep))
+	if any(item.partition("|")[0] in names for item in settings()["off_sites"]):
+		return ""
+	publishing(folder, True)
+	return folder
+
+
+# When a publish last put each file there, {path: epoch seconds}, of the publishes folded into the start: What differs
+# still says a file came with a publish (last_changes)
+FOLDED = "published.json"
+
+
+def put_by_publish(folder):
+	"""Whether a path changed while a publish ran is the publish's, as a function of it. In a project's folder only its
+	build (_publish/) is: the rest is its source, which no publish writes, so what changed there (its project file by a
+	package update, a file by AI meanwhile) is a change as any other. An environment's folder is all the publish's"""
+	project = any(name.endswith(".csproj") for name in os.listdir(folder))
+	return lambda path: not project or path.startswith("_publish/")
+
+
+def folded(folder):
+	try:
+		with open(os.path.join(git_dir(folder), FOLDED), encoding="utf-8") as handle:
+			return json.load(handle)
+	except (OSError, ValueError):
+		return {}
+
+
+def fold(folder):
+	"""A history in which no file Changes lists was changed (only builds, packages' files, what else publishes put there
+	and what is left out) is none: it starts again from its newest snapshot. After every snapshot, so none comes to be
+	before a file has been in Changes. True when it was folded"""
+	with SNAPSHOT_LOCK:
+		return count(folder) > 1 and not kept_files(folder, out=True) and restart(folder)
+
+
+def start_with(folder, out):
+	"""The newest snapshot as a start of its own, its id. out: files left out since (Exclude…): the start holds them as
+	they were then, and a snapshot after it leaves them out, so one taken in again is still compared with what it was"""
+	held = before_left_out(folder, "HEAD", sorted(out)) if out else {}
+	listed = []
+	for path, (commit, _) in held.items():
+		entry = git(folder, "--literal-pathspecs", "ls-tree", "-z", commit, "--", path, check=False).stdout
+		if entry and git(folder, "cat-file", "-e", f"HEAD:{path}", check=False).returncode:
+			listed.append(entry)
+	if not listed:
+		return git(folder, "commit-tree", "HEAD^{tree}", "-m", "start", check=False).stdout.strip()
+	git(folder, "read-tree", "HEAD")
+	git(folder, "update-index", "-z", "--index-info", input="".join(listed))
+	tree = git(folder, "write-tree").stdout.strip()
+	git(folder, "read-tree", "HEAD")
+	first = git(folder, "commit-tree", tree, "-m", "start").stdout.strip()
+	return git(folder, "commit-tree", "HEAD^{tree}", "-p", first, "-m", "exclude").stdout.strip()
+
+
+def restart(folder):
+	"""The history's newest snapshot made its start, all before it gone, with the room it took"""
+	found = git(folder, "-c", "log.showRoot=false", "log", "--format=%x1e%ct%x09%s", "--name-only", "--no-renames", check=False).stdout
+	published = {}
+	out = set()
+	for block in found.split("\x1e")[1:]:
+		lines = block.strip("\n").split("\n")
+		when, _, subject = lines[0].partition("\t")
+		if subject in PUBLISHED:
+			for path in filter(None, lines[1:]):
+				if not PACKAGES_OWN.search(path):
+					published.setdefault(path, int(when))
+		elif subject == "exclude":
+			out.update(path for path in lines[1:] if path and path.rpartition(".")[2].lower() not in UNEDITABLE)
+	gitdir, old_head = git_dir(folder), head(folder)
+	made = start_with(folder, out)
+	# Only over the history it was read from: a snapshot taken meanwhile (another process) is not lost
+	if not made or git(folder, "update-ref", "HEAD", made, old_head, check=False).returncode != 0:
+		return False
+	if published:
+		saved = os.path.join(gitdir, FOLDED)
+		with open(saved + ".tmp", "w", encoding="utf-8") as handle:
+			json.dump({**folded(folder), **published}, handle)
+		os.replace(saved + ".tmp", saved)
+	# What an older cleanup cut off, and the files accepted one by one under the start that was: no longer needed
+	for name in (os.path.join(gitdir, "shallow"), accepted_file(folder)):
+		try:
+			os.remove(name)
+		except OSError:
+			pass
+	git(folder, "reflog", "expire", "--expire=now", "--all", check=False)
+	git(folder, "gc", "--prune=now", "--quiet", check=False, timeout=1800)
+	return True
 
 
 def is_publishing(folder):
@@ -489,16 +654,16 @@ def is_publishing(folder):
 def changed_on_site(folder, base):
 	"""The paths changed on the site since a snapshot: in a snapshot that is not a publish's, or now outside a publish"""
 	found = git(folder, "log", "--format=%x1e%s", "--name-only", "--no-renames", f"{base}..HEAD", check=False).stdout
-	paths = set()
+	paths, published = set(), put_by_publish(folder)
 	for block in found.split("\x1e")[1:]:
 		lines = block.strip("\n").split("\n")
-		if lines[0].partition(":")[0] not in PUBLISHED:
-			paths.update(line for line in lines[1:] if line)
-	if not is_publishing(folder):
-		git(folder, "add", "-A", "--intent-to-add", "--ignore-errors", check=False)
-		now = git(folder, "diff", "--name-only", "-z", "--no-renames", "HEAD", check=False).stdout
-		git(folder, "reset", "-q", check=False)
-		paths.update(filter(None, now.split("\0")))
+		on_site = lines[0].partition(":")[0] not in PUBLISHED
+		paths.update(line for line in lines[1:] if line and (on_site or not published(line)))
+	git(folder, "add", "-A", "--intent-to-add", "--ignore-errors", check=False)
+	now = git(folder, "diff", "--name-only", "-z", "--no-renames", "HEAD", check=False).stdout
+	git(folder, "reset", "-q", check=False)
+	on_site = not is_publishing(folder)
+	paths.update(path for path in now.split("\0") if path and (on_site or not published(path)))
 	return paths
 
 
@@ -646,7 +811,7 @@ def last_changes(root, paths):
 	listed = "".join(f"{path}\n" for path in wanted if "\n" not in path)
 	found = git(folder, "--literal-pathspecs", "log", "--format=%x1e%ct%x09%s", "--name-only", "--no-renames", "--stdin",
 	            input=f"HEAD\n--\n{listed}", check=False)
-	seen, changed = set(), {}
+	seen, changed, published = set(), {}, put_by_publish(folder)
 	for block in found.stdout.split("\x1e")[1:]:
 		lines = block.split("\n")
 		when, _, subject = lines[0].partition("\t")
@@ -658,7 +823,13 @@ def last_changes(root, paths):
 				continue
 			seen.add(path)
 			if reason != "start":
-				changed[wanted[path]] = {"who": who if reason == "umbraco" else "", "at": int(when), "what": CHANGED_BY.get(reason, "changed")}
+				changed[wanted[path]] = {"who": who if reason == "umbraco" else "", "at": int(when),
+				                           "what": "changed" if reason in PUBLISHED and not published(path) else CHANGED_BY.get(reason, "changed")}
+	# Put there by a publish since folded into the history's start
+	before = folded(folder)
+	for path, asked in wanted.items():
+		if asked not in changed and path in before:
+			changed[asked] = {"who": "", "at": before[path], "what": "publish"}
 	return changed
 
 
@@ -798,6 +969,8 @@ def nightly(folders, own=None):
 				continue
 			if snapshot(folder, "nightly"):
 				taken.append(folder)
+			# One with snapshots from before this was so
+			fold(folder)
 		except (OSError, subprocess.SubprocessError):
 			continue
 	return taken
@@ -923,20 +1096,21 @@ def prune(folder, months, now=None):
 	return gone
 
 
-def kept_files(folder):
+def kept_files(folder, out=False):
 	"""The files a history holds more than one version of, changed on the site: in a snapshot after its first, or now. Each
 	with how many snapshots changed it, by path. Those Changes never lists are left out, as there: packages' files, the
-	site's program, and what only a publish changed (a build's appsettings-schema.json); Clear history of all clears them"""
+	site's program, and what only a publish changed (a build's appsettings-schema.json); Clear history of all clears them.
+	out: with those left out now (Exclude…) that were changed before they were: they have versions to go back to"""
 	if not started(folder):
 		return []
 	found = git(folder, "-c", "log.showRoot=false", "log", "--format=%x01%H%x09%s", "--raw", "--no-abbrev", "-z", "--no-renames", "HEAD", check=False)
-	times, newer = {}, {}
+	times, newer, published = {}, {}, put_by_publish(folder)
 	for _, reason, before, after, path in raw_changes(found.stdout):
 		if reason == "exclude":
 			# Left out is not a version, nor is being taken in again as it was
 			if newer.get(path) == before:
 				times[path] -= 1
-		elif reason not in PUBLISHED:
+		elif reason not in PUBLISHED or not published(path):
 			times[path] = times.get(path, 0) + 1
 			newer[path] = after
 			continue
@@ -944,7 +1118,7 @@ def kept_files(folder):
 	times = {path: count for path, count in times.items() if count}
 	for item in changes(folder):
 		times.setdefault(item["path"], 0)
-	gone = left_out(folder, list(times))
+	gone = set() if out else left_out(folder, list(times))
 	listed = [{"path": path, "versions": times[path]} for path in times
 	          if path not in gone and not PACKAGES_OWN.search(path) and not is_program(os.path.join(folder, path))]
 	return sorted(listed, key=lambda item: item["path"].lower())
@@ -977,13 +1151,12 @@ def clear_files(folder, paths):
 		commits = git(folder, "rev-list", "--reverse", "--topo-order", "HEAD", check=False).stdout.split()
 		index = os.path.join(gitdir, "harbor-clear-index")
 		env = {**os.environ, "GIT_INDEX_FILE": index}
+		entries = "".join(f"{entry[0]} {entry[1]}\t{path}\0" if entry else f"0 {'0' * 40}\t{path}\0" for path, entry in now.items()).encode()
 		made, parent, parent_tree, gone = {}, "", "", 0
 		try:
 			for commit in commits:
 				subprocess.run(["git", f"--git-dir={gitdir}", "read-tree", commit], env=env, check=True, capture_output=True, timeout=300)
-				for path, entry in now.items():
-					change = ["--add", "--cacheinfo", f"{entry[0]},{entry[1]},{path}"] if entry else ["--force-remove", "--", path]
-					subprocess.run(["git", f"--git-dir={gitdir}", "update-index", *change], env=env, check=True, capture_output=True, timeout=300)
+				subprocess.run(["git", f"--git-dir={gitdir}", "update-index", "-z", "--index-info"], env=env, check=True, capture_output=True, timeout=300, input=entries)
 				tree = subprocess.run(["git", f"--git-dir={gitdir}", "write-tree"], env=env, check=True, capture_output=True, text=True, timeout=300).stdout.strip()
 				info = git(folder, "log", "-1", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B", "--date=raw", commit).stdout
 				name, email, date, cname, cemail, cdate, message = info.split("\0", 6)
@@ -1024,11 +1197,15 @@ def clear_files(folder, paths):
 		return gone
 
 
+NOT_EXCLUDE = ("--grep=^exclude$", "--invert-grep")
+
+
 def count(folder):
-	"""How many snapshots a folder's history holds (0 when it has none): one is its start alone, nothing kept since"""
+	"""How many snapshots a folder's history holds (0 when it has none): one is its start alone, nothing kept since. What
+	the site leaves out (Exclude…) is none of them"""
 	if not started(folder):
 		return 0
-	found = git(folder, "rev-list", "--count", "HEAD", check=False)
+	found = git(folder, "rev-list", "--count", *NOT_EXCLUDE, "HEAD", check=False)
 	return int(found.stdout.strip() or 0) if found.returncode == 0 else 0
 
 
@@ -1055,7 +1232,7 @@ def size():
 	for name in names:
 		if not name.endswith(".git"):
 			continue
-		found = subprocess.run(["git", "--git-dir", os.path.join(HISTORY, name), "rev-list", "--count", "HEAD"], capture_output=True, text=True, check=False)
+		found = subprocess.run(["git", "--git-dir", os.path.join(HISTORY, name), "rev-list", "--count", *NOT_EXCLUDE, "HEAD"], capture_output=True, text=True, check=False)
 		if found.returncode != 0 or int(found.stdout.strip() or 0) <= 1:
 			continue
 		count += 1

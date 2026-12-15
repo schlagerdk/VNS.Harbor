@@ -24,6 +24,7 @@ import re
 
 from harbor.core.names import normalize_site_name
 from harbor.core.system import Stop
+from harbor.sites.publish_mark import during_publish
 from harbor.state.store import read_json, site_state, write_json
 
 INCOMING = "/var/lib/harbor/incoming"
@@ -302,12 +303,13 @@ def publish(system, name, binding, https, environment, keep, appsettings, who):
             system.run("rsync", "-a", "--delete", *arguments, f"{folder}/", f"{previous}/")
         system.step(copy_step(kind, folder, kept))
         try:
-            put_in_place(system, site, incoming, folder, arguments)
-            restart(system, site, kind, folder, before, f" harbor site rollback {name} puts what it had before back.")
-            if kind == "csharp":
-                # The settings it brought imported by uSync, now that it runs (no import at startup since 1.0.92)
-                from harbor.umbraco.backoffice import import_after_publish
-                import_after_publish(system, name)
+            with during_publish(system, site.site_root):
+                put_in_place(system, site, incoming, folder, arguments)
+                restart(system, site, kind, folder, before, f" harbor site rollback {name} puts what it had before back.")
+                if kind == "csharp":
+                    # The settings it brought imported by uSync, now that it runs (no import at startup since 1.0.92)
+                    from harbor.umbraco.backoffice import import_after_publish
+                    import_after_publish(system, name)
         except Stop:
             remember(system, name, found, binding, kept, appsettings, who, ok=False)
             raise
@@ -382,8 +384,9 @@ def rollback(system, name):
     before = (folder / "requirements.txt").read_bytes() if (folder / "requirements.txt").is_file() else b""
     system.plan([f"Put what {name} had before its last publish back into {folder}", *([] if kind == "html" else [f"Restart {name}", f"Check that {name} runs"])])
     system.step(f"Put what {name} had before its last publish back into {folder}")
-    put_in_place(system, site, previous, folder, excluded(keep_paths(found.get("keep")), found.get("appsettings") or "server"))
-    restart(system, site, kind, folder, before)
+    with during_publish(system, site.site_root):
+        put_in_place(system, site, previous, folder, excluded(keep_paths(found.get("keep")), found.get("appsettings") or "server"))
+        restart(system, site, kind, folder, before)
     system.say(f"{name} runs what it had before its last publish.")
 
 

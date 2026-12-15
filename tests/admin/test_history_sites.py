@@ -202,12 +202,13 @@ class HistorySitesTests(unittest.TestCase):
 		self.assertFalse(site_history.tracked("shop.example.com", "main"))
 
 	def test_a_history_left_from_an_older_harbor_is_counted_as_its_changes_says(self):
-		"""After an update that left out more, the list said 3 changed and Changes said nothing: it started again there"""
+		"""After an update that left out more, the list said 3 changed and Changes said nothing: both say what it is now"""
 		site_history.ensure(str(self.site))
 		(self.site / "app.py").write_text("print('changed')\n")
 		exclude = Path(site_history.git_dir(str(self.site)), "info", "exclude")
 		exclude.write_text("# an older Harbor's list\n")
-		self.assertEqual(self.folder()["changed"], 0)
+		self.assertEqual(self.folder()["changed"], 1)
+		self.assertEqual([item["path"] for item in site_history.changes(str(self.site))], ["app.py"])
 		self.assertEqual(self.folder()["snapshots"], 1)
 
 	def test_an_environment_in_a_folder_of_its_own_is_listed_under_its_site_alone(self):
@@ -326,7 +327,7 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), total, onOff(", source)
 		self.assertIn("await onRemotes(item, ({ env, via }) => excludeCalls(via, env.folder).save(kept));", source)
 		# Harbor's own list shown beside it (uSync/, umbraco/Data/, *.pdf …), folded, only to look at; commas split too
-		self.assertIn("return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes())", (ROOT / "admin/app.py").read_text())
+		self.assertIn("return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes(os.path.join(WEB_ROOT, site)))", (ROOT / "admin/app.py").read_text())
 		self.assertIn('el("summary", {}, svgIcon("lock"), el("span", { textContent: `Always left out by Harbor · ${count}` })),', source)
 		self.assertIn("const lines = () => area.value.split(/[\\n,]/)", source)
 		# One list for every site, in the Changes history card, sent to every server
