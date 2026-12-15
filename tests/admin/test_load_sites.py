@@ -48,6 +48,33 @@ const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsa
 		self.assertEqual(result.returncode, 0, result.stderr)
 
 
+	def test_the_page_is_not_said_to_be_empty_while_sites_are_still_read(self):
+		"""A master without sites of its own showed Your first site for a moment: the members' list, drawn last, did not wait"""
+		source = (APP / "static/app.js").read_text()
+		start = source.index("const sitesStillRead = ")
+		words = source[start:source.index("// A site is running when any of its services is", start)]
+		harness = r"""
+const assert = require("node:assert/strict");
+let currentUser = {admin: true, master: true}, serverContext = "", multiSelecting = false, sitesLoaded = true, windowsSitesRead = true, windowsListed = 0;
+let memberSites = [];
+const memberSitesRead = {"test-01": {state: "loading"}};
+const nodes = {};
+const $ = (id) => nodes[id] ||= {hidden: true, replaceChildren: () => {}, classList: {toggle: () => {}, remove: () => {}}};
+const memberSitesWaiting = () => false, overviewSites = () => [], listedSites = () => [], matches = () => true;
+const empty = () => { renderMemberSites(); return !$("#no-sites").hidden; };
+assert.equal(empty(), false);
+memberSitesRead["test-01"].state = "done";
+assert.equal(empty(), true);
+windowsSitesRead = false;
+assert.equal(empty(), false);
+currentUser.admin = false;
+assert.equal(empty(), true);
+sitesLoaded = false;
+assert.equal(empty(), false);
+"""
+		result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_a_members_site_reloaded_waits_for_its_member_instead_of_going_to_all_sites(self):
 		"""A site on a member, reloaded on the master, went to All sites: the master's own sites had come, the member's not"""
 		source = (APP / "static/app.js").read_text()

@@ -43,7 +43,7 @@ class WindowsSitesAdminTests(unittest.TestCase):
 		source = (APP.parent / "static/app.js").read_text()
 		# The members' sites are told after the Windows servers' groups: the empty page is not shown over them
 		self.assertIn("windowsListed = windowsGroups.length;", source)
-		self.assertIn('$("#no-sites").hidden = shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;', source)
+		self.assertIn('$("#no-sites").hidden = sitesStillRead() || shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;', source)
 
 	def test_sites_that_cannot_be_chosen_are_not_listed_while_choosing(self):
 		source = (APP.parent / "static/app.js").read_text()

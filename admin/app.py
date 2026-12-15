@@ -8824,10 +8824,38 @@ def api_proxmox_hardware():
         return error(f"Proxmox: {exc}", 502)
 
 
+def take_disks_in_use(server):
+    """A VM's disk just made bigger in Proxmox taken in use on it (harbor server hardware --apply), here or on the server
+    in Servers: "" when it is, else why not"""
+    from harbor.core.system import Stop, System
+    from harbor.server import servers
+
+    def hardware(*more):
+        if server:
+            system = System()
+            result = servers.remote(system, servers.server(system, server), " ".join(["/usr/local/bin/harbor", "server", "hardware", *more]), check=False)
+        else:
+            result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "hardware", *more], capture_output=True, text=True, timeout=300)
+        if result.returncode:
+            raise ValueError(((result.stderr or result.stdout or "").strip().splitlines() or ["no answer"])[-1])
+        return result.stdout
+    try:
+        # The VM sees its disk's new size a moment after Proxmox gave it
+        for _ in range(6):
+            if json.loads(hardware().strip().splitlines()[-1])["disks"]:
+                hardware("--apply")
+                return ""
+            time.sleep(1)
+        return "the server sees no new space on a disk it uses"
+    except (Stop, OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError) as exc:
+        app.logger.warning("disk taken in use on %s: %s", server or "this server", exc)
+        return str(exc)
+
+
 @app.route("/api/proxmox/resize", methods=["POST"])
 def api_proxmox_resize():
     """A server's VM or container given other CPUs, memory or disks in Proxmox from Harbor: a VM's CPUs and memory at its
-    reboot, its disks at once; the server then takes them in use (Take in use)"""
+    reboot, its disks at once, taken in use on it too (disk_waits: why, where that failed)"""
     require_admin()
     from harbor.server import proxmox
     data = request.get_json(silent=True) or {}
@@ -8853,6 +8881,9 @@ def api_proxmox_resize():
     except proxmox.ProxmoxError as exc:
         return error(f"Proxmox: {exc}", 502)
     audit(f"Changed VM {guest['vmid']} ({server or 'this server'}) in Proxmox: {cpus or '-'} CPUs, {memory_gb or '-'} GB memory, {'-' if swap_gb is None else swap_gb} GB swap, disks {disks or '-'}")
+    # Changed from here, the disk is in use when this answers: Take in use is for what was changed in Proxmox
+    if disks and guest["kind"] == "qemu":
+        found["disk_waits"] = take_disks_in_use(server)
     return jsonify(found)
 
 

@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.9] - Unreleased
+
+### Fixed
+- Change… on a VM: a bigger disk is in use when Save is done, also on a server that is no member. It was taken in use by a task after it, while Health still asked for Take in use. That is now only for what was changed in Proxmox itself.
+- Web Server on a Harbor Master no longer shows "Your first site starts here" for a moment when the page is loaded: not before every member and Windows server has answered.
+- AI and Solution AI where Claude is not signed in: a small window of its own says so and how to sign in, with Sign in… as its one action. It was the chat, with a message field that could not be written in. Signed in, the chat (and Profile, where it was started there) now opens again by itself, as it should have.
+
 ## [1.6.8] - 2026-12-15
 
 ### Fixed

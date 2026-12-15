@@ -133,6 +133,85 @@ if (list.scrollTop !== list.scrollHeight) throw new Error("a sent message not fo
 		draw = source[source.index("function aiDraw(chat) {"):source.index("const ready = chat.installed && chat.signed_in;")]
 		self.assertLess(draw.index('"Claude is working…"'), draw.index("aiFollow();"))
 
+	def test_without_a_login_the_window_is_a_sign_in_not_a_chat(self):
+		"""The bug: not signed in, the chat was shown with a field that could not be written in, and it was not understood"""
+		source = (APP.parent / "static/app.js").read_text()
+		start = source.index("const aiSignInElsewhere = ")
+		harness = r"""
+const assert = require("node:assert/strict");
+const nodes = {};
+const node = (props = {}) => ({ hidden: false, value: "", children: [], append() {}, querySelector: () => null, focus() {}, ...props,
+	names: new Set(), classList: { add() {}, toggle(name, on) { aiDialog.state[name] = on; } }, replaceChildren(...parts) { this.children = parts; } });
+const aiDialog = { state: {}, classList: { toggle(name, on) { aiDialog.state[name] = on; } }, open: true };
+const $ = (id) => nodes[id] ||= node({ hidden: id === "#ai-picker" });
+const el = (tag, props, ...children) => ({ tag, ...props, children });
+const tonedButton = (text) => ({ ...node(), textContent: text });
+const aiFollow = () => {}, aiDrawHead = () => {}, run = () => {}, svgIcon = () => "";
+const currentUser = { server_me: "web-01", ai_harbor: false };
+const actions = () => nodes["#ai-actions"].children.map((item) => item.children[0].textContent);
+const chat = { title: "Solution AI: web-01", server: "", top: true, read: false };
+""" + source[start:source.index("\n}\n", source.index("function aiDraw(chat) {")) + 3] + r"""
+// Not known yet: neither a sign-in nor anything to send
+aiDraw(chat);
+assert.equal(aiDialog.state.signin, false);
+assert.ok(!actions().includes("Sign in…"));
+Object.assign(chat, { read: true, installed: true, signed_in: false });
+aiDraw(chat);
+assert.equal(aiDialog.state.signin, true);
+assert.equal(nodes[".ai-compose"].hidden, true);
+assert.equal(nodes["#ai-messages"].hidden, true);
+assert.equal(nodes["#ai-title"].textContent, "Sign in to Claude");
+assert.deepEqual(actions(), ["Close", "Sign in…"]);
+// Nothing of their own to sign in to: why, and no button that would fail
+currentUser.ai_harbor = true;
+aiDraw(chat);
+assert.deepEqual(actions(), ["Close"]);
+currentUser.ai_harbor = false;
+chat.signed_in = true;
+aiDraw(chat);
+assert.equal(aiDialog.state.signin, false);
+assert.equal(nodes[".ai-compose"].hidden, false);
+assert.equal(nodes["#ai-messages"].hidden, false);
+assert.equal(nodes["#ai-title"].textContent, "Solution AI: web-01");
+assert.ok(actions().includes("Send"));
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_signed_in_the_window_it_was_started_from_opens_again(self):
+		"""The bug: the sign-in is a terminal, not a process, so openTask gave nothing back and the chat never came again"""
+		source = (APP.parent / "static/app.js").read_text()
+		opened = source.index("async function openTask(")
+		removed = source.index("	t.remove = async () => {")
+		harness = r"""
+const assert = require("node:assert/strict");
+let serverContext = "", actionServer = "", taskShown = null, activeTerminal = null;
+const terminals = {}, terminalInput = {}, currentUser = {};
+const userServerOf = () => "", showDock = () => {}, markProcess = () => {}, showTaskWindow = () => {}, closeTaskWindow = () => {};
+const document = { querySelectorAll: () => [], querySelector: () => null }, requestAnimationFrame = () => {}, fitActive = () => {};
+const run = (f) => f(), updateSiteActivity = () => {}, updateTerminalState = () => {}, activate = () => {}, terminalTabs = () => [];
+const api = async () => ({ id: "one", process: false });
+const term = { dispose() {} }, tab = { remove() {} }, pane = { remove() {} };
+function openTerminal(id) {
+	const t = terminals[id] = { id, taskWindow: false };
+""" + source[removed:source.index("\n\t};\n", removed) + 4] + r"""
+}
+""" + source[opened:source.index("\n}\n", opened) + 3] + r"""
+(async () => {
+	for (const [code, times] of [[0, 1], [1, 0], [undefined, 0]]) {
+		let again = 0;
+		const t = await openTask({ kind: "ai_login" }, { server: "", fixed: true });
+		t.afterTask = () => again++;
+		t.exitCode = code;
+		await t.remove();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		assert.equal(again, times, `exit ${code}`);
+	}
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_a_chat_goes_on_where_it_was_when_opened_again(self):
 		"""Closed and opened again, or the admin restarted: its words, and its session to resume with"""
 		import hashlib

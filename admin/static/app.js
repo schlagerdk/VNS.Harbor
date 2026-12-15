@@ -1897,6 +1897,10 @@ async function loadMemberSites() {
 		.finally(() => { memberSitesAsked = null; renderSites(); });
 	return memberSitesAsked;
 }
+// Whether sites may still come: a member read for the first time, or the Windows servers' not answered yet. Until then
+// the page is not said to be empty
+const sitesStillRead = () => !sitesLoaded || Object.values(memberSitesRead).some((read) => read.state === "loading")
+	|| Boolean(currentUser?.admin) && !windowsSitesRead;
 // Each member's sites under this server's, a group a server: a line a site, opened in that server's own admin, where
 // what is done to it is done by its own Harbor. The search above finds them too
 function renderMemberSites() {
@@ -1943,7 +1947,7 @@ function renderMemberSites() {
 				: member.reachable ? [el("p", { className: "muted member-none", textContent: "None that matches the search." })] : []));
 	}));
 	// Sites on the members: the page is not empty, though this server has none of its own; none there either, it is
-	$("#no-sites").hidden = shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;
+	$("#no-sites").hidden = sitesStillRead() || shown > 0 || windowsListed > 0 || overviewSites().filter(matches).length > 0;
 	// Only the members' sites (none of this server's own): they stand at the top, where the SQL page has its members'
 	$("#view-sites").classList.toggle("only-members", shown > 0 && !listedSites().length);
 }
@@ -2500,8 +2504,8 @@ function renderSites() {
 	applySiteLayout();
 	box.replaceChildren();
 	const visible = overviewSites().filter(matches);
-	// Not "your first site" while members are still read: their sites may come
-	$("#no-sites").hidden = visible.length > 0 || Object.values(memberSitesRead).some((read) => read.state === "loading");
+	// Not "your first site" while sites are still read: they may come
+	$("#no-sites").hidden = visible.length > 0 || sitesStillRead();
 	sitesListed = visible.length;
 	showNewSiteButton();
 	// Grid or list is a choice only when there are sites to show
@@ -2563,6 +2567,8 @@ function renderSites() {
 		$("#no-sites").hidden = true;
 		box.append(...windowsGroups);
 	}
+	// Nothing to show yet, and more may come: said, not an empty page
+	if (!box.childElementCount && sitesStillRead()) box.append(loadingState("Reading the sites…"));
 	updateSiteActivity();
 	renderCardUpdateChecks();
 	decorate(box);
@@ -2575,6 +2581,8 @@ function renderSites() {
 // A Windows server's sites, listed where they are (Servers, a Windows server's List sites…): [{name, share, error, sites}]
 let windowsSites = [];
 let windowsSitesAsked = null;
+// Whether they have answered (or failed to) since the page opened
+let windowsSitesRead = false;
 // Each reading numbered: an answer asked for before a newer one (the list read again every few seconds, a binding just
 // saved) never draws over it
 let windowsSitesAsks = 0;
@@ -2586,7 +2594,13 @@ async function refreshWindowsSites(fresh = false, again = false) {
 		const before = JSON.stringify(windowsSites);
 		windowsSites = data.servers || [];
 		if (JSON.stringify(windowsSites) !== before && currentView === "sites") renderSites();
-	}).catch(() => {}).finally(() => { if (windowsSitesAsked === asked) windowsSitesAsked = null; });
+	}).catch(() => {}).finally(() => {
+		if (windowsSitesAsked === asked) windowsSitesAsked = null;
+		// The first answer, with none or failed: the page is now known to be empty, where it is
+		if (windowsSitesRead) return;
+		windowsSitesRead = true;
+		if (currentView === "sites") renderSites();
+	});
 	windowsSitesAsked = asked;
 	return asked;
 }
@@ -10581,6 +10595,13 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 		activeTerminal = terminalTabs()[0]?.id || null;
 		if (activeTerminal) activate(activeTerminal);
 		updateTerminalState();
+		// A terminal that went well and is gone (signed in to Claude): the window it was started from opens again. A
+		// process has its own way there, when its window closes
+		if (!t.taskWindow && t.exitCode === 0 && t.afterTask) {
+			const after = t.afterTask;
+			t.afterTask = null;
+			setTimeout(after, 0);
+		}
 	};
 	close.onclick = async (event) => {
 		event.stopPropagation();
@@ -10624,6 +10645,7 @@ async function openTask(payload, { server: given = "", fixed = false } = {}) {
 				}
 			}, { once: true });
 		}
+		return terminals[data.id];
 	}
 }
 
@@ -14690,7 +14712,7 @@ async function askResize(server, vm) {
 		$("#form-dialog-ok").disabled = Object.keys(problems).length > 0;
 	};
 	const live = !qemu ? `All of it is taken while it runs. CPUs: ${vm.cores ? `those it sees${vm.cpulimit ? ", and its CPU limit with them" : ""}` : "its CPU limit; it sees all its node's, as now"}.`
-		: "Disks grow at once and the server takes them in use; CPUs and memory change at its reboot.";
+		: "Disks grow and are in use at once; CPUs and memory change at its reboot.";
 	const locked = vm.changing ? " Its memory is changed again once Proxmox has given it back." : "";
 	const hint = el("p", { className: "hint", textContent: live + locked });
 	openFormDialog({ icon: "server", title: `Change ${name}`, ok: "Save",
@@ -14711,13 +14733,12 @@ async function askResize(server, vm) {
 			if (Object.keys(body).length === 1) return;
 			const changed = await api("/api/proxmox/resize", { json: body, server: "" });
 			if (changed?.busy) toast(`Proxmox gives ${name}'s memory back in the background: Health shows it when it is done.`);
-			// A VM's bigger disk taken in use on it (a container has it already): here when it is this server or a member, else
-			// on its own Health, where New hardware shows it. Its CPUs and memory wait for its reboot, offered on Health
-			const reached = !server || joinedMembers().includes(server);
+			// A VM's bigger disk is in use by now (a container has it already). Its CPUs and memory wait for its reboot, offered
+			// on Health
 			const resized = "cpus" in body || "memory_gb" in body;
-			if (qemu && body.disks && reached) setTimeout(() => run(() => openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true })), 0);
+			if (changed?.disk_waits) toast(`${name}'s disk is bigger in Proxmox, but not in use on it yet: ${changed.disk_waits}. Take in use on its Health tries again.`, "error");
+			else if (qemu && body.disks) toast(`${name}'s bigger disk is in use.`);
 			if (qemu && resized) toast(`${name}'s ${"cpus" in body && "memory_gb" in body ? "CPUs and memory change" : "cpus" in body ? "CPUs change" : "memory changes"} at its reboot: Reboot… on Health.`);
-			else if (qemu && body.disks && !reached) toast(`${name} has its bigger disk in Proxmox: take it in use on its own Health (Take in use).`);
 			else if (!qemu) toast(`${name} has its new size.`);
 			if (typeof openHealth === "function") {
 				await openHealth();
@@ -25082,14 +25103,49 @@ const aiQuery = (chat) => chat.top ? "top=1" : `site=${encodeURIComponent(chat.s
 // Who the chat is about, as the server is told it: a site and its folder, or Solution AI (top) over every site
 const aiWhat = (chat) => chat.top ? { top: true } : { site: chat.site, path: chat.path };
 const aiCall = (chat, url, options = {}) => api(url, { ...options, server: chat.server });
-// What the window says and offers now: Send (or Sign in… while Claude has no login there), Stop while it works
+// Why Claude cannot be signed in to from this window, or "" where it can
+const aiSignInElsewhere = (chat) => currentUser.ai_harbor
+	// Harbor's Claude: nothing of their own to sign in to; an administrator sends it to the server
+	? `Your AI uses Harbor's Claude, and it is not on ${aiWhere(chat)} yet. An administrator sends it there with Use on every server… in Profile, AI.`
+	// A remote environment's server (site@target): its terminal is not bridged here, so it is signed in on its own Harbor
+	: chat.server.includes("@") ? `Claude signs in on ${aiWhere(chat)}'s own Harbor, once: open it, then Profile, AI, Sign in….` : "";
+const aiWhere = (chat) => chat.where || chat.server || currentUser.server_me || "this server";
+// No login there yet: a small window of its own that says so and how, with nothing to write in (a chat's field that
+// could not be written in was not understood)
+function aiDrawSignIn(chat) {
+	const elsewhere = aiSignInElsewhere(chat);
+	$("#ai-title").textContent = elsewhere ? "Claude is not ready here" : "Sign in to Claude";
+	$("#ai-status").textContent = chat.error || `Needed before you can use ${chat.title}`;
+	$("#ai-signin").replaceChildren(...(elsewhere ? [el("p", { textContent: elsewhere })] : [
+		el("p", { textContent: `Claude has no login of yours on ${aiWhere(chat)} yet. You sign in once, with your own Claude account, and it is kept.` }),
+		el("ol", {}, ...["Sign in… opens a terminal here, with a link to Claude", "Open the link, choose your account and copy the code it gives", "Paste the code in the terminal: the chat then opens by itself"]
+			.map((text) => el("li", {}, el("span", { textContent: text }))))]));
+	const signIn = tonedButton("Sign in…", "key", "green", () => run(() => aiSignIn(chat)));
+	signIn.classList.add("primary");
+	$("#ai-actions").replaceChildren(
+		el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
+		...(elsewhere ? [] : [el("li", {}, signIn)]));
+	$("#ai-head-tools").replaceChildren();
+	aiDialog.sendButton = null;
+}
+// What the window says and offers now: Send, Stop while it works; where Claude has no login, how to sign in instead
 function aiDraw(chat) {
 	const list = $("#ai-messages");
 	list.querySelector(".ai-working")?.remove();
 	if (chat.busy) list.append(el("div", { className: "ai-working", role: "status" }, el("span", { className: "loading-ring small" }), "Claude is working…"));
 	aiFollow();
 	const ready = chat.installed && chat.signed_in;
-	$("#ai-status").textContent = chat.error ? chat.error : !chat.read ? "Opening…" : !ready ? `Sign in to Claude${chat.where || chat.server ? ` on ${chat.where || chat.server}` : ""} first: once, and it is kept`
+	const signIn = chat.read && !ready && !chat.busy;
+	aiDialog.classList.toggle("signin", signIn);
+	$("#ai-signin").hidden = !signIn;
+	$(".ai-compose").hidden = signIn;
+	if (signIn) {
+		list.hidden = $("#ai-picker").hidden = true;
+		return aiDrawSignIn(chat);
+	}
+	if ($("#ai-picker").hidden) list.hidden = false;
+	$("#ai-title").textContent = chat.title;
+	$("#ai-status").textContent = chat.error ? chat.error : !chat.read ? "Opening…"
 		: chat.busy ? "Claude is working on it…" : chat.top ? `Every site${chat.server ? ` on ${chat.server}` : ""}: Claude uses Harbor's own actions`
 		: `${chat.label}${chat.server ? ` on ${chat.server}` : ""}: Claude works in its folder`;
 	const input = $("#ai-input");
@@ -25099,9 +25155,9 @@ function aiDraw(chat) {
 		chat.focusInput = false;
 		input.focus();
 	}
-	const send = tonedButton(ready ? "Send" : "Sign in…", ready ? "send" : "key", "green", () => run(ready ? () => aiSend(chat) : () => aiSignIn(chat)));
+	const send = tonedButton("Send", "send", "green", () => run(() => aiSend(chat)));
 	send.classList.add("primary");
-	if (ready) send.disabled = chat.busy || !input.value.trim();
+	send.disabled = !ready || chat.busy || !input.value.trim();
 	$("#ai-actions").replaceChildren(
 		el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
 		// Images from this computer or phone (on a phone, where nothing is dropped, the way to add them)
@@ -25278,16 +25334,6 @@ async function aiNew(chat) {
 }
 // Claude's own sign-in, in the terminal on the server the site is on: the window comes back when it is done
 async function aiSignIn(chat) {
-	// Harbor's Claude: nothing of their own to sign in to; an administrator sends it to the server
-	if (currentUser.ai_harbor) {
-		toast(`Harbor's Claude is not on ${chat.where || chat.server || "this server"} yet: an administrator sends it with Use on every server… in Profile, AI.`, "error");
-		return;
-	}
-	// A remote environment's server (site@target): its terminal is not bridged here, so it is signed in on its own Harbor
-	if (chat.server.includes("@")) {
-		toast(`Claude signs in on ${chat.where || "that server"}'s own Harbor once: open it, then Profile, AI, Sign in….`, "error");
-		return;
-	}
 	aiDialog.close();
 	const t = await openTask({ kind: "ai_login" }, { server: chat.server, fixed: true });
 	if (t) t.afterTask = () => chat.reopen();
@@ -25314,13 +25360,12 @@ function openAiTop() {
 		"Check for package updates, update them and publish all, clear logs, compare sites: Claude uses Harbor's own actions, and asks before it publishes.");
 }
 function aiOpen(chat, title, emptyTitle, emptyText) {
-	Object.assign(chat, { after: 0, events: false, busy: false, read: false, refs: [], earlier: [], focusInput: true });
+	Object.assign(chat, { title, after: 0, events: false, busy: false, read: false, refs: [], earlier: [], focusInput: true });
 	aiChat = chat;
 	aiLoadEarlier(chat);
 	$("#ai-picker").hidden = true;
 	$("#ai-messages").hidden = false;
 	aiDrawRefs(chat);
-	$("#ai-title").textContent = title;
 	$("#ai-messages").replaceChildren(el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon" }, svgIcon("sparkle")),
 		el("strong", { textContent: emptyTitle }), el("span", { textContent: emptyText })));
 	$("#ai-input").value = "";
@@ -25527,7 +25572,9 @@ $("#ai-input").addEventListener("paste", (event) => {
 aiDialog.addEventListener("dragover", (event) => {
 	if (!aiChat || !event.dataTransfer?.types.includes("Files")) return;
 	event.preventDefault();
-	event.dataTransfer.dropEffect = "copy";
+	// Nothing to add it to before Claude is signed in
+	event.dataTransfer.dropEffect = aiDialog.classList.contains("signin") ? "none" : "copy";
+	if (aiDialog.classList.contains("signin")) return;
 	aiDialog.classList.add("drop-over");
 });
 aiDialog.addEventListener("dragleave", (event) => {
@@ -25537,6 +25584,7 @@ aiDialog.addEventListener("drop", (event) => {
 	aiDialog.classList.remove("drop-over");
 	if (!aiChat || !event.dataTransfer?.files.length) return;
 	event.preventDefault();
+	if (aiDialog.classList.contains("signin")) return;
 	run(() => aiAddImages(aiChat, event.dataTransfer.files));
 });
 $("#ai-input").addEventListener("keydown", (event) => {
