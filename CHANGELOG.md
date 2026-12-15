@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.17] - Unreleased
+## [1.6.17] - 2026-12-15
 
 ### Added
 - Web Server: under the Umbraco filter, beside the versions, Settings to sync and Data to sync list the sites with changes since they were last synced, as the Sync dialog says it, also the members' on Harbor Master. They come a moment after the sites, and are only there while a site has something waiting. A site never synced, one on Windows, and an environment on another server as the sender are not counted.
