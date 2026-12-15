@@ -51,6 +51,7 @@ let ticks = [];
 const setTimeout = (does) => ticks.push(does), clearTimeout = () => {};
 const tick = () => { const now = ticks; ticks = []; now.forEach((does) => does()); };
 let taskShown = null, membersAttentionAt = 0;
+const syncWaitingAsked = new Map();
 const terminals = {};
 function setTaskOutput(t, open) { t.outputOpen = open; }
 function start(id) {

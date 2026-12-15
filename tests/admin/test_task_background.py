@@ -18,6 +18,7 @@ class TaskBackgroundTests(unittest.TestCase):
 const assert = require("node:assert/strict");
 const KEEP_OPEN_EXIT = 10;
 let taskShown = null, membersAttentionAt = 1, shown = [];
+const syncWaitingAsked = new Map([["", 1]]);
 const updateProcesses = () => {}, refreshAttention = () => {}, renderTask = () => {}, setTaskOutput = () => {}, hideTaskWindow = () => {};
 const showTaskWindow = (t) => shown.push(t);
 const terminals = {};
@@ -27,6 +28,8 @@ const terminals = {};
 	finishTask({ afterTask: () => { ran += 1; } }, 0);
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.equal(ran, 1);
+	// It may have been a sync: what waits is asked anew
+	assert.equal(syncWaitingAsked.size, 0);
 	// Its window open: it runs as the window closes, not twice
 	const open = { afterTask: () => { ran += 1; }, autoClose: true };
 	taskShown = open;

@@ -59,6 +59,7 @@ class CustomScriptOutputTests(unittest.TestCase):
 let shown = 0, closing = 0;
 const updateProcesses = () => {}, renderTask = () => {}, showTaskWindow = () => {}, hideTaskWindow = () => {}, refreshAttention = () => {};
 let membersAttentionAt = 0;
+const syncWaitingAsked = new Map();
 const setTaskOutput = () => { shown += 1; };
 let taskShown = null;
 const setTimeout = () => { closing += 1; };

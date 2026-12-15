@@ -32,6 +32,8 @@ const api = (url) => {
 };
 const applyAccess = () => {}, userContext = () => {}, monitorUpdateCheck = () => {}, renderSites = () => {}, showWindowsMenu = () => {};
 const joinedMembers = () => ["test-01"], onMasterItself = () => false, refreshWindowsSites = () => {};
+let syncAsked = [];
+const refreshSyncWaiting = (servers) => { syncAsked = servers; };
 const readDomainOwners = async () => {};
 const $ = () => ({});
 const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsageOver = async () => {};
@@ -42,6 +44,8 @@ const serverNameOf = () => "", renderSite = () => {}, run = () => {}, refreshUsa
 	answer({sites: [site]});
 	await loading;
 	assert.deepEqual(allSites.map((item) => item.harbor_server), ["test-01"]);
+	// What waits to be synced is asked of this server and each member
+	assert.deepEqual(syncAsked, ["", "test-01"]);
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 """
 		result = subprocess.run(["node", "-e", load + harness], capture_output=True, text=True)
