@@ -181,6 +181,13 @@ class MoveTests(unittest.TestCase):
 		self.assertFalse(any("systemctl stop" in command for command in self.on("10.0.0.19")))
 		self.assertEqual(self.moves()["new"]["state"], "copied")
 
+	def test_what_harbor_installs_outside_packages_is_copied(self):
+		"""rclone was not: a server moved to a new one no longer reached its Windows servers"""
+		from harbor.server import init
+		from harbor.sites import gate
+		for path in ("/usr/bin/rclone", gate.WRAPPER, init.THREADS_SYSCTL, init.THREADS_SYSTEMD, init.NO_WWW_HTML):
+			self.assertIn(path, server_move.FILES)
+
 	def test_the_running_one_is_found_where_two_have_the_address(self):
 		from harbor.server import proxmox
 		listed = [{"type": "lxc", "vmid": 300, "node": "pve02", "status": "stopped"}, {"type": "qemu", "vmid": 201, "node": "pve03", "status": "running"}]

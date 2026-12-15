@@ -47,6 +47,9 @@ TREES = ("/var/www", "/var/lib/harbor", "/etc/harbor", "/opt/harbor", "/etc/apac
 	"/vns", "/usr/lib/dotnet", "/home", "/root/.acme.sh", "/etc/samba", "/etc/postfix", "/usr/local/bin/.store")
 # Single files of Harbor's in folders that are the system's
 FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/sbin/harbor-cron-shell", "/usr/local/sbin/harbor-gate", "/usr/bin/dotnet",
+	# Installed by its own script, not a package: reaches the Windows servers' shares
+	"/usr/bin/rclone",
+	"/etc/sysctl.d/90-harbor-threads.conf", "/etc/systemd/system.conf.d/90-harbor-threads.conf", "/etc/dpkg/dpkg.cfg.d/harbor-no-www-html",
 	"/etc/profile.d/dotnet.sh", "/etc/profile.d/mssql-tools.sh", "/etc/logrotate.d/vns-harbor-jobs",
 	"/var/spool/cron/crontabs/root", "/etc/apt/apt.conf.d/20auto-upgrades", "/etc/apt/apt.conf.d/50unattended-upgrades",
 	"/etc/ssh/sshd_config.d/01-harbor-root-login.conf", "/etc/ssh/sshd_config.d/harbor-sftp.conf",

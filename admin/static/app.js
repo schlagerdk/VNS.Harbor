@@ -25893,7 +25893,7 @@ function serverCard(item, release) {
 				// Its sites on Web Server, where they are: with how many folders are left out
 				toolRow("Sites", item.list_sites ? "Listed on Web Server" + (item.exclude?.length ? ` · ${item.exclude.length} folder${item.exclude.length === 1 ? "" : "s"} left out` : "")
 					: "Not listed", { on: Boolean(item.list_sites) }),
-				...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer")])],
+				...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer", { full: true })])],
 			actions: [...(item.reachable ? [tonedButton("List sites…", "globe", "green", () => run(() => askWindowsSites(item)))] : []),
 				toolButton("Edit…", () => askEditServer(item)), remove] });
 		card.querySelector(".tool-icon").innerHTML = osLogos.windows;
@@ -25930,7 +25930,7 @@ function serverCard(item, release) {
 		...(item.moving_to ? [toolRow("Moving to", `${item.moving_to}: it runs here until the move is finished`, { on: true })] : []),
 		...(item.vns ? [toolRow("Old installation", item.vns + (item.admin ? ` · admin ${item.admin}` : ""))] : []),
 		...(item.problems || []).map((problem) => toolRow("Needs", problem)),
-	] : [toolRow("Error", (item.error || []).join(" ") || "No answer")];
+	] : [toolRow("Error", (item.error || []).join(" ") || "No answer", { full: true })];
 	if (rows.some((row) => row.querySelector(".dot"))) for (const row of rows) if (!row.querySelector(".dot")) row.prepend(el("span", { className: "dot blank", ariaHidden: "true" }));
 	if (item.this) {
 		return toolCard({ icon: "server", tone: "purple", title: item.name, detail: item.host || "Installs and updates the others",
@@ -26542,7 +26542,7 @@ async function proxmoxCard() {
 		rows: configured ? [toolRow("Token", proxmoxSettings.token_id, { on: reached }),
 			toolRow("Pool", proxmoxSettings.pool || "None: new VMs are in no pool", { on: Boolean(proxmoxSettings.pool) }),
 			toolRow("Certificate", `${proxmoxSettings.fingerprint.slice(0, 23)}…`, { on: reached }),
-			...(reached ? [] : [toolRow("Error", proxmoxSettings.error)])] : [],
+			...(reached ? [] : [toolRow("Error", proxmoxSettings.error, { full: true })])] : [],
 		actions: [...(reached ? [tonedButton("New VM…", "plus", "green", () => run(askNewVm))] : []),
 			tonedButton(configured ? "Change…" : "Connect…", configured ? "pencil" : "cloud", configured ? "blue" : "green", askProxmox),
 			...(configured ? [tonedButton("Remove…", "trash", "red", () => run(removeProxmox))] : [])] });

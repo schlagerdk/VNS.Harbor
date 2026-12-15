@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.8] - Unreleased
+
+### Fixed
+- A server move takes rclone along, with the few system settings Harbor makes: without it the new server did not reach its Windows servers ("rclone is not installed"). On a server moved before this, `harbor server init` installs it.
+- Servers: the error of a server that does not answer is shown in full on its card; it was cut to one line.
+
 ## [1.6.7] - 2026-12-15
 
 ### Changed
