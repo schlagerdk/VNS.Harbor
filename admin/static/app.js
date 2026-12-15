@@ -1203,7 +1203,14 @@ function positionToasts() {
 }
 document.addEventListener("close", positionToasts, true);
 
+// The page waits for a server that is away (an update, a reboot, Switch over): what is asked of it meanwhile fails
+function waitingForServer() {
+	const overlay = $("#system-update-overlay");
+	return Boolean(overlay?.open && !overlay.classList.contains("failed"));
+}
 function toast(message, type) {
+	// Expected then, and nothing to act on: the page itself says what it waits for
+	if (type === "error" && waitingForServer()) return console.warn(message);
 	const container = $("#toasts");
 	const node = el("div", { className: "toast " + (type || "") },
 		el("span", { textContent: message }));
@@ -15020,30 +15027,43 @@ async function restartServer() {
 	if (!await ask({ title: `Reboot ${name}?`, message: `${name} reboots: its sites, SQL Server and this admin are away for the minute or two it takes, and start again by themselves. Type ${name} to confirm.`,
 		match: name, ok: "Reboot" })) return;
 	const { boot } = await api("/api/health/reboot", { json: {} });
+	if (!(await waitForBoot(boot, { title: `Rebooting ${name}`, message: "Please wait. The page goes on by itself when the server is back.",
+		late: `${name} has not answered within ten minutes of its reboot: look at it in Proxmox.` }))) return;
+	toast(`${name} is back`);
+	osUpdates = await api("/api/health/updates", { method: "POST", json: {} }).catch(() => osUpdates);
+	await afterOsUpdate();
+}
+// The page held until this server answers in another boot than the one given: true, or false when it did not in time
+async function waitForBoot(boot, { title, message, late, where = {}, stayed = null }) {
 	const overlay = $("#system-update-overlay");
-	$("#system-update-title").textContent = `Rebooting ${name}`;
-	$("#system-update-message").textContent = "Please wait. The page goes on by itself when the server is back.";
+	$("#system-update-title").textContent = title;
+	$("#system-update-message").textContent = message;
 	for (const id of ["#system-update-versions-line", "#system-update-step", "#system-update-output", "#system-update-close", "#system-update-reload"]) $(id).hidden = true;
 	overlay.classList.remove("failed");
 	$(".update-spinner").hidden = false;
 	overlay.showModal();
-	const deadline = Date.now() + 10 * 60 * 1000;
+	const began = Date.now(), deadline = began + 10 * 60 * 1000;
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, 3000));
-		const now = await api("/api/health/reboot", { signal: AbortSignal.timeout(5000) }).catch(() => null);
+		const now = await api("/api/health/reboot", { signal: AbortSignal.timeout(5000), ...where }).catch(() => null);
+		// Still the boot it was in: stayed says why, where it will not go down after all
+		const why = now?.boot === boot && stayed && Date.now() - began > 20000 ? await stayed() : "";
+		if (why) {
+			overlay.close();
+			toast(why, "error");
+			return false;
+		}
 		if (!now?.boot || now.boot === boot) continue;
 		overlay.close();
-		toast(`${name} is back`);
-		osUpdates = await api("/api/health/updates", { method: "POST", json: {} }).catch(() => osUpdates);
-		await afterOsUpdate();
-		return;
+		return true;
 	}
 	$("#system-update-title").textContent = "Not back yet";
-	$("#system-update-message").textContent = `${name} has not answered within ten minutes of its reboot: look at it in Proxmox.`;
+	$("#system-update-message").textContent = late;
 	$(".update-spinner").hidden = true;
 	overlay.classList.add("failed");
 	$("#system-update-close").hidden = false;
 	$("#system-update-reload").hidden = false;
+	return false;
 }
 async function checkHealthUpdates() {
 	toast("Reading the updates…");
@@ -23745,8 +23765,9 @@ function toolCard({ icon, tone, title, detail, state, stateClass, text, rows, ac
 
 // A line with its button on a card with buttons under it: no box of its own, so its button stands right over theirs
 const flushRow = (row) => (row.classList.add("flush"), row);
-function toolRow(name, detail, { on = null, action = null, code = false } = {}) {
-	const row = el("li", { className: "tool-row" });
+// full: its text is wrapped and read in whole (what to do next, an error), never cut to one line
+function toolRow(name, detail, { on = null, action = null, code = false, full = false } = {}) {
+	const row = el("li", { className: "tool-row" + (full ? " full" : "") });
 	if (on !== null) row.append(el("span", { className: "dot" + (on ? " on" : "") }));
 	row.append(el("span", { className: "tool-row-name", textContent: name }));
 	row.append(code ? el("code", { textContent: detail, title: detail }) : el("span", { className: "tool-row-detail", textContent: detail, title: detail }));
@@ -27074,13 +27095,19 @@ function movingServerCard(item) {
 	const from = move.from === "this" ? (serversListed.find((other) => other.this)?.name || "this server") : move.from;
 	const when = (value) => value ? formatDate(value) : "—";
 	const detail = `${item.user}@${item.host}${item.port !== 22 ? ":" + item.port : ""}`;
+	// Its rows as steps under each other, names and texts in line, also those without a dot
+	const steps = (rows) => rows.map((row) => {
+		row.classList.add("step");
+		if (!row.querySelector(".dot")) row.prepend(el("span", { className: "dot blank", ariaHidden: "true" }));
+		return row;
+	});
 	if (move.state === "finished") {
 		// Through Proxmox, Harbor switches over itself; without it, by hand in Proxmox, then Remove
-		const switchable = proxmoxReached() && move.from !== "this";
+		const switchable = proxmoxReached();
 		return toolCard({ icon: "server", tone: "green", title: item.name, detail, state: `Is ${from} now`, stateClass: "ok",
-			rows: [toolRow("Took over", `From ${from} · ${when(move.finished)}`, { on: true }),
+			rows: steps([toolRow("Took over", `From ${from} · ${when(move.finished)}`, { on: true }),
 				toolRow("Next", switchable ? `Switch over: Harbor shuts ${from} down in Proxmox, gives ${item.name} its address and name, restarts it and checks it.`
-					: `Shut ${from} down, give ${item.name} its address and name, and restart it. Then remove ${item.name} here: it is ${from} now.`)],
+					: `In Proxmox: shut ${from} down, give ${item.name} its address and name under Cloud-Init, and restart it. Then remove ${item.name} here: it is ${from} now.`, { full: true })]),
 			actions: [...(switchable ? [tonedButton("Switch over…", "play", "green", () => run(() => askSwitchOver(item, from)))] : []),
 				toolButton("Remove…", () => askRemoveServer(item), "tool-danger")] });
 	}
@@ -27089,8 +27116,8 @@ function movingServerCard(item) {
 	const halfway = copied && Boolean(move.halfway);
 	const rows = [toolRow("Taking over", from, { on: true }),
 		toolRow("Copy", copied ? `In standby · last copied ${when(move.synced)}` : "Not complete: Migrate again", { on: copied }),
-		...(halfway ? [toolRow("Finish", `Stopped halfway ${when(move.finished)}: ${from}'s sites may be stopped. Finish again, or Cancel move to start them.`, { on: false })] : []),
-		...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer")])];
+		...(halfway ? [toolRow("Finish", `Stopped halfway ${when(move.finished)}: ${from}'s sites may be stopped. Finish again, or Cancel move to start them.`, { on: false, full: true })] : []),
+		...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer", { full: true })])];
 	const actions = hostKeyChanged(item) ? [trustKeyButton(item)] : [];
 	actions.push(...(copied ? [
 		tonedButton("Sync", "sync", "blue", () => runServers({ action: "move_sync", name: item.name })),
@@ -27103,14 +27130,35 @@ function movingServerCard(item) {
 		await runServers({ action: "move_cancel", name: item.name });
 	})));
 	return toolCard({ icon: "server", tone: copied && !halfway ? "blue" : "amber", title: item.name, detail,
-		state: halfway ? "Finish stopped halfway" : copied ? `Standby: a copy of ${from}` : `Copying ${from}`, stateClass: halfway ? "bad" : copied ? "ok" : "warn", rows, actions });
+		state: halfway ? "Finish stopped halfway" : copied ? `Standby: a copy of ${from}` : `Copying ${from}`, stateClass: halfway ? "bad" : copied ? "ok" : "warn", rows: steps(rows), actions });
 }
 
 async function askSwitchOver(item, from) {
 	if (!(await ask({ title: `Switch over from ${from} to ${item.name}?`, danger: true, ok: "Switch over", match: from,
 		message: `${from} is shut down in Proxmox and kept from starting with its node. ${item.name} gets its address and name, and is restarted: `
 			+ `its sites, SQL Server and jobs start there, and it is ${from} from then on. ${from} stays in Proxmox, shut down, as the way back. Type ${from} to confirm.` }))) return;
-	await runServers({ action: "move_switch", name: item.name });
+	// The server this page is on: the new one shuts it down and takes its place, so the page waits for it to answer there
+	const own = item.move.from === "this";
+	const { boot } = own ? await api("/api/health/reboot", { server: "" }) : {};
+	const t = await runServers({ action: "move_switch", name: item.name });
+	if (!t || !own) return;
+	const listed = t.afterTask;
+	t.afterTask = async () => {
+		if (t.taskState === "failed") return listed();
+		if (!(await waitForBoot(boot, { title: `Switching over to the new ${from}`,
+			message: "Please wait. The old server is shut down and the new one restarts in its place. The page goes on by itself when it answers.",
+			where: { server: "" }, stayed: async () => {
+				// Put back: the move is finished again, as before the switch
+				const found = await api("/api/servers", { server: "" }).catch(() => null);
+				if ((found?.servers || []).find((other) => other.name === item.name)?.move?.state !== "finished") return "";
+				return `Proxmox did not shut ${from} down: it runs on as before.`;
+			}, late: `${from} has not answered within ten minutes: look at both in Proxmox. The old one can be started again there.` }))) return;
+		const found = await api("/api/servers", { server: "" }).catch(() => null);
+		// Started again as it was: the new server is still listed as one being moved to
+		const back = (found?.servers || []).some((other) => other.name === item.name);
+		toast(back ? `The switch failed, and the old ${from} runs again: Finish again before the next try.` : `${from} runs on the new server now. The old one is shut down in Proxmox.`, back ? "error" : undefined);
+		if (serverTabOpen("servers")) await openServers();
+	};
 }
 
 async function askFinishMove(item, from) {

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -167,6 +168,27 @@ class MoveTests(unittest.TestCase):
 			main(["servers", "move", "new", "start", "--from", "old"], self.system())
 		self.assertTrue(any("99-harbor-host-keys.cfg" in command for command in self.on("10.0.0.15")))
 
+	def test_finish_stops_nothing_when_apache_would_not_start_on_the_target(self):
+		"""harbor-gate was not copied: Apache on the new server refused its configs, seen only after the switch"""
+		self.assertIn("/usr/local/sbin/harbor-gate", server_move.FILES)
+		main(["servers", "move", "new", "start", "--from", "old"], self.system())
+		self.remote.clear()
+		ssh = self.ssh
+		system = self.system(ssh=lambda argv, given: Result(1, "RewriteMap: file for map harborgate not found\n", "")
+			if "apache2ctl configtest" in argv[-1] else ssh(argv, given))
+		self.assertEqual(main(["servers", "move", "new", "finish"], system), 1)
+		self.assertIn("harborgate not found", system.said[-1])
+		self.assertFalse(any("systemctl stop" in command for command in self.on("10.0.0.19")))
+		self.assertEqual(self.moves()["new"]["state"], "copied")
+
+	def test_the_running_one_is_found_where_two_have_the_address(self):
+		from harbor.server import proxmox
+		listed = [{"type": "lxc", "vmid": 300, "node": "pve02", "status": "stopped"}, {"type": "qemu", "vmid": 201, "node": "pve03", "status": "running"}]
+		configs = {"300": {"net0": "ip=10.0.0.19/24"}, "201": {"ipconfig0": "ip=10.0.0.19/24"}}
+		with mock.patch.object(proxmox, "resources", return_value=listed), \
+				mock.patch.object(proxmox, "call", side_effect=lambda settings, method, path, **_: configs[path.split("/")[4]]):
+			self.assertEqual(proxmox.find_guest({}, "10.0.0.19")["vmid"], 201)
+
 	def test_finish_stops_when_the_source_is_the_target_itself(self):
 		"""The new server given the old one's address too soon: what answers there is itself, and nothing is stopped or copied"""
 		main(["servers", "move", "new", "start", "--from", "old"], self.system())
@@ -234,6 +256,121 @@ class MoveTests(unittest.TestCase):
 		self.assertTrue(any(host == "10.0.0.15" and "90-harbor-no-network.conf" in command for host, command, _ in self.remote))
 		self.assertNotIn("new", json.loads((self.root / "var/lib/harbor/servers.json").read_text()))
 		self.assertNotIn("new", self.moves())
+
+	def own_switch(self, refuse=()):
+		"""The server Harbor runs on, its move finished, and Proxmox as it answers: refuse has the calls it says no to"""
+		(self.root / "var/lib/harbor/moves.json").write_text(json.dumps({"new": {"from": "this", "state": "finished", "finished": "now"}}))
+		(self.root / "etc/harbor/secrets").mkdir(parents=True, exist_ok=True)
+		(self.root / "etc/harbor/secrets/proxmox.json").write_text(json.dumps({"host": "pve01", "port": 8006, "token_id": "harbor@pve!harbor",
+			"secret": "0b9e3c1a-1111-2222-3333-444455556666", "fingerprint": "AA"}))
+		self.facts["10.0.0.15"] = {**FACTS, "machine_id": "vm-id"}
+		calls, runs = [], {"300": True, "201": True}
+
+		class Fake:
+			def request(self, method, path, body=None):
+				calls.append((method, path, body))
+				if (method, path) in refuse:
+					return 500, "Refused", json.dumps({"message": "refused"})
+				data = None
+				if path == "/cluster/resources?type=vm":
+					data = [{"type": "lxc", "vmid": 300, "node": "pve02", "name": "old", "status": "running"},
+						{"type": "qemu", "vmid": 201, "node": "pve03", "name": "new", "status": "running"}]
+				elif path == "/nodes/pve02/lxc/300/config" and method == "GET":
+					data = {"net0": "name=eth0,gw=10.0.0.1,ip=10.0.0.19/24", "onboot": 1}
+				elif path == "/nodes/pve03/qemu/201/config" and method == "GET":
+					data = {"ipconfig0": "ip=10.0.0.15/24,gw=10.0.0.1"}
+				elif path.endswith("/status/current"):
+					data = {"status": "running" if runs[path.split("/")[4]] else "stopped"}
+				elif path.endswith("/status/shutdown"):
+					runs["300"] = False
+					data = "UPID:task"
+				elif path.endswith("/status/reboot"):
+					data = "UPID:task"
+				elif "/tasks/" in path:
+					data = {"status": "stopped", "exitstatus": "OK"}
+				return 200, "OK", json.dumps({"data": data})
+		from harbor.server import proxmox
+		patch = mock.patch.object(proxmox, "Connection", lambda settings, timeout=30: Fake())
+		patch.start()
+		self.addCleanup(patch.stop)
+		return calls
+
+	def hand_over(self, drive=None, fails=""):
+		ssh = self.ssh
+
+		def answering(argv, given):
+			if given == server_move.DRIVE:
+				return json.dumps(drive or {"ready": True, "seen": True})
+			answer = ssh(argv, given)
+			return Result(1, "", "no such unit") if fails and fails in argv[-1] else answer
+		system = RecordingSystem(root=self.root, answers={"ssh": answering, "hostname": "old", "hostname -I": "172.17.0.1 10.0.0.19 fe80::1"})
+		return system, main(["servers", "move", "new", "switch"], system)
+
+	PLACE = ("PUT", "/nodes/pve03/qemu/201/config", {"name": "old", "ipconfig0": "ip=10.0.0.19/24,gw=10.0.0.1", "onboot": 1})
+	OWN_PLACE = ("PUT", "/nodes/pve03/qemu/201/config", {"name": "new", "ipconfig0": "ip=10.0.0.15/24,gw=10.0.0.1", "onboot": 1})
+	DRIVE_MADE = ("PUT", "/nodes/pve03/qemu/201/cloudinit", {})
+	SHUTDOWN = ("POST", "/nodes/pve02/lxc/300/status/shutdown", {"timeout": 120, "forceStop": 1})
+
+	def changes(self, calls):
+		return [call for call in calls if call[0] != "GET"]
+
+	def test_the_server_harbor_runs_on_gives_its_place_and_is_shut_down_last(self):
+		"""All that needs Proxmox is done from here: the new VM may not reach it (a firewall that knows the old address)"""
+		calls = self.own_switch()
+		system, code = self.hand_over()
+		self.assertEqual(code, 0, system.said)
+		self.assertEqual(self.changes(calls), [self.PLACE, self.DRIVE_MADE])
+		self.assertTrue(any("systemd-run" in command and "harbor-move/switch.py" in command for command in self.on("10.0.0.15")))
+		self.assertTrue(any(command.startswith("systemd-run") and command.endswith("servers move new take-over") for command in system.commands))
+		# Nothing about Proxmox is sent to it
+		self.assertFalse(any("0b9e3c1a" in str(given) or "proxmox.json" in command for _, command, given in self.remote))
+		# Where this server is started again, the last copy is made again before the next try
+		self.assertEqual((self.moves()["new"]["state"], self.moves()["new"]["halfway"]), ("copied", True))
+		calls.clear()
+		self.assertEqual(main(["servers", "move", "new", "take-over"], self.system()), 0)
+		self.assertEqual(self.changes(calls), [("PUT", "/nodes/pve02/lxc/300/config", {"onboot": 0}), self.SHUTDOWN])
+		# Once only
+		self.assertEqual(main(["servers", "move", "new", "take-over"], self.system()), 1)
+
+	def test_a_switch_that_cannot_begin_is_put_back(self):
+		for given in ({"drive": {"ready": False, "seen": True}}, {"drive": {"ready": True, "seen": False}}, {"fails": "systemd-run"}):
+			with self.subTest(given=given):
+				self.setUp()
+				calls = self.own_switch()
+				system, code = self.hand_over(**given)
+				self.assertEqual(code, 1)
+				self.assertNotIn(self.SHUTDOWN, calls)
+				self.assertEqual(self.changes(calls)[-3:], [self.OWN_PLACE, self.DRIVE_MADE, ("PUT", "/nodes/pve02/lxc/300/config", {"onboot": 1})])
+				self.assertEqual(self.moves()["new"]["state"], "finished")
+
+	def test_a_shutdown_proxmox_refuses_is_put_back(self):
+		calls = self.own_switch([self.SHUTDOWN[:2]])
+		self.hand_over()
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "take-over"], system), 1)
+		self.assertIn("refused", system.said[-1])
+		self.assertIn(self.OWN_PLACE, calls)
+		self.assertTrue(any("systemctl stop harbor-switch-over" in command for command in self.on("10.0.0.15")))
+		self.assertEqual(self.moves()["new"]["state"], "finished")
+
+	def test_the_new_server_restarts_once_the_old_one_is_gone(self):
+		"""The script run there, with programs of its own: the old one answers twice, then not"""
+		programs = self.root / "bin"
+		programs.mkdir()
+		(programs / "ping").write_text(f'#!/bin/sh\necho x >> "{self.root}/pings"\n[ $(wc -l < "{self.root}/pings") -le 2 ]\n')
+		(programs / "systemctl").write_text(f'#!/bin/sh\necho "$@" > "{self.root}/restarted"\n')
+		for program in programs.iterdir():
+			program.chmod(0o755)
+		servers = self.root / "var/lib/harbor/servers.json"
+		(self.root / "job").write_text(json.dumps({"target": "new", "label": "old", "address": "10.0.0.19", "host": "10.0.0.15", "port": 22,
+			"state": [str(servers), str(self.root / "missing.json")], "known_hosts": []}))
+		code = server_move.WAIT_AND_RESTART.replace("time.sleep(1)", "pass")
+		result = subprocess.run([sys.executable, "-c", code, str(self.root / "job")], capture_output=True, text=True,
+			env={**os.environ, "PATH": f"{programs}:{os.environ['PATH']}"})
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual((self.root / "restarted").read_text().strip(), "reboot")
+		self.assertEqual(len((self.root / "pings").read_text().split()), 7)
+		self.assertEqual(list(json.loads(servers.read_text())), ["old"])
 
 	def test_switch_over_needs_a_finished_move_and_proxmox(self):
 		main(["servers", "move", "new", "start", "--from", "old"], self.system())

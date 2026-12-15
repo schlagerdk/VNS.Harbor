@@ -86,6 +86,28 @@ class ServerRestartTests(unittest.TestCase):
 		self.assertIn('autocomplete="off"', field)
 
 
+	def test_no_error_is_shown_while_the_page_waits_for_the_server(self):
+		"""Safari's Load failed came up over Switching over: what is asked in the background fails while the server is away"""
+		source = (ROOT / "admin/static/app.js").read_text()
+		start = source.index("function waitingForServer() {")
+		words = source[start:source.index('	const container = $("#toasts");', start)]
+		harness = """
+	return "shown"; }
+const overlay = { open: true, failed: false, classList: { contains: () => overlay.failed } };
+const $ = () => overlay;
+console.warn = () => {};
+const check = (is, want) => { if (is !== want) throw new Error(`${is} is not ${want}`); };
+check(toast("Load failed", "error"), undefined);
+check(toast("It is back"), "shown");
+overlay.failed = true;
+check(toast("Load failed", "error"), "shown");
+overlay.failed = false;
+overlay.open = false;
+check(toast("Load failed", "error"), "shown");
+"""
+		result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_a_member_restarting_does_not_hold_the_page_on_loading(self):
 		"""With a member restarting, the master's page stood on Loading… until its connection gave up: each member is
 		waited for a while at most, its sites shown when it answers again"""

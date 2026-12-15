@@ -12,7 +12,8 @@ with an internal address and Harbor's key. Its card offers Set up:
              databases too), SOURCE's SSH host keys put on NAME, and its services turned on there as they were on
              SOURCE, to start at NAME's next boot. Then SOURCE is shut down by hand, NAME given its address and name
              (Proxmox: Cloud-Init) and restarted: it is SOURCE now, and NAME's entry here is removed (no SSH: the server
-             it named is SOURCE now). harbor servers move NAME cancel starts SOURCE's services again.
+             it named is SOURCE now). Through Proxmox, harbor servers move NAME switch does that part; where SOURCE is
+             the server Harbor runs on, NAME waits until SOURCE is shut down and then restarts by itself. harbor servers move NAME cancel starts SOURCE's services again.
 
 The copy goes straight from SOURCE to NAME (rsync over SSH with SOURCE's Harbor key, put on NAME for it), and is made
 by name: a user or group is made on NAME first where it is missing, so files keep their owners where the numbers
@@ -33,7 +34,7 @@ import re
 import shlex
 import time
 
-from harbor.core.system import Stop
+from harbor.core.system import CommandFailed, Stop
 from harbor.state.store import read_json, write_json
 
 MOVES = "/var/lib/harbor/moves.json"
@@ -45,7 +46,7 @@ TREES = ("/var/www", "/var/lib/harbor", "/etc/harbor", "/opt/harbor", "/etc/apac
 	"/var/lib/vns", "/var/lib/vns-roots", "/var/lib/vns-managed", "/var/lib/vns-build", "/var/lib/vns-incoming", "/etc/vns",
 	"/vns", "/usr/lib/dotnet", "/home", "/root/.acme.sh", "/etc/samba", "/etc/postfix", "/usr/local/bin/.store")
 # Single files of Harbor's in folders that are the system's
-FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/sbin/harbor-cron-shell", "/usr/bin/dotnet",
+FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/sbin/harbor-cron-shell", "/usr/local/sbin/harbor-gate", "/usr/bin/dotnet",
 	"/etc/profile.d/dotnet.sh", "/etc/profile.d/mssql-tools.sh", "/etc/logrotate.d/vns-harbor-jobs",
 	"/var/spool/cron/crontabs/root", "/etc/apt/apt.conf.d/20auto-upgrades", "/etc/apt/apt.conf.d/50unattended-upgrades",
 	"/etc/ssh/sshd_config.d/01-harbor-root-login.conf", "/etc/ssh/sshd_config.d/harbor-sftp.conf",
@@ -516,6 +517,15 @@ def not_itself(source, found_source, target, found_target):
 			f"address already. Give {target} its own address back and start {source.label} again first.")
 
 
+def apache_starts(target_side):
+	"""Stop when Apache on the target does not take the configs it was given (a file they name is missing there, say): it
+	is found while the source still serves the sites"""
+	result = target_side.run("if command -v apache2ctl >/dev/null; then apache2ctl configtest 2>&1; fi", check=False)
+	if not result.ok:
+		lines = [line for line in (result.stdout or result.stderr or "").strip().splitlines() if not line.startswith("AH00558")]
+		raise Stop(f"Apache would not start on {target_side.label}: {' '.join(lines[-2:]) or 'its configs are refused'}")
+
+
 def known_move(system, target):
 	found = moves(system).get(target)
 	if not found:
@@ -619,6 +629,7 @@ def finish(system, target):
 	system.step(f"Read {source.label}")
 	found = inventory(source, admin_of(system, source))
 	not_itself(source, found, target, target_side.python(FACTS, {}))
+	apache_starts(target_side)
 	system.step(f"Stop the sites, SQL and jobs on {source.label}")
 	names = [*site_units(found), *(f"{name}.service" for name in STOPPED if f"{name}.service" in found.get("units", {}))]
 	stop = (f"mkdir -p {WORK}; : > {WORK}/stopped; "
@@ -661,14 +672,15 @@ def switch(system, target):
 	move = known_move(system, target)
 	if move.get("state") != "finished":
 		raise Stop(f"{target} has not taken over yet: Finish first.")
-	if move["from"] == THIS:
-		raise Stop("This server cannot shut itself down for another to take its place: switch it over in Proxmox by hand.")
 	settings = proxmox.load(system.path(str(proxmox.SETTINGS)))
 	if not settings:
 		raise Stop("No Proxmox cluster is connected (Servers, Proxmox): switch over by hand.")
 	entry, _ = target_of(system, target)
 	source = Side(system, move["from"])
 	label = source.label
+	if source.entry is None:
+		hand_over(system, target, entry, label, settings)
+		return
 	system.plan([f"Find {label} and {target} in Proxmox", f"Shut {label} down", f"Give {target} {label}'s address and name",
 		f"Wait for {target} to answer as {label}", f"Check the services on {label}", f"Take {target} out of Servers"])
 	system.step(f"Find {label} and {target} in Proxmox")
@@ -723,6 +735,174 @@ def switch(system, target):
 	forget_host_key(system, entry["host"], entry["port"])
 	system.say(f"{label} runs on the VM now ({new['kind']} {new['vmid']} on {new['node']}). The old one ({old['kind']} {old['vmid']} on {old['node']}) is "
 		"shut down and does not start with its node: delete it in Proxmox once all is well.")
+
+
+# Switch over for the server Harbor itself runs on: it cannot shut itself down and go on. All that needs Proxmox is done
+# from here while it runs (the new VM may not reach Proxmox: a firewall knows the old address only), and the new VM then
+# waits until this server is gone, and restarts by itself with the address and name its cloud-init drive has by then
+SWITCH_JOB = f"{WORK}/switch.json"
+SWITCH_CODE = f"{WORK}/switch.py"
+SWITCH_LOG = f"{WORK}/switch.log"
+SWITCH_UNIT = "harbor-switch-over"
+# From the last answer here until this server is shut down: so it reaches the page first
+SWITCH_PAUSE = 5
+
+# On the new VM: its cloud-init drive read, to know that it has the old server's address before anything is shut down,
+# and that the old server is seen from there, so that it is known when it is gone
+DRIVE = r'''
+import json, os, re, subprocess, sys, tempfile, time
+given = json.loads(sys.argv[1])
+def read():
+	folder = tempfile.mkdtemp()
+	try:
+		if subprocess.run(["mount", "-o", "ro", "/dev/disk/by-label/cidata", folder], capture_output=True).returncode:
+			return ""
+		try:
+			return open(os.path.join(folder, "network-config")).read()
+		finally:
+			subprocess.run(["umount", folder], capture_output=True)
+	except OSError:
+		return ""
+	finally:
+		os.rmdir(folder)
+ready = False
+for _ in range(15):
+	if re.search(r"(?<![\d.])" + re.escape(given["address"]) + r"(?![\d.])", read()):
+		ready = True
+		break
+	time.sleep(1)
+seen = subprocess.run(["ping", "-c", "3", "-W", "1", given["address"]], capture_output=True).returncode == 0
+print(json.dumps({"ready": ready, "seen": seen}))
+'''
+
+# On the new VM, outside the login that starts it: the old server waited for until it is gone, then the state here (a copy
+# of the old one's) made that of the server it is now, and a restart. Not gone within ten minutes: nothing is done
+WAIT_AND_RESTART = r'''
+import json, os, subprocess, sys, time
+given = json.load(open(sys.argv[1]))
+def say(text):
+	print(time.strftime("%Y-%m-%d %H:%M:%S"), text, flush=True)
+say(f"Waiting for {given['address']} to be shut down")
+gone, deadline = 0, time.monotonic() + 600
+while gone < 5:
+	if time.monotonic() > deadline:
+		say("It was not shut down within ten minutes: nothing is changed here")
+		sys.exit(1)
+	gone = 0 if subprocess.run(["ping", "-c", "1", "-W", "1", given["address"]], capture_output=True).returncode == 0 else gone + 1
+	time.sleep(1)
+say("It is gone")
+for path in given["state"]:
+	try:
+		with open(path) as stream:
+			found = json.load(stream)
+		if found.pop(given["target"], None) is not None:
+			with open(path + ".new", "w") as stream:
+				stream.write(json.dumps(found, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+			os.chmod(path + ".new", 0o644)
+			os.replace(path + ".new", path)
+	except (OSError, ValueError, AttributeError) as error:
+		say(f"{path}: {error}")
+for path in given["known_hosts"]:
+	if os.path.isfile(path):
+		for host in (given["host"], f"[{given['host']}]:{given['port']}"):
+			subprocess.run(["ssh-keygen", "-f", path, "-R", host], capture_output=True)
+say(f"Restarting as {given['label']}")
+subprocess.run(["systemctl", "reboot"], check=True)
+'''
+
+
+def hand_over(system, target, entry, label, settings):
+	"""switch, on the server that is moved: the new VM given this one's address and name (taken at its restart), told to
+	wait for this one to be gone, and then this one shut down, by take_over a moment later. Until then the move is kept as
+	a Finish that stopped halfway: where this server is started again its sites run on here, and the last copy must be
+	made again"""
+	import pathlib
+	from harbor.server import proxmox
+	from harbor.server.servers import KNOWN_HOSTS, ROOT_KNOWN_HOSTS, SERVERS, remote
+	system.plan([f"Find {label} and {target} in Proxmox", f"Give {target} {label}'s address and name", f"Let {target} take over"])
+	system.step(f"Find {label} and {target} in Proxmox")
+	addresses = [item for item in system.output("hostname", "-I", check=False).split() if re.fullmatch(r"\d+(\.\d+){3}", item)]
+	try:
+		old = next((found for found in (proxmox.find_guest(settings, item) for item in addresses) if found), None)
+		new = proxmox.find_guest(settings, entry["host"])
+		missing = [name for name, found in ((label, old), (target, new)) if not found]
+		if missing:
+			raise Stop(f"Proxmox gives no VM or container the address of {' or '.join(missing)}: switch over in Proxmox by hand.")
+		if new["kind"] != "qemu":
+			raise Stop(f"{target} is a container: only a VM is given an address with cloud-init.")
+		for name, guest in ((label, old), (target, new)):
+			doing = proxmox.locked(settings, guest)
+			if doing:
+				raise Stop(f"{name} {doing}: switch over when that is done.")
+		config = proxmox.call(settings, "GET", f"/nodes/{old['node']}/{old['kind']}/{old['vmid']}/config") or {}
+	except proxmox.ProxmoxError as error:
+		raise Stop(f"Proxmox: {error}") from None
+	address = old["address"].split("/")[0]
+	target_side = Side(system, target)
+	apache_starts(target_side)
+	job = {"old": old, "new": new, "onboot": 1 if str(config.get("onboot") or "0") == "1" else 0}
+	system.step(f"Give {target} {label}'s address and name")
+	remote(system, entry, proxmox.NO_INITRD_NETWORK, check=False)
+	try:
+		proxmox.give_place(settings, new, label if proxmox.NAME.fullmatch(label) else new["name"], old["address"], old["gateway"] or new["gateway"])
+		drive = target_side.python(DRIVE, {"address": address})
+		if not drive.get("ready"):
+			raise Stop(f"{target}'s cloud-init drive did not get {label}'s address: switch over in Proxmox by hand.")
+		if not drive.get("seen"):
+			raise Stop(f"{target} gets no answer to a ping of {address}, so it cannot know when {label} is gone: switch over in Proxmox by hand.")
+		system.step(f"Let {target} take over")
+		given = {"target": target, "label": label, "address": address, "host": entry["host"], "port": entry["port"],
+			"state": [SERVERS, MOVES], "known_hosts": [KNOWN_HOSTS, ROOT_KNOWN_HOSTS]}
+		target_side.run(f"mkdir -p {WORK} && cat > {SWITCH_JOB}", input=json.dumps(given))
+		target_side.run(f"cat > {SWITCH_CODE}", input=WAIT_AND_RESTART)
+		target_side.run(f"systemd-run --quiet --collect --unit={SWITCH_UNIT} -p StandardOutput=append:{SWITCH_LOG} -p StandardError=append:{SWITCH_LOG} "
+			f"/usr/bin/python3 {SWITCH_CODE} {SWITCH_JOB}")
+		remember(system, target, state="copied", halfway=True, switch=job)
+		system.run("systemd-run", "--quiet", "--collect", f"--unit={SWITCH_UNIT}", f"--on-active={SWITCH_PAUSE}", "--timer-property=AccuracySec=1s",
+			"/usr/bin/python3", str(pathlib.Path(__file__).resolve().parents[2] / "bin/harbor"), "servers", "move", target, "take-over", capture=True)
+	except (Stop, CommandFailed, proxmox.ProxmoxError) as error:
+		put_back(system, target, settings, job)
+		if isinstance(error, proxmox.ProxmoxError):
+			raise Stop(f"Proxmox: {error}") from None
+		raise
+	system.say(f"{label} is shut down in a few seconds. {target} then restarts with its address and name, and is {label} from then on. "
+		f"The old one ({old['kind']} {old['vmid']} on {old['node']}) stays in Proxmox, shut down. What {target} does is in {SWITCH_LOG} there.")
+
+
+def put_back(system, target, settings, job):
+	"""A switch that did not begin undone: the new VM waits no more and has its own address and name, this server starts
+	with its node as before, and the move is finished, as it was"""
+	from harbor.server import proxmox
+	old, new = job["old"], job["new"]
+	Side(system, target).run(f"systemctl stop {SWITCH_UNIT}.service 2>/dev/null; true", check=False)
+	for step in (lambda: proxmox.give_place(settings, new, new["name"], new["address"], new["gateway"]),
+			lambda: proxmox.call(settings, "PUT", f"/nodes/{old['node']}/{old['kind']}/{old['vmid']}/config", {"onboot": job["onboot"]})):
+		try:
+			step()
+		except proxmox.ProxmoxError as error:
+			system.warn(f"Not put back in Proxmox: {error}")
+	remember(system, target, state="finished", halfway=False, switch=None)
+
+
+def take_over(system, target):
+	"""harbor servers move TARGET take-over: the end of hand_over, run by it a moment later: this server shut down through
+	Proxmox, and kept from starting with its node. Proxmox's task goes on without it"""
+	from harbor.server import proxmox
+	move = known_move(system, target)
+	job = move.get("switch")
+	if move.get("from") != THIS or not job:
+		raise Stop("Switch over runs this itself: it is not run by hand.")
+	settings = proxmox.load(system.path(str(proxmox.SETTINGS)))
+	old = job["old"]
+	path = f"/nodes/{old['node']}/{old['kind']}/{old['vmid']}"
+	# Only once: where this server is started again, the move is one whose Finish stopped halfway
+	remember(system, target, switch=None)
+	try:
+		proxmox.call(settings, "PUT", f"{path}/config", {"onboot": 0})
+		proxmox.call(settings, "POST", f"{path}/status/shutdown", {"timeout": 120, "forceStop": 1})
+	except proxmox.ProxmoxError as error:
+		put_back(system, target, settings, job)
+		raise Stop(f"Proxmox: {error}") from None
 
 
 def cancel(system, target):

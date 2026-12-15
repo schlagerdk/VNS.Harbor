@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.6] - Unreleased
+
+### Added
+- Switch over… also for the server Harbor itself runs on: Harbor gives the new VM its address and name in Proxmox and checks that the VM has them, then has itself shut down; the VM waits until it is gone and restarts in its place. The new VM needs no way to Proxmox of its own (a firewall may know the old address only). The page waits and goes on when the new one answers. Where a step before the shutdown fails, what was changed is put back.
+
+### Fixed
+- Servers: what is next for a server that has taken over from another, and what went wrong with one, is shown in full; it was cut to one line. The rows of such a card stand in line with each other.
+- A server move takes the program that keeps sites to their Blocking rules (`/usr/local/sbin/harbor-gate`) along: Apache did not start on the new server without it. Finish and Switch over also ask Apache on the new server whether it takes its configs, before anything is stopped.
+- After Switch over, Harbor finds the new server in Proxmox, not the old one that is shut down with the same address (Proxmox…, Reboot, Change…).
+- No "Load failed" in the corner while the page waits for a server that restarts, is updated or is switched over: that it does not answer then is expected.
+
 ## [1.6.5] - 2026-12-15
 
 ### Fixed

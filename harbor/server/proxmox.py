@@ -914,9 +914,10 @@ def address_neighbours(settings, address, prefix=24, connection=None):
 
 def find_guest(settings, host, connection=None):
 	"""The VM or container Proxmox gives the address host (or the address the name host has): {kind, node, vmid,
-	name, address, gateway}, or None"""
+	name, address, gateway}, or None. The one that runs where two have it: after Switch over the old server keeps its
+	address, shut down"""
 	wanted = addresses_of(host)
-	for item in resources(settings, connection):
+	for item in sorted(resources(settings, connection), key=lambda item: item.get("status") != "running"):
 		kind = item.get("type")
 		if kind not in ("qemu", "lxc") or item.get("template"):
 			continue
@@ -963,11 +964,17 @@ def shut_down(settings, guest, connection=None, sleep=time.sleep):
 		wait(settings, guest["node"], upid, timeout=300, connection=connection, sleep=sleep)
 
 
-def take_over(settings, guest, name, address, gateway, connection=None, sleep=time.sleep):
-	"""A VM given another's address and name, its cloud-init drive made again, and restarted to take them"""
+def give_place(settings, guest, name, address, gateway, connection=None):
+	"""A VM's address and name, and its cloud-init drive made again with them: taken at its next restart"""
 	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
 	call(settings, "PUT", f"{path}/config", {"name": name, "ipconfig0": f"ip={address},gw={gateway}", "onboot": 1}, connection)
 	call(settings, "PUT", f"{path}/cloudinit", {}, connection)
+
+
+def take_over(settings, guest, name, address, gateway, connection=None, sleep=time.sleep):
+	"""A VM given another's address and name, its cloud-init drive made again, and restarted to take them"""
+	path = f"/nodes/{guest['node']}/qemu/{guest['vmid']}"
+	give_place(settings, guest, name, address, gateway, connection)
 	upid = call(settings, "POST", f"{path}/status/reboot", {"timeout": 120}, connection)
 	wait(settings, guest["node"], upid, timeout=300, connection=connection, sleep=sleep)
 

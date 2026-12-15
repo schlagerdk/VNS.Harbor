@@ -3198,6 +3198,10 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .tool-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 10px; border-radius: 8px; background: rgba(0, 0, 0, .18); font-size: 12.5px; }
 .tool-row .tool-row-name { font-weight: 600; white-space: nowrap; }
 .tool-row .tool-row-detail { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tool-row.full { align-items: baseline; }
+.tool-row.full .tool-row-detail { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.tool-row.step .tool-row-name { min-width: 76px; }
+.tool-row.step .dot { align-self: flex-start; margin-top: .55em; }
 .tool-row code { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 .tool-row .tool-row-action { flex: none; padding: 3px 9px; font-size: 12px; }
 .tool-row.flush { padding: 2px 0 2px 2px; background: none; }
@@ -5026,6 +5030,10 @@ body.not-admin .admin-only-field { display: none !important; }
 #servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row .dot.blank { display: none; }
 #servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row .tool-row-name { flex: none; width: auto; color: var(--muted); }
 #servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row .tool-row-detail { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row.full { align-items: baseline; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row.full .tool-row-detail { max-width: none; overflow: visible; white-space: normal; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row.step { flex: 0 0 100%; }
+#servers-list.servers-as-list > .tool-card > .tool-rows > .tool-row.step .dot.blank { display: block; }
 #servers-list.servers-as-list > .tool-card > .tool-text { grid-column: 2; margin: 0; font-size: 12px; }
 #servers-list.servers-as-list > .tool-card > .tool-actions { grid-column: 3; grid-row: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 520px; margin: 0; padding: 0; border: 0; }
 #servers-list.servers-as-list > .tool-card > :is(.tool-head, .tool-rows) { grid-row: 1; }

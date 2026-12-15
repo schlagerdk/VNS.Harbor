@@ -549,7 +549,7 @@ def _servers(args, system):
                 raise Stop("Name the server moved there: --from NAME (this: this server).")
             server_move.start(system, args.name, args.source)
         else:
-            getattr(server_move, args.action)(system, args.name)
+            getattr(server_move, args.action.replace("-", "_"))(system, args.name)
     elif args.command == "remove":
         # A member leaves first (its users and their access go, on both sides), while it can still be asked; not when
         # it stays in Servers anyway (an environment here runs there)
@@ -1661,7 +1661,8 @@ def parser():
     command.set_defaults(handler=_servers)
     command = other.add_parser("move", help="another server moved to an empty one: start (--from NAME, or this), sync, finish, switch (through Proxmox), cancel")
     command.add_argument("name", help="the empty server it goes to")
-    command.add_argument("action", choices=("start", "sync", "finish", "switch", "cancel"))
+    command.add_argument("action", choices=("start", "sync", "finish", "switch", "cancel", "take-over"),
+                         help="take-over is run by switch itself, when the server moved is the one Harbor runs on")
     command.add_argument("--from", dest="source", default="", help="(start) the server moved there; this: this server")
     command.set_defaults(handler=_servers)
     command = other.add_parser("join", help="make a server a member of this master: its sites are shown and administered here")

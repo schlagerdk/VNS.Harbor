@@ -195,6 +195,31 @@ check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, disks:
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_moved_server_says_in_full_what_is_next(self):
+        """Switch over through Proxmox, also from the server Harbor runs on; without Proxmox what to do by hand. What is next
+        stands in a row that is never cut to one line"""
+        source = APP.read_text()
+        words = source[source.index("function movingServerCard("):source.index("async function askSwitchOver(")]
+        harness = """
+const serversListed = [{ this: true, name: "web-01" }], formatDate = String, proxmoxReached = () => reached;
+let reached = true;
+const toolRow = (name, detail, options = {}) => ({ name, detail, full: Boolean(options.full), classList: { add: () => {} }, querySelector: () => true });
+const tonedButton = (label) => label, toolButton = tonedButton, toolCard = (card) => card;
+const check = (is, want) => { if (is !== want) throw new Error(`${is} is not ${want}`); };
+const card = (from) => movingServerCard({ name: "web-01-new", user: "root", host: "192.0.2.30", port: 22, move: { state: "finished", from, finished: "now" } });
+check(card("this").actions.join(), "Switch over…,Remove…");
+check(card("web-02").actions.join(), "Switch over…,Remove…");
+check(card("this").rows[1].full, true);
+reached = false;
+check(card("this").actions.join(), "Remove…");
+check(card("this").rows[1].detail.startsWith("In Proxmox: shut web-01 down"), true);
+check(card("this").rows[1].full, true);
+"""
+        result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        style = (APP.parent / "style.css").read_text()
+        self.assertRegex(style, r"#servers-list\.servers-as-list [^{]*\.tool-row\.full \.tool-row-detail \{ max-width: none; overflow: visible; white-space: normal; \}")
+
     def test_what_a_badge_is_about_keeps_whose_it_is(self):
         """On the master's Health and Usage every server is shown: what a badge is about is found in its server's section"""
         source = APP.read_text()
