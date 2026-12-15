@@ -85,5 +85,29 @@ class ProjectScriptsTests(unittest.TestCase):
         # What it recorded stays as it is; a build without a project keeps none of a project's tools
         self.assertEqual(names["project_scripts"](["edit_conf.sh", "publish.sh"], True, True, "csharp"), ["edit_conf.sh", "publish.sh"])
         self.assertEqual(names["project_scripts"](["edit_conf.sh", "publish.sh"], False, True, "csharp"), ["edit_conf.sh"])
+        # An Umbraco build without a project has its logs to clear, as one with a project has
+        self.assertEqual(names["project_scripts"]([], False, True, "umbraco"), ["clear_logs.sh"])
+        self.assertEqual(names["project_scripts"](["clear_logs.sh", "publish.sh"], False, True, "umbraco"), ["clear_logs.sh"])
+        self.assertEqual(names["project_scripts"]([], False, True, "html"), [])
+        # Also one not recorded as migrated, as a build put here is not (444 on linux-01 still had no Clear logs)
+        self.assertEqual(names["project_scripts"]([], False, False, "umbraco"), ["clear_logs.sh"])
         # A site with its scripts in its folder (not migrated) is left as it is
         self.assertEqual(names["project_scripts"]([], True, False, "csharp"), [])
+
+    def test_clear_logs_runs_on_a_build_not_recorded_as_migrated(self):
+        """The button alone is not enough: without a script in its folder the task said Unknown script"""
+        import ast
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "444.dk/scripts").mkdir(parents=True)
+            source = (APP / "app.py").read_text()
+            nodes = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == "harbor_clears_logs"]
+            names = {"os": os, "WEB_ROOT": root, "own_scripts_dir": lambda site: os.path.join(root, "state", site)}
+            exec(compile(ast.Module(body=nodes, type_ignores=[]), "app", "exec"), names)
+            self.assertTrue(names["harbor_clears_logs"]("444.dk", "clear_logs.sh"))
+            self.assertFalse(names["harbor_clears_logs"]("444.dk", "publish.sh"))
+            # One with a script of its own runs that
+            (Path(root) / "444.dk/scripts/clear_logs.sh").write_text("# own")
+            self.assertFalse(names["harbor_clears_logs"]("444.dk", "clear_logs.sh"))
+            self.assertIn('site_migrated(site_arg(data)) or harbor_clears_logs(site_arg(data), data.get("script"))', source)

@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.15] - Unreleased
+
+### Fixed
+- A standalone Umbraco site (a build with no project on the server) has Clear logs on its card, as other Umbraco sites have. It only came with a project.
+
 ## [1.6.14] - 2026-12-15
 
 ### Fixed

@@ -4021,7 +4021,7 @@ function quickActions(env) {
 	}
 	return [
 		[["publish_local.sh", "publish.sh"], "Publish", "Build and publish the test site. The service is restarted."],
-		[["clear_logs_local.sh", "clear_logs.sh"], "Clear logs", "Delete the test site logs."],
+		[["clear_logs_local.sh", "clear_logs.sh"], "Clear logs", "Delete Umbraco's logs of this site. It is stopped for a moment while they go."],
 		[null, "Issue certificate", "Issue a new certificate for the test site binding.", "issue_certificate"],
 		[null, "Change environment", null, "change_env"],
 	];

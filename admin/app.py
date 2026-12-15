@@ -6491,14 +6491,24 @@ PROJECT_SCRIPTS = {"publish.sh", "publish_local.sh", "outdated.sh", "create_prod
 MIGRATED_PROJECT_SCRIPTS = {"publish.sh", "outdated.sh", "create_prod.sh", "change_env.sh"}
 
 
+def harbor_clears_logs(site, script):
+    """Clear logs of a site that has no script for it in its folder: Harbor does it (harbor site clear-logs), migrated or not"""
+    return script == "clear_logs.sh" and not any(os.path.isfile(os.path.join(folder, script))
+                                                 for folder in (os.path.join(WEB_ROOT, site, "scripts"), own_scripts_dir(site)))
+
+
 def project_scripts(scripts, has_project, migrated, kind):
     """A site's scripts as its project decides them. A build with no project here (published from a machine, or put
-    here by hand) is run as it is: a project's tools do nothing for it, also where they were recorded for it before. A
+    here by hand) is run as it is: a project's tools do nothing for it, also where they were recorded for it before. An
+    Umbraco one has logs to clear all the same (444 on linux-01 had no Clear logs). A
     migrated site with a project but none of a project's tools recorded (a copy of a site that was a build from a
     machine, which has its project now) gets what a C# site made here gets, so it can be published as any other
     (cp-444 on linux-01 had no Publish)"""
     if not has_project:
-        return [script for script in scripts if script not in PROJECT_SCRIPTS]
+        kept = [script for script in scripts if script not in PROJECT_SCRIPTS]
+        # Also one never recorded as migrated, as a build put here is not: Harbor clears them itself (harbor_clears_logs)
+        logs = kind == "umbraco" and not {"clear_logs.sh", "clear_logs_local.sh"} & set(kept)
+        return sorted([*kept, "clear_logs.sh"]) if logs else kept
     if migrated and not {"publish.sh", "publish_local.sh"} & set(scripts):
         return sorted(set(scripts) | MIGRATED_PROJECT_SCRIPTS | ({"clear_logs.sh"} if kind == "umbraco" else set()))
     return scripts
@@ -15007,7 +15017,7 @@ def build_command(data):
         if os.path.dirname(path) != os.path.realpath(folder) or not os.path.isfile(path):
             abort(400, "Unknown script")
         return title, [bash, runnable(path)], os.path.dirname(folder)
-    if kind == "script" and site_migrated(site_arg(data)):
+    if kind == "script" and (site_migrated(site_arg(data)) or harbor_clears_logs(site_arg(data), data.get("script"))):
         site = site_arg(data)
         script = data.get("script", "")
         if not SCRIPT_RE.match(script):
