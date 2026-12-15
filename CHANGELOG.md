@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.13] - Unreleased
+## [1.6.13] - 2026-12-15
 
 ### Added
 - Proxmox: New template… on its card makes one more template from Ubuntu's newest cloud image. It could only be made where Proxmox had none. It can be given a name of its own; without one it is named after Ubuntu's version, numbered where that name is taken. New VM lists them all.
