@@ -139,6 +139,14 @@ class ServerToolCommandTests(unittest.TestCase):
             with self.assertRaises(BadRequest):
                 self.ns["servers_command"]({**data, **bad})
 
+    def test_proxmox_template(self):
+        """A template's disk as small as it goes where none is asked for: the smallest a VM made from it can have"""
+        data = {"action": "proxmox_template", "name": "ubuntu", "node": "pve01", "storage": "local", "disk_storage": "local-lvm", "bridge": "vmbr0",
+                "vmid": 9000, "address": "10.0.0.15", "gateway": "10.0.0.1", "login": "root@pam", "password": "secret"}
+        command = self.ns["servers_command"](data)[1]
+        self.assertEqual(command[command.index("--disk") + 1], "4")
+        self.assertNotIn("secret", command)
+
     def test_proxmox_migrate(self):
         self.assertEqual(self.ns["servers_command"]({"action": "proxmox_migrate", "name": "test-01", "node": "pve01"})[1][2:],
                          ["servers", "proxmox-migrate", "test-01", "--node", "pve01"])

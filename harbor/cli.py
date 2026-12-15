@@ -1633,7 +1633,7 @@ def parser():
     command.add_argument("--disk-storage", required=True, help="where the template's disk is")
     command.add_argument("--vmid", type=int, required=True)
     command.add_argument("--bridge", required=True)
-    command.add_argument("--disk", type=int, default=8, help="GB")
+    command.add_argument("--disk", type=int, default=4, help="GB: the smallest a VM made from it can have")
     command.add_argument("--address", required=True, help="an address it has while it is made ready, with its prefix (10.0.0.15/24)")
     command.add_argument("--gateway", required=True)
     command.set_defaults(handler=_servers)

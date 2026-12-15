@@ -95,6 +95,19 @@ class ProxmoxTests(unittest.TestCase):
 		self.assertEqual(proxmox.bridges(SETTINGS, fake), ["vmbr0", "vmbr1"])
 		self.assertEqual(proxmox.network("virtio=AA,bridge=vmbr1,tag=3", "vmbr0", 0), "virtio=AA,bridge=vmbr0")
 
+	def test_a_vms_disk_has_no_smallest_but_its_templates(self):
+		self.assertEqual(proxmox.checked({**VALUES, "disk": 5})["disk"], 5)
+		small = {**TEMPLATE, "scsi0": "local-lvm:vm-9000-disk-0,size=3584M"}
+		self.assertEqual(proxmox.template_disks(SETTINGS, [{"vmid": 9000, "node": "pve01"}], FakeProxmox(small))[0]["disk_gb"], 3.5)
+		fake = FakeProxmox(small)
+		proxmox.create(SETTINGS, {**VALUES, "disk": 5}, [], connection=fake, sleep=lambda seconds: None)
+		self.assertIn(("PUT", "/nodes/pve02/qemu/205/resize", {"disk": "scsi0", "size": "5G"}), fake.calls)
+		# Smaller than its template's: said before anything is made, not made as the template's without a word
+		fake = FakeProxmox(small)
+		with self.assertRaisesRegex(proxmox.ProxmoxError, "give it 4 GB or more"):
+			proxmox.create(SETTINGS, {**VALUES, "disk": 3}, [], connection=fake, sleep=lambda seconds: None)
+		self.assertFalse(any(method == "POST" for method, _, _ in fake.calls))
+
 	def test_a_vm_is_cloned_given_its_address_and_keys_grown_and_started(self):
 		fake = FakeProxmox()
 		proxmox.create(SETTINGS, VALUES, ["ssh-ed25519 AAAAharbor harbor@one", "ssh-ed25519 AAAAme me@mac"], connection=fake, sleep=lambda seconds: None)

@@ -14,6 +14,7 @@ gateway, and the template's SSH keys with this Harbor's added, so Harbor logs in
 import hashlib
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -362,6 +363,19 @@ def templates(settings, connection=None):
 		if item.get("type") == "qemu" and item.get("template")), key=lambda item: item["vmid"])
 
 
+def template_disks(settings, listed, connection=None):
+	"""Templates with their disk's size in GB (disk_gb, 0 when it is not known): a clone's disk is at least that"""
+	found = []
+	for item in listed:
+		try:
+			config = vm_config(settings, item["node"], item["vmid"], connection)
+			size = disk_size(config.get(boot_disk(config)))
+		except ProxmoxError:
+			size = 0
+		found.append({**item, "disk_gb": round(size, 2)})
+	return found
+
+
 def nodes(settings, connection=None):
 	"""The nodes that are online, by name"""
 	return sorted(item["node"] for item in call(settings, "GET", "/nodes", connection=connection) or [] if item.get("status") == "online")
@@ -509,6 +523,11 @@ def template_name(version):
 	return f"ubuntu-{version.replace('.', '')}-template"
 
 
+# A template's disk in GB: the smallest a VM made from it can have, so as small as it goes. Ubuntu's cloud image is 3.5 GB
+# and cannot be made smaller; updated it fills nearly all of that, so it gets the rest of the fourth
+TEMPLATE_DISK = 4
+
+
 def make_template(system, settings, values, login, password, connection=None, fetch=None, sleep=None):
 	"""harbor servers proxmox-template: the newest Ubuntu made a template on a node, as template 9000 was made by hand: a
 	VM made from the cloud image, started once at a passing address with Harbor's key, made ready (the time zone and
@@ -519,7 +538,7 @@ def make_template(system, settings, values, login, password, connection=None, fe
 	from harbor.server import servers
 	sleep = sleep or system.sleep
 	node, storage, disk_storage, bridge = values["node"], values["storage"], values["disk_storage"], values["bridge"]
-	vmid, disk = int(values["vmid"]), int(values.get("disk") or 8)
+	vmid, disk = int(values["vmid"]), int(values.get("disk") or TEMPLATE_DISK)
 	address, gateway = str(values.get("address") or ""), str(values.get("gateway") or "")
 	if not all(NODE.fullmatch(str(item) or "") for item in (node, storage, disk_storage)) or not BRIDGE.fullmatch(bridge or "") or not 100 <= vmid <= 999999999:
 		raise Stop("Choose the node, its storage, the VM ID and the bridge.")
@@ -646,8 +665,8 @@ def make_template(system, settings, values, login, password, connection=None, fe
 
 
 # A VM made ready to be a template cleared of what each clone makes anew (as template 9000 was): cloud-init's state and
-# its network file, the machine-id, the SSH host keys and root's keys; then shut down
-CLEAR_FOR_TEMPLATE = ("cloud-init clean --logs --machine-id --seed >/dev/null 2>&1; rm -f /etc/netplan/50-cloud-init.yaml /etc/ssh/ssh_host_* "
+# its network file, the machine-id, the SSH host keys and root's keys, and of what apt fetched (a small disk); then shut down
+CLEAR_FOR_TEMPLATE = ("apt-get clean; rm -rf /var/lib/apt/lists/*; cloud-init clean --logs --machine-id --seed >/dev/null 2>&1; rm -f /etc/netplan/50-cloud-init.yaml /etc/ssh/ssh_host_* "
 	"/root/.ssh/authorized_keys; truncate -s 0 /etc/machine-id; rm -f /var/lib/dbus/machine-id; sync; "
 	"(sleep 2; systemctl poweroff) >/dev/null 2>&1 &")
 
@@ -681,8 +700,8 @@ def checked(data):
 		raise ValueError("Choose the node it runs on.")
 	if not NAME.fullmatch(name):
 		raise ValueError("Give it a name of lower case letters, digits and -, such as web-03.")
-	if not 1 <= sockets <= 8 or not 1 <= cores <= 128 or not 1 <= memory <= 1024 or not 8 <= disk <= 16384:
-		raise ValueError("Give it 1 to 8 sockets, 1 to 128 cores, 1 to 1024 GB memory and a disk of 8 GB or more.")
+	if not 1 <= sockets <= 8 or not 1 <= cores <= 128 or not 1 <= memory <= 1024 or not 1 <= disk <= 16384:
+		raise ValueError("Give it 1 to 8 sockets, 1 to 128 cores, 1 to 1024 GB memory and a disk of 1 to 16384 GB.")
 	if not BRIDGE.fullmatch(bridge) or not 0 <= vlan <= 4094:
 		raise ValueError("Choose its network: a bridge, and a VLAN of 1 to 4094 (or none).")
 	match = ADDRESS.fullmatch(address)
@@ -701,6 +720,10 @@ def create(settings, values, keys, step=lambda text: None, connection=None, slee
 	source = vm_config(settings, template["node"], template["vmid"], connection)
 	if not any(str(value).endswith(":cloudinit") or "cloudinit" in str(value) for key, value in source.items() if re.fullmatch(r"(ide|scsi|sata)\d+", key)):
 		raise ProxmoxError(f"{template['name']} has no cloud-init drive: its clones could not be given an address or keys.")
+	# A clone's disk is its template's and only grows: a smaller one is said, not made as the template's without a word
+	smallest = disk_size(source.get(boot_disk(source)))
+	if values["disk"] < smallest:
+		raise ProxmoxError(f"{template['name']}'s disk is {smallest:g} GB, and a clone's is at least that: give it {math.ceil(smallest)} GB or more.")
 	step(f"Clone {template['name']} as {values['name']}")
 	body = {"newid": values["vmid"], "name": values["name"], "full": 1, "target": values["node"]}
 	if settings.get("pool"):

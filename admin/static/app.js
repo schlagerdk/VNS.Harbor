@@ -14650,7 +14650,7 @@ function resizeProblems(values, vm) {
 	for (const disk of vm.disks || []) {
 		const value = values.disks?.[disk.key];
 		if (!whole(value)) problems[disk.key] = "Give whole GB.";
-		else if (Number(value) < disk.size_gb) problems[disk.key] = `Only grows: ${disk.size_gb} GB now.`;
+		else if (Number(value) < disk.size_gb) problems[disk.key] = `The total size, ${disk.size_gb} GB now: type ${Math.ceil(disk.size_gb) + 5} for 5 GB more.`;
 	}
 	return problems;
 }
@@ -14674,7 +14674,7 @@ async function askResize(server, vm) {
 	};
 	const disks = proxmoxDisks(vm).map((disk) => {
 		fields[disk.key] = number(disk.key, Math.ceil(disk.size_gb), Math.ceil(disk.size_gb));
-		return labelled(disk.key, `${diskName(vm, disk)} (GB)`, fields[disk.key]);
+		return labelled(disk.key, `${diskName(vm, disk)}, total (GB)`, fields[disk.key]);
 	});
 	const values = () => ({ cpus: fields.cpus.value, memory: fields.memory.value, swap: fields.swap?.value,
 		disks: Object.fromEntries((vm.disks || []).map((disk) => [disk.key, fields[disk.key].value])) });
@@ -26786,6 +26786,13 @@ function addressState(found) {
 	const where = found.network ? `${found.network.name || found.network.cidr}${found.vlan ? ", VLAN " + found.vlan : ""}` : found.vlan ? `VLAN ${found.vlan}` : "";
 	return { tone: "ok", icon: "check", text: `Free: nothing Harbor or Proxmox knows uses it, and nothing answers at it${where ? " · " + where : ""}` };
 }
+// What is wrong with a new VM's disk size ("": nothing): no smallest of Harbor's own, only the template's, as Proxmox
+// makes a clone with its template's disk and only grows it
+function newVmDiskProblem(value, template) {
+	const size = template?.disk_gb || 0;
+	if (String(value).trim() === "" || !Number.isInteger(Number(value)) || Number(value) < 1) return "Give whole GB.";
+	return Number(value) < size ? `The template's disk is ${size} GB, and it only grows: ${Math.ceil(size)} or more.` : "";
+}
 async function askNewVm() {
 	// Proxmox is asked for its templates, nodes and bridges: the dialog is open while it answers
 	const choices = await openLoadingDialog({ icon: "cloud", title: "New VM", waiting: "Asking Proxmox for its templates and nodes…" },
@@ -26796,8 +26803,20 @@ async function askNewVm() {
 	if (!choices.templates.length) return askProxmoxTemplate(choices);
 	const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", spellcheck: false, required: true, ...props }));
 	// The template, node and bridge are each picked, each chosen already where there is only one: nothing to choose among
-	const [templates, template] = pickCards("template", choices.templates.map((item) => ({ value: item.vmid, title: item.name || `VM ${item.vmid}`, sub: `${item.vmid} on ${item.node}` })),
-		"package", "Template", choices.templates.length === 1 ? String(choices.templates[0].vmid) : "");
+	const [templates, template] = pickCards("template", choices.templates.map((item) => ({ value: item.vmid, title: item.name || `VM ${item.vmid}`, sub: `${item.vmid} on ${item.node}${item.disk_gb ? ` · ${item.disk_gb} GB disk` : ""}` })),
+		"package", "Template", choices.templates.length === 1 ? String(choices.templates[0].vmid) : "", () => judgeDisk());
+	// The disk's size judged as it is typed, and again when another template is chosen: said under it
+	const diskField = field("Disk, total (GB)", { name: "disk", type: "number", min: 1, max: 16384, value: "40" });
+	const disk = diskField.querySelector("input"), diskError = el("small", { className: "field-error", role: "alert", hidden: true });
+	diskField.append(diskError);
+	const diskProblem = () => newVmDiskProblem(disk.value, choices.templates.find((item) => String(item.vmid) === template.value));
+	const judgeDisk = () => {
+		const problem = diskProblem();
+		diskError.textContent = problem;
+		diskError.hidden = !problem;
+		disk.setAttribute("aria-invalid", String(Boolean(problem)));
+	};
+	disk.addEventListener("input", judgeDisk);
 	const only = (list) => list.length === 1 ? String(list[0]) : "";
 	const [nodes, node] = pickCards("node", choices.nodes.map((name) => ({ value: name, title: name, sub: "Online" })), "server", "Node", only(choices.nodes));
 	// The bridges as cards, as the template and node are
@@ -26838,7 +26857,7 @@ async function askNewVm() {
 			el("div", { className: "ns-grid new-vm-size" }, field("Sockets", { name: "sockets", type: "number", min: 1, max: 8, value: "1" }),
 				field("Cores per socket", { name: "cores", type: "number", min: 1, max: 128, value: "4" }),
 				field("Memory (GB)", { name: "memory", type: "number", min: 1, max: 1024, value: "8" }),
-				field("Disk (GB)", { name: "disk", type: "number", min: 8, max: 16384, value: "40" })),
+				diskField),
 			el("div", { className: "ns-section", textContent: "Network" }), bridges, bridge,
 			el("div", { className: "ns-grid three new-vm-address" },
 				// Examples from the range kept for documentation (192.0.2.0/24), nobody's network
@@ -26851,6 +26870,10 @@ async function askNewVm() {
 			if (!template.value) throw new Error("Choose the template.");
 			if (!node.value) throw new Error("Choose the node it runs on.");
 			if (!bridge.value) throw new Error("Choose the bridge its network card is on.");
+			if (diskProblem()) {
+				disk.focus();
+				throw new Error(diskProblem());
+			}
 			const values = form.elements;
 			// Its ID, name and address free in Proxmox and Servers, before anything is made: what is taken is marked, and the
 			// dialog stays open with all that was typed

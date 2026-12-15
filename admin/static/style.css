@@ -5849,7 +5849,9 @@ button.mail-chip-link:hover:not(:where(:disabled, .disabled, .off)) .ico:last-ch
 @media (max-width: 560px) { .server-cards.in-a-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* New VM: its size in one row of four */
 .ns-grid.new-vm-size { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ns-grid.new-vm-size { align-items: start; }
 .ns-grid.new-vm-size label { white-space: nowrap; }
+.ns-grid.new-vm-size .field-error { white-space: normal; }
 @media (max-width: 560px) { .ns-grid.new-vm-size { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .mail-tz .pselect { width: 100%; }
 /* A hint under Your address now: apart from it */

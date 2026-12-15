@@ -8867,7 +8867,7 @@ def api_proxmox_choices():
         return error("No Proxmox cluster is connected.", 404)
     try:
         nodes = proxmox.nodes(settings)
-        found = {"templates": proxmox.templates(settings), "nodes": nodes, "next_id": proxmox.next_id(settings),
+        found = {"templates": proxmox.template_disks(settings, proxmox.templates(settings)), "nodes": nodes, "next_id": proxmox.next_id(settings),
                  # Each node's storage, for a template made where there is none
                  "storages": {node: proxmox.storages(settings, node) for node in nodes},
                  "bridges": proxmox.bridges(settings),
@@ -9340,6 +9340,7 @@ def servers_command(data):
         return f"Trust {name}'s new key", harbor + ["trust-key", name], {}
     if action == "proxmox_template":
         # Ubuntu's newest cloud image made a template, root's login in the task's environment only
+        from harbor.server import proxmox
         for key in ("node", "storage", "disk_storage", "bridge"):
             if not isinstance(data.get(key), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", data[key]):
                 abort(400, "Choose the node, its storage and the bridge")
@@ -9347,7 +9348,7 @@ def servers_command(data):
         if not re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+", login) or not isinstance(password, str) or not password or len(password) > 512:
             abort(400, "Give root's login and its password")
         try:
-            vmid, disk = int(data.get("vmid")), int(data.get("disk") or 8)
+            vmid, disk = int(data.get("vmid")), int(data.get("disk") or proxmox.TEMPLATE_DISK)
         except (TypeError, ValueError):
             abort(400, "Give the VM ID")
         if not 100 <= vmid <= 999999999 or not 4 <= disk <= 2048:

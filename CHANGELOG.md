@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.7] - Unreleased
+
+### Changed
+- New VM has no smallest disk of its own (it was 8 GB): only the template's, which its card now shows, as a clone's disk is its template's and only grows. A smaller one is said under the field as it is typed; it was made with the template's size without a word.
+- The disk fields in New VM and Change… say that they are the total size, and Change… shows how to add to it ("type 25 for 5 GB more").
+- A template Harbor makes has a 4 GB disk (it was 8), so a VM can be that small: Ubuntu's own image is 3.5 GB and cannot be made smaller. What apt fetched is cleared from it.
+
 ## [1.6.6] - 2026-12-15
 
 ### Added

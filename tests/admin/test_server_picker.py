@@ -180,7 +180,7 @@ check(resizeProblems({ cpus: "4", memory: "32", swap: "", disks: {} }, box).swap
 check(JSON.stringify(resizeProblems({ cpus: "6", memory: "12", disks: { scsi0: "60" } }, sized)), "{}");
 // More CPUs and less memory: not refused, said to change at its reboot (no hotplug: 1.0.267); disks only grow
 check(JSON.stringify(resizeProblems({ cpus: "9", memory: "4", disks: { scsi0: "30" } }, sized)),
-	JSON.stringify({ scsi0: "Only grows: 40 GB now." }));
+	JSON.stringify({ scsi0: "The total size, 40 GB now: type 45 for 5 GB more." }));
 check(resizeWaits({ cpus: "9", memory: "8" }, sized), "Its CPUs change at its reboot: Health offers it.");
 check(resizeWaits({ cpus: "4", memory: "4" }, sized), "Its memory changes at its reboot: Health offers it.");
 check(resizeWaits({ cpus: "8", memory: "16" }, sized), "Its CPUs and memory change at its reboot: Health offers it.");
@@ -191,6 +191,21 @@ check(resizeProblems({ cpus: "4", memory: "64", disks: { scsi0: "40" } }, sized)
 check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, changing: true, waiting: { memory: { now: "8192", then: "4096" } } }), "");
 check(waitingText({ ...sized, vcpus_then: 4, max_cpus_then: 8, waiting: { memory: { now: "8192", then: "4096" } } }), "memory 8 GB → 4 GB");
 check(resizeProblems({ cpus: "200", memory: "4", disks: {} }, { ...sized, disks: [] }).cpus, "Its node has 128.");
+"""
+        result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_new_vms_disk_has_no_smallest_but_its_templates(self):
+        source = APP.read_text()
+        words = source[source.index("function newVmDiskProblem("):source.index("async function askNewVm(")]
+        harness = """
+const check = (is, want) => { if (is !== want) throw new Error(`${is} is not ${want}`); };
+check(newVmDiskProblem("5", { disk_gb: 3.5 }), "");
+check(newVmDiskProblem("5", { disk_gb: 8 }), "The template's disk is 8 GB, and it only grows: 8 or more.");
+check(newVmDiskProblem("8", { disk_gb: 8 }), "");
+check(newVmDiskProblem("1", undefined), "");
+check(newVmDiskProblem("", { disk_gb: 8 }), "Give whole GB.");
+check(newVmDiskProblem("0", undefined), "Give whole GB.");
 """
         result = subprocess.run(["node", "-e", words + harness], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
