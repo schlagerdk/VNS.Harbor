@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.4] - 2026-12-15
+
+### Fixed
+- New site on the overview stands at the right edge, in line with each server's choice of layout and the cards below it: it had room to its right.
+
 ## [1.6.3] - 2026-12-15
 
 ### Changed
