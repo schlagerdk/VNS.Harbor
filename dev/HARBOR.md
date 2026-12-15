@@ -2,6 +2,21 @@
 
 Where the work stands, so it can go on from here after any interruption.
 
+## Open now (gone through against the code and the servers 2026-12-15)
+The only list of what is left; the phases below are what was done, and why.
+1. **Claude keeps running when Harbor restarts** (phase 18): an answer being written is cut off by an update, and the
+   chat says so. Its unit not tied to the admin, a FIFO inbox and its output appended to a file the admin tails from a
+   saved offset, re-attached on start.
+2. **The AI sandbox's network** (phase 18): a user's AI (and Terminal) can still reach other sites' local ports, past
+   Apache and its Blocking. An nftables rule by cgroup could keep them to Harbor and the internet.
+
+Put aside, taken up if it is missed:
+- What differs: who changed a code file, for a source on another server.
+- Convert DB for a Python site (DATABASE_URL).
+- Cloudflare's firewall rules.
+- More AI providers in Profile.
+- What is for IIS alone (Changes, Convert DB, names in What differs): no server has a Windows environment any more.
+
 ## Decisions
 - Name: **VNS Harbor**, command `harbor`, its own repository (schlagerdk/VNS.Harbor) from the cutover.
 - Python (3.10+, standard library only in `harbor/`), installed in `/opt/harbor` from GitHub release tarballs, updated from the admin.
@@ -19,7 +34,7 @@ Where the work stands, so it can go on from here after any interruption.
 4. Server tools in the admin: SQL Server, SQL tools, sa, cron, Node.js, .NET.
 5. Other servers: agent or full admin, installed and updated from the admin over SSH, version handshake.
 6. Migration: dry run, import, verify, generated site scripts to a backup, rollback.
-7. 2.0: the `/vns` wrappers go.
+7. The `/vns` wrappers go. Done: no server has `/vns` any more.
 8. **Users on the server** (asked 2026-11-13; after phase 4, or right after phase 3): each admin user gets a Linux user
    (no sudo), made and removed with the user. Files access to a site becomes access to its folder through a group per
    site and ACLs (the site keeps running as www-data, owners stay). Grants and revokes in the admin update them at once.
@@ -54,7 +69,7 @@ Where the work stands, so it can go on from here after any interruption.
    two servers. See Phase 13 below. Load balancing may be left out: the master as one place to administer every server
    and log in is the part that matters first.
 
-14. **DNS in Harbor, from Cloudflare** (asked 2026-11-27, next): what account.vns.dk does today (on test-01,
+14. **DNS in Harbor, from Cloudflare** (asked 2026-11-27, done 1.0.99): what account.vns.dk does today (on test-01,
    test.account.vns.dk) moved into Harbor, so a customer has DNS, sites and SQL in one place. Works on one Harbor; on
    the master later. See Phase 14 below.
 
@@ -64,8 +79,7 @@ Where the work stands, so it can go on from here after any interruption.
    their own mailboxes. See Phase 15 below.
 
 16. **Harbor servers as Proxmox VMs, not containers** (asked 2026-11-30): what a container gets from Proxmox for free
-   (a new IP, a bigger disk, a hostname) done from Harbor in a VM. Not started: first one server moved by hand from a
-   cloud-init template, to see what is really missing. See Phase 16 below.
+   (a new IP, a bigger disk, a hostname) done from Harbor in a VM. Done: every Harbor server is a VM. See Phase 16 below.
 
 17. **Set up an empty server, or move a whole server to it** (asked 2026-11-30, started 2026-11-30): a new VM with an
    internal address is added on the master; its card offers New (a Harbor of its own) or Migrate (another server moved
@@ -141,9 +155,9 @@ Steps (each deployed to linux-01 and tried there):
    Only an AUTOINCREMENT key is an identity column: an IDENTITY on Umbraco's umbracoDocumentVersion refused Save and publish. Tried on linux-01 through the admin's tasks: staging of mhs.linux-01.vns.dk
    to Microsoft SQL Server (Umbraco ran on it: its home page and /umbraco answered, its login connected), back to
    SQLite (Umbraco-2.sqlite.db), and the old SQL database deleted with its login; then staging put back as it was.
-5. [ ] An environment on another server (SSH) or on IIS: the file fetched and the settings changed there. Put aside
-   (2026-12-03): taken up again if it is asked for.
-6. [ ] Python sites: DATABASE_URL, where the first Python site with a database keeps it. Put aside (2026-12-03), as 5.
+5. [x] An environment on another Linux server: converted there by its own Harbor over SSH, or relayed here
+   (`remote` and `convert-relay` in `harbor/sites/convert.py`). Not on IIS (put aside).
+6. Python sites: DATABASE_URL, where the first Python site with a database keeps it. Put aside (2026-12-03).
 
 ## Phase 12: Copy and migrate with the environments chosen (asked 2026-11-25)
 Copy site lets the user choose which environments go with the site, to another server and here.
@@ -278,7 +292,7 @@ Steps:
 3. New domain with its DKIM and DNS records made (phase 14), and the DNS check with Fix.
 4. Users: Mail, the domains given and their limits, in the user dialog; a user keeps their own mailboxes.
 
-## Phase 14: DNS in Harbor, from Cloudflare (asked 2026-11-27, next)
+## Phase 14: DNS in Harbor, from Cloudflare (asked 2026-11-27, done 1.0.99)
 account.vns.dk (an Umbraco site, Views/DNS.cshtml, Users.cshtml) lets customers keep the DNS of their domains that are
 in VNS's Cloudflare account. Harbor takes that over, so DNS sits beside sites and SQL.
 
@@ -304,8 +318,8 @@ Dropped (2026-12-03):
 - On the master (phase 13): DNS there, for every server's customers.
 
 Done in 1.0.98 and 1.0.99: the account, DNS, then Cloudflare in the menu with DNS, Cache, SSL/TLS, Rules (redirects)
-and Security as tabs of a domain, and the parts a user may use. Left: Cache Rules and other rule kinds than redirects,
-Page Rules (being retired by Cloudflare), firewall rules; the record made with a new site is dropped (2026-12-03).
+and Security as tabs of a domain, and the parts a user may use. Since then Cache Rules and Configuration Rules too, and Page Rules shown and converted to
+them. Firewall rules are put aside; the record made with a new site is dropped (2026-12-03).
 
 Steps:
 1. Settings: the Cloudflare account (email and key, or a token), tried before it is kept; the zones it has.
@@ -314,7 +328,7 @@ Steps:
 4. ~~New site and Add environment: the record made with the site where its domain is in the account.~~ Dropped
    (2026-12-03).
 
-## Phase 16: Harbor servers as Proxmox VMs, not containers (asked 2026-11-30, not started)
+## Phase 16: Harbor servers as Proxmox VMs, not containers (asked 2026-11-30, done)
 Why: on 2026-11-30 a container with SQL Server would not start after a restart migration to another Proxmox node. That
 node has 8 NUMA nodes, and `cores: 20` pinned the container to 20 scattered CPUs, so some NUMA nodes had none; SQL
 Server's PAL asserts at startup (`sqlpalstubs.cpp Line=887`, `sched_setaffinity` with an empty mask). Fixed by
@@ -322,14 +336,14 @@ Server's PAL asserts at startup (`sqlpalstubs.cpp Line=887`, `sched_setaffinity`
 and virtual CPUs, live migration (`qm migrate --online`, a container only restarts), and SQL Server is supported there
 (not in LXC). The cost: some RAM for the guest's kernel, and a new IP or a bigger disk is done inside the guest.
 
-First, by hand (no code):
+First, by hand (no code; done, and Harbor makes the template itself now: `make_template`):
 - A VM template from Ubuntu's cloud image (not the live-server ISO) with a cloud-init drive. Proxmox then sets IP,
   gateway, DNS, hostname, user and SSH key (`qm set <id> --ipconfig0 ip=…/24,gw=…`), and cloud-init grows the root
   partition and filesystem on boot after `qm resize <id> scsi0 +10G`. Both take effect at the next boot.
 - One test server moved into such a VM, Harbor installed as on any server, its sites and databases moved over; note
   what was awkward.
 
-Then in Harbor, on the server's own page, without a reboot:
+Then in Harbor, as it was planned (what was built is Proxmox's API, last):
 - Grow disk: free space found after `qm resize`, then `growpart` and `resize2fs` live, steps shown as other tasks.
 - Change IP: netplan changed with `netplan try`, so it rolls back by itself if the connection is lost; then what in
   Harbor knows the server's address (Apache, `/etc/hosts`, the master's member list).
@@ -376,16 +390,16 @@ Steps:
    on a master, Remove of one that took over does nothing there; the card and its dialogs (1.0.134).
    Tests: tests/test_server_move.py, tests/admin/test_server_tools.py.
 2. [x] Tried for real: servers moved by Martin (done by 2026-12-03).
-3. [ ] Later: from the master, a member's card offers Migrate to an empty server too; the address and name changed by
-   Harbor (Proxmox's API, phase 16) instead of by hand; progress of a long first copy (bytes).
+3. [x] The address and name changed by Harbor (Switch over, phase 16), and the progress of a long copy (GB and percent).
+   Migrate is started from the empty server's card on the master (Set up, Migrate), not from the one that moves.
 
 ## Phase 18: AI for a site, in Harbor (asked 2026-12-11, started 2026-12-11)
 - Done first (1.0.278): AI beside Shell opens a chat in a Harbor window: Claude Code run headless (`-p`, stream-json in
   and out, `--permission-mode auto`) in the site's folder, told the site (`--append-system-prompt`), kept per site and
   folder in `/var/lib/harbor/ai/<user id>/harbor-chats/` and resumed (`--resume`). Each administrator's login in
   `/var/lib/harbor/ai/<user id>` (CLAUDE_CONFIG_DIR), one per server; Profile's AI signs in (`claude auth login` in the
-  terminal) and out. Claude Code installed from claude.ai/install.sh the first time. Next: users (as their own Linux
-  user), environments on other servers, and more AI providers in Profile.
+  terminal) and out. Claude Code installed from claude.ai/install.sh the first time. Users and
+  environments on other servers came after (below).
 - Done (1.0.278): Claude runs as www-data in a systemd sandbox (`ai_sandbox`, as `user_shell`): /var/www holds only
   the site, its scripts/.vns-publish unseen, no sudo, the login folder bound in as its home, `/var/lib/harbor/ai` root's
   (0700). Solution AI (header): its own folder, no site files, Harbor's actions by `harbor-ai` with a key per process
@@ -401,7 +415,7 @@ Steps:
   --strict-mcp-config --allowedTools mcp__harbor --disallowedTools CronCreate,…` (`AI_TOOLS_OFF`). `/api/routes`
   (admin) lists the API with each route's docstring for `harbor_api_routes`. Solution AI's sandbox binds WEB_ROOT
   read-write (ADMIN_SITE and each site's scripts/.vns-publish inaccessible), so it builds sites with its own tools.
-  Next: servers in Servers that are not members (prod-01 from test-01) for Solution AI, as env_via does.
+  It reaches the master and its members; prod-01 is a member now, so a server that is not one needs no way of its own.
 - Done (1.0.278): Changes and AI on remote environments: `/api/via/<site>@<target>/…` (`env_via`, admin only) sends
   the call to Harbor on the environment's server with `harbor master call` over the environment's own SSH
   (`remote.ask`, `master.call_command`/`answered`), only that site's Changes, AI chat/chats/image and fs list/read in
@@ -412,19 +426,13 @@ Steps:
   afterTask), sent in the background (`ai_spread_run`, state in `<uid>.sent.json` for Profile), Claude Code installed
   where missing, kept at `/etc/harbor/secrets/ai/<uid>.token` (0600) and written by `ai_spread` over Harbor's
   key as `/var/lib/harbor/ai/<uid>/.credentials.json` (accessToken, no refresh, a year) with `.harbor-from` on every
-  Linux server in Servers. Sign out on the master takes off the copies that came from it. Not yet tried with a real
-  token: whether Claude Code takes a setup-token as accessToken in that file (else CLAUDE_CODE_OAUTH_TOKEN).
-- Next: Claude keeps running when Harbor restarts (its unit not tied to the admin, a FIFO inbox and its output appended
-  to a file the admin tails from a saved offset, re-attached on start).
+  Linux server in Servers. Sign out on the master takes off the copies that came from it. In use:
+  four servers have a copy (2026-12-15).
 - Done (1.0.278): users with AI on a site run it as their own Linux user, in their shell's sandbox, with a login of their
   own or Harbor's Claude; Solution AI can be given to a user too, over the sites they have AI on, as them.
-- Next: the sandbox's network: a user's AI (and Terminal) can still reach other sites' local ports; an nftables rule by
-  cgroup could keep them to Harbor and the internet.
 - After New site (and on any site opened), an AI button opens a chat about that site: develop the site with AI directly
   through Harbor, or have it help with the site's other setup. It helps with everything within the site it was opened on.
 - Signing in to Claude the first time the button is used, when not signed in; the login is kept, so it is not asked again.
-- Open questions when it is started: how the login is kept (per admin user, never in the page), what the chat may do on
-  the site and what it asks first, and how its changes are published (the site's own Publish, its environments).
 - Done (1.6.11): Harbor AI in Umbraco for an environment on another Linux server (`umbraco_ai_there`, `umbraco_ai_remote` in `admin/app.py`):
   the site asks this Harbor as before, which decides who it is and asks the Harbor there over the environment's SSH.
 
@@ -440,7 +448,7 @@ Steps:
 - Done (1.0.278): Settings > General keeps 1-12 months of snapshots (`/var/lib/harbor/history.json`); the night's
   cleanup cuts each history at the limit with git's shallow boundary (`.git/shallow`) and `gc --prune=now`, so no
   snapshot after it is rewritten.
-- Next: Changes for environments on other servers and IIS.
+- Done: Changes for environments on other Linux servers, through the Harbor there (`env_via`, phase 18). Not on IIS.
 
 ## Phase 8 steps (users on the server)
 Harbor only ever touches the Linux users in its group `harbor-users`; other users of the server are left alone. Which
@@ -523,7 +531,7 @@ Steps:
   linux-02 as mig.linux-02.vns.dk (its Harbor state along, set up by linux-02's harbor, published there). Found and
   fixed: create_prod.sh removes itself (harbor removed it again and stopped); a folder closed to others (users here)
   came without its ACL, so www-data could not enter it there; a failed move left the Harbor state there.
-  Left: a server without the vns-build group shows the folder's group as a number (its build did not need it).
+  Known, and left so: a server without the vns-build group shows the folder's group as a number (its build did not need it).
 - [x] 6e The bridge release migrates every site (the cutover, step 1): update.sh runs `harbor migrate` after Harbor is
   installed (a site that is not ready is left and told); VERSION 1.2.0 with its CHANGELOG. Tried on linux-01
   (2026-11-13): every site migrated, every one answers. Released as v1.2.0 by Martin.
@@ -645,7 +653,7 @@ Phases 3–8 change how servers are installed and updated; they are done with Ma
 - [x] 9d Environments on other servers and Windows: vns-harbor.json written there at publish, over SSH (written whole,
   root:www-data 0640, the token on stdin) or on the IIS site's share; the login link checks that the package runs
   there. (tests/test_umbraco_backoffice.py; not tried on a real remote yet: linux-01 cannot reach linux-02 over SSH.)
-  Left: the package on nuget.org (Martin).
+  The package is on nuget.org (Martin publishes it).
 
 ## Kept as files that can be changed by hand (asked 2026-11-13)
 - `apache/solutionfiles/csharp/umbraco/project` (the Umbraco site a new site starts from: Program.cs, the csproj,
@@ -687,7 +695,7 @@ In this order:
   Done 2026-11-13: folder renamed, origin is VNS.Harbor, main pushed there without tags.
   **Only main goes there, never the v1.x tags**: a server on VNS 1.3.0 takes any release in VNS.Harbor as newer, so an
   old tag there would be installed again and again. Harbor's own versions start at v1.0.0 (cutover step 4).
-- [ ] 2d + 4 The old code goes (wrappers, script templates, tests/legacy, update.sh/init.sh); Harbor and the admin run
+- [x] 2d + 4 The old code goes (wrappers, script templates, update.sh/init.sh; tests/legacy is kept, the tests compare with it); Harbor and the admin run
   from /opt/harbor (3b, 3c); Harbor 1.0.0 released from VNS.Harbor. A server on 1.3.0 runs `harbor self update`, which
   fetches 1.0.0 and runs its own `self finish-update`: that is what moves a server over, so it must do all of it.
   Decided (2026-11-13): /vns stays on the servers as it is (custom scripts in /vns/sql and their cron lines live there),
@@ -700,13 +708,13 @@ In this order:
     code and venv in /var/www/<admin> are left as they were (unused).
   - [x] 4b `harbor admin install|update|set-password|uninstall` (install_admin_site.sh, update_admin_site.sh,
     set_password.sh, uninstall_admin_site.sh in Python); `harbor server init` (apache/init.sh).
-    Written 2026-11-13; `admin update` tried on linux-01. Left: install and server init on a new server (4d).
+    Written 2026-11-13; `admin update` tried on linux-01. Install and server init on a new server: 4d.
   - [x] 4c `self finish-update` of 1.0.0: install the release, the server-wide steps update.sh did (TLS policy, Apache
     confs, state sync, migrate, sa password, cron), the admin moved to the release, /vns/bin/harbor linked. What is sent
     to another server names /opt/harbor/current (there since 1.1.x on every server), never /vns.
     Written 2026-11-13: finish-update installs the release and runs `self after-update` from it; the keep-alive job, the
     .sql files and a site move use the release; the sa password is Harbor's own (the scripts in /vns/sql only get it
-    while they are there). dev/deploy.sh goes this way: on linux-01 every step ran. Left: a real update from 1.3.0 (4e).
+    while they are there). dev/deploy.sh goes this way: on linux-01 every step ran. A real update from 1.3.0: 4e.
   - [x] 4d A new server: install.sh (apt basics, the newest release fetched, `harbor server init`, the admin) instead of
     init.sh + update.sh + apache/init.sh.
   - [x] 2d The old code goes: the wrappers in apache/ and sql/, the site script templates, update.sh, init.sh,
@@ -758,7 +766,6 @@ In this order:
   - Tried 2026-11-13 on linux-02, a real 1.3.0: dev/deploy.sh runs what 1.3.0's own update runs after it fetched the
     release (self finish-update from a copy). 1.0.0 in use, the admin on the release (login, logo, libraries), keep-alive
     on the release, /vns backed up and removed, both sites answer. Found and fixed: /vns-offline counted as /vns.
-    Left: install.sh on a clean Ubuntu (linux-02 reinstalled), and the admin's Update button from 1.3.0 (needs the tag).
   - [x] 4e REPOSITORY schlagerdk/VNS.Harbor, VERSION 1.0.0, CHANGELOG, README; tried with dev/deploy.sh and a real update on
     linux-02 from 1.3.0. Martin releases it.
 - [x] 6 No server has /vns any more (Martin, 2026-12-03). Left in the code, harmless, for a clean-up: /vns fallbacks in
@@ -793,7 +800,7 @@ In this order:
 - [x] 1c create_site → `harbor site create` (tests/test_sites_create.py); the admin reads the default Umbraco version from harbor/sites/create.py; edits keep a file's line endings (the bundled views have CRLF)
 - [x] Design: the Protocol select in Add environment is the HTTPS option card; Environment is four choices in its colours (New site, Add environment, Set up site)
 - [x] Copy site on this server can move: Remove it here afterwards (+ Also delete the old folder) and Stop the site here while copying, as for another server; `harbor site copy --remove-source config|all --stop-source`; only a site without environments can be moved, and only by a user who may delete it
-- [ ] Design: other native selects (Build Debug/Release and the like) the same way, when they come up
+- Design: other native selects (Build Debug/Release and the like) the same way, as they come up
 - [x] 1d register_env → `harbor env register` (tests/test_env_register.py); create_prod.sh (a site template) still writes the settings, run as before
 - [x] 1d remote_site → `harbor env remote` (tests/test_env_remote.py); values sent are quoted for any POSIX shell (shlex) instead of bash's %q, compared word by word
 - [x] 1d adopt_site → `harbor site adopt` / `harbor site release`, carry_snippets → `harbor env carry-snippets` (tests/test_sites_adopt.py)
