@@ -34,7 +34,7 @@ sandbox of its own, and builds run as the unprivileged user `vns-build`.
 
 <p align="center">
   <img src="assets/screenshots/scheduled-jobs.jpg" alt="Scheduled jobs: root's crontab, a job at a time, with how its last run ended and its log kept small" width="49%" />
-  <img src="assets/screenshots/user.jpg" alt="A user: Web Server, SFTP, SQL Server, DNS and Mail each a part, here the mail domains they may use and how many mailboxes each may have" width="49%" />
+  <img src="assets/screenshots/user.jpg" alt="A user: their role, Solution AI, two-step sign-in, and what they may use on each server" width="49%" />
 </p>
 
 <p align="center">
@@ -49,7 +49,16 @@ sandbox of its own, and builds run as the unprivileged user `vns-build`.
 
 <p align="center">
   <img src="assets/screenshots/mail.jpg" alt="Mail: a mailcow domain with its mailboxes and aliases, and the DNS it needs checked and added in Cloudflare" width="49%" />
-  <img src="assets/screenshots/dns.jpg" alt="Cloudflare: each domain's DNS records by type, with the proxied ones and those locked to an administrator" width="49%" />
+  <img src="assets/screenshots/dns.jpg" alt="DNS: each Cloudflare domain's DNS records by type, with the proxied ones and those locked to an administrator" width="49%" />
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/changes.jpg" alt="Changes: the files changed on a site since its history started, each to open, and to accept all at once" width="49%" />
+  <img src="assets/screenshots/sync.jpg" alt="What differs: the files a sync from Development changes in Test" width="49%" />
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/ai.jpg" alt="Solution AI: Claude over all the sites with Harbor's own actions, asking before it publishes" width="49%" />
 </p>
 
 ## Installation
