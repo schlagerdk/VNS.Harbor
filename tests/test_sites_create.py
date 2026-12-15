@@ -140,6 +140,15 @@ class CreateSiteTests(unittest.TestCase):
         self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", "18.3.1", "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
         self.assertIn("VNS.Harbor could not be added. Add it to the project later: dotnet add package VNS.Harbor", system.said)
 
+    def test_umbraco_program_has_the_projects_name(self):
+        # The .csproj's name, not the folder's or the address
+        server = Server(tempfile.mkdtemp(), "x")
+        system = server.system()
+        self.assertEqual(main(["site", "create", "shop.dk", "csharp", "umbraco", "18.3.1", "Shop", "www.shop.dk", "_publish", "Release", "n"], system), 0, system.said)
+        program = (server.root / "var/www/shop.dk/Program.cs").read_text()
+        self.assertIn('.SetApplicationName("Shop")', program)
+        self.assertNotIn("CSharpProjectName", program)
+
     def test_umbraco_13_gets_dotnet_8(self):
         result, system = self.compare("old.dk", "csharp", "umbraco", "13", "Old", "old.dk", "_publish", "Debug", "y", "", "Test")
         self.assertEqual(result.returncode, 0, result.stderr)

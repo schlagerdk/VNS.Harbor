@@ -16,6 +16,11 @@ nuget/bin/
 nuget/obj/
 nuget/artifacts/
 
+# The editor's project for the site templates
+dev/templates/bin/
+dev/templates/obj/
+dev/templates/*-schema*.json
+
 # What the admin writes when it runs from a working copy (tests): never part of the code
 admin/config.json
 admin/audit.log

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+	<!-- For the editor alone, never published or packed: the new Umbraco site's Program.cs belongs to a project here, so the
+	     C# extension formats it by .editorconfig on save and knows which usings it needs. The template's own .csproj has
+	     placeholders for its versions and cannot be loaded. -->
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+		<IsPublishable>false</IsPublishable>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../templates/sites/csharp/umbraco/project/Program.cs" Link="Umbraco/Program.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="Umbraco.Cms" Version="18.3.2" />
+		<!-- Umbraco brings it in at a version with a known vulnerability (NU1903), as in nuget/VNS.Harbor.csproj -->
+		<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+	</ItemGroup>
+</Project>

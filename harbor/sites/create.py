@@ -330,7 +330,8 @@ class Creation:
         remove(system, *(f"{root}/{name}" for name in ("Directory.Packages.props", "Directory.Build.props", "Directory.Build.targets")))
         if major >= 18:
             system.say("Add bundled Program.cs")
-            copy(system, files / "Program.cs", f"{root}/Program.cs")
+            # Its data protection keys are kept under the project's name, as its .csproj has it
+            system.path(f"{root}/Program.cs").write_text((files / "Program.cs").read_text().replace("CSharpProjectName", self.project_name))
         system.say("Add project file (replace umbraco and .NET version)")
         text = (files / "UmbracoCoreProjectName.csproj").read_text()
         text = text.replace("UmbracoCoreInstallVersion", self.umbraco_version).replace("DotNetVersion", self.dotnet_version)

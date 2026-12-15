@@ -61,6 +61,24 @@ class ConfirmTests(unittest.TestCase):
 		# Not known (Windows, another server's source): as the fingerprint says
 		self.assertIs(self.confirm("windows", True), True)
 
+	def test_both_cards_say_the_same_of_a_sync(self):
+		# Test said Up to date and Production Changes not synced: only the sending site's card compared the files
+		self.ns = lifted({"sync_differs", "confirm_history", "add_sync_history"}, time=time, threading=threading, SYNC_SAME={},
+			SYNC_SAME_LOCK=threading.Lock(), current_prints=lambda site, environment: self.there, WEB_ROOT="/var/www", os=__import__("os"),
+			_data_sync_module=mock.Mock(), name_history=lambda history: history, settings_behind=lambda *args: "")
+		for count, changed in ((0, False), (3, True)):
+			with self.subTest(count=count):
+				self.ns["SYNC_SAME"].clear()
+				self.answers = {"prod": count}
+				destinations, sources = [{"id": "prod", "settings": True, "data": []}], [{"id": "main", "settings": True, "data": []}]
+				with mock.patch("harbor.environments.compare.differs", self.differs), mock.patch("harbor.sites.actions.site_named", lambda system, name: name), \
+						mock.patch("harbor.core.system.System", lambda: None), \
+						mock.patch("harbor.environments.history.between", lambda *args: {"settings": {"last": {"ok": True}, "changed": True}}):
+					self.ns["add_sync_history"]("shop.example.com", "main", destinations, [])
+					self.ns["add_sync_history"]("shop.example.com", "prod", [], sources)
+				self.assertIs(destinations[0]["history"]["settings"]["changed"], changed)
+				self.assertEqual(sources[0]["history"], destinations[0]["history"])
+
 	def test_compared_only_when_not_up_to_date_and_kept_a_while(self):
 		self.answers = {"prod": 0}
 		self.assertIs(self.confirm("prod", False), False)

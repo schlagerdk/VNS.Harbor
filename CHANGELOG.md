@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.14] - Unreleased
+
+### Fixed
+- New Umbraco sites (18 and newer) keep their data protection keys in the site's own `umbraco/Data/DataProtection-Keys`, under the project's name, which ends errors and warnings in Umbraco about them. Sites there already are not changed.
+- Harbor Sync in Umbraco: Receives from no longer says Changes not synced where the site already has the same files, while the sending site's own card says Up to date. Both compare the files now.
+
 ## [1.6.13] - 2026-12-15
 
 ### Added

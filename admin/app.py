@@ -10434,8 +10434,10 @@ def add_sync_history(site, here, destinations, sources):
     for item in destinations:
         item["history"] = name_history(confirm_history(site, here, item["id"], history.between(system, site, here, item["id"], kinds(item), mine), mine))
         item["settings_behind"] = settings_behind(system, site, item["id"], config, here, item["data"]) if item["data"] else ""
+    # Compared as the sending site's own card is: else the two said different things of the same sync
     for item in sources:
-        item["history"] = name_history(history.between(system, site, item["id"], here, kinds(item), current_prints(site, item["id"])))
+        prints = current_prints(site, item["id"])
+        item["history"] = name_history(confirm_history(site, item["id"], here, history.between(system, site, item["id"], here, kinds(item), prints), prints))
 
 
 def settings_behind(system, site, destination, config, source="main", kinds=("content", "media")):

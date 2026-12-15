@@ -241,6 +241,7 @@ create_umbraco_project() {
 	if [[ ${_umbracoVersion%%.*} -ge 18 ]]; then
 		echo "Add bundled Program.cs"
 		sudo cp -f "${_files}/Program.cs" "${_siteRoot}/Program.cs"
+		sudo sed -i "s|CSharpProjectName|${_projectName}|g" "${_siteRoot}/Program.cs"
 	fi
 	echo "Add project file (replace umbraco and .NET version)"
 	sudo cp -f "${_files}/UmbracoCoreProjectName.csproj" "${_project}"

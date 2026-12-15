@@ -1,7 +1,8 @@
 {
-	// The C# extension loads only the VNS.Harbor package, so its .cs files are formatted by .editorconfig (formatting
-	// rules only apply in a loaded project). The template .csproj with placeholders (DotNetVersion ...), used by
-	// harbor site create, is not a project to build or restore, and is not in this solution.
+	// The C# extension loads this solution alone, so its .cs files are formatted by .editorconfig (formatting rules only
+	// apply in a loaded project): the VNS.Harbor package, and dev/templates, which has the Umbraco template's Program.cs.
+	// The template .csproj with placeholders (DotNetVersion ...), used by harbor site create, is not a project to build
+	// or restore, and is not in it.
 	"dotnet.defaultSolution": "nuget/VNS.Harbor.sln",
 	"dotnet.automaticallyCreateSolutionInWorkspace": false
 }

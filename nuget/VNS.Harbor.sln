@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VNS.Harbor", "VNS.Harbor.csproj", "{6847686E-73D6-4ADA-8357-D1E9183C7E4F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SiteTemplates", "..\dev\templates\SiteTemplates.csproj", "{3C95B728-C74A-469E-BB36-D34C3F0A0223}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -27,6 +29,18 @@ Global
 		{6847686E-73D6-4ADA-8357-D1E9183C7E4F}.Release|x64.Build.0 = Release|Any CPU
 		{6847686E-73D6-4ADA-8357-D1E9183C7E4F}.Release|x86.ActiveCfg = Release|Any CPU
 		{6847686E-73D6-4ADA-8357-D1E9183C7E4F}.Release|x86.Build.0 = Release|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Debug|x64.Build.0 = Debug|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Debug|x86.Build.0 = Debug|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Release|x64.ActiveCfg = Release|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Release|x64.Build.0 = Release|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Release|x86.ActiveCfg = Release|Any CPU
+		{3C95B728-C74A-469E-BB36-D34C3F0A0223}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
