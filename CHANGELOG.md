@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.1] - 2026-12-15
+
+### Fixed
+- The test that compares an environment's status on another server with the script Harbor's replaced knows the count of files with earlier versions, new in 1.6.0. Only the tests failed on it: nothing changes on a server.
+
 ## [1.6.0] - 2026-12-15
 
 ### Added
