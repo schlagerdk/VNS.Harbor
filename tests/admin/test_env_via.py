@@ -114,6 +114,8 @@ class EnvViaTests(unittest.TestCase):
 		self.assertIn('"harbor": Path("/opt/harbor/current/lib/site_history.py").is_file()', remote.STATUS)
 		# Its count comes with its status, asked in the background: no call of its own for each card drawn
 		self.assertIn('"changes": changed,', remote.STATUS)
+		# Its button says History where nothing changed but earlier versions are kept
+		self.assertIn('"kept": kept,', remote.STATUS)
 		self.assertIn("changed = len(history.changes(folder))", remote.STATUS)
 
 	def test_a_remote_environment_has_changes_and_ask_ai_where_harbor_runs_there(self):
@@ -123,7 +125,7 @@ class EnvViaTests(unittest.TestCase):
 		self.assertIn("const server = envVia(site, env);", block)
 		self.assertIn('addWork("Changes", () => openChanges(there, its, server)', block)
 		self.assertIn('addWork("Ask AI", () => openAi(there, its, server)', block)
-		self.assertIn("if (env.changes) queueMicrotask(() => changes.append(", block)
+		self.assertIn("queueMicrotask(() => changesSaid(changes, env.changes || 0, env.kept > 0));", block)
 
 	@unittest.skipUnless(shutil.which("node"), "Needs node")
 	def test_a_members_site_reaches_its_environments_server_through_the_member(self):

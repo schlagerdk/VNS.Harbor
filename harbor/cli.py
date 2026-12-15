@@ -910,6 +910,16 @@ def _backoffice_link(args, system):
     system.say(backoffice.login_link(system, args.site, args.environment, args.who))
 
 
+def _import_settings(args, system):
+    from harbor.umbraco import backoffice
+    backoffice.import_settings(system, args.site, args.environment)
+
+
+def _content(args, system):
+    from harbor.umbraco import backoffice
+    backoffice.content(system, args.site, args.action, args.environment)
+
+
 def _server_init(args, system):
     from harbor.server.init import init
     init(system)
@@ -1383,6 +1393,15 @@ def parser():
     command.add_argument("--environment", default="main")
     command.add_argument("--who", default="", help="who asked for it, for the log")
     command.set_defaults(handler=_backoffice_link)
+    command = site.add_parser("import-settings", help="uSync imports the settings in the site's uSync folder, without a restart (VNS.Harbor package)")
+    command.add_argument("site")
+    command.add_argument("--environment", default="main")
+    command.set_defaults(handler=_import_settings)
+    command = site.add_parser("content", help="the site's content exported to files by uSync, or those changed since imported, without a restart (VNS.Harbor package)")
+    command.add_argument("action", choices=("export", "import"))
+    command.add_argument("site")
+    command.add_argument("--environment", default="main")
+    command.set_defaults(handler=_content)
     command = site.add_parser("binding", help="change the binding and aliases of the site here (was change_binding.sh)")
     command.add_argument("site", nargs="?", default="")
     command.add_argument("binding", nargs="?", default="", help="the new binding, or * to answer any name")

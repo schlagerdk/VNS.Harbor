@@ -1,0 +1,365 @@
+"""Harbor AI in Umbraco: Harbor answers a site's call only for the Harbor user behind the Umbraco user, and the package's
+tab and chat"""
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "lib"))
+import access  # noqa: E402
+import remote_files  # noqa: E402
+from harbor.core.system import RecordingSystem  # noqa: E402
+from harbor.umbraco import ai  # noqa: E402
+
+PLUGIN = ROOT / "nuget/wwwroot/App_Plugins/VNS.Harbor"
+SITE, ANNA, BO = "shop.example.com", "11111111-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555"
+
+
+class HarborApiAiTests(unittest.TestCase):
+	def setUp(self):
+		from flask import Flask, g, jsonify, request
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		self.system = RecordingSystem(root=Path(folder.name))
+		self.app, self.g = Flask(__name__), g
+		names = {"harbor_api_ai", "umbraco_ai_user", "umbraco_ai_folder", "ai_given", "HARBOR_AI", "HARBOR_AI_WAIT",
+				 "umbraco_ai_path", "umbraco_ai_files", "umbraco_ai_file", "UMBRACO_AI_SKIP", "UMBRACO_AI_SKIP_FILES", "harbor_changes_running", "history_skip"}
+		tree = ast.parse((ROOT / "admin/app.py").read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
+				 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in names]
+		for node in nodes:
+			if isinstance(node, ast.FunctionDef):
+				node.decorator_list = []
+				# The one system of the test, in place of the server's own
+				node.body = [part for part in node.body if not (isinstance(part, ast.ImportFrom) and part.module == "harbor.core.system")]
+		self.cfg = {"user": "martin", "users": [{"id": "u_1", "username": "anna", "role": "admin", "version": 1},
+												{"id": "u_2", "username": "bo", "role": "user", "web": True, "version": 1, "sites": {SITE: {"envs": ["main"], "actions": ["files"]}}}]}
+		self.locked, self.managed, self.environment, self.asked = None, None, "Development", []
+
+		self.web = Path(folder.name, "var/www").resolve()
+
+		def refuse(status, message):
+			raise ValueError(f"{status} {message}")
+
+		def chat():
+			self.asked.append((request.method, g.user["id"], dict(self.ns["ai_given"]()), g.ai_wait))
+			return jsonify(ok=True)
+
+		self.ns = {"os": os, "g": g, "request": request, "jsonify": jsonify, "access": access, "cfg": self.cfg, "System": lambda: self.system,
+				   "error": lambda message, status=400: (jsonify(error=message), status), "audit": lambda message: None, "ADMIN_SITE": "admin.example.com",
+				   "re": re, "Path": Path, "abort": refuse, "rel": lambda full: os.path.relpath(full, self.web), "MAX_EDIT_BYTES": 2000,
+				   "editable_file": remote_files.editable_file, "contains_editable_files": remote_files.contains_editable_files,
+				   "USER_HIDDEN_FOLDERS": ("scripts", ".vns-publish"), "USER_HIDDEN_FILES": ("vns-harbor.json", ".harbor-published"),
+				   "api_ai_image": chat, "WEB_ROOT": str(self.web), "managed_by": lambda site: self.managed, "site_lock": lambda site: self.locked, "env_lock": lambda site, env: None,
+				   "history_folders": lambda site: {"main": f"{self.web}/{SITE}", "staging": f"{self.web}/{SITE}/_staging"},
+				   "environment_name": lambda site, env: self.environment, "api_ai_chat": chat, "api_ai_chats": chat}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "app.py", "exec"), self.ns)
+
+	def call(self, method="GET", action="", key=ANNA, session="", body=None, query="", env="main"):
+		with self.app.test_request_context("/api/harbor/v1/ai" + query, method=method, json=body, headers={"X-Harbor-Umbraco-User": key, "X-Harbor-Umbraco-Session": session}):
+			self.g.harbor_site = (SITE, env)
+			answer = self.ns["harbor_api_ai"](action)
+			response, status = answer if isinstance(answer, tuple) else (answer, answer.status_code)
+			return status, json.loads(response.get_data())
+
+	def login(self, user="u_1", env="main"):
+		ticket = ai.ticket(self.system, SITE, env, user, 1)
+		return self.call("POST", "open", body={"ticket": ticket, "key": ANNA, "name": "Anna"}, env=env)
+
+	def test_the_sites_token_alone_gives_nobody_ai(self):
+		self.assertEqual(self.call(), (200, {"available": False}))
+		ai.set_mode(self.system, SITE, "main", "harbor")
+		self.assertEqual(self.call(), (200, {"available": False}))
+		for method, action in (("GET", "chat"), ("POST", "chat"), ("DELETE", "chat"), ("GET", "chats"), ("POST", "chats"), ("DELETE", "chats")):
+			self.assertEqual(self.call(method, action, body={"text": "Hi"} if method != "GET" else None)[0], 403)
+		self.assertEqual(self.call("POST", "open", body={"ticket": "made up", "key": ANNA})[0], 403)
+		self.assertEqual(self.call("GET", "open")[0], 405)
+		self.assertEqual(self.call("GET", "account")[0], 404)
+		self.assertEqual(self.asked, [])
+
+	def test_a_login_from_harbor_chats_as_that_harbor_user_on_this_site_alone(self):
+		ai.set_mode(self.system, SITE, "main", "harbor")
+		ai.set_mode(self.system, SITE, "staging", "harbor")
+		status, opened = self.login()
+		self.assertEqual(status, 200)
+		session = opened["session"]
+		self.assertEqual(self.call(session=session)[1]["available"], True)
+		# Another site, Solution AI or files of the server asked for: the site and folder are the token's own
+		self.call("POST", "chat", session=session, body={"text": "Hi", "site": "other.example.com", "path": "other.example.com", "top": True, "refs": [{"path": "x"}]})
+		self.assertEqual(self.asked[-1], ("POST", "u_1", {"text": "Hi", "refs": [{"path": f"{SITE}/x"}], "site": SITE}, 10))
+		self.call("GET", "chat", session=session, query="?after=4&top=1")
+		self.assertEqual(self.asked[-1][2], {"after": "4", "site": SITE})
+		# An environment's: its own folder, and a session of its own
+		self.assertEqual(self.call("GET", "chat", session=session, env="staging")[0], 403)
+		own = self.login(env="staging")[1]["session"]
+		self.call("GET", "chat", session=own, env="staging")
+		self.assertEqual(self.asked[-1][2], {"site": SITE, "path": f"{SITE}/_staging"})
+		# Another Umbraco user in the browser; logged out
+		self.assertEqual(self.call("GET", "chat", key=BO, session=session)[0], 403)
+		self.call("POST", "close", session=session)
+		self.assertEqual(self.call("GET", "chat", session=session)[0], 403)
+
+	def test_files_and_images_go_with_a_message_from_the_sites_own_folder_alone(self):
+		"""Add a file and images, as in Harbor's chat: a path is always in the folder Harbor AI works in"""
+		ai.set_mode(self.system, SITE, "main", "harbor")
+		session = self.login()[1]["session"]
+		root = self.web / SITE
+		for name, text in {"Program.cs": "a", "_publish/vns-harbor.json": "{}", "_publish/Views/Home.cshtml": "one\ntwo", "_publish/App.dll": "x", "_publish/logs/a.txt": "x",
+						   "_staging/Views/Home.cshtml": "x", "scripts/a.sh": "x"}.items():
+			(root / name).parent.mkdir(parents=True, exist_ok=True)
+			(root / name).write_text(text)
+		(self.web / "other.example.com").mkdir()
+		(self.web / "other.example.com/a.txt").write_text("x")
+		self.assertTrue(self.call(session=session)[1]["images"] and self.call(session=session)[1]["files"])
+		# Where the site runs first; its folder above it without the environments', scripts and build output
+		status, said = self.call(action="files", session=session)
+		self.assertEqual((said["path"], [item["name"] for item in said["items"]]), ("_publish", ["Views"]))
+		self.assertEqual([item["name"] for item in self.call(action="files", session=session, query="?path=")[1]["items"]], ["_publish", "Program.cs"])
+		self.assertEqual(self.call(action="file", session=session, query="?path=_publish/Views/Home.cshtml")[1], {"content": "one\ntwo"})
+		for path in ("../other.example.com/a.txt", "_staging/Views/Home.cshtml", "scripts/a.sh", "_publish/vns-harbor.json", "/etc/passwd/../../../../etc/passwd"):
+			with self.assertRaisesRegex(ValueError, "400", msg=path):
+				self.call(action="file", session=session, query="?path=" + path)
+			with self.assertRaisesRegex(ValueError, "400", msg=path):
+				self.call("POST", "chat", session=session, body={"text": "x", "refs": [{"path": path}]})
+		self.asked.clear()
+		image = "a" * 64 + ".png"
+		self.call("POST", "chat", session=session, body={"text": "x", "refs": [{"path": "_publish/Views/Home.cshtml", "from": 1, "to": 1}, {"image": image, "label": "Menu"}]})
+		self.assertEqual(self.asked[0][2]["refs"], [{"path": f"{SITE}/_publish/Views/Home.cshtml", "from": 1, "to": 1}, {"image": image, "label": "Menu"}])
+		# Not to another: the site's token alone
+		self.assertEqual(self.call(action="files")[0], 403)
+		self.assertEqual(self.call("POST", "image", body={"data": "x"})[0], 403)
+
+	def test_the_harbor_user_is_asked_of_every_time(self):
+		ai.set_mode(self.system, SITE, "main", "any")
+		session = self.login()[1]["session"]
+		anna = self.cfg["users"][0]
+		# A new password in Harbor ends the session, and the link still stands
+		ai.set_mode(self.system, SITE, "main", "harbor")
+		anna["version"] = 2
+		self.assertFalse(self.call(session=session)[1]["available"])
+		anna["version"] = 1
+		self.assertTrue(self.call(session=session)[1]["available"])
+		# Disabled, or with no AI on the site any longer
+		anna["disabled"] = True
+		self.assertFalse(self.call(session=session)[1]["available"])
+		ai.set_mode(self.system, SITE, "main", "any")
+		self.assertFalse(self.call()[1]["available"])
+		anna.pop("disabled")
+		anna.update(role="user", web=True, sites={SITE: {"envs": ["main"], "actions": ["files"]}})
+		self.assertFalse(self.call()[1]["available"])
+		anna["sites"][SITE]["actions"] = ["ai"]
+		self.assertTrue(self.call()[1]["available"])
+
+	def test_never_in_production_nor_on_a_locked_or_managed_site(self):
+		ai.set_mode(self.system, SITE, "main", "any")
+		self.login()
+		self.assertTrue(self.call()[1]["available"])
+		self.environment = "Production"
+		self.assertFalse(self.call()[1]["available"])
+		self.assertEqual(self.login()[0], 403)
+		self.environment = "Development"
+		self.locked = {"by": "anna"}
+		self.assertFalse(self.call()[1]["available"])
+		self.locked, self.managed = None, {"host": "other.example.com"}
+		self.assertFalse(self.call()[1]["available"])
+
+	def test_a_link_has_a_ticket_only_where_it_is_on(self):
+		source = (ROOT / "admin/app.py").read_text()
+		body = source[source.index("def api_backoffice_login("):source.index("def _harbor_site(")]
+		self.assertIn('if umbraco_ai_folder(site, environment) and access.can(me(), site, environment, "ai") else ""', body)
+		self.assertLess(body.index("if managed_by(site):"), body.index("ai.ticket("))
+		body = source[source.index("def api_umbraco_ai_link("):]
+		self.assertIn("require_admin()", body[:400])
+
+
+class PackageAiTests(unittest.TestCase):
+	def test_the_tab_is_always_at_the_right_of_harbor_sync(self):
+		manifest = json.loads((PLUGIN / "umbraco-package.json").read_text())
+		by_alias = {item["alias"]: item for item in manifest["extensions"]}
+		sync, tab = by_alias["VNS.Harbor.Dashboard"], by_alias["VNS.Harbor.Ai"]
+		# Umbraco sorts by weight, the heaviest first: nothing fits between the two
+		self.assertEqual(tab["weight"], sync["weight"] - 1)
+		self.assertIn({"alias": "Umb.Condition.SectionAlias", "match": "Umb.Section.Content"}, tab["conditions"])
+		# Only for the one it is for
+		self.assertIn({"alias": "VNS.Harbor.Condition.Ai"}, tab["conditions"])
+		condition = (PLUGIN / "ai-condition.js").read_text()
+		self.assertIn("this.permitted = Boolean(state.available);", condition)
+		self.assertNotIn("localStorage", condition)
+
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_the_tab_never_shows_for_a_moment_to_another_user(self):
+		"""Another user logged in in the same browser tab saw Harbor AI blink: that it had been shown was kept, not to whom"""
+		source = re.sub(r"^import .*$|^export \{.*$", "", (PLUGIN / "ai-condition.js").read_text(), flags=re.M).replace("export class", "class")
+		script = r"""
+const kept = new Map();
+const sessionStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) };
+const UMB_AUTH_CONTEXT = "auth", UMB_CURRENT_USER_CONTEXT = "user";
+let user = "", seen = [], answer = {};
+class UmbConditionBase {
+	set permitted(value) { seen.push(value); }
+	get permitted() { return seen.at(-1); }
+	consumeContext(context, take) { take(context === "auth" ? { getLatestToken: async () => "t" } : { unique: user }); }
+	observe(value, take) { take(undefined); take(value); }
+}
+const fetch = async () => ({ ok: true, json: async () => answer });
+""" + source + r"""
+const open = async (who, said) => {
+	user = who; answer = said; seen = [];
+	new VnsHarborAiCondition();
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	return seen;
+};
+(async () => console.log(JSON.stringify([
+	await open("anna", { available: true }), await open("anna", { available: true }), await open("bo", { available: false }),
+	await open("anna", { available: true }), await open("anna", { available: false, reachable: false }), await open("bo", { available: false, reachable: false }),
+])))();"""
+		first, again, other, back, away, other_away = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		self.assertTrue(first[-1])
+		self.assertEqual(again, [False, True, True], "there before Harbor answers")
+		for seen in (other, other_away):
+			self.assertNotIn(True, seen)
+		self.assertTrue(back[-1])
+		self.assertTrue(away[-1])
+
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_what_is_written_is_there_when_the_tab_is_opened_again(self):
+		"""Settings opened and Content again: Umbraco makes the tab anew, and the message being written was gone"""
+		source = re.sub(r"^import .*$", "", (PLUGIN / "ai.js").read_text(), flags=re.M).replace("export default class", "class").replace("export function", "function")
+		script = r"""
+const kept = new Map();
+const sessionStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) };
+const removeEventListener = () => {};
+const document = { addEventListener() {}, removeEventListener() {}, visibilityState: "visible" };
+const UMB_AUTH_CONTEXT = "auth", UMB_CURRENT_USER_CONTEXT = "user", UMB_NOTIFICATION_CONTEXT = "notes", nothing = "";
+// What is in the page is found by its event: the functions given to html, by the attribute before them
+const html = (strings, ...values) => ({ strings, values });
+const css = () => "";
+const handler = (part, name) => {
+	if (Array.isArray(part)) return part.map((each) => handler(each, name)).find(Boolean);
+	if (!part?.strings) return undefined;
+	const at = part.strings.findIndex((text) => text.endsWith(name + "="));
+	return at >= 0 ? part.values[at] : part.values.map((each) => handler(each, name)).find(Boolean);
+};
+class FileReader { readAsDataURL() { this.result = "data:image/png;base64,AAAA"; this.onload(); } }
+let user = "", refs = [], sent = [], sending = async () => ({ ok: true, status: 200, json: async () => ({}) });
+class LitElement {
+	localize = { term: (key) => key };
+	connectedCallback() { this.isConnected = true; }
+	disconnectedCallback() { this.isConnected = false; }
+	consumeContext(context, take) { take(context === "auth" ? { getLatestToken: async () => "t" } : context === "user" ? { unique: user } : { peek() {} }); }
+	observe(value, take) { take(undefined); take(value); }
+	renderRoot = { querySelector() {} };
+	updateComplete = Promise.resolve();
+	requestUpdate() {}
+}
+const UmbElementMixin = (base) => base;
+const customElements = { get() {}, define() {} };
+const fetch = async (url, options) => {
+	if (options.method === "POST") { const body = JSON.parse(options.body); sent.push(body.text); refs.push(body.refs); return sending(); }
+	return { ok: true, status: 200, json: async () => ({ available: true, images: true, installed: true, signed_in: true, events: [], busy: false, chats: [] }) };
+};
+""" + source + r"""
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const open = async (who) => {
+	user = who;
+	const tab = new VnsHarborAi();
+	tab.connectedCallback();
+	await settle();
+	return tab;
+};
+const write = (tab, text) => handler(tab.render(), "@input")({ target: { value: text } });
+const send = (tab) => handler(tab.render(), "@keydown").call(tab, { key: "Enter", preventDefault() {} });
+(async () => {
+	const said = {};
+	let tab = await open("anna");
+	write(tab, "Can you make");
+	tab.disconnectedCallback();
+	said.back = (await open("anna"))._text;
+	said.other = (await open("bo"))._text;
+	said.afterOther = (await open("anna"))._text;
+	tab = await open("anna");
+	write(tab, "Make a page");
+	send(tab);
+	said.underWay = (await open("anna"))._text;
+	await settle();
+	said.sent = [tab._text, (await open("anna"))._text];
+	sending = async () => ({ ok: false, status: 500, json: async () => ({}) });
+	write(tab, "Again");
+	send(tab);
+	await settle();
+	said.failed = [tab._text, (await open("anna"))._text];
+	write(tab, "");
+	said.emptied = (await open("anna"))._text;
+	// An image chosen goes along, and is still there after a visit elsewhere
+	sending = async () => ({ ok: true, status: 200, json: async () => ({ image: "b.png" }) });
+	const choose = (tab) => handler(tab.render(), "@paste").call(tab, { preventDefault() {}, clipboardData: { files: [{ type: "image/png", name: "image.png", size: 5 }] } });
+	choose(tab);
+	await settle();
+	tab = await open("anna");
+	said.image = tab._refs;
+	sent.length = 1;
+	write(tab, "Like this");
+	send(tab);
+	await settle();
+	said.refs = [refs.at(-1), tab._refs, (await open("anna"))._refs];
+	said.messages = sent.filter(Boolean);
+	console.log(JSON.stringify(said));
+})();"""
+		done = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+		said = json.loads(done.stdout)
+		self.assertEqual(said["back"], "Can you make")
+		self.assertEqual([said["other"], said["afterOther"]], ["", ""], "never another user's, and gone once one was there")
+		self.assertEqual([said["underWay"], said["sent"]], ["", ["", ""]], "sent: not there to be sent again")
+		self.assertEqual(said["failed"], ["Again", "Again"])
+		self.assertEqual(said["emptied"], "")
+		self.assertEqual(said["messages"], ["Make a page", "Like this"])
+		image = {"image": "b.png", "label": "vnsHarbor_ai_pasted"}
+		self.assertEqual(said["image"], [image])
+		self.assertEqual(said["refs"], [[image], [], []], "sent with the message, and gone from the field")
+
+	def test_the_session_is_the_browsers_and_no_scripts(self):
+		code = (ROOT / "nuget/HarborAi.cs").read_text()
+		self.assertIn('HttpOnly = true, Secure = context.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/umbraco"', code)
+		self.assertIn("builder.AddNotificationAsyncHandler<UserLogoutSuccessNotification, HarborAiLogout>();", (ROOT / "nuget/HarborComposer.cs").read_text())
+		login = (ROOT / "nuget/LoginController.cs").read_text()
+		self.assertLess(login.index("SignInAsync("), login.index("HarborAi.Open("))
+		# Nothing of the session is given to the page or the log
+		self.assertNotIn("{Session}", code)
+
+	def test_every_word_is_in_both_languages(self):
+		keys = [set(re.findall(r"^\t\t(ai_\w+):", (PLUGIN / f"lang/{lang}.js").read_text(), re.M)) for lang in ("da", "en")]
+		self.assertEqual(*keys)
+		used = set(re.findall(r'#t\("(\w+)"', (PLUGIN / "ai.js").read_text()))
+		self.assertEqual({"ai_" + key for key in used} - keys[0], {"ai_suggest"})
+
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_what_was_said_as_it_is_shown(self):
+		source = (PLUGIN / "ai.js").read_text()
+		pure = source[source.index("export function blocksOf("):source.index("export default class")].replace("export function", "function")
+		script = pure + r"""
+console.log(JSON.stringify([
+	blocksOf("**Done:**\n- one\n- two\n  more\n\n# Next\nRun `x`\n```sh\na\n\nb\n```\nEnd"),
+	piecesOf("See `a` and **b** at https://example.com/x. Not <b> or [bad](javascript:alert(1))"),
+	rowsOf([{kind:"user",seq:1,text:"Hi"},{kind:"tool",seq:2,name:"Read",detail:"a"},{kind:"tool_error",seq:3,text:"no"},{kind:"tool",seq:4,name:"Bash",detail:"b"},
+		{kind:"text",seq:5,text:"Ok"},{kind:"tool",seq:6,name:"Bash"},{kind:"done",seq:7,error:""},{kind:"ended",seq:8,error:"",stopped:true},{kind:"ended",seq:9,error:"Cut off"}]),
+]));"""
+		blocks, pieces, rows = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		self.assertEqual(blocks, [{"type": "p", "lines": ["**Done:**"]}, {"type": "ul", "items": ["one", "two more"]}, {"type": "h", "text": "Next"},
+			{"type": "p", "lines": ["Run `x`"]}, {"type": "pre", "text": "a\n\nb"}, {"type": "p", "lines": ["End"]}])
+		self.assertEqual([piece for piece in pieces if piece["type"] != "text"], [{"type": "code", "text": "a"}, {"type": "strong", "text": "b"},
+			{"type": "a", "text": "https://example.com/x", "href": "https://example.com/x"}])
+		self.assertEqual([row["type"] for row in rows], ["user", "steps", "text", "steps", "stopped", "error"])
+		self.assertEqual([(step["name"], step["problem"]) for step in rows[1]["steps"]], [("Read", "no"), ("Bash", "")])
+
+
+if __name__ == "__main__":
+	unittest.main()

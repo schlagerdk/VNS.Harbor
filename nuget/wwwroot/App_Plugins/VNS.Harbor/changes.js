@@ -83,6 +83,15 @@ export function diffLines(before, after) {
 	return lines.map(([kind, text]) => [kind, text, kind === "+" ? null : ++old, kind === "-" ? null : ++now]);
 }
 
+// The line numbers a diff has: before and after, only those with any (a new file has none before, and an empty column
+// was only room at its left), each as wide as its longest number
+export function diffColumns(lines) {
+	const widest = (at) => lines.reduce((most, line) => line[0] === "fold" || line[at] === null || line[at] === undefined ? most : Math.max(most, String(line[at]).length), 0);
+	const [before, after] = [widest(2), widest(3)];
+	return { before: before > 0, after: after > 0,
+		grid: "grid-template-columns:" + [before, after].filter(Boolean).map((digits) => `calc(${Math.max(digits, 2)}ch + 16px) `).join("") + "20px auto" };
+}
+
 // The lines shown: each change with CONTEXT lines around it, and the runs between folded to their count
 export function foldLines(lines) {
 	const near = new Uint8Array(lines.length);
@@ -179,7 +188,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 	#ago(seconds) {
 		const past = Math.max(0, Date.now() / 1000 - seconds);
 		const words = new Intl.RelativeTimeFormat(this.#lang(), { numeric: "auto" });
-		if (past < 60) return words.format(0, "second");
+		if (past < 60) return this.localize.term("vnsHarbor_justNow");
 		if (past < 3600) return words.format(-Math.round(past / 60), "minute");
 		if (past < 86400) return words.format(-Math.round(past / 3600), "hour");
 		if (past < 30 * 86400) return words.format(-Math.max(1, Math.round(past / 86400)), "day");
@@ -352,19 +361,23 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 
 	#list(changes) {
 		const files = changes.files || [];
-		const base = changes.base;
+		// Since the last Accept of all. The history's own start says nothing to an editor: not shown
+		const base = changes.base?.reason === "start" ? null : changes.base;
 		const since = base ? html`${this.#t("since", this.#said(base), this.#time(base.at))}` : nothing;
 		if (!files.length) {
 			return html`<div class="empty"><uui-icon name="icon-check"></uui-icon><div><strong>${this.#t("none")}</strong><span>${since}</span></div></div>`;
 		}
-		const group = ([kind, , icon]) => {
-			const items = files.filter((file) => whereOf(file.path).kind === kind);
-			return items.length ? html`<h3 class="section"><uui-icon name=${icon}></uui-icon>${this.#kind(kind)} <span class="count">${items.length}</span></h3>
-				<div class="files">${items.map((file) => this.#fileRow(file))}</div>` : nothing;
-		};
-		return html`<div class="list-head"><p class="since"><uui-icon name="icon-time"></uui-icon><span>${since}</span></p>
-			<uui-button look="primary" class="tone accept" label=${this.#t("acceptAll")} ?disabled=${this._busy} title=${this.#t("acceptAllHint")}
-				@click=${() => this.#acceptAll()}><uui-icon name="icon-check"></uui-icon> ${this.#t("acceptAll")}</uui-button></div>${[...KINDS, ["other", null, "icon-folder"]].map(group)}`;
+		// Accept all at the right of the first heading, not on a line of its own with nothing beside it
+		const acceptAll = html`<uui-button look="primary" class="tone accept" label=${this.#t("acceptAll")} ?disabled=${this._busy} title=${this.#t("acceptAllHint")}
+			@click=${() => this.#acceptAll()}><uui-icon name="icon-check"></uui-icon> ${this.#t("acceptAll")}</uui-button>`;
+		const groups = [...KINDS, ["other", null, "icon-folder"]].map(([kind, , icon]) => ({ kind, icon, items: files.filter((file) => whereOf(file.path).kind === kind) }))
+			.filter((group) => group.items.length);
+		return html`${base ? html`<p class="since"><uui-icon name="icon-time"></uui-icon><span>${since}</span></p>` : nothing}
+			${groups.map(({ kind, icon, items }, index) => {
+				const heading = html`<h3 class="section"><uui-icon name=${icon}></uui-icon>${this.#kind(kind)} <span class="count">${items.length}</span></h3>`;
+				return html`${index ? heading : html`<div class="list-head">${heading}${acceptAll}</div>`}
+					<div class="files">${items.map((file) => this.#fileRow(file))}</div>`;
+			})}`;
 	}
 
 	#diffView(diff) {
@@ -373,9 +386,10 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		if (diff.binary) return html`<p class="message">${this.#t("binary")}</p>`;
 		const shown = foldLines(diffLines(diff.existed ? diff.before : null, diff.exists ? diff.after : null));
 		if (!shown.length) return html`<p class="message">${this.#t("same")}</p>`;
+		const columns = diffColumns(shown);
 		return html`<div class="diff" role="table"><div class="diff-lines">${shown.map((line) => line[0] === "fold"
 			? html`<div class="fold">${this.#t("unchanged", line[1])}</div>`
-			: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}"><span class="no">${line[2] ?? ""}</span><span class="no">${line[3] ?? ""}</span><span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div></div>`;
+			: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}" style=${columns.grid}>${columns.before ? html`<span class="no">${line[2] ?? ""}</span>` : nothing}${columns.after ? html`<span class="no">${line[3] ?? ""}</span>` : nothing}<span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div></div>`;
 	}
 
 	#fileView() {
@@ -398,7 +412,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 				<ol class="versions">${file.versions.map((version) => html`<li><button type="button" class=${version === chosen ? "chosen" : ""} @click=${() => this.#show(version)}>
 					<span class="when"><strong>${version.id ? this.#time(version.at) : this.#t("now")}</strong>${this.#lines(version)}</span>
 					${!version.id && version.at ? html`<small>${this.#time(version.at)}</small>` : nothing}
-					<small class="why">${[version.id || version.same ? this.#said(version) : "", version.state === "added" ? this.#t("state_added") : version.state === "deleted" ? this.#t("state_deleted") : "",
+					<small class="why">${[version.id || version.same ? this.#said(version) : "", version.state === "added" && version.reason !== "start" ? this.#t("state_added") : version.state === "deleted" ? this.#t("state_deleted") : "",
 						version.endings ? this.#t("endings") : ""].filter(Boolean).join(" · ")}</small>
 				</button></li>`)}</ol>
 				<div class="diff-box">${chosen ? this.#diffView(file.diff) : nothing}</div>
@@ -436,7 +450,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 
 	static styles = css`
 		:host { display: block; padding: var(--uui-size-layout-1); --vns-green: #1f883d; --vns-red: #cf222e; --vns-purple: #6f4fc7; }
-		.page { max-width: 1200px; display: grid; gap: var(--uui-size-space-5); }
+		.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--uui-size-space-5); }
 		header h2 { margin: 0 0 4px; font-size: 1.4rem; }
 		header p { margin: 0; color: var(--uui-color-text-alt); }
 		.card { background: var(--uui-color-surface); border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius);
@@ -446,9 +460,8 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		.since uui-icon { font-size: 14px; }
 		.section { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; font-size: 11px; line-height: 18px;
 			font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--uui-color-text-alt); }
-		.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
-		.list-head .since { margin: 0; }
-		.list-head + .section { margin-top: 0; }
+		.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+		.list-head .section { margin: 0; }
 		.section uui-icon { font-size: 14px; }
 		.section .count { min-width: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--uui-color-surface-alt);
 			color: var(--uui-color-text); text-align: center; letter-spacing: 0; }
@@ -516,10 +529,12 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		.lines .removed { color: var(--vns-red); }
 		.lines .none { opacity: .4; }
 		.diff-box { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-self: stretch; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); overflow: hidden; }
+		/* A scrollbar that is seen: the browser's own can be white on white, an empty strip beside the lines */
+		.diff, .versions, .modal-body { scrollbar-width: thin; scrollbar-color: #8c8c96 var(--uui-color-surface-alt); }
 		.diff { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
 		/* The lines as wide as the longest, at least the box: their colours reach across as it scrolls sideways */
 		.diff-lines { display: inline-block; min-width: 100%; vertical-align: top; }
-		.line { display: grid; grid-template-columns: 44px 44px 18px auto; }
+		.line { display: grid; }
 		.line .no { padding: 0 8px; text-align: right; color: var(--uui-color-text-alt); opacity: .7; user-select: none; }
 		.line .sign { text-align: center; user-select: none; }
 		.line .text { white-space: pre; padding-right: 16px; }

@@ -211,6 +211,59 @@ class BackofficeTests(unittest.TestCase):
         self.assertFalse(backoffice.usync_import(self.system, "shop.dk", "main", opener=opener, sleep=lambda s: None))
         self.assertIn("main: Home: no such type", self.system.said)
 
+    def test_an_import_an_older_package_skipped_is_told(self):
+        """The package imported once, and answered 0 changed to every import after it until the site restarted"""
+        for answer, told in (({"changed": 0}, True), ({"changed": 2}, False), ({"changed": 0, "processed": 75}, False)):
+            opener, _ = self.importer([(202, {"id": "e" * 32}), (200, {"state": "done", **answer})])
+            self.system = RecordingSystem(root=self.root)
+            self.assertTrue(backoffice.usync_import(self.system, "shop.dk", "main", opener=opener))
+            self.assertEqual(any("VNS.Harbor package is older" in line for line in self.system.said), told, answer)
+
+    def test_what_was_changed_is_named_to_who_asked(self):
+        done = (200, {"state": "done", "changed": 1, "processed": 9, "items": ["Shop (ContentType, Create)"]})
+        for names in (True, False):
+            opener, _ = self.importer([(202, {"id": "f" * 32}), done])
+            self.system = RecordingSystem(root=self.root)
+            backoffice.usync_import(self.system, "shop.dk", "main", opener=opener, names=names)
+            self.assertEqual("main: changed Shop (ContentType, Create)" in self.system.said, names)
+
+    def test_the_settings_are_imported_when_asked_for(self):
+        """Harbor's AI made a document type's files and could only tell the user to import them, or restart the site"""
+        settings = self.root / "var/www/shop.dk/_publish/appsettings.json"
+        settings.write_text('{"uSync": {"Settings": {"ExportOnSave": "All"}}}')
+        with mock.patch.object(backoffice, "usync_import", return_value=True) as asked:
+            self.run_harbor("site", "import-settings", "shop.dk")
+            self.assertEqual(asked.call_args[0][1:], ("shop.dk", "main", ("Settings",)))
+            # What is saved in the backoffice is not in the files: an import could undo it
+            asked.reset_mock()
+            settings.write_text('{"uSync": {"Settings": {"ExportOnSave": "None"}}}')
+            self.assertEqual(main(["site", "import-settings", "shop.dk"], self.system), 1)
+            asked.assert_not_called()
+            settings.write_text("{}")
+            for answer in (None, False):
+                asked.return_value = answer
+                self.assertEqual(main(["site", "import-settings", "shop.dk"], self.system), 1)
+
+    def test_content_is_exported_and_imported_by_the_package(self):
+        with mock.patch.object(backoffice, "usync_import", return_value=True) as asked:
+            for action in ("export", "import"):
+                self.run_harbor("site", "content", action, "shop.dk")
+                self.assertEqual((asked.call_args[0][1:], asked.call_args[1]["action"]), (("shop.dk", "main", ("Content",)), action + "-content"))
+            for answer in (None, False):
+                asked.return_value = answer
+                self.assertEqual(main(["site", "content", "import", "shop.dk"], self.system), 1)
+        # Where the files are is said: the folder the package writes to
+        self.assertIn(f'Folder = "{backoffice.CONTENT_FOLDER}"', (ROOT / "nuget/UsyncContent.cs").read_text())
+        opener, sent = self.importer([(202, {"id": "a" * 32}), (200, {"state": "done", "processed": 7, "seconds": 0.4})])
+        self.system = RecordingSystem(root=self.root)
+        self.assertTrue(backoffice.usync_import(self.system, "shop.dk", "main", ("Content",), opener=opener, action="export-content"))
+        self.assertEqual(json.loads(decode(sent[0][2]["X-harbor-command"].split(".")[0]))["action"], "export-content")
+        self.assertTrue(any("7 files" in line and line.endswith("/" + backoffice.CONTENT_FOLDER) for line in self.system.said), self.system.said)
+        # A package from before it refuses the command
+        opener, _ = self.importer([(401, {})])
+        self.assertIsNone(backoffice.usync_import(self.system, "shop.dk", "main", ("Content",), opener=opener, action="import-content"))
+        self.assertTrue(any("package is older and cannot do this" in line for line in self.system.said))
+
     def test_an_older_package_or_none_uSync_leaves_it_as_before(self):
         opener, _ = self.importer([(404, {})])
         self.assertIsNone(backoffice.usync_import(self.system, "shop.dk", "main", opener=opener))

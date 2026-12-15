@@ -279,6 +279,51 @@ def left_out(folder, paths):
 	return {item for item in found.stdout.split("\0") if item}
 
 
+def before_left_out(folder, base, paths):
+	"""{path: (snapshot, blob)} for those of the paths that were left out (Exclude…) at a snapshot: the newest one before
+	they were, which held them. A file left out is not in the snapshots from then on though it stayed on the disk: not
+	being there says nothing of it, least of all that it was deleted"""
+	listed = "".join(f"{path}\n" for path in paths if "\n" not in path)
+	if not listed or not git(folder, "log", "-1", "--format=%H", "--grep=^exclude$", base, check=False).stdout.strip():
+		return {}
+	found = git(folder, "--literal-pathspecs", "log", "--format=%x01%H%x09%s", "--raw", "--no-abbrev", "-z", "--no-renames", "--stdin",
+	            input=f"{base}\n--\n{listed}", check=False)
+	wanted, seen, held = set(paths), set(), {}
+	for commit, reason, blob, _, path in raw_changes(found.stdout):
+		if path in wanted and path not in seen:
+			seen.add(path)
+			if reason == "exclude" and blob.strip("0"):
+				held[path] = (commit + "^", blob)
+	return held
+
+
+def raw_changes(text):
+	"""(snapshot, reason, blob before, blob after, path) of each file in a log with --raw -z, its lines begun by
+	%x01%H%x09%s: newest first, as the log is"""
+	commit = reason = ""
+	meta = None
+	for word in text.split("\0"):
+		word = word.lstrip("\n")
+		if meta:
+			yield commit, reason, meta[2], meta[3], word
+			meta = None
+			continue
+		for line in word.split("\n"):
+			if line.startswith("\x01"):
+				commit, _, subject = line[1:].partition("\t")
+				reason = reason_of(subject)[0]
+			elif line.startswith(":"):
+				meta = line[1:].split()
+
+
+def version_at(folder, base, path):
+	"""The snapshot that says what a file was at another: that one, or, when the file was left out then, the newest
+	before it was"""
+	if git(folder, "cat-file", "-e", f"{base}:{path}", check=False).returncode == 0:
+		return base
+	return before_left_out(folder, base, [path]).get(path, (base, ""))[0]
+
+
 def large_files(folder):
 	"""Files git would take that are too large to keep (MAX_FILE), by their path in the folder"""
 	found = git(folder, "ls-files", "-z", "--others", "--modified", "--exclude-standard", check=False)
@@ -483,6 +528,12 @@ def changes(folder, since=""):
 		code, path = words[index], words[index + 1]
 		if path and path not in large and not PACKAGES_OWN.search(path):
 			states[path] = {"M": "modified", "A": "added", "D": "deleted", "T": "modified"}.get(code[:1], "modified")
+	# One left out at that snapshot and taken in again since is not new: compared with what it was before it was left out
+	for path, (_, held) in before_left_out(folder, base, [path for path, state in states.items() if state == "added"]).items():
+		if blob_of(folder, path) == held:
+			states.pop(path)
+		else:
+			states[path] = "modified"
 	# Since the start: a file accepted on its own (or rolled back) is compared with what it held then, not with the
 	# start: listed when it differs from that, also when it went back to what the start had
 	for path, held in (accepted(folder) if base == start(folder) else {}).items():
@@ -512,7 +563,8 @@ def changes(folder, since=""):
 
 def versions(folder, path):
 	"""A file's versions, the newest first: one for each snapshot it changed in (id, when, why, its state and the lines
-	added and removed), and now first when it differs from the newest"""
+	added and removed), and now first when it differs from the newest. Left out (Exclude…) is not one: the history
+	stopped following the file, which stayed as it was, so what came after is compared with the version before it"""
 	if not inside(folder, path):
 		raise ValueError("Unknown file")
 	# Lines counted as the diff shows them: a line whose ending alone changed (Windows' CRLF, or the last line's newline
@@ -537,27 +589,94 @@ def versions(folder, path):
 				if plus.isdigit() and minus.isdigit():
 					item["added"], item["removed"] = int(plus), int(minus)
 		listed.append(item)
+	listed, out = without_left_out(folder, path, listed)
 	full = inside(folder, path)
-	changed = git(folder, "status", "--porcelain", "-z", "--untracked-files=all", "--", path, check=False).stdout.strip("\0")
+	exists = os.path.lexists(full)
+	if out:
+		# Not in the newest snapshot, as it was left out: now is compared with the last version there is
+		base = f"{listed[0]['id']}:{path}"
+		changed = blob_of(folder, path) != git(folder, "rev-parse", base, check=False).stdout.strip()
+	else:
+		base = "HEAD"
+		changed = git(folder, "status", "--porcelain", "-z", "--untracked-files=all", "--", path, check=False).stdout.strip("\0")
 	if changed and path not in set(large_files(folder)):
-		exists = os.path.lexists(full)
-		added, removed, endings = now_lines(folder, path, full, tracked=bool(listed) and listed[0]["state"] != "deleted")
+		known_before = bool(listed) and listed[0]["state"] != "deleted"
+		added, removed, endings = now_lines(folder, path, full, tracked=known_before, base=base) if exists or not out else (None, None, False)
 		listed.insert(0, {"id": "", "at": int(os.lstat(full).st_mtime) if exists else None, "reason": "now", "said": "Now",
-						  "state": "deleted" if not exists else "modified" if listed and listed[0]["state"] != "deleted" else "added",
+						  "state": "deleted" if not exists else "modified" if known_before else "added",
 						  "added": added, "removed": removed, "endings": exists and endings})
 	return listed
 
 
-def now_lines(folder, path, full, tracked):
+def without_left_out(folder, path, listed):
+	"""(versions, out) of a file's snapshots, the newest first, without those that left it out: the one that took it in
+	again says what changed since the version before, and goes when nothing did. out: it is still left out, or was and no
+	snapshot has been taken since"""
+	kept, out = [], False
+	for item in reversed(listed):
+		if item["reason"] == "exclude":
+			out = bool(kept) and kept[-1]["state"] != "deleted"
+			continue
+		if out and item["state"] == "added":
+			before, after = f"{kept[-1]['id']}:{path}", f"{item['id']}:{path}"
+			if git(folder, "rev-parse", before, check=False).stdout == git(folder, "rev-parse", after, check=False).stdout:
+				out = False
+				continue
+			item["state"] = "modified"
+			item["added"], item["removed"], item["endings"] = lines_of(
+				git(folder, "diff", "--numstat", "--ignore-cr-at-eol", before, after, check=False).stdout, True)
+		out = False
+		kept.append(item)
+	return kept[::-1], out
+
+
+# What a snapshot says of a file it changed: the snapshot's reason as What differs has it. Any other is a change whose
+# origin is not known; the history's start and a list of what is left out say nothing of the file
+CHANGED_BY = {"umbraco": "saved", "publish": "publish", "publish-after": "publish", "sync": "synced"}
+
+
+def last_changes(root, paths):
+	"""{path: {who, at, what}} of the files of a site at root (paths in it) by the newest change its history has of each:
+	saved in Umbraco (by who), publish, synced, or changed. Those it knows nothing of are left out"""
+	folder = history_of(root)
+	if not folder or not paths:
+		return {}
+	at = os.path.relpath(os.path.realpath(root), folder)
+	wanted = {os.path.normpath(os.path.join(at, path)): path for path in paths}
+	listed = "".join(f"{path}\n" for path in wanted if "\n" not in path)
+	found = git(folder, "--literal-pathspecs", "log", "--format=%x1e%ct%x09%s", "--name-only", "--no-renames", "--stdin",
+	            input=f"HEAD\n--\n{listed}", check=False)
+	seen, changed = set(), {}
+	for block in found.stdout.split("\x1e")[1:]:
+		lines = block.split("\n")
+		when, _, subject = lines[0].partition("\t")
+		reason, _, who = subject.partition(":")
+		if not when.isdigit() or reason == "exclude":
+			continue
+		for path in lines[1:]:
+			if path not in wanted or path in seen:
+				continue
+			seen.add(path)
+			if reason != "start":
+				changed[wanted[path]] = {"who": who if reason == "umbraco" else "", "at": int(when), "what": CHANGED_BY.get(reason, "changed")}
+	return changed
+
+
+def now_lines(folder, path, full, tracked, base="HEAD"):
 	"""The lines added and removed in a file now, since its newest snapshot, as each version says its own, and whether
 	its line endings alone changed: (None, None, False) for a binary file. tracked: it is in the newest snapshot (else all
-	its lines are new)"""
+	its lines are new). base: the version compared with, when it is not the newest snapshot's"""
 	if tracked:
-		found = git(folder, "diff", "--numstat", "--ignore-cr-at-eol", "--no-renames", "HEAD", "--", path, check=False).stdout
+		found = git(folder, "diff", "--numstat", "--ignore-cr-at-eol", "--no-renames", base, "--", path, check=False).stdout
 	else:
 		# Not in the snapshot: compared with nothing (git diff --no-index says 1 when they differ)
 		found = git(folder, "diff", "--no-index", "--numstat", "--ignore-cr-at-eol", "--", os.devnull, full, check=False).stdout
-	for line in found.splitlines():
+	return lines_of(found, tracked)
+
+
+def lines_of(numstat, tracked):
+	"""(added, removed, its line endings alone changed) of a file's numstat"""
+	for line in numstat.splitlines():
 		plus, minus = (line.split("\t") + ["", ""])[:2]
 		if plus.isdigit() and minus.isdigit():
 			return int(plus), int(minus), False
@@ -588,12 +707,14 @@ def compare(folder, path, since="", until=""):
 	full = inside(folder, path)
 	if not base or not full:
 		raise ValueError("Unknown file or snapshot")
+	base = version_at(folder, base, path)
 	then = git(folder, "show", f"{base}:{path}", check=False, text=False)
 	before = text_of(then.stdout) if then.returncode == 0 else None
 	if until:
 		later = known(folder, until)
 		if not later:
 			raise ValueError("Unknown file or snapshot")
+		later = version_at(folder, later, path)
 		there = git(folder, "show", f"{later}:{path}", check=False, text=False)
 		after = text_of(there.stdout) if there.returncode == 0 else None
 		return {"before": before, "after": after, "existed": then.returncode == 0, "exists": there.returncode == 0,
@@ -610,11 +731,16 @@ def rollback(folder, path, since="", who=""):
 	"""A file as it was at the snapshot: changed back, made again, or (new since) removed. It keeps the owner and mode
 	it had; one made again gets its folder's owner. What it was is kept first as a snapshot (Before a rollback), so a
 	rollback can be undone from the file's versions. The version gone back to is chosen, so it is accepted: the file
-	leaves the list of changes (the others stay in it). who: rolled back in Umbraco, by whom (its snapshot says so)"""
+	leaves the list of changes (the others stay in it). who: rolled back in Umbraco, by whom (its snapshot says so).
+	One left out (Exclude…) at that snapshot was not gone then: it is as it was before it was left out, never removed"""
 	base = known(folder, since)
 	full = inside(folder, path)
 	if not base or not full:
 		raise ValueError("Unknown file or snapshot")
+	if os.path.lexists(full) and left_out(folder, [path]):
+		# No snapshot takes it, so what it is now would be lost
+		raise ValueError("This file is left out of Changes in Harbor, so it cannot be rolled back.")
+	base = version_at(folder, base, path)
 	snapshot(folder, by("rollback", who))
 	existed = git(folder, "cat-file", "-e", f"{base}:{path}", check=False).returncode == 0
 	if not existed:
@@ -803,15 +929,19 @@ def kept_files(folder):
 	site's program, and what only a publish changed (a build's appsettings-schema.json); Clear history of all clears them"""
 	if not started(folder):
 		return []
-	found = git(folder, "-c", "log.showRoot=false", "log", "--format=%x01%s", "--name-only", "-z", "--no-renames", "HEAD", check=False)
-	times = {}
-	published = False
-	for word in found.stdout.split("\0"):
-		for line in word.split("\n"):
-			if line.startswith("\x01"):
-				published = reason_of(line[1:])[0] in PUBLISHED
-			elif line and not published:
-				times[line] = times.get(line, 0) + 1
+	found = git(folder, "-c", "log.showRoot=false", "log", "--format=%x01%H%x09%s", "--raw", "--no-abbrev", "-z", "--no-renames", "HEAD", check=False)
+	times, newer = {}, {}
+	for _, reason, before, after, path in raw_changes(found.stdout):
+		if reason == "exclude":
+			# Left out is not a version, nor is being taken in again as it was
+			if newer.get(path) == before:
+				times[path] -= 1
+		elif reason not in PUBLISHED:
+			times[path] = times.get(path, 0) + 1
+			newer[path] = after
+			continue
+		newer.pop(path, None)
+	times = {path: count for path, count in times.items() if count}
 	for item in changes(folder):
 		times.setdefault(item["path"], 0)
 	gone = left_out(folder, list(times))

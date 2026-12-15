@@ -28,15 +28,22 @@ const diffName = (file, t) => file.kind ? [file.name || file.path.split("/").pop
 	: [file.path.split("/").pop(), "/" + file.path];
 const DIFF_STATES = { added: ["changes_state_added"], changed: ["changes_state_modified"], deleted: ["changes_state_deleted"] };
 
+// The way a sync goes, drawn: the backoffice's font has no arrow, and one borrowed from another sits under the middle
+const ARROW = html`<svg class="arrow" viewBox="0 0 18 10" width="18" height="10" aria-hidden="true"><path d="M1 5h15M12 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
+
 export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	static properties = { _state: { state: true }, _task: { state: true }, _busy: { state: true }, _forced: { state: true }, _closing: { state: true },
-		_diff: { state: true } };
+		_diff: { state: true }, _tab: { state: true }, _opened: { state: true } };
 
 	constructor() {
 		super();
 		this._state = null;
 		this._task = null;
 		this._busy = false;
+		this._tab = "sync";
+		// History's rows opened, by their sync's id, and the files of each asked for
+		this._opened = {};
+		this._synced = new Map();
 		// The environments Sync anyway was chosen for: their buttons are on although nothing has changed here
 		this._forced = new Set();
 		this.consumeContext(UMB_AUTH_CONTEXT, (auth) => {
@@ -157,7 +164,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		if (!this._task.failed) this._task = { ...this._task, running: false };
 		this._busy = false;
 		this._forced = new Set();
-		// A sync that went well, without warnings, closes by itself after a moment, unless Cancel stops it
+		// A sync that went well, without warnings, closes by itself after a moment, unless Keep open stops it
 		if (!this._task.failed && !this._task.steps.some((step) => step.type === "warn")) this.#startClosing();
 		await this.#load();
 	}
@@ -222,16 +229,20 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 
 	#startClosing() {
 		const task = this._task;
-		this._closing = true;
+		// The seconds left, in the middle of the ring that runs out
+		this._closing = CLOSE_AFTER / 1000;
+		clearInterval(this._closeTick);
+		this._closeTick = setInterval(() => { if (this._closing > 1) this._closing--; }, 1000);
 		this._closeTimer = setTimeout(() => {
 			if (this._task === task || this._task?.title === task.title) this._task = null;
-			this._closing = false;
+			this.#stopClosing();
 		}, CLOSE_AFTER);
 	}
 
 	#stopClosing() {
 		clearTimeout(this._closeTimer);
-		this._closing = false;
+		clearInterval(this._closeTick);
+		this._closing = 0;
 	}
 
 	#close() {
@@ -243,7 +254,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	#ago(time) {
 		const seconds = Math.max(0, (Date.now() - new Date(time).getTime()) / 1000);
 		const words = new Intl.RelativeTimeFormat(this.#lang(), { numeric: "auto" });
-		if (seconds < 60) return words.format(0, "second");
+		if (seconds < 60) return this.localize.term("vnsHarbor_justNow");
 		if (seconds < 3600) return words.format(-Math.round(seconds / 60), "minute");
 		if (seconds < 86400) return words.format(-Math.round(seconds / 3600), "hour");
 		if (seconds < 30 * 86400) return words.format(-Math.max(1, Math.round(seconds / 86400)), "day");
@@ -273,35 +284,94 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			<div class="name"><span class="badge"><uui-icon name=${ICONS[name] || "icon-server"}></uui-icon></span>${source.environment}</div>
 			<div class="route">
 				<span class="from" style="--tone:${this.#tone(source.environment)}">${source.environment}</span>
-				<span class="arrow" aria-hidden="true">→</span>
+				${ARROW}
 				<span class="from" style="--tone:${this.#tone(this.#from())}">${this.#from()}</span>
 			</div>
 			${this.#status(source.history, source.environment, true)}
 		</div>`;
 	}
 
-	// The newest syncs from or to this site
-	#recent(recent) {
-		if (!recent || !recent.length) return nothing;
+	// The newest syncs from or to this site, on a tab of their own. Where each went by its address too: two environments
+	// can have the same name
+	#history(recent) {
+		if (!recent.length) return html`<div class="recent"><p class="message none">${this.#t("historyNone")}</p></div>`;
 		const names = (kinds) => kinds.map((kind) => this.#kind(kind)).join(", ");
-		return html`<h3 class="section">${this.#t("recentSyncs")}</h3>
-			<div class="recent"><table>${recent.map((entry) => html`<tr class=${entry.ok ? "" : "failed"}>
-				<td class="when" title=${this.#time(entry.time)}>${this.#ago(entry.time)}</td>
-				<td><span style="--tone:${this.#tone(entry.from)}" class="tone">${entry.from}</span> → <span style="--tone:${this.#tone(entry.to)}" class="tone">${entry.to}</span></td>
-				<td>${names(entry.kinds || [])}</td>
+		const addresses = recent.some((entry) => entry.binding);
+		return html`<div class="recent"><table>
+			<thead><tr><th>${this.#t("historyWhen")}</th><th>${this.#t("historyWay")}</th>${addresses ? html`<th>${this.#t("historyAddress")}</th>` : nothing}
+				<th>${this.#t("historyWhat")}</th><th>${this.#t("historyWho")}</th><th></th></tr></thead>
+			<tbody>${recent.map((entry) => {
+				// Opened by a click anywhere on it: the files it changed there. Not one from before Harbor kept them
+				const open = entry.files && entry.files in this._opened;
+				const toggle = entry.files ? () => this.#toggleSynced(entry.files) : null;
+				return html`<tr class="${entry.ok ? "" : "failed"} ${entry.files ? "opens" : ""} ${open ? "open" : ""}" @click=${toggle}>
+				<td class="when" title=${this.#time(entry.time)}><span>${this.#ago(entry.time)}</span></td>
+				<td><span style="--tone:${this.#tone(entry.from)}" class="tone">${entry.from}</span> ${ARROW} <span style="--tone:${this.#tone(entry.to)}" class="tone">${entry.to}</span></td>
+				${addresses ? html`<td class="address">${entry.binding || ""}</td>` : nothing}
+				<td>${names(entry.kinds || [])}${Number.isInteger(entry.count) && !entry.files ? html`<span class="files-count"> · ${this.#t("historyFiles", entry.count)}</span>` : nothing}</td>
 				<td class="who">${entry.who || ""}</td>
-				<td class="result">${entry.ok ? html`<uui-icon name="icon-check"></uui-icon>` : html`<uui-icon name="icon-alert"></uui-icon> ${this.#t("failed")}`}</td>
-			</tr>`)}</table></div>`;
+				<td class="result"><span>${entry.files ? this.#foldButton(open, entry.count) : nothing}${entry.ok ? html`<uui-icon name="icon-check"></uui-icon>` : html`<uui-icon name="icon-alert"></uui-icon> ${this.#t("failed")}`}</span></td>
+			</tr>${open ? html`<tr class="synced"><td colspan=${addresses ? 6 : 5}><div class="synced-in">${this.#syncedView(this._opened[entry.files], entry.count)}
+				${this._opened[entry.files]?.files?.length > 6 ? html`<div class="fold-end">${this.#foldButton(true, entry.count, () => this.#toggleSynced(entry.files, true))}</div>` : nothing}</div></td></tr>` : nothing}`;
+			})}</tbody></table></div>`;
 	}
 
-	// What Harbor's address answered instead of Harbor: a redirect (an admin site kept to some addresses sends others
-	// elsewhere), an answer Harbor did not sign, or another status; nothing when it did not answer at all
-	#unreachableWhy(state) {
-		if (state.redirect) return html` ${this.#t("redirectedBefore")} <code>${state.redirect}</code>${this.#t("redirectedAfter")}`;
-		if (state.unsigned) return html` ${this.#t("unsigned")}`;
-		if (state.answer) return html` ${this.#t("answeredBefore")} ${state.answer}${this.#t("answeredAfter")}`;
-		return nothing;
+	// What opens a sync's files and closes them again, named for what a click does: in its row (whose click does the same),
+	// and under a long list, where the row is out of sight
+	#foldButton(open, count, close) {
+		const files = Number.isInteger(count) ? this.#t("historyFiles", count) : "";
+		return html`<button type="button" class="fold-files ${open ? "open" : ""}" aria-expanded=${open ? "true" : "false"} @click=${close}>
+			${this.#t(open ? "historyHide" : "historyShow", files)}
+			<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>`;
 	}
+
+	// A sync's files asked for the first time it is opened, and kept: they do not change
+	async #toggleSynced(id, below = false) {
+		if (id in this._opened) {
+			// Closed from under its list: its row may be far above, and what comes after the list jumps up past it
+			const row = below ? this.renderRoot.querySelector(".recent tr.open") : null;
+			const { [id]: _closed, ...others } = this._opened;
+			this._opened = others;
+			if (row) this.updateComplete.then(() => row.scrollIntoView({ block: "nearest" }));
+			return;
+		}
+		// One at a time: which sync the files are of is never in doubt
+		this._opened = { [id]: this._synced.get(id) || null };
+		// The one open above it closed: its row may have gone up out of sight with it
+		this.updateComplete.then(() => this.renderRoot.querySelector(".recent tr.open")?.scrollIntoView({ block: "nearest" }));
+		if (this._synced.has(id)) return;
+		const { ok, body } = await this.#call("synced/" + id);
+		const found = ok ? { files: body.files || [] } : { error: body?.error || this.#t("noAnswer") };
+		if (ok) this._synced.set(id, found);
+		if (id in this._opened) this._opened = { ...this._opened, [id]: found };
+	}
+
+	// Under its row: the files under each kind's name, as What differs has them, by name alone (nothing to click)
+	#syncedView(found, count) {
+		if (!found) return html`<uui-loader-bar></uui-loader-bar>`;
+		if (found.error) return html`<p class="message">${found.error}</p>`;
+		const typeOf = (file) => DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other";
+		return html`${DIFF_TYPES.map(([type, icon]) => {
+			const items = found.files.filter((file) => typeOf(file) === type);
+			return items.length ? html`<h5 class="diff-type"><uui-icon name=${icon}></uui-icon>${this.#t("type_" + type)}<span class="count">${items.length}</span></h5>
+				<ul class="synced-files">${items.map((file) => {
+					const [title, sub] = diffName(file, (key) => this.#t(key));
+					const [state] = DIFF_STATES[file.state] || DIFF_STATES.changed;
+					const by = this.#diffBy(file);
+					return html`<li><span class="diff-path"><span class="name" title=${title}>${title}</span>${sub ? html`<span class="folder" title=${sub}>${sub}</span>` : nothing}</span>
+						${by ? html`<span class="diff-by" title=${by.title}><span class="by-who">${by.text}</span><span class="by-when">${by.ago}</span></span>` : nothing}
+						<span class="diff-state ${file.state}">${this.#t(state)}</span></li>`;
+				})}</ul>` : nothing;
+		})}${count > found.files.length ? html`<p class="message">${this.#t("historyMore", count - found.files.length)}</p>` : nothing}`;
+	}
+
+	// Tabs of its own: uui-tab keeps its colours, weight and mark inside it, where they cannot be changed from here
+	#tabs() {
+		const tab = (key, icon) => html`<button type="button" role="tab" aria-selected=${this._tab === key ? "true" : "false"} @click=${() => { this._tab = key; }}>
+			<uui-icon name=${icon}></uui-icon><span data-text=${this.#t("tab_" + key)}>${this.#t("tab_" + key)}</span></button>`;
+		return html`<div class="tabs" role="tablist">${tab("sync", "icon-sync")}${tab("history", "icon-time")}</div>`;
+	}
+
 
 	// Who the site saw, and in which groups, when it refused: the reason, also when it is not the one expected
 	#seenAs(state) {
@@ -324,7 +394,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		return html`<div class="destination" style="--tone:${tone}">
 			<div class="route route-top" title=${this.#t("routeTitle", this.#from(), destination.environment)}>
 				<span class="from" style="--tone:${this.#tone(this.#from())}">${this.#from()}</span>
-				<span class="arrow" aria-hidden="true">→</span>
+				${ARROW}
 				<span class="to">${destination.environment}</span>
 			</div>
 			<div class="name"><span class="badge"><uui-icon name=${ICONS[name] || "icon-server"}></uui-icon></span>${destination.environment}</div>
@@ -350,6 +420,31 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			<uui-icon name="icon-eye"></uui-icon>${this.#t("diff")}${count ? html`<span class="count">${count}</span>` : nothing}</uui-button>`;
 	}
 
+	// The environment asked about: itself, or for all of them one that stands for the rest (#shared)
+	#diffId(destination, what) {
+		return destination.asked ? destination.asked[what] : destination.id;
+	}
+
+	// All environments as one for What differs, where they differ in the same files that hold the same there (Harbor's
+	// differs_print: the same count is not enough): settings, data or both, and how many files. Null when neither
+	#shared(settings, data) {
+		const print = (destination, kind) => this.#current(destination, kind) ? "current" : destination.history?.[kind]?.differs_print || null;
+		const same = (destinations, kindsOf) => {
+			if (destinations.length < 2) return false;
+			const prints = destinations.map((destination) => kindsOf(destination).map((kind) => [kind, print(destination, kind)]));
+			return prints.every((one) => one.every(([, value]) => value)) && new Set(prints.map((one) => JSON.stringify(one))).size === 1;
+		};
+		const withSettings = same(settings, () => ["settings"]);
+		const withData = same(data, (destination) => [...destination.data].sort());
+		if (!withSettings && !withData) return null;
+		const differs = (destination, kinds) => kinds.reduce((all, kind) => all + (this.#current(destination, kind) ? 0 : destination.history[kind].differs || 0), 0);
+		return { id: "all", environment: this.#t("allEnvironments"), settings: withSettings, data: withData ? data[0].data : [],
+			asked: { settings: settings[0]?.id, data: data[0]?.id },
+			// Only one of the two is the same on them all: the button says which
+			only: settings.length > 1 && data.length > 1 && withSettings !== withData ? this.#kind(withSettings ? "settings" : "data").toLowerCase() : "",
+			count: (withSettings ? differs(settings[0], ["settings"]) : 0) + (withData ? differs(data[0], data[0].data) : 0) };
+	}
+
 	// Settings and data each asked of Harbor, as a sync of each would send them; shown in a dialog, as Harbor shows it
 	async #openDiff(destination) {
 		const whats = [...(destination.settings ? ["settings"] : []), ...((destination.data || []).length ? ["data"] : [])];
@@ -359,20 +454,30 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		const dialog = this.renderRoot.querySelector("dialog.diff-modal");
 		if (dialog && !dialog.open) dialog.showModal();
 		const groups = await Promise.all(whats.map(async (what) => {
-			const { ok, body } = await this.#call(`diff?destination=${encodeURIComponent(destination.id)}&what=${what}`);
+			const { ok, body } = await this.#call(`diff?destination=${encodeURIComponent(this.#diffId(destination, what))}&what=${what}`);
 			return { what, files: ok ? body.files || [] : [], unknown: ok ? body.unknown || "" : body?.error || this.#t("noAnswer") };
 		}));
 		if (this._diff !== diff) return;
 		this._diff = { ...diff, groups };
 	}
 
+	// Back to the list where it was left, not at its top: the next file is beside the one just looked at
+	async #backToFiles() {
+		this._diff = { ...this._diff, file: null };
+		await this.updateComplete;
+		const list = this.renderRoot.querySelector("dialog.diff-modal .modal-body");
+		if (list) list.scrollTop = this._listTop || 0;
+	}
+
 	async #openDiffFile(what, file) {
+		this._listTop = this.renderRoot.querySelector("dialog.diff-modal .modal-body")?.scrollTop || 0;
 		const diff = { ...this._diff, file: { ...file, what, shown: null } };
 		this._diff = diff;
-		const query = `destination=${encodeURIComponent(diff.destination.id)}&what=${what}&path=${encodeURIComponent(file.path)}`;
-		const [{ ok, body }, { diffLines, foldLines }] = await Promise.all([this.#call(`diff?${query}`), import(CHANGES)]);
+		const query = `destination=${encodeURIComponent(this.#diffId(diff.destination, what))}&what=${what}&path=${encodeURIComponent(file.path)}`;
+		const [{ ok, body }, { diffLines, foldLines, diffColumns }] = await Promise.all([this.#call(`diff?${query}`), import(CHANGES)]);
 		if (this._diff?.file?.path !== file.path) return;
 		const shown = !ok ? { error: body?.error || this.#t("noAnswer") } : body.binary ? { binary: true } : { lines: foldLines(diffLines(body.before, body.after)) };
+		if (shown.lines) shown.columns = diffColumns(shown.lines);
 		this._diff = { ...this._diff, file: { ...this._diff.file, shown } };
 	}
 
@@ -384,7 +489,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	#diffCancel(event) {
 		if (!this._diff?.file) return;
 		event.preventDefault();
-		this._diff = { ...this._diff, file: null };
+		this.#backToFiles();
 	}
 
 	// The files that differ, each opened beside what the destination has, as Harbor Changes shows a change: a dialog of
@@ -398,7 +503,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			<header class="modal-head" style="--tone:${this.#tone(diff.destination.environment)}">
 				<span class="badge"><uui-icon name="icon-eye"></uui-icon></span>
 				<div><h3 id="diff-title">${this.#t("diff")}</h3>
-					<p class="route"><span class="from" style="--tone:${this.#tone(this.#from())}">${this.#from()}</span><span class="arrow" aria-hidden="true">→</span><span>${diff.destination.environment}</span>
+					<p class="route"><span class="from" style="--tone:${this.#tone(this.#from())}">${this.#from()}</span>${ARROW}<span>${diff.destination.environment}</span>
 						${count === null ? nothing : html`<span class="diff-count">${this.#t("diffCount", count)}</span>`}</p></div>
 			</header>
 			<div class="modal-body">${!diff.groups ? html`<uui-loader-bar></uui-loader-bar><p class="message">${this.#t("diffComparing")}</p>`
@@ -414,14 +519,17 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		const destination = diff.destination;
 		const differs = (what) => diff.groups.some((group) => group.what === what && (group.files.length || group.unknown));
 		const data = this.#list((destination.data || []).map((kind) => this.#kind(kind).toLowerCase()));
+		const all = destination.id === "all";
+		const settingsLabel = this.#t(all ? "syncSettingsToAll" : "syncSettings");
+		const dataLabel = all ? this.#t("syncDataToAll") : this.#t("syncKinds", data);
 		const sync = (what) => () => {
 			this.#closeDiff();
 			this.#sync(destination, what);
 		};
-		return html`${destination.settings && differs("settings") ? html`<uui-button look="primary" label=${this.#t("syncSettings")} ?disabled=${this._busy}
-				title=${this.#t("settingsTitle")} @click=${sync("settings")}>${this.#t("syncSettings")}</uui-button>` : nothing}
-			${(destination.data || []).length && differs("data") && !destination.settings_behind ? html`<uui-button look="primary" color="positive" label=${this.#t("syncKinds", data)}
-				?disabled=${this._busy} title=${this.#t("mergesTitle", data)} @click=${sync("data")}>${this.#t("syncKinds", data)}</uui-button>` : nothing}`;
+		return html`${destination.settings && differs("settings") ? html`<uui-button look="primary" label=${settingsLabel} ?disabled=${this._busy}
+				title=${this.#t("settingsTitle")} @click=${sync("settings")}>${settingsLabel}</uui-button>` : nothing}
+			${(destination.data || []).length && differs("data") && !destination.settings_behind ? html`<uui-button look="primary" color="positive" label=${dataLabel}
+				?disabled=${this._busy} title=${this.#t("mergesTitle", data)} @click=${sync("data")}>${dataLabel}</uui-button>` : nothing}`;
 	}
 
 	#diffGroup(diff, { what, files, unknown }) {
@@ -434,14 +542,28 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 				})}`;
 	}
 
+	// Who last changed it here, and when: in Umbraco by name, else how it came here (a publish, a sync) where Harbor knows
+	#diffBy(file) {
+		if (!file.by) return null;
+		const { who, at, what } = file.by;
+		const known = ["saved", "published", "unpublished", "moved", "deleted", "publish", "synced"].includes(what) ? what : "changed";
+		const said = this.#t("by_" + known);
+		const time = at * 1000;
+		// What was done and by whom, as one: a name alone does not say why it is there
+		const text = who ? this.#t("changes_by", said, who) : said;
+		return { text, ago: this.#ago(time), title: `${text}, ${this.#time(time)}` };
+	}
+
 	#diffRow(what, file) {
 		const [state] = DIFF_STATES[file.state] || DIFF_STATES.changed;
 		const [title, sub] = diffName(file, (key) => this.#t(key));
 		// Its own kind's icon (a template, a data type …) in the colour of what a sync does to it: the state says the rest
 		const icon = (DIFF_TYPES.find(([key]) => key === file.type) || DIFF_TYPES[DIFF_TYPES.length - 1])[1];
+		const by = this.#diffBy(file);
 		return html`<button type="button" class="diff-row ${file.state}" @click=${() => this.#openDiffFile(what, file)}>
 			<span class="state-icon" aria-hidden="true"><uui-icon name=${icon}></uui-icon></span>
 			<span class="diff-path"><span class="name">${title}</span>${sub ? html`<span class="folder">${sub}</span>` : nothing}</span>
+			${by ? html`<span class="diff-by" title=${by.title}><span class="by-who">${by.text}</span><span class="by-when">${by.ago}</span></span>` : html`<span></span>`}
 			<span class="diff-state">${this.#t(state)}</span><uui-icon class="open" name="icon-arrow-right"></uui-icon></button>`;
 	}
 
@@ -450,18 +572,20 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		const [title, sub] = diffName(file, (key) => this.#t(key));
 		const [state] = DIFF_STATES[file.state] || DIFF_STATES.changed;
 		const shown = file.shown;
+		const by = this.#diffBy(file);
 		// Back to the list, as Esc does. No foot while a file is looked at: neither Close nor Sync (which syncs them all,
 		// not this file alone)
 		return html`<div class="diff-file-head">
-				<uui-button look="outline" compact label=${this.#t("changes_back")} @click=${() => { this._diff = { ...this._diff, file: null }; }}>
+				<uui-button look="outline" compact class="back" label=${this.#t("changes_back")} @click=${() => this.#backToFiles()}>
 					<uui-icon name="icon-arrow-left"></uui-icon>${this.#t("changes_back")}</uui-button>
 				<span class="diff-path"><span class="name">${title}</span><span class="folder">${[this.#t("type_" + (DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other")), sub].filter(Boolean).join(" · ")}</span></span>
+				${by ? html`<span class="diff-by" title=${by.title}><span class="by-who">${by.text}</span><span class="by-when">${by.ago}</span></span>` : html`<span></span>`}
 				<span class="diff-state ${file.state}">${this.#t(state)}</span></div>
 			<div class="diff-box">${!shown ? html`<uui-loader-bar></uui-loader-bar>` : shown.error ? html`<p class="message">${shown.error}</p>`
 				: shown.binary ? html`<p class="message">${this.#t("changes_binary")}</p>` : !shown.lines.length ? html`<p class="message">${this.#t("changes_same")}</p>`
 				: html`<div class="diff" role="table"><div class="diff-lines">${shown.lines.map((line) => line[0] === "fold"
 					? html`<div class="fold">${this.#t("changes_unchanged", line[1])}</div>`
-					: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}"><span class="no">${line[2] ?? ""}</span><span class="no">${line[3] ?? ""}</span><span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div></div>`}</div>`;
+					: html`<div class="line ${line[0] === "+" ? "add" : line[0] === "-" ? "del" : ""}" style=${shown.columns.grid}>${shown.columns.before ? html`<span class="no">${line[2] ?? ""}</span>` : nothing}${shown.columns.after ? html`<span class="no">${line[3] ?? ""}</span>` : nothing}<span class="sign">${line[0] === " " ? "" : line[0] === "-" ? "−" : "+"}</span><span class="text">${line[1]}</span></div>`)}</div></div>`}</div>`;
 	}
 
 	// Whether a kind is known to be up to date there: synced, and this site has not changed since
@@ -551,10 +675,14 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			&& !destination.data.every((kind) => this.#current(destination, kind)));
 		if (settings.length < 2 && data.length < 2) return nothing;
 		const all = { id: "all", environment: this.#t("allEnvironments") };
+		const shared = this.#shared(settings, data);
+		const look = shared ? this.#t("diff") + (shared.only ? ` (${shared.only})` : "") : "";
 		return html`<div class="everywhere">
 			<div><strong>${this.#t("allEnvironments")}</strong><span>${settings.length > 1 ? this.#t("settingsTo", settings.map((item) => item.environment).join(", ")) : ""}${
 				settings.length > 1 && data.length > 1 ? " · " : ""}${data.length > 1 ? this.#t("dataTo", data.map((item) => item.environment).join(", ")) : ""}</span></div>
 			<div class="actions">
+				${shared ? html`<uui-button look="outline" class="diff-button" label=${look} ?disabled=${this._busy} title=${this.#t("diffAllTitle")}
+					@click=${() => this.#openDiff(shared)}><uui-icon name="icon-eye"></uui-icon>${look}${shared.count ? html`<span class="count">${shared.count}</span>` : nothing}</uui-button>` : nothing}
 				${data.length > 1 ? html`<uui-button look="primary" color="positive" label=${this.#t("syncDataToAll")} ?disabled=${this._busy} @click=${() => this.#sync(all, "data")}>${this.#t("syncDataToAll")}</uui-button>` : nothing}
 				${settings.length > 1 ? html`<uui-button look="primary" label=${this.#t("syncSettingsToAll")} ?disabled=${this._busy} @click=${() => this.#sync(all, "settings")}>${this.#t("syncSettingsToAll")}</uui-button>` : nothing}
 			</div>
@@ -573,7 +701,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			<header class="modal-head" style="--tone:${this.#tone(task.to)}">
 				<span class="badge"><uui-icon name="icon-sync"></uui-icon></span>
 				<div><h3 id="task-title">${task.title}</h3>
-					<p class="route"><span class="from" style="--tone:${this.#tone(task.from)}">${task.from}</span><span class="arrow" aria-hidden="true">→</span>
+					<p class="route"><span class="from" style="--tone:${this.#tone(task.from)}">${task.from}</span>${ARROW}
 						<span class="from" style="--tone:${this.#tone(task.to)}">${task.to}</span></p></div>
 				<span class="task-state ${task.running ? "running" : task.failed ? "failed" : "done"}">${status}</span>
 			</header>
@@ -588,32 +716,36 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 				${!task.running && !task.failed && task.sent ? this.#sentView(task.sent) : nothing}
 			</div>
 			<footer class="modal-foot">
-				${this._closing ? html`<div class="closing"><span>${this.#t("closesByItself")}</span><span class="bar"><span style="animation-duration:${CLOSE_AFTER}ms"></span></span>
-					<button type="button" class="anyway" @click=${() => this.#stopClosing()}>${this.#t("cancel")}</button></div>` : html`<span></span>`}
-				<uui-button look="secondary" label=${this.#t("close")} ?disabled=${task.running} @click=${() => this.renderRoot.querySelector("dialog.task-modal")?.close()}>${this.#t("close")}</uui-button>
+				${this._closing ? html`<div class="closing"><span class="ring" aria-hidden="true"><svg viewBox="0 0 32 32" width="32" height="32">
+						<circle cx="16" cy="16" r="14"></circle><circle class="left" cx="16" cy="16" r="14" pathLength="100" style="animation-duration:${CLOSE_AFTER}ms"></circle></svg><b>${this._closing}</b></span>
+					<span>${this.#t("closesByItself")}</span></div>
+					<uui-button look="outline" label=${this.#t("keepOpen")} @click=${() => this.#stopClosing()}>${this.#t("keepOpen")}</uui-button>` : nothing}
+				<uui-button look="outline" label=${this.#t("close")} ?disabled=${task.running} @click=${() => this.renderRoot.querySelector("dialog.task-modal")?.close()}>${this.#t("close")}</uui-button>
 			</footer>
 		</dialog>`;
 	}
 
 	render() {
 		const state = this._state;
-		if (!state) return html`<uui-loader-bar></uui-loader-bar>`;
+		// The tab is there before Harbor has answered (condition.js)
+		if (!state) return html`<div class="page"><header><h2>Harbor Sync</h2><p>${this.#t("intro")}</p></header>
+			<div class="loading" role="status"><uui-loader-circle></uui-loader-circle><span>${this.#t("loading")}</span></div></div>`;
 		let body;
 		if (state.failed) body = this.#notice("icon-alert", this.#t("failedTitle"), this.#t("failedText"));
 		else if (!state.allowed) body = this.#notice("icon-lock", this.#t("noAccessTitle"), html`${this.#t("noAccessText")}${this.#seenAs(state)}`);
 		else if (!state.connected) body = this.#notice("icon-plug", this.#t("notConnectedTitle"), this.#t("notConnectedText"));
-		else if (!state.reachable) body = this.#notice("icon-wifi", this.#t("unreachableTitle"), html`${this.#t("unreachableBefore")} <code>${state.harbor}</code> ${this.#t("unreachableAfter")}${this.#unreachableWhy(state)}`);
+		else if (!state.reachable) body = this.#notice("icon-wifi", this.#t("unreachableTitle"), this.#t("unreachableText"));
 		else if (!state.site.destinations.length && !(state.site.sources || []).length) body = this.#notice("icon-settings", this.#t("noSyncTitle"), this.#t("noSyncText"));
 		else {
 			const site = state.site;
-			body = html`${this.#thisSite()}
+			// The dialogs on both: one open stays open whichever tab is under it
+			body = html`${this.#tabs()}${this._tab === "history" ? this.#history(site.recent || []) : html`${this.#thisSite()}
 				${site.destinations.length ? html`<h3 class="section">${this.#t("syncTo")}</h3>${this.#everywhere(site.destinations)}
 					<div class="destinations">${site.destinations.map((destination) => this.#destination(destination))}</div>` : nothing}
-				${this.#diffView()}
-				${this.#taskView()}
 				${(site.sources || []).length ? html`<h3 class="section">${this.#t("receivesFrom")}</h3>
-					<div class="destinations">${site.sources.map((source) => this.#source(source))}</div>` : nothing}
-				${this.#recent(site.recent)}`;
+					<div class="destinations">${site.sources.map((source) => this.#source(source))}</div>` : nothing}`}
+				${this.#diffView()}
+				${this.#taskView()}`;
 		}
 		return html`<div class="page">
 			<header><h2>Harbor Sync</h2><p>${this.#t("intro")}</p></header>
@@ -625,7 +757,9 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 
 	static styles = css`
 		:host { display: block; padding: var(--uui-size-layout-1); }
-		.page { max-width: 960px; display: grid; gap: var(--uui-size-space-5); }
+		.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--uui-size-space-5); }
+		.loading { display: grid; justify-items: center; align-content: center; gap: 14px; min-height: 260px; color: var(--uui-color-text-alt); font-size: 14px; }
+		.loading uui-loader-circle { font-size: 32px; color: var(--uui-color-interactive); }
 		header h2 { margin: 0 0 4px; font-size: 1.4rem; }
 		header p { margin: 0; color: var(--uui-color-text-alt); }
 		.destinations { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--uui-size-space-4); }
@@ -639,7 +773,8 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.route { display: flex; align-items: center; gap: 8px; margin-bottom: var(--uui-size-space-1); font-size: 0.75rem; font-weight: 700;
 			letter-spacing: 0.06em; text-transform: uppercase; color: var(--tone); }
 		.route .from { color: var(--tone); }
-		.route .arrow { color: var(--uui-color-text-alt); font-size: 1rem; letter-spacing: 0; }
+		/* Level with the middle of the letters, in a line of text too */
+		.arrow { flex: none; color: var(--uui-color-text-alt); vertical-align: calc(.36em - 5px); }
 		/* The way a sync goes, first on the card, in a band of the destination's colour */
 		.route-top { margin: calc(var(--uui-size-space-5) * -1) calc(var(--uui-size-space-5) * -1) var(--uui-size-space-2);
 			justify-content: center; padding: 10px var(--uui-size-space-5); font-size: 0.85rem; background: color-mix(in srgb, var(--tone) 10%, transparent);
@@ -664,12 +799,12 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.this-site .flow.receives span:last-child { color: #a86b00; font-weight: 700; }
 		.this-site .overwrite { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px;
 			border-radius: var(--uui-border-radius); background: #fff4dc; color: #7a4f00; font-size: 0.9rem; }
-		.section { margin: var(--uui-size-space-3) 0 calc(var(--uui-size-space-4) * -1); font-size: 0.75rem; font-weight: 700;
+		.section { margin: var(--uui-size-space-1) 0 calc(var(--uui-size-space-4) * -1); font-size: 0.75rem; font-weight: 700;
 			letter-spacing: 0.06em; text-transform: uppercase; color: var(--uui-color-text-alt); }
 		.name { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 1.1rem; }
 		/* Three columns shared by every line: the kinds as wide as the widest (Indstillinger), the time, the state at the
 		   right. The state is never wider than the card: a long one is cut, and says itself in full on hover. */
-		.status { list-style: none; margin: var(--uui-size-space-3) 0; padding: 0; display: grid;
+		.status { list-style: none; margin: var(--uui-size-space-2) 0 0; padding: 0; display: grid;
 			grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; font-size: 0.85rem; }
 		.status li { display: contents; }
 		.status .kind { font-weight: 700; }
@@ -695,18 +830,62 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			font-size: 0.85rem; font-weight: 700; white-space: nowrap; }
 		.up-to-date uui-icon { color: var(--uui-color-positive); }
 		.settings-first { display: flex; align-items: center; gap: 6px; margin: 0; color: #7a4f00; font-size: 0.8rem; }
-		.closing { display: flex; align-items: center; gap: 10px; color: var(--uui-color-text-alt); font-size: 0.85rem; }
-		.closing .bar { width: 120px; height: 4px; border-radius: 2px; background: var(--uui-color-border); overflow: hidden; }
-		.closing .bar span { display: block; height: 100%; background: var(--uui-color-positive); animation: vns-close linear forwards; }
-		@keyframes vns-close { from { width: 100%; } to { width: 0; } }
+		.closing { display: flex; align-items: center; gap: 12px; margin-right: auto; color: var(--uui-color-text-alt); font-size: 0.85rem; }
+		.closing .ring { position: relative; display: grid; place-items: center; flex: none; width: 32px; height: 32px; }
+		.closing .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+		.closing .ring circle { fill: none; stroke: var(--uui-color-border); stroke-width: 2.5; }
+		.closing .ring .left { stroke: var(--uui-color-positive); stroke-linecap: round; stroke-dasharray: 100; animation: vns-close linear forwards; }
+		.closing .ring b { position: relative; color: var(--uui-color-text); font-size: 13px; line-height: 1; font-variant-numeric: tabular-nums; }
+		@keyframes vns-close { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 100; } }
 		.recent { background: var(--uui-color-surface); border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius);
 			box-shadow: var(--uui-shadow-depth-1); overflow-x: auto; }
 		.recent table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+		/* The chosen one in bold with its mark on the line; under the pointer another only darkens */
+		.tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--uui-color-border); }
+		.tabs button { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 8px 2px 12px; border: 0; background: none;
+			color: var(--uui-color-text-alt); font: inherit; font-size: 15px; line-height: 20px; cursor: pointer; transition: color .15s; }
+		/* As wide as in bold, so the tabs do not move when another is chosen */
+		.tabs span { display: inline-grid; }
+		.tabs span::after { content: attr(data-text); height: 0; overflow: hidden; visibility: hidden; font-weight: 700; }
+		.tabs button:hover { color: var(--uui-color-text); }
+		.tabs button[aria-selected="true"] { color: var(--uui-color-interactive); font-weight: 700; cursor: default; }
+		.tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px;
+			border-radius: 3px 3px 0 0; background: var(--uui-color-interactive); }
+		.tabs button:focus-visible { outline: 2px solid var(--uui-color-focus, var(--uui-color-interactive)); outline-offset: 2px; border-radius: 3px; }
+		.recent th { padding: 10px 14px; text-align: left; white-space: nowrap; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em;
+			text-transform: uppercase; color: var(--uui-color-text-alt); }
+		.recent .address { color: var(--uui-color-text-alt); }
+		.recent .none { margin: 0; padding: var(--uui-size-space-5); }
 		.recent td { padding: 8px 14px; border-top: 1px solid var(--uui-color-border); white-space: nowrap; }
-		.recent tr:first-child td { border-top: 0; }
 		.recent .when, .recent .who { color: var(--uui-color-text-alt); }
 		.recent .tone { color: var(--tone); font-weight: 700; }
 		.recent .result { text-align: right; color: var(--uui-color-positive); }
+		.recent .files-count { color: var(--uui-color-text-alt); }
+		/* The table is wider than a narrow window and scrolls sideways: what opens and closes a row stays in sight, and
+		   the files are as wide as what is seen of it */
+		.recent { container-type: inline-size; }
+		.recent td.result { position: sticky; right: 0; background: var(--uui-color-surface); }
+		.recent .synced-in { position: sticky; left: 14px; box-sizing: border-box; width: calc(100cqw - 28px); }
+		.recent .result > span { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+		.fold-files { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--uui-color-interactive) 45%, transparent);
+			border-radius: 999px; background: var(--uui-color-surface); color: var(--uui-color-interactive); font: inherit; font-size: 12px; font-weight: 700; line-height: 18px; white-space: nowrap; cursor: pointer; }
+		.fold-files.open, .recent tr.opens:hover .fold-files, .fold-files:hover { border-color: var(--uui-color-interactive); background: color-mix(in srgb, var(--uui-color-interactive) 10%, var(--uui-color-surface)); }
+		.fold-files svg { transition: transform .15s; }
+		.fold-files.open svg { transform: rotate(180deg); }
+		.fold-end { display: flex; justify-content: center; margin-top: 14px; }
+		.recent tr.opens { cursor: pointer; }
+		.recent tr.opens:hover td, .recent tr.open td { background: var(--uui-color-surface-alt); }
+		.recent tr.synced > td { padding: 4px 14px 16px; border-top: 0; background: var(--uui-color-surface-alt); white-space: normal; }
+		/* One with no files to open is quieter than those that have them */
+		.recent tbody tr:not(.opens):not(.synced) > td:not(.result) { color: var(--uui-color-text-alt); opacity: .75; }
+		.recent tr.opens > td:nth-child(2) { font-weight: 700; }
+		/* The open one marked down its side, its row and its files as one */
+		.recent tr.open > td:first-child, .recent tr.synced > td { box-shadow: inset 3px 0 0 var(--uui-color-interactive); }
+		.recent tr.open > td { font-weight: 700; }
+		.synced-files { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr)); gap: 6px; }
+		.synced-files li .diff-path { flex: 1; }
+		.synced-files li { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border: 1px solid var(--uui-color-border);
+			border-radius: var(--uui-border-radius); background: var(--uui-color-surface); }
 		.recent tr.failed .result { color: var(--uui-color-danger); }
 		/* Powered by VNS under it all, as the Harbor admin has it; the logo is white, made dark for the backoffice's light page */
 		.powered { display: flex; justify-content: center; padding-top: var(--uui-size-space-3); }
@@ -725,7 +904,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.link a uui-icon { font-size: 0.8em; opacity: 0.6; flex: none; }
 		.actions { display: flex; flex-wrap: wrap; gap: var(--uui-size-space-2); margin-top: var(--uui-size-space-2); }
 		.notice-body { display: flex; gap: var(--uui-size-space-4); align-items: flex-start; }
-		.notice-body uui-icon { font-size: 1.6rem; color: var(--uui-color-text-alt); margin-top: 2px; }
+		.notice-body uui-icon { flex: none; font-size: 1.6rem; color: var(--uui-color-text-alt); margin-top: 2px; }
 		.notice-body p { margin: 4px 0 0; color: var(--uui-color-text-alt); }
 		.notice-body .seen-as { display: block; margin-top: 6px; }
 		.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -755,13 +934,14 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.modal-head > div { flex: 1; min-width: 0; }
 		.modal-head h3 { margin: 0; font-size: 17px; line-height: 24px; }
 		.modal-head .route { display: flex; align-items: center; gap: 8px; margin: 2px 0 0; font-size: 12px; text-transform: none; letter-spacing: 0; }
-		.modal-head .route span:not(.from):not(.arrow):not(.diff-count) { color: var(--tone); }
+		.modal-head .route span:not(.from):not(.diff-count) { color: var(--tone); }
 		.task-state { flex: none; padding: 0 10px; border-radius: 999px; font-size: 11px; line-height: 22px; font-weight: 700;
 			background: var(--uui-color-surface-alt); color: var(--uui-color-text-alt); }
 		.task-state.done { background: #e3f4e8; color: #1f7a3d; }
 		.task-state.failed { background: #fde7e5; color: #a3261c; }
 		.task-modal .modal-body { font-size: 14px; }
-		.task-modal .modal-foot { justify-content: space-between; align-items: center; }
+		.task-modal .modal-foot { align-items: center; }
+		.task-modal .modal-foot uui-button { flex: none; white-space: nowrap; }
 		.diff-count { margin-left: 6px; color: var(--uui-color-text-alt); font-weight: 400; }
 		.modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 8px; }
 		.modal-foot { display: flex; justify-content: flex-end; gap: var(--uui-size-space-3); padding: 14px 24px; border-top: 1px solid var(--uui-color-border);
@@ -777,7 +957,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.diff-type .count { min-width: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--uui-color-surface-alt);
 			color: var(--uui-color-text); text-align: center; letter-spacing: 0; }
 		.diff-files { display: grid; gap: 6px; }
-		.diff-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 14px; align-items: center; gap: 12px; width: 100%;
+		.diff-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto 14px; align-items: center; gap: 12px; width: 100%;
 			padding: 8px 12px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface);
 			font: inherit; font-size: 14px; color: inherit; text-align: left; cursor: pointer; transition: background .15s, border-color .15s; }
 		.diff-row:hover { background: var(--uui-color-surface-emphasis); border-color: var(--uui-color-border-emphasis); }
@@ -810,13 +990,22 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.diff-row.added .diff-state, .diff-state.added { background: #e3f4e8; color: #1f7a3d; }
 		.diff-row.deleted .diff-state, .diff-state.deleted { background: #fde7e5; color: #a3261c; }
 		.diff-row .open { color: var(--uui-color-text-alt); font-size: 12px; }
-		.diff-file-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+		.diff-by { display: grid; max-width: 300px; text-align: right; }
+		.diff-by span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.diff-by .by-who { font-size: 13px; font-weight: 600; }
+		.diff-by .by-when { color: var(--uui-color-text-alt); font-size: 12px; }
+		@media (max-width: 640px) { .diff-by { max-width: 130px; } }
+		/* The same room over the file's line as under it */
+		.modal-body:has(> .diff-file-head) { padding-top: 14px; gap: 14px; }
+		.diff-file-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; }
 		.diff-box { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); overflow: hidden; }
 		.diff-box .message { margin: 0; padding: 16px; }
+		/* A scrollbar that is seen: the browser's own can be white on white, an empty strip beside the lines */
+		.diff, .modal-body { scrollbar-width: thin; scrollbar-color: #8c8c96 var(--uui-color-surface-alt); }
 		.diff { flex: 1; min-height: 0; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
 		/* The lines as wide as the longest, at least the box: their colours reach across, and it scrolls sideways as one */
 		.diff-lines { display: inline-block; min-width: 100%; vertical-align: top; }
-		.line { display: grid; grid-template-columns: 44px 44px 20px auto; }
+		.line { display: grid; }
 		.line .no { padding: 0 8px; text-align: right; color: var(--uui-color-text-alt); opacity: .7; user-select: none; }
 		.line .sign { text-align: center; user-select: none; }
 		.line .text { white-space: pre; padding-right: 16px; }
@@ -826,6 +1015,9 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.line.del .sign { color: #a3261c; }
 		.fold { padding: 3px 12px; background: var(--uui-color-surface-alt); color: var(--uui-color-text-alt); font-family: var(--uui-font-family, inherit); font-size: 12px; }
 		uui-button uui-icon { margin-right: 6px; }
+		/* Compact has 6px beside its text: the same room at both ends instead (the arrow has some of its own), the arrow by its word */
+		uui-button.back { --uui-button-padding-left-factor: 2; --uui-button-padding-right-factor: 2.5; }
+		uui-button.back uui-icon { margin-right: 3px; }
 	`;
 }
 

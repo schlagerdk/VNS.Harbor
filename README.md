@@ -163,8 +163,11 @@ A site has no scripts of its own: what it does (publish, sync, clear logs, its s
 The admin site is the web page for all of it:
 
 - the sites and their environments, publishing, syncing settings and data, and Sync setup; What differs shows, file by
-  file, what a sync would change on each environment before it is started
+  file, what a sync would change on each environment before it is started, and who last changed it. Sync history keeps
+  the files each sync changed
 - Changes: a history of each site's files, whoever changed them, each file's versions and a way back for each
+- AI: a chat with Claude on a site (Ask AI) or over all of them (Solution AI), on the user's own Claude login. A site's chat
+  is kept to that site's folder, with images and files added to a message, and does only what its user may do in Harbor
 - certificates and bindings
 - files with an editor (with IIS and Apache rules to put in), logs, terminals
 - NuGet packages and update checks
@@ -185,9 +188,12 @@ Harbor that publishes it:
 
 - The admin's **Backend** button logs straight into the backoffice.
 - A **VNS Harbor** dashboard lets editors sync settings and data to the site's environments, and see what differs
-  there first.
+  there first, and afterwards what each sync changed.
 - **Harbor Changes** in Settings shows what changed in the site's templates, partial views, scripts and stylesheets,
   each file's versions, and Accept and Roll back.
+- **Harbor AI** is the site's AI chat as a tab in the Content section, off until it is turned on for an environment, and
+  seen only by the Harbor user's own Umbraco user. It makes document types, templates, pages and their content through
+  uSync while the site runs.
 
 A new Umbraco site gets the package; the source is in `nuget/`, with its own README in `nuget/docs`.
 

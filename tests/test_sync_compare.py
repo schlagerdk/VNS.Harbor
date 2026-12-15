@@ -106,13 +106,25 @@ class DifferencesTests(unittest.TestCase):
 	def found(self):
 		return compare.differences(System(), None, "main", "prod")
 
+	def test_the_same_print_only_where_the_same_files_hold_the_same(self):
+		"""One What differs for all environments, where they differ in the same: the same count is not enough"""
+		both = []
+		for text in ("<h1>Old</h1>", "<h1>Old</h1>\r\n", "<h1>Older</h1>"):
+			(self.destination / "Views/Home.cshtml").write_bytes(text.encode())
+			both.append(compare.differs(System(), None, "main", "prod"))
+		self.assertEqual([count for count, _print in both], [1, 1, 1])
+		self.assertTrue(both[0][1])
+		self.assertEqual(both[0][1], both[1][1])
+		self.assertNotEqual(both[0][1], both[2][1])
+		self.assertEqual(compare.print_of([{"path": "a", "state": "changed", "was": ""}]), "")
+
 	def test_the_same_files_differ_in_nothing(self):
 		(self.destination / "Views/Home.cshtml").touch()
 		# Only a BOM, CRLF or the last line break: the same lines, which the diff showed as the same
 		(self.destination / "wwwroot/css/site.css").write_bytes(b"\xef\xbb\xbfbody {}\r\n")
 		(self.destination / "uSync/v18/DataTypes/a.config").write_text("<DataType><Info><Name>Text</Name></Info></DataType>\n")
 		self.assertEqual(self.found(), [])
-		self.assertEqual(compare.differs(System(), None, "main", "prod"), 0)
+		self.assertEqual(compare.differs(System(), None, "main", "prod")[0], 0)
 
 	def test_what_a_sync_would_add_change_and_delete(self):
 		# uSync's own usync.config is sent, never listed (an upgrade of uSync rewrites it)
@@ -127,7 +139,7 @@ class DifferencesTests(unittest.TestCase):
 			# Deleted there: named by what it is there
 			("uSync/v18/DataTypes/gone.config", "deleted", "Old picker"),
 		])
-		self.assertEqual(compare.differs(System(), None, "main", "prod"), 4)
+		self.assertEqual(compare.differs(System(), None, "main", "prod")[0], 4)
 		# Nothing is changed by looking
 		self.assertEqual((self.destination / "Views/Home.cshtml").read_text(), "<h1>Home</h1>")
 		self.assertTrue((self.destination / "Views/Old.cshtml").is_file())
@@ -144,7 +156,7 @@ class DifferencesTests(unittest.TestCase):
 			("uSync/v18/Content/home.config", "changed", "Content", "/Home"),
 			("wwwroot/media/ab/logo.png", "added", "", ""),
 		])
-		self.assertEqual(compare.differs(System(), None, "main", "prod", "media"), 1)
+		self.assertEqual(compare.differs(System(), None, "main", "prod", "media")[0], 1)
 
 	def test_each_file_beside_what_the_destination_has(self):
 		write(self.source, {"Views/Home.cshtml": "<h1>Welcome</h1>"})

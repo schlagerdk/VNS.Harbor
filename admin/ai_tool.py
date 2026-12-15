@@ -8,6 +8,8 @@ On a site (its chat's, HARBOR_AI_SITE):
 	harbor-ai publish [both|main|environments]
 	harbor-ai clear-logs
 	harbor-ai check-packages | update-packages
+	harbor-ai import-settings
+	harbor-ai export-content | import-content
 	harbor-ai restart|stop|start [--unit UNIT | --target TARGET]
 
 Over every site (Solution AI):
@@ -155,6 +157,18 @@ def site_task(argv):
 	return run(json.dumps({"kind": "bulk", "action": action, "sites": [site]}), "")
 
 
+def import_settings(site, environment="main", server=""):
+	"""uSync imports what is in the site's uSync folder now (document types, data types, templates), while it runs"""
+	return run(json.dumps({"kind": "usync_import", "site": site, "environment": environment or "main"}), server)
+
+
+def content(action, site, environment="main", server=""):
+	"""The site's content (pages, media, dictionary) exported to files as it is now, or the files changed since imported, while it runs"""
+	if action not in ("export", "import"):
+		raise SystemExit("Export or import.")
+	return run(json.dumps({"kind": "usync_import", "site": site, "environment": environment or "main", "content": action}), server)
+
+
 def service(argv):
 	"""Restart, stop or start the main site or an environment, as its card's buttons do"""
 	site = os.environ.get("HARBOR_AI_SITE", "") or option(argv, "--site")
@@ -206,6 +220,16 @@ def main(argv):
 		return site_task(argv)
 	if argv and argv[0] in ("restart", "stop", "start"):
 		return service(argv)
+	if argv and argv[0] == "import-settings":
+		site = os.environ.get("HARBOR_AI_SITE", "")
+		if not site:
+			raise SystemExit("This is Solution AI: harbor-ai run '{\"kind\":\"usync_import\",\"site\":\"NAME\",\"environment\":\"main\"}'")
+		return import_settings(site, os.environ.get("HARBOR_AI_ENV", ""))
+	if argv and argv[0] in ("export-content", "import-content"):
+		site = os.environ.get("HARBOR_AI_SITE", "")
+		if not site:
+			raise SystemExit("This is Solution AI: harbor-ai run '{\"kind\":\"usync_import\",\"site\":\"NAME\",\"environment\":\"main\",\"content\":\"export|import\"}'")
+		return content(argv[0].split("-")[0], site, os.environ.get("HARBOR_AI_ENV", ""))
 	if len(argv) >= 1 and argv[0] == "sites":
 		sites()
 		return 0

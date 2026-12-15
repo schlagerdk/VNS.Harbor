@@ -92,6 +92,8 @@ except Exception as exc:
     print("Could not read what it uses: %s" % exc, file=__import__("sys").stderr)
 # How many files changed in its folder since the start of its history there (Harbor's Changes, 1.0.278): its button's count
 changed = None
+# And how many have earlier versions: its button is History when nothing changed but some do, as a site's here
+kept = 0
 try:
     import importlib.util
     spec = importlib.util.spec_from_file_location("site_history", "/opt/harbor/current/lib/site_history.py")
@@ -101,10 +103,12 @@ try:
         folder = str(Path("/var/www", site))
         if history.started(folder):
             changed = len(history.changes(folder))
+            kept = len(history.kept_files(folder)) if not changed and hasattr(history, "kept_files") else 0
 except Exception as exc:
     print("Could not read its changes: %s" % exc, file=__import__("sys").stderr)
 print(json.dumps({
     "changes": changed,
+    "kept": kept,
     "usage": usage,
     # A Harbor there with Changes and AI (1.0.278): the admin here opens them on it, through its SSH (ask)
     "harbor": Path("/opt/harbor/current/lib/site_history.py").is_file(),

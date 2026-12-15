@@ -5728,6 +5728,8 @@ def task_envs(data):
         return [] if data.get("environments_only") else ["main"]
     if kind == "data_sync_settings":
         return [data.get("id") or "main"]
+    if kind == "usync_import":
+        return [data.get("environment") or "main"]
     if kind == "data_sync":
         return [data.get("source") or "main", *split(data.get("destination"))] + (["main"] if data.get("settings_first") is True else [])
     if kind == "sync_env":
@@ -8410,6 +8412,10 @@ TASK_FORMS = [
      "form": {"kind": "change_binding", "site": "a.example.com", "binding": "www.a.example.com", "aliases": "a.example.com", "scope": "test"}},
     {"kind": "sync_env", "does": "Sync settings (uSync, Umbraco) from one environment to another, or to all (destination all)",
      "form": {"kind": "sync_env", "site": "a.example.com", "source": "main", "destination": "prod"}},
+    {"kind": "usync_import", "does": "Import settings: uSync imports the settings in a site's own uSync folder while it runs (after its files were changed)",
+     "form": {"kind": "usync_import", "site": "a.example.com", "environment": "main"}},
+    {"kind": "usync_import", "does": "Content: uSync exports a site's content (pages, media, dictionary) to files as it is now, or imports those changed since, while it runs",
+     "form": {"kind": "usync_import", "site": "a.example.com", "environment": "main", "content": "export|import"}},
     {"kind": "data_sync", "does": "Sync data: content and media (Umbraco) from one to others; settings_first syncs the settings before",
      "form": {"kind": "data_sync", "site": "a.example.com", "source": "main", "destination": "prod", "settings_first": False}},
     {"kind": "fix_permissions", "does": "Fix permissions: www-data's ownership and access in the main site's or an environment's folder",
@@ -10265,7 +10271,7 @@ def harbor_api_site():
     sources = harbor_api_sources(site, source)
     try:
         add_sync_history(site, source, destinations, sources)
-        recent = recent_syncs(site, source)
+        recent = recent_syncs(site, source, count=50)
     except (ImportError, OSError, ValueError) as exc:
         app.logger.error("Sync history of %s could not be read: %s", site, exc)
         recent = []
@@ -10336,7 +10342,8 @@ SYNC_SAME_LOCK = threading.Lock()
 
 def sync_differs(site, source, destination, kind, prints):
     """How many files a sync of this kind (settings, content or media) from source would change on destination, its
-    files compared with the destination's (harbor/environments/compare.py): 0 for none, or None when that is not known
+    files compared with the destination's (harbor/environments/compare.py): 0 for none, or None when that is not known,
+    and their print, the same for destinations that differ in the same
     (a source on another server, Windows, a server that did not answer). Kept 5 minutes for what the source has now
     (prints): the dashboard and the condition that shows its tab ask at once."""
     from harbor.core.system import System
@@ -10353,7 +10360,7 @@ def sync_differs(site, source, destination, kind, prints):
     try:
         found = compare.differs(system, site_named(system, site), source, destination, kind)
     except Exception:  # noqa: BLE001  (a status: never a failed page)
-        found = None
+        found = (None, "")
     with SYNC_SAME_LOCK:
         SYNC_SAME[key] = (time.monotonic(), found)
     return found
@@ -10369,13 +10376,13 @@ def sync_same_forget(site, source, destination):
 
 def confirm_history(site, source, destination, history, prints):
     """Each kind not known to be up to date, with how many files a sync would change (differs, the count What differs
-    lists; None when not known). Said to have changed since it was last sent (the source's fingerprint differs): not
+    lists; None when not known) and their print (differs_print: the same on destinations that differ in the same). Said to have changed since it was last sent (the source's fingerprint differs): not
     so when the destination already has what a sync would send, reached another way (a publish, an Umbraco upgrade on
     both, the same content made on both)."""
     for kind, found in (history or {}).items():
         if not found or found.get("changed") is False:
             continue
-        found["differs"] = sync_differs(site, source, destination, kind, prints)
+        found["differs"], found["differs_print"] = sync_differs(site, source, destination, kind, prints)
         if found.get("changed") is True and found["differs"] == 0:
             found["changed"] = False
     return history
@@ -10434,10 +10441,10 @@ def recent_syncs(site, here, count=10, kinds=None):
     """The newest syncs from or to this site, with the environments by name"""
     from harbor.core.system import System
     from harbor.environments import history
-    names = {}
+    names, bindings = {}, {}
     found = []
     for entry in history.entries(System(), site):
-        if here not in (entry.get("from"), entry.get("to")):
+        if entry.get("cleared") or here not in (entry.get("from"), entry.get("to")):
             continue
         # The Sync dialog of one kind lists only syncs of that kind
         if kinds and not set(entry.get("kinds", [])) & set(kinds):
@@ -10445,8 +10452,14 @@ def recent_syncs(site, here, count=10, kinds=None):
         for key in ("from", "to"):
             if entry.get(key) not in names:
                 names[entry.get(key)] = environment_name(site, entry.get(key))
-        found.append({"time": entry.get("time"), "from": names[entry.get("from")], "to": names[entry.get("to")],
-                      "kinds": entry.get("kinds", []), "ok": entry.get("ok"), "who": sync_who(entry)})
+        # Where it went by its address too: a site can have two environments of one name
+        to = entry.get("to")
+        if to not in bindings:
+            bindings[to] = conf_binding(site) if to == "main" else (parse_prod(os.path.join(WEB_ROOT, site), to) or {}).get("PROD_BINDING", "")
+        found.append({"time": entry.get("time"), "from": names[entry.get("from")], "to": names[to], "binding": bindings[to] or "",
+                      "kinds": entry.get("kinds", []), "ok": entry.get("ok"), "who": sync_who(entry),
+                      # The files it changed: how many, and the id to ask for them by; none of a sync from before they were kept
+                      "count": entry.get("count"), "files": entry.get("files", "")})
         if len(found) == count:
             break
     return found
@@ -10519,6 +10532,13 @@ def harbor_api_diff_args():
     return system, site_named(system, site), source, destination, "" if what == "settings" else ",".join(allowed[destination]["data"])
 
 
+def sync_diff_files(system, named, source, destination, data):
+    """What differs' files, each with who last changed it at the source and when (by), where that is known: in Umbraco as
+    the package tells it, the code's files as the site's history has them (only of a source here, with Changes on)"""
+    from harbor.environments import compare, saved
+    return saved.by(system, named, source, compare.differences(system, named, source, destination, data))
+
+
 @app.route(HARBOR_API + "sync-diff")
 def harbor_api_sync_diff():
     """What a sync from this site would change on one of its environments, file by file, as the Sync dialog's What
@@ -10527,9 +10547,20 @@ def harbor_api_sync_diff():
     system, named, source, destination, data = harbor_api_diff_args()
     sync_same_forget(named.name, source, destination)
     try:
-        return jsonify(files=compare.differences(system, named, source, destination, data), unknown="")
+        return jsonify(files=sync_diff_files(system, named, source, destination, data), unknown="")
     except compare.Unknown as exc:
         return jsonify(files=[], unknown=str(exc))
+
+
+@app.route(HARBOR_API + "sync-files")
+def harbor_api_sync_files():
+    """The files a sync from or to this site changed (History in the dashboard): their names and states as it was sent,
+    not what they held"""
+    from harbor.core.system import System
+    from harbor.environments import history
+    site, source = g.harbor_site
+    found = history.files_of(System(), site, source, request.args.get("id") or "")
+    return error("Unknown sync", 404) if found is None else jsonify(files=found)
 
 
 @app.route(HARBOR_API + "sync-diff/file")
@@ -10541,6 +10572,23 @@ def harbor_api_sync_diff_file():
         return jsonify(compare.pair(system, named, source, destination, request.args.get("path") or ""))
     except compare.Unknown as exc:
         return error(str(exc), 400)
+
+
+@app.route(HARBOR_API + "saved-items", methods=["POST"])
+def harbor_api_saved_items():
+    """Pages, media and settings (document types, data types …) changed in the site's Umbraco backoffice, told by the
+    package: who did it, kept for What differs (harbor/environments/saved.py). Here, wherever the environment runs: this
+    Harbor syncs it"""
+    from harbor.core.system import System
+    from harbor.environments import saved
+    site, source = g.harbor_site
+    if not os.path.isdir(os.path.join(WEB_ROOT, site)) or site == ADMIN_SITE:
+        return error("The site is not on this server", 404)
+    data = request.get_json(silent=True)
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or len(items) > 1000:
+        return error("Send the items changed.", 400)
+    return jsonify(ok=True, taken=saved.record(System(), site, source, items))
 
 
 @app.route(HARBOR_API + "saved", methods=["POST"])
@@ -10691,6 +10739,152 @@ def harbor_changes_here(site, key, folder, action, given, who):
 
 
 HARBOR_EVENT = re.compile(rb"\x1b\]7777;harbor;(\{.*?\})\x07")
+
+
+# Harbor AI in the site's own Umbraco (harbor/umbraco/ai.py): what each call is, by its methods
+HARBOR_AI = {"": ("GET",), "open": ("POST",), "close": ("POST",), "chat": ("GET", "POST", "DELETE"), "chats": ("GET", "POST", "DELETE"),
+             "image": ("GET", "POST"), "files": ("GET",), "file": ("GET",)}
+# How long the site waits for Claude's next words: less than its own time limit for an answer
+HARBOR_AI_WAIT = 10
+
+
+def umbraco_ai_folder(site, env):
+    """The folder Harbor AI works in from an environment's Umbraco, or "" where it is not offered: only a site that is
+    this Harbor's own, here, not locked, and never one that runs as Production"""
+    if site == ADMIN_SITE or managed_by(site) or site_lock(site) or env_lock(site, env):
+        return ""
+    folder = history_folders(site).get(env)
+    return folder if folder and environment_name(site, env).lower() != "production" else ""
+
+
+def umbraco_ai_user(site, env):
+    """(the Harbor user, how) of the Umbraco user a site's call is for, or (None, ""). Asked of every call: the choice for
+    the environment, their session or link, and that the Harbor user still has AI there. The site's token alone gives
+    nobody AI"""
+    from harbor.core.system import System
+    from harbor.umbraco import ai
+    if not umbraco_ai_folder(site, env):
+        return None, ""
+    found = ai.who(System(), site, env, request.headers.get("X-Harbor-Umbraco-User", ""), request.headers.get("X-Harbor-Umbraco-Session", "")[:200])
+    user = access.find(cfg, found["user"]) if found else None
+    # Their password changed (or they were signed out everywhere) since they came from Harbor: that session is over
+    if user is None or (found["how"] == "session" and found["version"] != user.get("version", 1)) or not access.can(user, site, env, "ai"):
+        return None, ""
+    return user, found["how"]
+
+
+def umbraco_ai_path(site, folder, relative):
+    """A path in the folder Harbor AI works in from Umbraco, in full: never outside it, in another environment's folder in
+    it, or what only Harbor is to see (scripts, its key)"""
+    root = os.path.realpath(folder)
+    full = os.path.realpath(os.path.join(root, str(relative or "").lstrip("/")))
+    inside = os.path.relpath(full, root)
+    parts = inside.split(os.sep)
+    if (full != root and not full.startswith(root + os.sep) or parts[0] in USER_HIDDEN_FOLDERS or parts[-1].lower() in USER_HIDDEN_FILES
+            or any(inside == other or inside.startswith(other + os.sep) for other in history_skip(site, folder))):
+        abort(400, "That is not a file of the site.")
+    return full
+
+
+# What is not the site's own work, so it is not listed to point at: as the chat in Harbor leaves it out (aiWorkable)
+UMBRACO_AI_SKIP = {"bin", "obj", "refs", "node_modules", ".git", ".vs", ".idea", ".vns-publish", "scripts", "logs", "temp", "cache", "mediacache"}
+UMBRACO_AI_SKIP_FILES = re.compile(r"\.deps\.json$|\.runtimeconfig(\.[a-z]+)?\.json$|\.staticwebassets.*\.json$|\.min\.(js|css)$|\.map$|\.lock$|^\.harbor|^vns-harbor\.json$"
+                                   r"|^package-lock\.json$|\.(dll|pdb|exe|so|nupkg|zip)$", re.I)
+
+
+def umbraco_ai_files(site, folder, relative):
+    """A folder of the site's, to point at a file in it: its folders with something to read, and its text files. With no
+    path, where the site runs (its views, styles and scripts are there)"""
+    full = umbraco_ai_path(site, folder, harbor_changes_running(folder) if relative is None else relative)
+    if not os.path.isdir(full):
+        return error("Not a folder", 404)
+    root = os.path.realpath(folder)
+    apart = history_skip(site, folder)
+    items = []
+    for entry in os.scandir(full):
+        try:
+            if entry.is_symlink() or os.path.relpath(entry.path, root) in apart:
+                continue
+            if entry.is_dir():
+                if entry.name.lower() not in UMBRACO_AI_SKIP and contains_editable_files(Path(entry.path)):
+                    items.append({"name": entry.name, "dir": True, "size": 0})
+            elif not UMBRACO_AI_SKIP_FILES.search(entry.name) and editable_file(Path(entry.path), entry.stat().st_size):
+                items.append({"name": entry.name, "dir": False, "size": entry.stat().st_size})
+        except OSError:
+            continue
+    items.sort(key=lambda item: (not item["dir"], item["name"].lower()))
+    return jsonify(path="" if full == root else os.path.relpath(full, root), items=items)
+
+
+def umbraco_ai_file(site, folder, relative):
+    """A text file of the site's, to mark the lines a message points at"""
+    full = umbraco_ai_path(site, folder, relative)
+    if not os.path.isfile(full):
+        return error("Not a file", 404)
+    if os.path.getsize(full) > MAX_EDIT_BYTES:
+        return error("The file is too large to show here.")
+    with open(full, "rb") as stream:
+        data = stream.read()
+    if b"\0" in data:
+        return error("That is not a text file.")
+    return jsonify(content=data.decode("utf-8", errors="replace"))
+
+
+@app.route(HARBOR_API + "ai", defaults={"action": ""})
+@app.route(HARBOR_API + "ai/<action>", methods=["GET", "POST", "DELETE"])
+def harbor_api_ai(action):
+    """Harbor AI asked by the site's Umbraco, for the Umbraco user who is a Harbor user there (umbraco_ai_user): whether it
+    is theirs, the chat, the earlier chats, and the images and files a message points at, as Harbor's own window has them. It is the same chat, in the same sandbox"""
+    from harbor.core.system import System
+    from harbor.umbraco import ai
+    site, env = g.harbor_site
+    if action not in HARBOR_AI:
+        return error("Unknown call", 404)
+    if request.method not in HARBOR_AI[action]:
+        return error("Not allowed", 405)
+    sent = request.args if request.method == "GET" else request.get_json(silent=True)
+    sent = sent if hasattr(sent, "get") else {}
+    if action == "open":
+        # A login from Harbor: its ticket for a session, for the Umbraco user it logged in
+        opened = ai.open_session(System(), site, env, str(sent.get("ticket") or "")[:200], str(sent.get("key") or ""), str(sent.get("name") or "")) if umbraco_ai_folder(site, env) else None
+        if not opened:
+            return error("Not a login Harbor made, or Harbor AI is off here.", 403)
+        g.user = access.find(cfg, opened[1])
+        audit(f"Opened Harbor AI in Umbraco on {site}" + (f" · {env}" if env != "main" else ""))
+        return jsonify(session=opened[0])
+    if action == "close":
+        ai.close_session(System(), site, env, request.headers.get("X-Harbor-Umbraco-Session", "")[:200])
+        return jsonify(ok=True)
+    user, _how = umbraco_ai_user(site, env)
+    if user is None:
+        # No more than that: it is nothing to the site's other users why
+        return jsonify(available=False) if not action else error("Harbor AI is not yours here.", 403)
+    g.user = user
+    if not action:
+        # images, files: what can be added to a message (an older Harbor says neither)
+        return jsonify(available=True, environment=environment_name(site, env), images=True, files=access.can(user, site, env, "files"))
+    folder = umbraco_ai_folder(site, env)
+    if action in ("files", "file"):
+        if not access.can(user, site, env, "files"):
+            return error("You do not have access to the site's files.", 403)
+        return umbraco_ai_files(site, folder, sent.get("path")) if action == "files" else umbraco_ai_file(site, folder, sent.get("path"))
+    if action == "image" and request.method == "GET":
+        path = ai_image_path(ai_uid(), sent.get("image"))
+        if not path:
+            return error("The image is gone.", 404)
+        with open(path, "rb") as stream:
+            return jsonify(type=AI_IMAGE_TYPES[path.rsplit(".", 1)[1]], data=base64.b64encode(stream.read()).decode())
+    # Only what the chat is asked: the site and its folder are the token's own, never what was sent
+    g.ai_given = {**{key: sent.get(key) for key in ("text", "after", "stop", "forget", "id", "data") if sent.get(key) is not None},
+                  "site": site, **({"path": os.path.relpath(folder, WEB_ROOT)} if env != "main" else {})}
+    g.ai_wait = HARBOR_AI_WAIT
+    if action == "image":
+        return api_ai_image()
+    if action == "chat" and request.method == "POST":
+        # A file by its path in the folder it works in, never another: as Files has it
+        g.ai_given["refs"] = [{**ref, "path": rel(umbraco_ai_path(site, folder, ref.get("path")))} if not ref.get("image") else ref
+                              for ref in (sent.get("refs") if isinstance(sent.get("refs"), list) else []) if isinstance(ref, dict)]
+    return api_ai_chat() if action == "chat" else api_ai_chats()
 
 
 @app.route(HARBOR_API + "task/<sid>")
@@ -10899,7 +11093,10 @@ def api_backoffice_login(name):
     if not backoffice.backoffice_user(system, site, environment) or not backoffice.uses_package(system, _harbor_site(site)):
         return jsonify(url=None)
     try:
-        return jsonify(url=backoffice.login_link(system, site, environment, who=me().get("name") or me().get("id") or ""))
+        # Where Harbor AI is on in its Umbraco: the link says which Harbor user made it, for a session of their own there
+        from harbor.umbraco import ai
+        ticket = ai.ticket(system, site, environment, me()["id"], me().get("version", 1)) if umbraco_ai_folder(site, environment) and access.can(me(), site, environment, "ai") else ""
+        return jsonify(url=backoffice.login_link(system, site, environment, who=me().get("name") or me().get("id") or "", ticket=ticket))
     except Stop as stop:
         return error(str(stop) or "No login link could be made", 400)
 
@@ -10912,19 +11109,30 @@ def _harbor_site(name):
 
 @app.route("/api/sites/<name>/backoffice-user", methods=["GET", "POST"])
 def api_backoffice_user(name):
-    """The Umbraco user the Backend button logs in as. Saving it also connects the site to Harbor (vns-harbor.json)."""
+    """The Umbraco user the Backend button logs in as, and whether Harbor AI is in that Umbraco (ai: "", harbor or any).
+    Saving it also connects the site to Harbor (vns-harbor.json)."""
     require_admin()
     site = site_arg({"site": name})
     environment = backoffice_environment(site)
     System, _, _ = harbor_modules()
     from harbor.core.system import Stop
-    from harbor.umbraco import backoffice
+    from harbor.umbraco import ai, backoffice
     system = System()
     if request.method == "GET":
-        return jsonify(user=backoffice.backoffice_user(system, site, environment), package=backoffice.uses_package(system, _harbor_site(site)))
-    user = (request.get_json(silent=True) or {}).get("user", "")
+        return jsonify(user=backoffice.backoffice_user(system, site, environment), package=backoffice.uses_package(system, _harbor_site(site)),
+                       ai={"offered": bool(umbraco_ai_folder(site, environment)), "mode": ai.mode(system, site, environment),
+                           "links": [{**item, "user": access.label(cfg, item["user"]) or "a removed user"} for item in ai.links(system, site, environment)]})
+    data = request.get_json(silent=True) or {}
+    user = data.get("user", "")
     if not isinstance(user, str):
         abort(400, "Invalid user")
+    wanted = data.get("ai")
+    if wanted is not None and wanted not in ("", *ai.MODES):
+        abort(400, "Invalid choice")
+    if wanted and not umbraco_ai_folder(site, environment):
+        return error("Harbor AI is not offered in this site's Umbraco.", 400)
+    if wanted and not user.strip():
+        return error("Harbor AI in Umbraco needs the Umbraco user the Backend button logs in as.", 400)
     # Saving connects the site to this Harbor: never one managed from another server, which knows it and its token
     managing = managed_by(site)
     if managing:
@@ -10933,8 +11141,28 @@ def api_backoffice_user(name):
         backoffice.set_backoffice_user(system, site, user.strip(), environment)
         if user.strip() and backoffice.uses_package(system, _harbor_site(site)):
             backoffice.connect(system, site, environment, request.host_url.rstrip("/"))
+        # Without a user to log in as, nobody can come to it from Harbor: off
+        wanted = wanted if user.strip() else ""
+        if wanted is not None and wanted != ai.mode(system, site, environment):
+            ai.set_mode(system, site, environment, wanted)
+            audit({"": "Turned off Harbor AI in Umbraco", "harbor": "Harbor AI in Umbraco only through Harbor",
+                   "any": "Harbor AI in Umbraco also with an ordinary login"}[wanted] + f" on {site}" + (f" · {environment}" if environment != "main" else ""))
     except Stop as stop:
         return error(str(stop) or "Could not save", 400)
+    return jsonify(ok=True)
+
+
+@app.route("/api/sites/<name>/umbraco-ai-link", methods=["DELETE"])
+def api_umbraco_ai_link(name):
+    """An Umbraco user no longer linked to a Harbor user (Harbor AI in Umbraco): closed to them at once"""
+    require_admin()
+    site = site_arg({"site": name})
+    environment = backoffice_environment(site)
+    from harbor.core.system import System
+    from harbor.umbraco import ai
+    if not ai.unlink(System(), site, environment, str((request.get_json(silent=True) or {}).get("key") or "")):
+        return error("That user is not linked any longer.", 404)
+    audit(f"Unlinked an Umbraco user from Harbor AI on {site}" + (f" · {environment}" if environment != "main" else ""))
     return jsonify(ok=True)
 
 
@@ -12131,6 +12359,8 @@ def terminal_scope(payload):
         return "prod" if payload.get("action") in ("prod", "clear_logs_prod") else "main"
     if kind == "move_site":
         return "all"
+    if kind == "usync_import":
+        return "main" if (payload.get("environment") or "main") == "main" else "prod"
     if payload.get("scope") in ("all", "prod", "test", "main"):
         return "main" if payload["scope"] == "test" else payload["scope"]
     if kind in ("remote_tool", "create_prod", "sync_env", "move_env", "register_env", "data_sync", "data_sync_settings", "env_script"):
@@ -12152,6 +12382,8 @@ def terminal_auto_close(payload):
                 "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "sql_convert", "sql_convert_across", "site_export", "export_restore", "convert_kind", "to_environment",
                 # A site or an environment here given a new name (harbor site rename, harbor env rename)
                 "rename_site", "rename_env",
+                # uSync imports a site's settings (Harbor's AI, after it changed them)
+                "usync_import",
                 # A domain's DNS moved between Simply.com and Cloudflare (harbor dns move)
                 "dns_move"):
         return True
@@ -12933,6 +13165,14 @@ def ai_folder(data):
     return site, cwd
 
 
+def ai_given():
+    """What a call of the chat's gives: the request's own, or what harbor_api_ai set for the site's Umbraco (its own site
+    and folder, whatever was sent)"""
+    if g.get("ai_given") is not None:
+        return g.ai_given
+    return request.args if request.method == "GET" else (request.get_json(silent=True) or {})
+
+
 def require_ai():
     """AI is theirs: an administrator's, Solution AI given them, or AI on a site of theirs"""
     user = me()
@@ -12989,7 +13229,9 @@ site (Solution AI).
 
 ## Harbor's actions: the harbor tools (mcp__harbor__*), or the command harbor-ai
 Use Harbor's own tools for what Harbor does: mcp__harbor__harbor_site_task (publish, clear logs, packages),
-mcp__harbor__harbor_service (restart, stop, start) and, in Solution AI, harbor_sites, harbor_create_site,
+mcp__harbor__harbor_service (restart, stop, start), mcp__harbor__harbor_import_settings (uSync's import of document
+types, data types and templates after their files were changed, without a restart), mcp__harbor__harbor_content (Umbraco's pages, media and dictionary as
+files: exported, changed and imported, without a restart) and, in Solution AI, harbor_sites, harbor_create_site,
 harbor_run_task, harbor_api_routes and harbor_api. The command harbor-ai below does the same from a shell.
 They are Harbor's way: never systemctl, dotnet publish, a crontab or Harbor's scripts, and never your own scheduled
 prompts (CronCreate and the like are off): they live only in this chat. Solution AI makes a scheduled job with
@@ -12999,6 +13241,8 @@ They act as the user chatting with you, with their rights: what they may not do 
 On a site (Site AI), for that site alone:
 - harbor-ai publish [both|main|environments]  Publish all (default both), the main site only, or the environments
 - harbor-ai clear-logs                          Umbraco's logs cleared everywhere
+- harbor-ai import-settings                     uSync imports what is in the site's uSync folder, without a restart
+- harbor-ai export-content | import-content     Umbraco's content as files: written as it is now / those changed imported
 - harbor-ai restart|stop|start [--unit UNIT | --target TARGET]  the main site, or an environment (the chat says which)
 - harbor-ai check-packages / harbor-ai update-packages  package updates listed / installed and built
 
@@ -13074,7 +13318,8 @@ def ai_inside_env(env, token, harbor=False, run_as=AI_RUN_AS):
               "PATH": AI_HOME + "/bin:/usr/local/bin:/usr/bin:/bin", "DISABLE_AUTOUPDATER": "1", "SHELL": "/bin/bash",
               "DOTNET_ROOT": "/usr/lib/dotnet", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     if token:
-        inside |= {"HARBOR_AI_TOKEN": token, "HARBOR_AI_URL": env.get("HARBOR_AI_URL", ""), "HARBOR_AI_SITE": env.get("HARBOR_AI_SITE", "")}
+        inside |= {"HARBOR_AI_TOKEN": token, "HARBOR_AI_URL": env.get("HARBOR_AI_URL", ""), "HARBOR_AI_SITE": env.get("HARBOR_AI_SITE", ""),
+                   "HARBOR_AI_ENV": env.get("HARBOR_AI_ENV", "")}
     if harbor and token:
         inside |= {"ANTHROPIC_BASE_URL": env.get("HARBOR_AI_URL", "") + AI_CLAUDE_PREFIX.rstrip("/"), "ANTHROPIC_AUTH_TOKEN": token,
                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
@@ -13139,6 +13384,26 @@ def ai_sandbox(uid, site, cwd, inside, pty=False, unit="", user=None):
     return argv
 
 
+def ai_environment(site, cwd):
+    """The environment a site's chat works in, by its folder: "main", or one here by its id"""
+    real = os.path.realpath(cwd)
+    return next((env for env, folder in history_folders(site).items() if os.path.realpath(folder) == real), "main")
+
+
+# How Claude changes an Umbraco site, so it is done when it says so: it made the uSync files and then told the user to
+# import them in the backoffice, or turned the import on in appsettings.json and restarted the site (1.6.0)
+AI_UMBRACO = """Umbraco: document types, media types, data types, templates and languages are made and changed as uSync's files, in {running}/uSync/<version>/ (templates also as {running}/Views/<alias>.cshtml), and then imported with the tool harbor_import_settings (in a shell: harbor-ai import-settings). It takes seconds, without a restart, and nobody is logged out.
+- Finish it yourself in one go: the files, the import, and what it said read. Never tell the user to import in the backoffice, never ask whether to import, never change appsettings.json or restart the site for it, and never read or write Umbraco's database: what the import answers is the check: it names each item it changed, and what you changed must be among them. If it says something was not imported, correct the file and import again.
+- Copy the form of a file of the same kind that is there (its name, keys as new GUIDs, encoding). Use the data types the site has; make a new one only when none fits.
+- No property's alias may be the alias of its own document type, or a name Umbraco's content models have already (name, id, key, path, url, parent, children, level, sortOrder, template, cultures, contentType): give it another alias at once (a property "Shop" on the type shop: shopName), its name as asked for.
+- A document type must be usable when you are done. Where it may be made is said by the user, or follows from the types there are: allow it under the page type its like is under, else at the root (AllowAtRoot), and say which in one line. An element type needs none.
+- A new template inherits the layout the others do, and shows the type's properties plainly, unless the user wants it empty.
+- Content (pages, what stands on them, dictionary texts; also moving and sorting them) is made and changed the same way, with the tool harbor_content (in a shell: harbor-ai export-content, harbor-ai import-content). Export: the content as it is now is files in {running}/umbraco/Data/TEMP/VNS.Harbor/content/. Change them, or add new ones after the form of one of the same type, its Key as a new GUID and its name <Key>.config. Import: the files changed or added are taken in, and no other. Export before each new job: an item someone saved since is not imported. For one to be deleted (ask first), its file holds only <Empty Key="its key" Alias="its alias" Change="Delete" />. Import a type it needs first, and allow the type under its parent.
+- Never use the site's own uSync/<version>/Content/ for this: what lies there can be old. Never put code in a template, a controller or anywhere else in the site to make or change content, and never restart or publish the site for content, not even once: what the tools cannot do is said to the user. If the tool says the VNS.Harbor package is older, say that it must be updated, or that the user can make it in the backoffice.
+- To delete a type (ask first: its content goes too), its file holds only <Empty Key="its key" Alias="its alias" Change="Delete" /> when it is imported; delete the file after.
+- Then say in two to four lines what is made and where it can be made, and that the backoffice page must be reloaded to show it."""
+
+
 def ai_context(site, cwd, info, run_as=AI_RUN_AS):
     """What Claude is told of the site it is opened on, beside its own instructions: what it is, where it runs, and
     how Harbor works with it, so it helps with that site and does not work around Harbor"""
@@ -13153,6 +13418,8 @@ def ai_context(site, cwd, info, run_as=AI_RUN_AS):
         lines.append(f"- {name}: https://{env.get('binding')}/ on {where}" + (f", folder {env['path']}" if env.get("path") else "")
                      + (f", service {service_name(env['unit'])}.service ({env.get('state') or 'unknown'})" if env.get("unit") else "")
                      + (f"; harbor-ai restart {restart}" if restart else ""))
+    if info.get("kind") == "umbraco":
+        lines.append(AI_UMBRACO.format(running=os.path.join(cwd, harbor_changes_running(cwd)).rstrip("/")))
     lines += ["Harbor publishes the main site to its environments (Publish in Harbor): change the main site's code here, and do not copy "
               "files into an environment's folder yourself. Say when the user should publish, restart the site or clear its logs in Harbor.",
               f"You run as {run_as} in a sandbox that holds only this site's folder. Publish, restart and clear logs with harbor-ai "
@@ -13254,15 +13521,15 @@ def ai_key_reaches(key, user):
     any of Harbor's API but /api/ai (its own chats, images and keys), while it is given to them"""
     path = request.path
     if key.get("site"):
-        return bool(AI_TOKEN_PATHS.match(path)) and ai_token_allows(key["site"])
+        return bool(AI_TOKEN_PATHS.match(path)) and ai_token_allows(key["site"], key.get("env", "main"))
     if access.ai_solution(user):
         return path.startswith("/api/") and not re.match(r"/api/(?:via/[^/]+/)?ai(?:/|$)", path)
     return bool(AI_TOKEN_PATHS.match(path))
 
 
-def ai_token_allows(site):
+def ai_token_allows(site, env="main"):
     """Whether a site's AI key may make this request: its own site's service, its own site's publish, logs and packages
-    as a task, and those tasks' output; never the list of sites, another site, or another server"""
+    as a task, uSync's import where the chat works (env), and those tasks' output; never the list of sites, another site, or another server"""
     path = request.path
     if re.fullmatch(r"/api/term/[A-Za-z0-9_-]+/(?:output|close)", path):
         return True
@@ -13270,6 +13537,8 @@ def ai_token_allows(site):
         return request.method == "POST"
     if path == "/api/term" and request.method == "POST":
         task = request.get_json(silent=True) or {}
+        if task.get("kind") == "usync_import":
+            return task.get("site") == site and (task.get("environment") or "main") == env
         return task.get("kind") == "bulk" and task.get("sites") == [site] and task.get("action") in AI_SITE_ACTIONS
     return False
 AI_CHAT_IDLE = 30 * 60
@@ -13441,7 +13710,8 @@ class AiChat:
         AI_TOKENS.pop(getattr(self, "token", ""), None)
         self.token = secrets.token_urlsafe(32)
         harbor = access.ai_harbor(access.find(cfg, self.user_id) if self.user_id else None)
-        AI_TOKENS[self.token] = {"user": self.user_id, "site": self.site, **({"claude": True} if harbor else {})}
+        self.env = ai_environment(self.site, self.cwd) if self.site else ""
+        AI_TOKENS[self.token] = {"user": self.user_id, "site": self.site, "env": self.env, **({"claude": True} if harbor else {})}
         tool_dir = os.path.join(AI_DIR, self.uid, "bin")
         os.makedirs(tool_dir, mode=0o755, exist_ok=True)
         tool = os.path.join(tool_dir, "harbor-ai")
@@ -13455,7 +13725,7 @@ class AiChat:
         mcp = self.write_mcp()
         claude = os.path.join(AI_BIN, os.path.basename(os.path.realpath(ai_claude())))
         user = access.find(cfg, self.user_id) if self.user_id else None
-        inside = ai_inside_env({"HARBOR_AI_URL": self.url, "HARBOR_AI_SITE": self.site}, self.token, harbor, ai_owner(self.uid))
+        inside = ai_inside_env({"HARBOR_AI_URL": self.url, "HARBOR_AI_SITE": self.site, "HARBOR_AI_ENV": self.env}, self.token, harbor, ai_owner(self.uid))
         argv = [*ai_sandbox(self.uid, self.site, self.cwd, {"TERM": "dumb", **inside}, unit=self.unit, user=user),
                 # By env: systemd-run looks for the program outside the sandbox, where it is not at that path
                 "/usr/bin/env", claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -13478,7 +13748,8 @@ class AiChat:
         name = f".harbor-mcp-{self.unit}.json"
         path = os.path.join(AI_DIR, self.uid, name)
         config = {"mcpServers": {"harbor": {"type": "stdio", "command": "/usr/bin/python3", "args": [AI_MCP_IN],
-                                            "env": {"HARBOR_AI_TOKEN": self.token, "HARBOR_AI_URL": self.url, "HARBOR_AI_SITE": self.site}}}}
+                                            "env": {"HARBOR_AI_TOKEN": self.token, "HARBOR_AI_URL": self.url, "HARBOR_AI_SITE": self.site,
+                                                    "HARBOR_AI_ENV": self.env}}}}
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as out:
             json.dump(config, out)
@@ -13644,7 +13915,7 @@ def api_ai_chat():
     """A site's AI chat: GET what it said after seq (waiting a while for more), POST a message, DELETE ends it (new chat
     with stop: only what it does now is stopped; with forget: deleted, not kept among the earlier chats)"""
     require_ai()
-    data = request.args if request.method == "GET" else (request.get_json(silent=True) or {})
+    data = ai_given()
     env = ai_env(data)
     signed_in = ai_signed_in(env)
     if request.method == "POST":
@@ -13688,7 +13959,7 @@ def api_ai_chat():
         with chat.cond:
             last = lambda: chat.events[-1]["seq"] if chat.events else 0
             if last() <= after and chat.busy:
-                chat.cond.wait_for(lambda: last() > after or not chat.busy, timeout=AI_CHAT_WAIT)
+                chat.cond.wait_for(lambda: last() > after or not chat.busy, timeout=g.get("ai_wait") or AI_CHAT_WAIT)
             events = [event for event in chat.events if event["seq"] > after]
     return jsonify(events=events, busy=bool(chat and chat.busy), installed=bool(ai_claude()), signed_in=signed_in)
 
@@ -13741,6 +14012,12 @@ def ai_images_dir(uid):
     os.chmod(AI_IMAGES, 0o755)
     os.chmod(folder, 0o755)
     return folder
+
+
+def ai_image_path(uid, image):
+    """One of the user's own images by its name, or "" when there is none"""
+    path = os.path.join(AI_IMAGES, uid, str(image or ""))
+    return path if AI_IMAGE_RE.fullmatch(str(image or "")) and os.path.isfile(path) else ""
 
 
 def ai_image_kind(data):
@@ -13826,16 +14103,14 @@ def api_ai_image():
     uid = ai_uid()
     if request.method == "GET":
         image = request.args.get("image", "")
-        if not AI_IMAGE_RE.fullmatch(image):
-            abort(404)
-        path = os.path.join(AI_IMAGES, uid, image)
-        if not os.path.isfile(path):
+        path = ai_image_path(uid, image)
+        if not path:
             abort(404)
         response = send_file(path, mimetype=AI_IMAGE_TYPES[image.rsplit(".", 1)[1]], max_age=86400 * 30)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "default-src 'none'"
         return response
-    data = request.get_json(silent=True) or {}
+    data = ai_given()
     text = str(data.get("data") or "")
     text = text.split(",", 1)[1] if text.startswith("data:") and "," in text else text
     if len(text) > AI_IMAGE_MAX * 4 // 3 + 16:
@@ -13853,7 +14128,7 @@ def api_ai_chats():
     """A site's earlier chats (New chat keeps the one before): GET lists them, POST {id} opens one again in the
     window's place, and the one there goes among the earlier; DELETE removes one ({id}) or all of them"""
     require_ai()
-    data = request.args if request.method == "GET" else (request.get_json(silent=True) or {})
+    data = ai_given()
     site, cwd = ai_folder(data)
     uid = ai_uid()
     if request.method == "GET":
@@ -14799,6 +15074,17 @@ def build_command(data):
                     abort(400, str(exc) + ". Change it in Sync setup.")
             destination = ",".join(destinations)
         return "Sync: " + site, [*harbor_argv("sync_env.sh"), site, source, destination], HARBOR_DIR
+    if kind == "usync_import":
+        site = site_arg(data)
+        environment = data.get("environment") or "main"
+        if site == ADMIN_SITE or environment != "main" and environment not in target_ids(os.path.join(WEB_ROOT, site)):
+            abort(400, "Unknown environment")
+        content = data.get("content") or ""
+        if content not in ("", "export", "import"):
+            abort(400, "Export or import")
+        if content:
+            return content.capitalize() + " content: " + site, ["/usr/bin/python3", HARBOR_COMMAND, "site", "content", content, site, "--environment", environment], HARBOR_DIR
+        return "Import settings: " + site, ["/usr/bin/python3", HARBOR_COMMAND, "site", "import-settings", site, "--environment", environment], HARBOR_DIR
     if kind == "unit_tool":
         site = site_arg(data)
         unit = data.get("unit", "")
@@ -15400,6 +15686,10 @@ def authorize_task(data):
         before = set(target_ids(os.path.join(WEB_ROOT, site)))
         return lambda status: status == 0 and grant(uid, lambda target: [access.grant_environment(target, site, env)
                                                                     for env in set(target_ids(os.path.join(WEB_ROOT, site))) - before])
+    elif kind == "usync_import":
+        # What a publish does at its end, and a sync of settings to it
+        env = data.get("environment") or "main"
+        access.can(user, site, env, "publish") or need(env, "sync_data" if data.get("content") else "sync_settings")
     elif kind in ("data_sync_settings",):
         need(data.get("id") or "main", "sync_setup")
     elif kind == "data_sync":
@@ -17557,7 +17847,7 @@ def sync_diff(site):
     system, named, source, destination, data = sync_diff_args(site)
     sync_same_forget(named.name, source, destination)
     try:
-        return jsonify(files=compare.differences(system, named, source, destination, data), unknown="")
+        return jsonify(files=sync_diff_files(system, named, source, destination, data), unknown="")
     except compare.Unknown as exc:
         return jsonify(files=[], unknown=str(exc))
 
@@ -17571,6 +17861,41 @@ def sync_diff_file(site):
         return jsonify(compare.pair(system, named, source, destination, request.args.get("path") or ""))
     except compare.Unknown as exc:
         return error(str(exc), 400)
+
+
+@app.route("/api/sites/<site>/sync-files")
+def sync_files(site):
+    """The files a sync in the Sync dialog's history changed (?id=): their names and states as it was sent"""
+    if site not in site_dirs():
+        abort(400, "Unknown site")
+    source = data_sync_id(site, request.args.get("source") or "main")
+    kind = request.args.get("kind") or "settings"
+    if kind not in ("settings", "data"):
+        abort(400, "Choose settings or data")
+    if not access.can(me(), site, source, "sync_data" if kind == "data" else "sync_settings"):
+        abort(403, "You do not have access to do this.")
+    from harbor.core.system import System
+    from harbor.environments import history
+    found = history.files_of(System(), site, source, request.args.get("id") or "", ("content", "media") if kind == "data" else ("settings",))
+    return error("Unknown sync", 404) if found is None else jsonify(files=found)
+
+
+@app.route("/api/sites/<site>/sync-history", methods=["DELETE"])
+def sync_history_clear(site):
+    """Clear history… in the Sync dialog's history: the syncs it lists (its source's, of its kind) and their files. Each
+    destination's own last sync stays on its card"""
+    require_admin()
+    if site not in site_dirs():
+        abort(400, "Unknown site")
+    source = data_sync_id(site, request.args.get("source") or "main")
+    kind = request.args.get("kind") or "settings"
+    if kind not in ("settings", "data"):
+        abort(400, "Choose settings or data")
+    from harbor.core.system import System
+    from harbor.environments import history
+    cleared = history.clear(System(), site, source, ("content", "media") if kind == "data" else ("settings",))
+    audit(f"Sync history of {site} · {source} cleared ({kind}, {cleared})")
+    return jsonify(ok=True, cleared=cleared)
 
 
 @app.route("/api/sites/<site>/sync-status")
@@ -17607,7 +17932,7 @@ def sync_status(site):
             found[destination] = {"history": name_history(confirm_history(site, source, destination,
                                                                           history.between(system, site, source, destination, ["settings"], mine), mine))}
     try:
-        recent = recent_syncs(site, source, kinds=("content", "media") if kind == "data" else ("settings",))
+        recent = recent_syncs(site, source, count=50, kinds=("content", "media") if kind == "data" else ("settings",))
     except (OSError, ValueError):
         recent = []
     return jsonify(destinations=found, recent=recent)

@@ -31,7 +31,8 @@ class ConfirmTests(unittest.TestCase):
 
 	def differs(self, system, site, source, destination, kind):
 		self.asked.append((source, destination))
-		return self.answers.get(destination)
+		count = self.answers.get(destination)
+		return count, "" if count is None else f"print {count}"
 
 	def confirm(self, destination, changed, prints=None):
 		history = {"settings": {"last": {"ok": True}, "changed": changed}}
@@ -51,7 +52,7 @@ class ConfirmTests(unittest.TestCase):
 		with mock.patch("harbor.environments.compare.differs", self.differs), mock.patch("harbor.sites.actions.site_named", lambda system, name: name), \
 				mock.patch("harbor.core.system.System", lambda: None):
 			found = self.ns["confirm_history"]("shop.example.com", "main", "stage", history, {"settings": "abc"})
-		self.assertEqual(found, {"settings": {"changed": True, "differs": 4}, "content": {"changed": False}})
+		self.assertEqual(found, {"settings": {"changed": True, "differs": 4, "differs_print": "print 4"}, "content": {"changed": False}})
 
 	def test_the_same_files_are_up_to_date(self):
 		self.answers = {"prod": 0, "stage": 4}
@@ -93,6 +94,20 @@ class ConfirmTests(unittest.TestCase):
 
 
 class DialogTests(unittest.TestCase):
+	def test_each_destination_says_it_is_checked_until_its_status_is_there(self):
+		source = (ROOT / "admin/static/app.js").read_text()
+		opened = source[source.index("function openSyncDialog("):source.index("const syncAsked = ")]
+		before, after = opened.split("syncDialog.showModal();")
+		self.assertIn('className: "sync-status loading"', before)
+		self.assertIn("Checking what differs…", before)
+		# The spinner goes with the answer (applySyncStatus takes the card's .sync-status away), and when there is none
+		self.assertIn("applySyncStatus(true);", after)
+		self.assertIn('".sync-status.loading .diff"', after)
+		self.assertIn('card.querySelector(".sync-status")?.remove();', source)
+		# Another site's answer is not shown: the site is part of what was asked
+		self.assertIn("syncAsked() !== asked", after)
+		self.assertIn("const syncAsked = () => [syncForm.dataset.site,", source)
+
 	def test_what_differs_is_offered_on_a_settings_destination_that_is_not_up_to_date(self):
 		source = (ROOT / "admin/static/app.js").read_text()
 		self.assertIn('if (!current) {', source)
@@ -146,7 +161,7 @@ class PackageTests(unittest.TestCase):
 	def test_its_texts_in_both_languages(self):
 		import re
 		dashboard = (self.PLUGIN / "dashboard.js").read_text()
-		used = set(re.findall(r'#t\("(\w+)"', dashboard)) - {"kind_", "type_"}
+		used = set(re.findall(r'#t\("(\w+)"', dashboard)) - {"kind_", "type_", "by_", "tab_"}
 		# Each type a group, by its name in both languages
 		used |= {f"type_{key}" for key in re.findall(r'\["(\w+)", "icon-[\w-]+"\]', dashboard[dashboard.index("const DIFF_TYPES"):dashboard.index("const diffName")])}
 		used.add("type_templateSettings")
@@ -196,6 +211,89 @@ class ChangesListTests(unittest.TestCase):
 		self.assertEqual(self.where("_publish/wwwroot/css/site.css")["kind"], "stylesheets")
 		self.assertEqual(self.where("site.csproj"), {"kind": "other", "name": "site.csproj", "shown": "site.csproj"})
 
+	def test_history_under_what_changed_is_folded_away(self):
+		"""Its files, open under the changes, looked like more of them. Opened by the user, it is still open back from a file"""
+		draw = (ROOT / "admin/static/app.js").read_text()
+		draw = draw[draw.index("function changesDraw"):draw.index("const historyCall")]
+		self.assertIn('rows.length ? [el("details", { className: "changes-earlier changes-past", open: Boolean(view.earlierOpen)', draw)
+		self.assertIn("view.earlierOpen = event.currentTarget.open", draw)
+		self.assertIn("] : groupRows(earlier)", draw)
+
+	def test_the_sync_dialog_has_its_history(self):
+		"""Each sync opens to the files it changed, asked for with the access the Sync dialog itself needs"""
+		app_js = (ROOT / "admin/static/app.js").read_text()
+		recent = app_js[app_js.index("function renderSyncRecent()"):app_js.index("function syncKindsSaid")]
+		# One way in, not a list and a button for the same
+		self.assertEqual(recent.count("openSyncHistory("), 1)
+		self.assertNotIn('el("table"', recent)
+		app = (ROOT / "admin/app.py").read_text()
+		route = app[app.index("def sync_files(site):"):app.index('@app.route("/api/sites/<site>/sync-status")')]
+		self.assertLess(route.index("access.can(me(), site, source"), route.index("history.files_of("))
+		# Cleared by an administrator alone; what is cleared is in no list, Umbraco's neither
+		route = app[app.index("def sync_history_clear(site):"):app.index('@app.route("/api/sites/<site>/sync-status")')]
+		self.assertLess(route.index("require_admin()"), route.index("history.clear("))
+		listed = app[app.index("def recent_syncs("):app.index("def harbor_api_setup(")]
+		self.assertIn('if entry.get("cleared") or', listed)
+
+	def test_the_button_says_what_it_said_last_at_once(self):
+		"""It said Changes on every draw and turned into History once the server had answered"""
+		import shutil
+		import subprocess
+		if not shutil.which("node"):
+			self.skipTest("node is not installed")
+		app_js = (ROOT / "admin/static/app.js").read_text()
+		code = app_js[app_js.index('const CHANGES_KNOWN'):app_js.index("// Esc in a file's versions goes back to the list")]
+		script = """
+const store = {}, localStorage = { getItem: (key) => store[key], setItem: (key, value) => { store[key] = value; } };
+const userServerOf = () => "", serverContext = "", changesKey = (env) => env.key, el = () => ({});
+const made = () => ({ text: "Changes", querySelector: () => null, append() {} });
+const changesLabel = (button, count, history) => { button.text = !count && history ? "History" : "Changes"; };
+let answer;
+const api = () => new Promise((resolve) => { answer = resolve; });
+""" + code + """
+(async () => {
+	const said = [], site = { name: "shop" }, tick = () => new Promise((resolve) => setImmediate(resolve));
+	for (let round = 0; round < 2; round++) {
+		const button = made();
+		changesCount(site, { key: "main" }, button);
+		await tick();
+		said.push(button.text);
+		answer({ count: 0, history: true });
+		await tick();
+		said.push(button.text);
+	}
+	console.log(said.join(" "));
+})();"""
+		self.assertEqual(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip(), "Changes History History History")
+
+	def test_back_from_a_file_is_where_the_list_was_left(self):
+		"""The list went to its top each time: the next file had to be scrolled to again"""
+		import shutil
+		import subprocess
+		if not shutil.which("node"):
+			self.skipTest("node is not installed")
+		app_js = (ROOT / "admin/static/app.js").read_text()
+		code = app_js[app_js.index("function changesLeaveList"):app_js.index("async function openSyncDiff")]
+		script = """
+const body = { scrollTop: 420 }, classes = new Set(), view = {};
+const $ = () => body, changesDialog = { classList: { contains: (name) => classes.has(name) } };
+""" + code + """
+changesLeaveList(view);
+classes.add("comparing"); body.scrollTop = 0;
+changesLeaveList(view);
+changesReturnToList(view);
+console.log(body.scrollTop);"""
+		self.assertEqual(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip(), "420")
+		for name in ("async function syncDiffFile", "async function changesCompare"):
+			opened = app_js[app_js.index(name):]
+			self.assertLess(opened.index("changesLeaveList(view)"), opened.index('classList.add("comparing")'))
+		# Every way back, Esc's too, as it calls the same
+		backs = [line for line in app_js.splitlines() if "view.back = () =>" in line]
+		self.assertEqual(len(backs), 3)
+		self.assertTrue(all("changesReturnToList(view)" in line for line in backs), backs)
+		dashboard = (ROOT / "nuget/wwwroot/App_Plugins/VNS.Harbor/dashboard.js").read_text()
+		self.assertEqual(dashboard.count("this._diff = { ...this._diff, file: null }"), 1, "only through #backToFiles")
+
 	def test_not_umbraco_is_not_grouped(self):
 		self.assertEqual(self.where("Views/ROOT.cshtml", kind="csharp", running=""), {"kind": "other", "name": "ROOT.cshtml", "shown": "Views/ROOT.cshtml"})
 
@@ -238,7 +336,7 @@ class HistoryTests(unittest.TestCase):
 		self.assertIn('${count || !history.length ? "Changes" : "History"}', app_js)
 		self.assertIn("changesCompare(view, { ...file, state: \"modified\" })", app_js)
 		# Grouped by kind as the changes are (Templates, Partial views …)
-		self.assertIn("grouped.push(...groupRows(earlier));", app_js)
+		self.assertIn("] : groupRows(earlier)", app_js)
 		# Its button stays History when it is opened: what is kept is known before the buttons are counted again
 		load = app_js[app_js.index("async function changesLoad"):app_js.index("function changesSnapshotLabel")]
 		self.assertLess(load.index("view.kept = data.kept || [];"), load.index("changesRecount(view);"))
@@ -333,9 +431,11 @@ class UmbracoStepChecksTests(unittest.TestCase):
 
 
 class HistoryFootTests(unittest.TestCase):
-	def test_history_has_no_exclude(self):
+	def test_exclude_is_in_history_alone_not_among_changes(self):
+		"""Its foot had it among the changes, in the way there: now only in the header where nothing has changed"""
 		app_js = (ROOT / "admin/static/app.js").read_text()
-		self.assertNotIn("changesExcludeButton", app_js)
+		self.assertIn("!view.settings && !count && history.length ? [changesExcludeButton(view, history)] : []", app_js)
+		self.assertEqual(app_js.count("changesExcludeButton("), 2)
 
 
 class PrintsKeptTests(unittest.TestCase):

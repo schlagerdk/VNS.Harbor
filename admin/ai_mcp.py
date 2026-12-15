@@ -30,7 +30,14 @@ def tool(name, description, properties=None, required=()):
 			"inputSchema": {"type": "object", "properties": properties or {}, "required": list(required), "additionalProperties": False}}
 
 
+IMPORT = ("uSync imports the settings in the site's uSync folder now (document types, media types, data types, templates, languages), while it runs: "
+		  "no restart, nobody is logged out, and it takes seconds. Use it each time those files were changed. What could not be imported is told, by name and why.")
+CONTENT = ("the site's content (pages, media, dictionary) worked on as uSync's files while it runs: no restart, nobody is logged out. export writes all of it as it "
+		   "is now to a folder it names; change or add files there; import takes in those changed or added since, and no other, and names each item.")
+CONTENT_ACTION = {"action": {"type": "string", "enum": ["export", "import"]}}
 SITE_TOOLS = [
+	tool("harbor_import_settings", "Umbraco: " + IMPORT + " It is for the site or environment this chat is opened on."),
+	tool("harbor_content", "Umbraco: " + CONTENT + " It is for the site or environment this chat is opened on.", CONTENT_ACTION, ["action"]),
 	tool("harbor_site_task", "Publish, clear the logs of, or check and update the NuGet packages of this site, as its buttons do in Harbor. "
 		 "It runs as a task in Harbor's Processes and waits until it is done; its output is returned. publish_both builds the main site "
 		 "and publishes it to each environment; publish_main publishes the main site only; publish_environments the environments only.",
@@ -48,6 +55,11 @@ SOLUTION_TOOLS = [
 	tool("harbor_service", "Restart, stop or start a site's service (the main site, or an environment by its target or unit), as its card's buttons do.",
 		 {"site": {"type": "string"}, "action": {"type": "string", "enum": ["restart", "stop", "start"]},
 		  "target": {"type": "string", "description": "An environment's target (production, staging, ...)"}, "unit": {"type": "string"}, **SERVER}, ["site", "action"]),
+	tool("harbor_import_settings", "Umbraco: " + IMPORT,
+		 {"site": {"type": "string"}, "environment": {"type": "string", "description": "main (when left out), or an environment's target"}, **SERVER}, ["site"]),
+	tool("harbor_content", "Umbraco: " + CONTENT,
+		 {"site": {"type": "string"}, **CONTENT_ACTION, "environment": {"type": "string", "description": "main (when left out), or an environment's target"}, **SERVER},
+		 ["site", "action"]),
 	tool("harbor_create_site", "Make a new site, as New site does: its folder, service, Apache site, binding and (unless https is false) a certificate. "
 		 "With no server it is made where they may make sites, as New site does (this server, else the first member that lets them).",
 		 {"name": {"type": "string", "description": "The site's name, also its folder (e.g. shop.example.com)"},
@@ -93,6 +105,10 @@ def call_tool(name, args):
 		action = ai_tool.SITE_TASKS[words[0]]
 		action = action[words[1]] if isinstance(action, dict) else action
 		return said(ai_tool.run, json.dumps({"kind": "bulk", "action": action, "sites": [site]}), server)
+	if name == "harbor_import_settings":
+		return said(ai_tool.import_settings, site, os.environ.get("HARBOR_AI_ENV", "") if SITE else str(args.get("environment") or ""), server)
+	if name == "harbor_content":
+		return said(ai_tool.content, str(args.get("action") or ""), site, os.environ.get("HARBOR_AI_ENV", "") if SITE else str(args.get("environment") or ""), server)
 	if name == "harbor_service":
 		argv = [str(args.get("action") or "")]
 		for key in ("target", "unit"):

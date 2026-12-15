@@ -46,7 +46,7 @@ class AiSiteTests(unittest.TestCase):
 			self.assertNotIn("Sign in", again.stdout)
 
 	def test_it_is_told_the_site_and_how_harbor_works_with_it(self):
-		context = lifted("ai_context", service_name=lambda unit: unit, AI_RUN_AS="www-data")["ai_context"]
+		context = lifted("ai_context", "AI_UMBRACO", service_name=lambda unit: unit, AI_RUN_AS="www-data", os=os, harbor_changes_running=lambda cwd: "_publish/")["ai_context"]
 		info = {"kind": "umbraco", "umbraco_version": "18.4.0", "environments": [
 			{"key": "main", "binding": "test.shop.example.com", "unit": "shop.example.com", "state": "active", "path": "shop.example.com"},
 			{"key": "prod", "environment": "Production", "binding": "shop.example.com", "mode": "remote", "host": "prod.example.com"}]}
@@ -57,6 +57,12 @@ class AiSiteTests(unittest.TestCase):
 		self.assertIn("service shop.example.com.service (active)", said)
 		self.assertIn("- Production: https://shop.example.com/ on prod.example.com", said)
 		self.assertIn("Publish in Harbor", said)
+		# An Umbraco site's document types: made, imported without a restart and usable, by Claude itself. It told the user
+		# to import in the backoffice, and then turned the import on in appsettings.json and restarted the site
+		self.assertIn("/var/www/shop.example.com/_publish/uSync/<version>/", said)
+		self.assertIn("harbor_import_settings", said)
+		self.assertIn("never change appsettings.json or restart the site for it", said)
+		self.assertNotIn("uSync", context("shop.example.com", "/var/www/shop.example.com", {**info, "kind": "html"}))
 		# Nothing of the site known: it still starts
 		self.assertIn("Its kind: unknown.", context("shop.example.com", "/var/www/shop.example.com", {}))
 
@@ -299,6 +305,27 @@ if (list.scrollTop !== list.scrollHeight) throw new Error("a sent message not fo
 				with self.assertRaises(RuntimeError):
 					names["ai_refs"]([{"image": given}])
 
+	@unittest.skipUnless(__import__("shutil").which("node"), "Needs node")
+	def test_images_are_chosen_from_the_computer_also_on_a_phone(self):
+		"""Harbor AI in Umbraco could choose images, the chat in Harbor only take them pasted or dropped"""
+		source = (APP.parent / "static/app.js").read_text()
+		self.assertIn('el("li", {}, tonedButton("Add an image…"', source)
+		choose = source[source.index("const aiImageInput = "):source.index("// Add a file…: the site's folders (Solution AI")]
+		script = """
+const el = (tag, options) => ({ ...options, click() { this.clicks = (this.clicks || 0) + 1; } });
+const run = (fn) => fn(), added = [], aiAddImages = (chat, files) => added.push([chat.site, files.length]);
+let aiChat = { site: "a" };
+""" + choose + """
+aiChooseImages(aiChat);
+aiImageInput.files = [1, 2];
+aiImageInput.onchange();
+// Another chat opened while the images were chosen: not added there
+aiChat = { site: "b" };
+aiImageInput.onchange();
+console.log(JSON.stringify([added, aiImageInput.clicks]));"""
+		done = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+		self.assertEqual(__import__("json").loads(done.stdout), [[["a", 2]], 1])
+
 	def test_a_deleted_chats_images_go_with_it(self):
 		"""Deleting a chat (the one shown, or earlier ones) deletes the images only it held at once; one another chat
 		holds stays, and one never sent stays a day for the message still being written"""
@@ -477,6 +504,11 @@ if (got !== want) throw new Error(got);
 		self.assertFalse(allows("/api/term", body={"kind": "delete_site", "site": "shop.example.com"}))
 		self.assertFalse(allows("/api/term", body={"kind": "bulk", "action": "sync_data", "sites": ["shop.example.com"]}))
 		self.assertFalse(allows("/api/sites/other.example.com/service"))
+		# uSync's import, where the chat works alone: a staging site's chat never imports on the main site
+		self.assertTrue(allows("/api/term", body={"kind": "usync_import", "site": "shop.example.com", "environment": "main"}))
+		self.assertFalse(allows("/api/term", body={"kind": "usync_import", "site": "shop.example.com", "environment": "staging"}))
+		self.assertFalse(allows("/api/term", body={"kind": "usync_import", "site": "other.example.com", "environment": "main"}))
+		self.assertTrue(names["ai_token_allows"]("shop.example.com", "staging") is False)
 		self.assertFalse(allows("/api/sites", "GET"))
 		self.assertFalse(allows("/api/via/test-01/term", body={"kind": "bulk", "action": "both", "sites": ["shop.example.com"]}))
 
@@ -661,8 +693,31 @@ class AiMcpTests(unittest.TestCase):
 		site = self.talk({"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
 						 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "harbor_api", "arguments": {"method": "GET", "path": "/api/me"}}},
 						 site="shop.example.com")
-		self.assertEqual({tool["name"] for tool in site[0]["result"]["tools"]}, {"harbor_site_task", "harbor_service"})
+		self.assertEqual({tool["name"] for tool in site[0]["result"]["tools"]}, {"harbor_site_task", "harbor_service", "harbor_import_settings", "harbor_content"})
 		self.assertTrue(site[1]["result"]["isError"])
+
+	def test_the_import_is_of_the_environment_the_chat_is_on(self):
+		sys.path.insert(0, str(APP.parent))
+		import ai_tool
+		from unittest import mock
+		with mock.patch.object(ai_tool, "run", return_value=0) as run, mock.patch.dict(os.environ, {"HARBOR_AI_SITE": "shop.example.com", "HARBOR_AI_ENV": "staging"}):
+			self.assertEqual(ai_tool.main(["import-settings"]), 0)
+		self.assertEqual(__import__("json").loads(run.call_args[0][0]), {"kind": "usync_import", "site": "shop.example.com", "environment": "staging"})
+
+	def test_content_is_made_as_files_and_never_by_a_restart_or_code_in_a_template(self):
+		"""The import took types alone: to make a page the chat restarted the site, and then ran code from a template"""
+		sys.path.insert(0, str(APP.parent))
+		import ai_tool
+		from unittest import mock
+		with mock.patch.object(ai_tool, "run", return_value=0) as run, mock.patch.dict(os.environ, {"HARBOR_AI_SITE": "shop.example.com", "HARBOR_AI_ENV": "staging"}):
+			for action in ("export", "import"):
+				self.assertEqual(ai_tool.main([action + "-content"]), 0)
+				self.assertEqual(__import__("json").loads(run.call_args[0][0]),
+								 {"kind": "usync_import", "site": "shop.example.com", "environment": "staging", "content": action})
+		said = lifted("AI_UMBRACO")["AI_UMBRACO"].format(running="/srv/shop")
+		self.assertIn("/srv/shop/umbraco/Data/TEMP/VNS.Harbor/content/", said)
+		self.assertIn("harbor_content", said)
+		self.assertIn("Never put code in a template", said)
 
 	def test_harbor_api_calls_harbors_api_alone(self):
 		said = self.talk({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "harbor_api", "arguments": {"method": "GET", "path": "/etc/passwd"}}},

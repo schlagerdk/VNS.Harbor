@@ -1,14 +1,17 @@
 using Microsoft.Extensions.DependencyInjection;
+using Umbraco.Cms.Core.Cache;
 using Umbraco.Cms.Core.Web;
+using Umbraco.Extensions;
 using uSync.BackOffice;
 using uSync.BackOffice.Configuration;
+using uSync.BackOffice.SyncHandlers;
 using uSync.BackOffice.SyncHandlers.Models;
 using uSync.Core;
 
 namespace VNS.Harbor;
 
-/// <summary>What an import did: how many items it changed, and those it could not import, by name and why</summary>
-public sealed record ImportResult(int Changed, int Failed, IReadOnlyList<string> Problems);
+/// <summary>What an import did: how many items it looked at and changed (the first of them by name), and those it could not import, by name and why</summary>
+public sealed record ImportResult(int Processed, int Changed, int Failed, IReadOnlyList<string> Problems, IReadOnlyList<string> Items);
 
 /// <summary>
 /// uSync's own import of one group (Settings, or Content, which takes content, media and dictionary), from the folders
@@ -46,11 +49,19 @@ public static class UsyncImport {
 		// The import saves through Umbraco's services, which want an Umbraco context on this thread
 		using var context = provider.GetRequiredService<IUmbracoContextFactory>().EnsureUmbracoContext();
 		var folders = provider.GetRequiredService<ISyncConfigService>().GetFolders();
-		var actions = provider.GetRequiredService<ISyncService>().StartupImportAsync(folders, false, new SyncHandlerOptions(request.Group), null).GetAwaiter().GetResult();
+		// uSync's own set of handlers as the site has it set up (those turned off stay off), and of them this group's. Not
+		// its StartupImportAsync: that does nothing when it ran before with the same options, until the site restarts
+		var options = new SyncHandlerOptions(provider.GetRequiredService<ISyncConfigService>().Settings.DefaultSet, HandlerActions.Import) { Group = request.Group };
+		var handlers = provider.GetRequiredService<ISyncHandlerFactory>().GetValidHandlers(options);
+		var actions = provider.GetRequiredService<ISyncService>().ImportAsync(folders, false, handlers, options, null).GetAwaiter().GetResult();
+		var processed = 0;
+		var content = false;
 		var changed = 0;
 		var failed = 0;
 		var problems = new List<string>();
+		var items = new List<string>();
 		foreach (var action in actions) {
+			processed++;
 			if (!action.Success) {
 				failed++;
 				if (problems.Count < 20) {
@@ -58,8 +69,15 @@ public static class UsyncImport {
 				}
 			} else if (action.Change > ChangeType.NoChange) {
 				changed++;
+				if (items.Count < 30) {
+					items.Add($"{action.Name} ({action.ItemType}, {action.Change})");
+				}
+				content |= action.ItemType == "IContent";
 			}
 		}
-		return new ImportResult(changed, failed, problems);
+		if (content) {
+			provider.GetRequiredService<DistributedCache>().RefreshAllPublishedSnapshot();
+		}
+		return new ImportResult(processed, changed, failed, problems, items);
 	}
 }

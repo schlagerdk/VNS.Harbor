@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -64,9 +65,45 @@ class HistoryTests(unittest.TestCase):
         # Not on this server: not known
         self.assertIsNone(history.between(self.system, "shop.dk", "main", "production", ["settings"], {})["settings"]["changed"])
 
+    def test_cleared_they_are_gone_from_the_list_but_not_from_the_status(self):
+        files = [{"path": "Views/Home.cshtml", "state": "changed"}]
+        entry = history.record(self.system, "shop.dk", "main", "test", ["settings"], True, {"settings": "a"}, files=files)
+        data = history.record(self.system, "shop.dk", "main", "test", ["content"], True, {"content": "a"}, files=files)
+        before = history.between(self.system, "shop.dk", "main", "test", ["settings"], {"settings": "a"})
+        self.assertEqual(history.clear(self.system, "shop.dk", "main", ("settings",)), 1)
+        self.assertEqual(history.clear(self.system, "shop.dk", "main", ("settings",)), 0)
+        self.assertEqual([bool(item.get("cleared")) for item in history.entries(self.system, "shop.dk")], [False, True])
+        # Its files are gone, the data sync's are not
+        self.assertEqual([item.stem for item in history.files_folder(self.system, "shop.dk").glob("*.json")], [data["files"]])
+        self.assertIsNone(history.files_of(self.system, "shop.dk", "main", entry["files"]))
+        # When it was last synced, and that nothing changed since, is still known
+        after = history.between(self.system, "shop.dk", "main", "test", ["settings"], {"settings": "a"})
+        self.assertEqual(after["settings"]["changed"], before["settings"]["changed"])
+        self.assertEqual(after["settings"]["last"]["time"], before["settings"]["last"]["time"])
+
+    def test_the_files_a_sync_changed_are_kept_with_it(self):
+        files = [{"path": "Views/Home.cshtml", "state": "changed", "kind": "", "name": "", "type": "template", "was": "x", "id": "",
+                  "by": {"who": "Jane Doe", "at": 100, "what": "saved"}}]
+        entry = history.record(self.system, "shop.dk", "main", "test", ["settings"], True, {}, files=files)
+        self.assertEqual(entry["count"], 1)
+        kept = {key: files[0][key] for key in ("path", "state", "kind", "name", "type", "by")}
+        self.assertEqual(history.files_of(self.system, "shop.dk", "test", entry["files"]), [kept])
+        # Only a site it went from or to, and only an id
+        self.assertIsNone(history.files_of(self.system, "shop.dk", "production", entry["files"]))
+        self.assertIsNone(history.files_of(self.system, "shop.dk", "main", "../sync-history"))
+        # Nor a settings sync's to someone who asks for data's
+        self.assertEqual(history.files_of(self.system, "shop.dk", "test", entry["files"], ("settings",)), [kept])
+        self.assertIsNone(history.files_of(self.system, "shop.dk", "test", entry["files"], ("content", "media")))
+        # Nothing changed, and not known
+        self.assertEqual(history.record(self.system, "shop.dk", "main", "test", ["settings"], True, {}, files=[])["count"], 0)
+        self.assertNotIn("count", history.record(self.system, "shop.dk", "main", "test", ["settings"], True, {}))
+        # They go with their sync when it leaves the history
+        with mock.patch.object(history, "KEEP", 1):
+            history.record(self.system, "shop.dk", "main", "test", ["settings"], True, {})
+        self.assertEqual(list(history.files_folder(self.system, "shop.dk").glob("*")), [])
+
     def test_a_harbor_user_is_kept_by_id(self):
         """The admin names them as they are named now: a name set in Profile later shows in the history too"""
-        from unittest import mock
         with mock.patch.dict("os.environ", {"HARBOR_SYNC_WHO": "anna@shop.dk (VNS Harbor)", "HARBOR_SYNC_WHO_ID": "u_anna"}):
             history.record(self.system, "shop.dk", "main", "test", ["settings"], True, {"settings": "a"})
         last = history.between(self.system, "shop.dk", "main", "test", ["settings"], {})["settings"]["last"]

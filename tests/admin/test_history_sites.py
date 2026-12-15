@@ -129,7 +129,7 @@ class HistorySitesTests(unittest.TestCase):
 		through the same calls: never offered to a user (1.0.294)"""
 		source = (ROOT / "admin/static/app.js").read_text()
 		# In its header, small, beside its title: not at its foot beside Accept all changes
-		self.assertIn("const admin = currentUser.admin && !view.since ? [...(clearable ? [changesClearButton(view)] : []),\n\t\t...(view.settings ? [] : [changesOffButton(view)])] : [];", source)
+		self.assertIn("const admin = currentUser.admin && !view.since ? [...(!view.settings && !count && history.length ? [changesExcludeButton(view, history)] : []), ...(clearable ? [changesClearButton(view)] : []),\n\t\t...(view.settings ? [] : [changesOffButton(view)])] : [];", source)
 		self.assertIn('$("#changes-head-actions").replaceChildren(...admin);', source)
 		self.assertIn('<div id="changes-head-actions" class="changes-head-actions"></div>', (ROOT / "admin/templates/index.html").read_text())
 		# Not left after it was cleared: its start alone with nothing changed has nothing to clear
@@ -315,9 +315,10 @@ class ChangesChipsTests(unittest.TestCase):
 
 	def test_a_sites_excludes_are_set_where_its_changes_are_seen(self):
 		"""Exclude…: a site's list in Settings, Changes (also sent to an environment's server), and one file from its
-		versions in Changes; not at the foot of Changes, beside Accept all changes"""
+		versions in Changes; in History's header too, never at the foot of Changes, beside Accept all changes"""
 		source = (ROOT / "admin/static/app.js").read_text()
-		self.assertNotIn("changesExcludeButton", source)
+		foot = source[source.index('$("#changes-actions").replaceChildren('):]
+		self.assertNotIn("changesExcludeButton", foot[:foot.index(");\n")])
 		self.assertIn('tonedButton("Exclude…", "eye-off", "gray"', source[source.index("function excludeButton("):])
 		calls = source[source.index("const excludeCalls = "):source.index("function changesExcludeFile(")]
 		self.assertIn('{ method: "PUT", json: { site, excludes: lines }', calls)

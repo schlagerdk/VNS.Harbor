@@ -18,6 +18,7 @@ public sealed class LoginController(
 	IBackOfficeUserManager users,
 	IBackOfficeSignInManager signIn,
 	IMemoryCache used,
+	IHttpClientFactory clients,
 	ILogger<LoginController> logger): Controller {
 	[HttpGet("/umbraco/vns-harbor/login")]
 	public async Task<IActionResult> Login(string? token, [FromQuery(Name = "return")] string? returnPath) {
@@ -41,6 +42,7 @@ public sealed class LoginController(
 			return Redirect("/umbraco");
 		}
 		await signIn.SignInAsync(user, isPersistent: false);
+		await HarborAi.Open(HttpContext, clients, connection, login.Ai, user.Key, user.Name ?? "", logger);
 		logger.LogInformation("VNS Harbor: {User} logged in to the backoffice from Harbor", login.User);
 		return Redirect(target);
 	}

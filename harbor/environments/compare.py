@@ -11,8 +11,9 @@ upgrade on both). Where both are the same, nothing waits to be synced.
 
 A Windows destination or source is not compared (its share is reached with rclone, file by file): Unknown is raised.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import base64
+import hashlib
 from pathlib import Path
 import re
 import shlex
@@ -21,7 +22,7 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 
 from harbor.core.system import CommandFailed, Stop
-from harbor.environments import settings
+from harbor.environments import saved, settings
 from harbor.environments.sync import CODE_FOLDERS, SETTINGS_FOLDERS, Failed, Sync, synced_paths
 
 # What each uSync folder holds, as the list names it
@@ -146,16 +147,18 @@ def _type(path, kind):
 	return next((key for pattern, key in FOLDERS if pattern.fullmatch(path)), "other")
 
 
-def differences(system, site, source_id, destination, data="", pull=True):
+def differences(system, site, source_id, destination, data="", pull=True, folder=""):
 	"""What a sync from source_id would change on destination, sorted by path: [{path, state, kind, name, type}], state
-	added, changed or deleted there. data: "" for settings, else the kinds merged (content, media, or both, by commas).
-	pull=False: Unknown for a source on another server (it is not copied here for a status)."""
+	added, changed or deleted there, and the id of the item
+	it is in Umbraco and what the destination has of it (was, for print_of); saved.told takes both out. data: "" for settings, else the kinds merged (content, media, or both, by commas).
+	pull=False: Unknown for a source on another server (it is not copied here for a status). folder: the
+	source's files, where a sync has them here already."""
 	if source_id == destination:
 		raise Unknown("The source and destination are the same")
 	if data and not set(data.split(",")) <= set(DATA):
 		raise Unknown("Data is content, media or both")
 	kind, where = _where(system, site, destination)
-	with _source(system, site, source_id, data, pull) as source:
+	with nullcontext(folder) if folder else _source(system, site, source_id, data, pull) as source:
 		mirror, files = synced_paths(source, data)
 		if not mirror:
 			return []
@@ -181,6 +184,7 @@ def differences(system, site, source_id, destination, data="", pull=True):
 		# A text whose lines are the same is no difference: only its line endings (CRLF), a BOM or its last line break
 		# differ, which an editor or a build changes and the diff does not show
 		changed = [item["path"] for item in found if item["state"] == "changed" and not item["path"].startswith("wwwroot/media/")][:MAX_READ]
+		theirs = {}
 		if changed:
 			theirs = _texts(system, kind, where, changed)
 			same = {path for path in changed if theirs.get(path) is not None and _lines(theirs[path]) == _lines(_local(Path(source, path)))}
@@ -188,13 +192,49 @@ def differences(system, site, source_id, destination, data="", pull=True):
 		for item in found:
 			item["kind"], item["name"] = _name(source, item["path"], item["state"] != "deleted")
 			item["type"] = _type(item["path"], item["kind"])
+			item["id"] = saved.file_id(item["path"], _head(Path(source, item["path"])) if item["state"] != "deleted" else b"")
 		# One deleted there by its name there (it is not here to read)
-		gone = [item for item in found if item["state"] == "deleted" and item["kind"]][:MAX_READ]
+		gone = [item for item in found if item["state"] == "deleted"][:MAX_READ]
 		if gone:
-			theirs = _texts(system, kind, where, [item["path"] for item in gone])
+			texts = _texts(system, kind, where, [item["path"] for item in gone])
+			theirs.update(texts)
 			for item in gone:
-				item["name"] = _xml_name(theirs.get(item["path"]))
+				if item["kind"]:
+					item["name"] = _xml_name(texts.get(item["path"]))
+					item["id"] = saved.file_id(item["path"], texts.get(item["path"]))
+		for item in found:
+			item["was"] = _was(item, theirs.get(item["path"]))
 		return sorted(found, key=lambda item: item["path"])
+
+
+def _was(item, data):
+	"""What the destination has of a file that differs, as a value to compare with another destination's: "new" for none,
+	"media" for a media file (told by its name, size and time, never read), "" when it is not known"""
+	if item["state"] == "added":
+		return "new"
+	if item["path"].startswith("wwwroot/media/"):
+		return "media"
+	if data is None:
+		return ""
+	lines = _lines(data)
+	return hashlib.sha256(data if lines is None else lines.encode()).hexdigest()
+
+
+def print_of(files):
+	"""differences' files in one value: two destinations with the same differ in the same files, which hold the same there,
+	so one What differs tells of both. "" when there are none, or when what one holds is not known"""
+	if not files or not all(item["was"] for item in files):
+		return ""
+	return hashlib.sha256("\n".join(f"{item['path']}\0{item['state']}\0{item['was']}" for item in files).encode()).hexdigest()
+
+
+def _head(full):
+	"""The first lines of a file here, b"" when it cannot be read"""
+	try:
+		with open(full, "rb") as stream:
+			return stream.read(2000)
+	except OSError:
+		return b""
 
 
 def _lines(data):
@@ -261,12 +301,13 @@ def _run(system, argv, env=None):
 
 
 def differs(system, site, source_id, destination, kind="settings"):
-	"""How many files a sync of this kind (settings, content or media) would change on destination, 0 when none; None
-	when that cannot be told cheaply (a source on another server, a Windows site, a server that did not answer)"""
+	"""How many files a sync of this kind (settings, content or media) would change on destination, 0 when none, and their
+	print (print_of); (None, "") when that cannot be told cheaply (a source on another server, a Windows site, a server that did not answer)"""
 	try:
-		return len(differences(system, site, source_id, destination, "" if kind == "settings" else kind, pull=False))
+		files = differences(system, site, source_id, destination, "" if kind == "settings" else kind, pull=False)
+		return len(files), print_of(files)
 	except (Unknown, CommandFailed, Stop, OSError):
-		return None
+		return None, ""
 
 
 def _read(system, site, site_id, path):

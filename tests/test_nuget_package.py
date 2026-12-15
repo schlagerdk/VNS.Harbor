@@ -20,6 +20,14 @@ class PackageVersionTests(unittest.TestCase):
         for script in scripts:
             self.assertTrue(script.endswith(f".js?v={version}"), script)
 
+    def test_every_import_is_made_and_of_its_group_alone(self):
+        """uSync's StartupImportAsync does nothing the second time with the same options, so a second sync changed nothing;
+        and the group was given as the name of the set, which turned every handler on (content in a sync of settings)"""
+        source = (NUGET / "UsyncImport.cs").read_text()
+        code = "\n".join(line for line in source.splitlines() if not line.strip().startswith("//"))
+        self.assertNotIn("StartupImportAsync", code)
+        self.assertIn("Settings.DefaultSet, HandlerActions.Import) { Group = request.Group }", code)
+
 
 if __name__ == "__main__":
     unittest.main()

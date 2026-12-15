@@ -21,6 +21,10 @@ public sealed class HarborComposer: IComposer {
 		builder.AddNotificationHandler<PartialViewSavedNotification, HarborSaved>();
 		builder.AddNotificationHandler<ScriptSavedNotification, HarborSaved>();
 		builder.AddNotificationHandler<StylesheetSavedNotification, HarborSaved>();
+		// Who changed a page, a media item or a setting (a document type, a data type …): What differs shows it
+		HarborItems.Register(builder);
+		// Logged out: the Harbor AI session that came with a login from Harbor is over
+		builder.AddNotificationAsyncHandler<UserLogoutSuccessNotification, HarborAiLogout>();
 	}
 }
 

@@ -7,7 +7,7 @@ namespace VNS.Harbor;
 /// <summary>
 /// A one-time command from Harbor, signed as a backoffice login is: base64url(JSON) "." base64url(HMAC-SHA256 of the
 /// first part, keyed with the site's login key). The JSON names the site, the environment, what to do (such as
-/// "import"), its group (Settings or Content), when it expires and a nonce.
+/// "import", or "export-content"), its group (Settings or Content), when it expires and a nonce.
 /// </summary>
 public sealed record HarborCommand(string Site, string Environment, string Action, string Group, long Expires, string Nonce) {
 	public static HarborCommand? Verify(string token, string key, DateTimeOffset now) {

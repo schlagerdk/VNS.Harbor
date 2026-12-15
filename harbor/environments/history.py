@@ -3,6 +3,8 @@ Umbraco shows when each kind was last synced, and what has not been sent yet.
 
   /var/lib/harbor/sites/<site>/sync-history.json   the newest syncs first: when, who, from where to where, what, and
                                                    a fingerprint of each kind as it was sent
+  /var/lib/harbor/sites/<site>/sync-files/<id>.json   the files one of them changed on its destination, as What differs
+                                                   lists them: apart, as the history is read for every status
 
 A fingerprint covers what a sync of that kind takes from its source, as harbor/environments/sync.py does:
   settings  uSync's settings folders and usync.config in each uSync version folder, Views, wwwroot/css, wwwroot/scripts
@@ -17,11 +19,15 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import uuid
 
 from harbor.state.store import read_json, write_json
 
 KINDS = ("settings", "content", "media")
 KEEP = 200
+# The most files kept of one sync (its count is of them all)
+FILES_KEPT = 2000
+FILES_ID = re.compile(r"[0-9a-f]{12}")
 SETTINGS_FOLDERS = ("ContentTypes", "DataTypes", "Languages", "MediaTypes", "MemberTypes", "RelationTypes", "Templates")
 CODE_FOLDERS = ("Views", "wwwroot/css", "wwwroot/scripts")
 VERSION = re.compile(r"v[0-9]+|Root")
@@ -43,8 +49,60 @@ def kinds_of(data):
     return [kind for kind in (data or "").split(",") if kind in ("content", "media")] or ["settings"]
 
 
-def record(system, site, source, destination, kinds, ok, prints, who=""):
-    """One sync to one destination, kept with what was sent"""
+def files_folder(system, site):
+    return path(system, site).parent / "sync-files"
+
+
+def files_of(system, site, here, sync_id, kinds=None):
+    """The files a sync changed on its destination ([{path, state, kind, name, type}], and by: who had made each
+    change, where that was known), for a site it went from or to;
+    None when there is no such sync (of one of the kinds, when given), or it kept none"""
+    if not FILES_ID.fullmatch(sync_id or ""):
+        return None
+    if not any(entry.get("files") == sync_id and here in (entry.get("from"), entry.get("to")) and (not kinds or set(entry.get("kinds", [])) & set(kinds))
+               for entry in entries(system, site)):
+        return None
+    found = read_json(files_folder(system, site) / f"{sync_id}.json")
+    return found if isinstance(found, list) else None
+
+
+def _keep_files(system, site, files):
+    """The files of a sync written by themselves. Their id"""
+    sync_id = uuid.uuid4().hex[:12]
+    write_json(files_folder(system, site) / f"{sync_id}.json",
+               [{**{key: item.get(key, "") for key in ("path", "state", "kind", "name", "type")}, **({"by": item["by"]} if item.get("by") else {})}
+                for item in files[:FILES_KEPT]])
+    return sync_id
+
+
+def _drop_files(system, site, kept):
+    """The files of syncs no longer in the history go with them"""
+    mine = {item.get("files") for item in kept}
+    for old in files_folder(system, site).glob("*.json"):
+        if old.stem not in mine:
+            old.unlink(missing_ok=True)
+
+
+def clear(system, site, here, kinds):
+    """The syncs of these kinds from or to a site gone from its history, with their files. How many. Each is kept as
+    cleared, unseen: when an environment was last synced, and whether something has changed since, is told by it"""
+    found, count = entries(system, site), 0
+    for entry in found:
+        if entry.get("cleared") or here not in (entry.get("from"), entry.get("to")) or not set(entry.get("kinds", [])) & set(kinds):
+            continue
+        entry["cleared"] = True
+        entry.pop("files", None)
+        entry.pop("count", None)
+        count += 1
+    if count:
+        write_json(path(system, site), found)
+        _drop_files(system, site, found)
+    return count
+
+
+def record(system, site, source, destination, kinds, ok, prints, who="", files=None):
+    """One sync to one destination, kept with what was sent; files: what it changed there (compare.differences, from just
+    before it), None when that is not known"""
     entry = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "from": source, "to": destination,
              "kinds": list(kinds), "ok": bool(ok), "who": who or os.environ.get("HARBOR_SYNC_WHO", "")}
     # A Harbor user by id as well: the admin names them as they are named now
@@ -56,7 +114,13 @@ def record(system, site, source, destination, kinds, ok, prints, who=""):
     try:
         target = path(system, site)
         target.parent.mkdir(parents=True, exist_ok=True)
-        write_json(target, [entry, *entries(system, site)][:KEEP])
+        if ok and files is not None:
+            entry["count"] = len(files)
+            if files:
+                entry["files"] = _keep_files(system, site, files)
+        kept = [entry, *entries(system, site)][:KEEP]
+        write_json(target, kept)
+        _drop_files(system, site, kept)
     except OSError as error:
         system.say(f"The sync was not written in Harbor's sync history: {error}")
     return entry

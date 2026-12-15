@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Api.Management.Controllers;
 using Umbraco.Cms.Api.Management.Routing;
 using Umbraco.Cms.Core.Security;
@@ -17,7 +18,7 @@ namespace VNS.Harbor;
 /// </summary>
 [VersionedApiBackOfficeRoute("vns-harbor")]
 [ApiExplorerSettings(GroupName = "VNS Harbor")]
-public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSecurityAccessor security, IHttpClientFactory clients): ManagementApiControllerBase {
+public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSecurityAccessor security, IHttpClientFactory clients, ILogger<HarborApiController> logger): ManagementApiControllerBase {
 	// Administrators, and the users added to the VNS Harbor group
 	private bool Allowed => security.BackOfficeSecurity?.CurrentUser?.Groups.Any(group => group.Alias is HarborGroup.Alias or AdministratorsAlias) == true;
 	private const string AdministratorsAlias = Umbraco.Cms.Core.Constants.Security.AdminGroupAlias;
@@ -37,10 +38,24 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		}
 		var (status, body, redirect, signed) = await Ask(connection, HttpMethod.Get, "site", null);
 		// Reached only when Harbor itself answered (signed): a page from elsewhere (a redirect, a proxy's error) is not
-		// its answer, and the dashboard tells what came instead
+		// its answer. Why goes to the site's log, with Harbor's address, never to the backoffice: it is nothing to its users
 		var reachable = status == 200 && body?.ValueKind == JsonValueKind.Object;
-		return Ok(new { allowed = true, connected = true, harbor = connection.Harbor, reachable, site = reachable ? body : null,
-			answer = reachable ? 0 : status, redirect = reachable ? null : redirect, unsigned = !reachable && status != 0 && redirect is null && !signed });
+		LogUnreachable(connection.Harbor, reachable ? null
+			: status == 0 ? "it did not answer over HTTPS"
+			: redirect is not null ? $"the request was sent on to {redirect}: when the admin site is kept to some addresses, this server's own address must be one of them"
+			: status >= 500 ? $"HTTP {status}: Harbor is restarting or stopped"
+			: !signed ? $"HTTP {status}, not signed with this site's key: something else answers there, or a Harbor older than 1.0.134"
+			: $"Harbor answered HTTP {status}");
+		return Ok(new { allowed = true, connected = true, reachable, site = reachable ? body : null });
+	}
+
+	// The dashboards ask every half minute: a reason is logged when it is new, not each time
+	private static string? unreachable;
+
+	private void LogUnreachable(string harbor, string? reason) {
+		if (Interlocked.Exchange(ref unreachable, reason) != reason && reason is not null) {
+			logger.LogWarning("VNS Harbor: Harbor at {Harbor} could not be reached: {Reason}", harbor, reason);
+		}
 	}
 
 	public sealed record SyncRequest(string Destination, string What);
@@ -82,9 +97,21 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
+	/// <summary>The files a sync from or to this site changed, by name, for its row in History</summary>
+	[HttpGet("synced/{id}")]
+	public async Task<IActionResult> Synced(string id) {
+		var connection = HarborConnection.Read(host);
+		if (!Allowed || connection is null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{12}$")) {
+			return Forbid();
+		}
+		var (status, body, _, _) = await Ask(connection, HttpMethod.Get, "sync-files?id=" + id, null);
+		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
+	}
+
 	/// <summary>Harbor's answer, as Ask gives it: for the Harbor Changes dashboard</summary>
-	internal static async Task<(int Status, JsonElement? Body)> AskHarbor(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content) {
-		var (status, body, _, _) = await Ask(clients, connection, method, path, content);
+	internal static async Task<(int Status, JsonElement? Body)> AskHarbor(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content,
+		IReadOnlyDictionary<string, string>? headers = null, int seconds = 15) {
+		var (status, body, _, _) = await Ask(clients, connection, method, path, content, headers, seconds);
 		return (status, body);
 	}
 
@@ -95,17 +122,21 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 	/// answered: its X-Harbor-Signature is an HMAC-SHA256 with this site's token over the nonce sent here and the answer's
 	/// bytes, so a page from elsewhere (a proxy's error, another server's JSON) or an earlier answer is never taken.
 	/// A redirect is not followed: where it pointed is told.</summary>
-	private static async Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content) {
+	private static async Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(IHttpClientFactory clients, HarborConnection connection, HttpMethod method, string path, object? content,
+		IReadOnlyDictionary<string, string>? headers = null, int seconds = 15) {
 		using var message = new HttpRequestMessage(method, connection.Harbor.TrimEnd('/') + "/api/harbor/v1/" + path);
 		message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.Token);
 		var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
 		message.Headers.Add("X-Harbor-Nonce", nonce);
+		foreach (var (name, value) in headers ?? new Dictionary<string, string>()) {
+			message.Headers.Add(name, value);
+		}
 		if (content is not null) {
 			message.Content = new StringContent(JsonSerializer.Serialize(content), Encoding.UTF8, "application/json");
 		}
 		try {
 			using var client = clients.CreateClient("VNS.Harbor");
-			client.Timeout = TimeSpan.FromSeconds(15);
+			client.Timeout = TimeSpan.FromSeconds(seconds);
 			using var response = await client.SendAsync(message);
 			var bytes = await response.Content.ReadAsByteArrayAsync();
 			var status = (int)response.StatusCode;

@@ -2,6 +2,42 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.0] - 2026-12-15
+
+### Added
+- Harbor AI in Umbraco: the site's AI chat as a tab of its own in the Content section, always at the right of Harbor Sync. It is the same chat as Ask AI in Harbor, on your own Claude, in the same sandbox: ask, stop, start a new chat, and open or delete the earlier ones. The steps Claude takes are gathered to one line that folds out. A message being written is still there after a visit to another section or a reload, until it is sent or the browser tab is closed. Images are added to a message as in Harbor (a screenshot pasted, images dropped in or chosen with Image), and so are the site's files, whole or the lines marked (File). Needs the next VNS.Harbor package.
+- It is off until it is turned on, for each environment, in Backoffice login…: Through Harbor (only when you opened Umbraco with the Backend button, for up to 12 hours or until you log out) or Any login (also when you log in to Umbraco itself, once you have come from Harbor). Not offered for an environment that runs as Production, on a locked site, or for an environment on another server.
+- Only the Harbor user's own Umbraco user sees the tab: other Umbraco users do not, administrators neither. Harbor checks every message: the choice, the login, and that the Harbor user still has AI on the site. Backoffice login… lists who is linked, each with Unlink, which closes it at once.
+- Ask AI and Solution AI have Add an image… beside Add a file…: images chosen from your computer or phone, as well as pasted or dropped in. It is there on a phone too.
+- AI on an Umbraco site makes document types, data types and templates ready to use in one go: it changes uSync's files and has uSync import them while the site runs, with Harbor's own import (harbor-ai import-settings, and a tool of its own, shown in Processes as Import settings). It told you to import in the backoffice, and, asked to do it, turned the import on in appsettings.json and restarted the site, which logged everyone out. It also allows a new type where its like is allowed and gives a property another alias than its type's. An import is refused where Umbraco does not write what is saved to uSync's files, as it could undo what was saved.
+- AI on an Umbraco site makes and changes content while the site runs too: pages, media items and dictionary texts. uSync exports the content as it is now to a folder of its own, the AI changes or adds files there, and only those are imported (harbor-ai export-content and import-content, and a tool of their own, shown in Processes as Export content and Import content). What someone saved in Umbraco in the meantime is not overwritten. It restarted the site to import a page, or ran code from a template, which it is now told never to do. Needs the next VNS.Harbor package.
+- What differs says who last changed each file at the source, and when, in Harbor and in the dashboard in Umbraco. Templates, partial views, scripts and stylesheets as the site's Changes has them (saved in Umbraco by whom, with a publish, synced), for a source on this server. Pages, dictionary items, media and settings (document types, data types, languages …) as the site's Umbraco tells it, from the next VNS.Harbor package on and for what is changed from then on. A sync takes the names along.
+- What differs for all environments at once in Umbraco, beside Sync settings to all and Sync data to all, where they all differ in the same files and hold the same of them. It can be synced to all from there. Needs the next VNS.Harbor package.
+- A sync in Harbor Sync's History in Umbraco opens to the files it changed there, grouped by what they are, each with its name, who had changed it and when, and whether it was new, changed or deleted (not what it held). Show files and Hide files on its row do it, always in sight, and Hide files is under a long list too. Harbor keeps them with each sync from now on. Needs the next VNS.Harbor package.
+- The Sync dialog has Sync history in place of its list of recent syncs: every sync kept of that kind (the last 50), each folding out to the files it changed, with who had changed each. Clear history… there (an administrator's) empties the list, in Umbraco too; each destination still says when it was last synced.
+- A site's History has Exclude… beside Clear history…, the same list as in Settings, Changes.
+
+### Changed
+- Backoffice login… names the environment it is for, and its field has a label.
+- Harbor Sync in Umbraco says in a line that Harbor cannot be reached and that it tries again by itself, as Harbor Changes does. Harbor's address and the reason are no longer shown to Umbraco's users: they are in the site's log. Needs the next VNS.Harbor package.
+- Changes: the files with earlier versions, under what changed, are folded away under a line with Show history and their count: open, they looked like more changes. With nothing changed they are the list itself, as before.
+- The Harbor Sync tab in Umbraco is there at once with the others, with a spinner until Harbor has answered, instead of coming a moment later. On a site without a sync it stays away, as the browser remembers it. Needs the next VNS.Harbor package.
+- Harbor Sync and Harbor Changes in Umbraco use the full width, as its other pages do. Harbor Sync has two tabs: Sync, and History with the newest 50 syncs (10 before), each with the address it went to, as two environments can have one name. Needs the next VNS.Harbor package.
+- Harbor Changes in Umbraco no longer says when the history started; since when its files are listed is said only after an Accept of them all. A file's first version there is called Original file, not History started · New. Needs the next VNS.Harbor package.
+- A sync that went well in Umbraco counts down in a ring and closes by itself, with Keep open and Close beside each other: the link said Cancel, which read as if it undid the sync. Needs the next VNS.Harbor package.
+
+### Fixed
+- Settings synced to a site, or brought by a publish, are imported every time: the VNS.Harbor package had uSync import them once, and from the second time until the site restarted it answered 0 items changed and did nothing. Needs the next VNS.Harbor package; with an older one, Harbor now says so when nothing changed.
+- An import of settings takes settings alone, by what is turned on in the site's uSync: it also imported content and media that lay in the site's uSync folder, also where they were turned off, which could put older content back. Needs the next VNS.Harbor package.
+- A file left out with Exclude… and taken in again had a version Left out by the site · deleted in Changes, in Harbor and in Umbraco, and Roll back… to it removed the file from the site. Being left out is no longer a version, and a file is never removed for having been left out: what it is now is compared with the version before. A file that is left out cannot be rolled back, as what it is now would not be kept.
+- A site's Changes button said Changes each time its card was drawn, and turned into History a moment later: it says what it said last from the start. One of an environment on another server says History too, where only earlier versions are kept.
+- Back from a file in What differs (Harbor's and Umbraco's) and in Harbor's Changes went to the top of the list: it is where it was left. Umbraco's needs the next VNS.Harbor package.
+- The Sync dialog, for settings and data, showed nothing while it asked each destination's status, so What differs came into the card a moment later without a word. Each destination has a spinner there meanwhile (Checking what differs…), and says so if it could not be checked.
+- A file opened in What differs said destination → source, as if it was synced that way: it says Sync source → destination.
+- The scrollbar beside a file's lines in Umbraco (What differs and Harbor Changes) could not be seen, only an empty strip. Needs the next VNS.Harbor package.
+- A new or deleted file's lines in Umbraco had an empty column of line numbers at their left: only the numbers there are have one. Needs the next VNS.Harbor package.
+- The Sync dialog closed and opened for another site at once could show the first site's status, when that answer came last.
+
 ## [1.5.2] - 2026-12-14
 
 ### Fixed

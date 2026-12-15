@@ -218,8 +218,9 @@ def encode(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def login_link(system, name, environment="main", who="", now=None):
-    """A one-time link that logs the environment's chosen Umbraco user in to the backoffice"""
+def login_link(system, name, environment="main", who="", now=None, ticket=""):
+    """A one-time link that logs the environment's chosen Umbraco user in to the backoffice. ticket: for a Harbor AI session
+    there (harbor/umbraco/ai.py), which the site gives back to Harbor"""
     site = site_named(system, name)
     user = backoffice_user(system, site.name, environment)
     if not user:
@@ -238,7 +239,7 @@ def login_link(system, name, environment="main", who="", now=None):
         connect(system, site.name, environment)
     now = time.time() if now is None else now
     payload = encode(json.dumps({"site": site.name, "environment": environment, "user": user, "exp": int(now) + LIFETIME,
-                                 "nonce": secrets.token_hex(16)}, separators=(",", ":")).encode())
+                                 "nonce": secrets.token_hex(16), **({"ai": ticket} if ticket else {})}, separators=(",", ":")).encode())
     signature = encode(hmac.new(keys["login_key"].encode(), payload.encode(), hashlib.sha256).digest())
     log = system.path(f"{STATE}/{site.name}/backoffice-logins.log")
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -260,12 +261,15 @@ def command_token(keys, site, environment, action, group, now=None):
     return f"{payload}.{encode(hmac.new(keys['login_key'].encode(), payload.encode(), hashlib.sha256).digest())}"
 
 
-def usync_import(system, name, environment, groups=("Settings",), label="", opener=None, sleep=time.sleep, wait=IMPORT_WAIT, ready_wait=0):
+def usync_import(system, name, environment, groups=("Settings",), label="", opener=None, sleep=time.sleep, wait=IMPORT_WAIT, ready_wait=0, names=False, action="import"):
     """uSync on an environment imports what was just synced to it, while it runs: the VNS.Harbor package there imports
     each group in turn (Settings, then Content for content, media and dictionary), as uSync's Import button does.
     True when it did, False when uSync could not import everything (told), None when it cannot be asked: the package
     there is older or missing, uSync is not there, or the site is not reached (told), so the caller does as before.
-    ready_wait: seconds to wait for a site that was just started to answer (after a publish)."""
+    ready_wait: seconds to wait for a site that was just started to answer (after a publish).
+    names: each item changed is told by its name, for who made the change to see that it is among them.
+    action: import (a group from the site's uSync folder), or export-content and import-content (its content as files in
+    a folder of its own, for Harbor's AI: content())."""
     import urllib.error
     import urllib.request
     site = site_named(system, name)
@@ -298,7 +302,7 @@ def usync_import(system, name, environment, groups=("Settings",), label="", open
         waited = 0
         while True:
             try:
-                return ask("/umbraco/vns-harbor/import", "POST", {"X-Harbor-Command": command_token(keys, site.name, environment, "import", group)})
+                return ask("/umbraco/vns-harbor/import", "POST", {"X-Harbor-Command": command_token(keys, site.name, environment, action, group)})
             except urllib.error.HTTPError as error:
                 if error.code not in (502, 503, 504) or waited >= ready_wait:
                     raise
@@ -321,7 +325,10 @@ def usync_import(system, name, environment, groups=("Settings",), label="", open
                 pass
             error.close()
             if error.code == 409 and reason:
-                system.warn(f"{label}: uSync could not import there: {reason}")
+                system.warn(f"{label}: uSync could not {'export' if action == 'export-content' else 'import'} there: {reason}")
+            # A package from before these two refuses them
+            if error.code == 401 and action != "import":
+                system.warn(f"{label}: its VNS.Harbor package is older and cannot do this: update the package and publish.")
             return None
         except (OSError, ValueError) as error:
             system.warn(f"{label}: {base} was not reached to import there: {getattr(error, 'reason', error)}")
@@ -345,16 +352,70 @@ def usync_import(system, name, environment, groups=("Settings",), label="", open
             waited += 2
         what = "settings" if group == "Settings" else "content, media and dictionary"
         if found.get("state") == "failed":
-            system.warn(f"{label}: uSync could not import the {what}: {found.get('error') or 'see its log in the backoffice'}")
+            system.warn(f"{label}: uSync could not {'export' if action == 'export-content' else 'import'} the {what}: {found.get('error') or 'see its log in the backoffice'}")
             return False
         changed, failed = int(found.get("changed", 0)), int(found.get("failed", 0))
+        if action == "export-content":
+            system.say(f"{label}: uSync exported the {what}: {int(found.get('processed', 0))} files ({found.get('seconds', 0)} s), "
+                       f"in {running_folder(system, site, environment)}/{CONTENT_FOLDER}")
+            for problem in found.get("problems") or []:
+                system.warn(f"{label}: {problem}")
+            continue
         system.say(f"{label}: uSync imported the {what}: {changed} item{'' if changed == 1 else 's'} changed"
                    + (f", {failed} not imported" if failed else "") + f" ({found.get('seconds', 0)} s)")
+        for item in (found.get("items") or []) if names else []:
+            system.say(f"{label}: changed {item}")
+        if not changed and not failed and "processed" not in found:
+            system.warn(f"{label}: its VNS.Harbor package is older, and imports the settings only once until the site restarts. If something should have "
+                        "changed: restart it and import again, or update the package and publish.")
         if failed:
             for problem in found.get("problems") or []:
                 system.warn(f"{label}: {problem}")
             return False
     return True
+
+
+def import_settings(system, name, environment="main"):
+    """The settings in an environment's uSync folder (document types, data types, templates) imported while it runs, after
+    its files were changed there: what Harbor's AI asks for. Refused where Umbraco does not write what is saved in the
+    backoffice to those files, as they may be older than the site then and the import would undo what was saved"""
+    site = site_named(system, name)
+    if not runs_package(system, site, environment):
+        raise Stop(f"{site.name} ({environment}) does not run the VNS.Harbor package: import in uSync in its backoffice.")
+    saved = re.findall(r'"ExportOnSave"\s*:\s*"([^"]*)"', read_remote(system, site, environment, "appsettings.json"))
+    if saved and saved[-1].lower() not in ("all", "settings"):
+        raise Stop(f"uSync on {site.name} ({environment}) does not write what is saved in the backoffice to its files (ExportOnSave), so they may be "
+                   "older than the site: nothing was imported. Change the main site and sync its settings, or import in uSync in the backoffice.")
+    step = f"Import the settings of {site.name}" + (f" ({environment})" if environment != "main" else "")
+    system.plan([step])
+    system.step(step)
+    done = usync_import(system, site.name, environment, ("Settings",), label=site.name if environment == "main" else f"{site.name} ({environment})", ready_wait=60, names=True)
+    if done is None:
+        raise Stop("Nothing was imported: uSync there could not be asked (the site is not answering, an import runs already, or it has no uSync).")
+    if not done:
+        raise Stop("Not everything was imported: see above.")
+
+
+# Where the package exports a site's content to for Harbor's AI (UsyncContent.Folder), in the folder the site runs from
+CONTENT_FOLDER = "umbraco/Data/TEMP/VNS.Harbor/content"
+
+
+def content(system, name, action, environment="main"):
+    """An environment's content (pages, media, dictionary) worked on as files while it runs, what Harbor's AI asks for:
+    export writes it as it is now to a folder of its own, import takes in the files changed or added there since. The
+    site's uSync folder is not used: its content may be old, or kept for a sync"""
+    site = site_named(system, name)
+    if not runs_package(system, site, environment):
+        raise Stop(f"{site.name} ({environment}) does not run the VNS.Harbor package: make the change in its backoffice.")
+    label = site.name if environment == "main" else f"{site.name} ({environment})"
+    step = f"{'Export' if action == 'export' else 'Import'} the content of {label}"
+    system.plan([step])
+    system.step(step)
+    done = usync_import(system, site.name, environment, ("Content",), label=label, ready_wait=60, names=True, action=f"{action}-content")
+    if done is None:
+        raise Stop(f"Nothing was {action}ed: uSync there could not be asked (see above, or the site is not answering, an import runs already, or it has no uSync).")
+    if not done:
+        raise Stop(f"Not everything was {action}ed: see above.")
 
 
 def import_after_publish(system, name):

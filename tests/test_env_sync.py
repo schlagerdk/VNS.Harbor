@@ -83,7 +83,9 @@ class SyncTests(Base):
         self.assertEqual(self.snapshot(), legacy_files)
         # What was sent accepted in Changes after it (no step of the script's): tested on its own
         recorded = [command[len("sshpass -e "):] if command.startswith("sshpass -e ") else command for command in system.commands
-                    if command.startswith(("rsync ", "ssh ", "sshpass ")) and "accept-synced" not in command]
+                    if command.startswith(("rsync ", "ssh ", "sshpass ")) and "accept-synced" not in command
+                    # What it changes, listed for its history before it (nothing is sent)
+                    and "--out-format=" not in command]
         # The fake programs wrote their arguments with printf %q
         # The same commands; harbor takes the environments in the order the site's page lists them (by binding), the
         # script took them by id
@@ -113,6 +115,26 @@ class SyncTests(Base):
         self.assertIn("uSync/v17/ContentTypes", accepted[0])
         _, system = self.compare("main", "staging", "--dry-run")
         self.assertFalse([command for command in system.commands if "accept-synced" in command])
+
+    def test_the_files_it_changed_are_kept_with_it(self):
+        """History in Umbraco opens a sync to what it changed there: asked before it, as after it nothing differs"""
+        folder = self.folder / "var/lib/harbor/sites/shop.dk"
+        self.compare("main", "staging", "--dry-run")
+        self.assertFalse((folder / "sync-files").exists())
+        key = "11111111-1111-1111-1111-111111111111"
+        (self.web / "shop.dk/_publish/uSync/v17/ContentTypes/page.config").write_text(f'<ContentType Key="{key}" Alias="page"><Info><Name>Page</Name></Info></ContentType>')
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "saved-items.json").write_text(json.dumps({"main": {key: {"who": "Jane Doe", "at": 100, "what": "saved", "kind": "settings"}}}))
+        self.compare("main", "staging")
+        entry = json.loads((folder / "sync-history.json").read_text())[0]
+        files = json.loads((folder / f"sync-files/{entry['files']}.json").read_text())
+        self.assertEqual(entry["count"], len(files))
+        # With who had made the change, as What differs said before it
+        self.assertEqual([(item["name"], item["by"]["who"]) for item in files if item.get("by")], [("Page", "Jane Doe")])
+        states = {item["path"]: item["state"] for item in files}
+        self.assertEqual(states["uSync/v17/ContentTypes/item.config"], "added")
+        self.assertEqual(states["uSync/v17/ContentTypes/old.config"], "deleted")
+        self.assertNotIn("uSync/v17/Content/item.config", states)
 
     def test_a_dry_run_and_one_environment(self):
         result, system = self.compare("main", "staging", "--dry-run")

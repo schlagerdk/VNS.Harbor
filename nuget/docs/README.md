@@ -5,6 +5,7 @@ VNS Harbor for Umbraco 18. Its versions follow Umbraco's: its first three number
 - **Log in from Harbor:** the Backend button in the Harbor admin opens the site's backoffice already logged in, with no Umbraco password stored or sent.
 - **Sync from the backoffice:** the dashboard sends this site's settings and data to its other environments (Development, Test, Staging, Production) through Harbor, and shows each step as it runs. What differs shows, file by file, what a sync would change before it is started.
 - **Changes in Settings:** what has changed in the site's templates, partial views, scripts and stylesheets, each file's versions, and a way back for each.
+- **Harbor AI:** the site's AI chat from Harbor as a tab in the Content section, for the Harbor user's own Umbraco user alone, when it is turned on.
 
 ## Installation
 
@@ -58,14 +59,16 @@ something to one of its environments or receive something from one. From there a
 - see on each environment, and in a sync as it runs, which way it goes (such as Production → Staging)
 - see **What differs** on an environment before syncing: the files a sync would add, change or delete there, grouped
   by what they are (templates, partial views, document types, data types, content, media …), each opened beside what
-  the environment has now. Looking changes nothing, and the sync can be started from there.
+  the environment has now, with who last changed it here and when, where Harbor knows. Looking changes nothing,
+  and the sync can be started from there.
 - confirm every sync before it starts: what it does there and how many files differ
 - follow the sync's steps as Harbor runs them, and see the files it sent once it is done
 - see, for each environment, when settings, content and media were last synced there, and whether this site has
   changed since (Changes not synced). An environment that already has what a sync would send is up to date, however
   it got there.
 - on a site that receives, see the same for the environments that sync to it (Receives from)
-- see the newest syncs from and to this site: when, which way, what, who started them and whether they worked
+- see the newest syncs from and to this site on the **History** tab: when, which way, to which address, what, who started them and whether they worked,
+  and each opened to the files it changed there with **Show files**
 
 Data waits for the settings only when the content or media that changed uses settings that have changed since
 they were synced there: a page on a new template, or a document type or data type that a changed page uses (also
@@ -89,7 +92,8 @@ The dashboard first checks that the site can reach Harbor's address over HTTPS.
 - **The site is on the same server as Harbor:** the connection is local.
 - **The site is on another server:** that server must be able to reach the Harbor admin over HTTPS.
 
-If Harbor cannot be reached, the dashboard says so and the sync buttons stay off.
+If Harbor cannot be reached, the dashboard says so and tries again by itself. The reason is in the site's log, not in the
+backoffice.
 
 ## Harbor Changes
 
@@ -109,9 +113,32 @@ A sync accepts the files it sent, on this site and on each environment it reache
 what the sites hold. The site's other changes stay listed. Harbor administrators see every file's versions in the
 Harbor admin, also those accepted at once.
 
+## Harbor AI
+
+**Harbor AI** is a tab in the Content section, at the right of Harbor Sync: the chat with Claude about this site, the same
+as Ask AI in the Harbor admin. Claude runs in Harbor, in the site's folder, for the Harbor user who is logged in. The site
+only passes the words on.
+
+Paste a screenshot into the message, drop images in, or choose them with **Image**. **File** adds one of the site's files,
+whole or the lines you mark. What is written is kept for the browser tab while you visit another section.
+
+On a site with uSync it makes and changes document types, data types and templates, and also pages, media items and
+dictionary texts, while the site runs: uSync imports only what it changed, without a restart. An item someone saved in
+Umbraco in the meantime is not overwritten.
+
+It is off until a Harbor administrator turns it on for the environment, in **Backoffice login…** in Harbor:
+
+- **Through Harbor**: only for a login that came from Harbor's Backend button, for up to 12 hours or until logging out.
+- **Any login**: also for an ordinary login as the Umbraco user who came from Harbor before. Whoever can log in as that
+  user then has that Harbor user's AI on the site, so use a personal user with two-factor login.
+
+No other Umbraco user sees the tab, administrators neither, and Harbor refuses their calls. It is not offered for an
+environment that runs as Production or that is on another server than Harbor.
+
 ## Requirements
 
 - Umbraco 18.3.1 or newer, .NET 10
+- uSync, for the syncs and for Harbor AI's changes to types and content. Without it the rest works.
 - A site published by VNS Harbor, so that `vns-harbor.json` is there
 
 ## License

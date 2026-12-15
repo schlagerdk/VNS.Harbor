@@ -1478,16 +1478,65 @@ dialog label.type-card.needs-server:hover:not(:where(:disabled, .disabled, .off)
 .sync-choice.up-to-date, .sync-choice.settings-behind { opacity: .6; cursor: not-allowed; }
 /* What differs: what a sync would change there, opened from the card */
 .sync-status-row.diff { margin-top: 6px; }
+/* While it is asked: a spinner in the button's place, as high as it, so the card keeps its height */
+.sync-status.loading .diff { min-height: 26px; color: var(--muted); }
+.sync-status.loading .activity-spinner { flex: none; box-sizing: border-box; }
 /* Its files under the name of what they are (Templates, Document types, Content …), each with how many */
 .sync-diff-groups { display: grid; gap: 8px; }
 .sync-diff-type { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .sync-diff-type:first-child { margin-top: 0; }
-/* Changes: the files with earlier versions, under what changed, set apart from it */
-.changes-earlier { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text); font-size: 13px; font-weight: 600; }
-.changes-earlier .ico { width: 15px; height: 15px; color: var(--muted); }
-.changes-earlier .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 11px; text-align: center; }
-.changes-earlier + .sync-diff-type { margin-top: 0; }
+/* Who last changed it, over when: at the right, beside its state; on a phone narrow enough for the name to show */
+.sync-diff-by { display: grid; flex: none; max-width: 260px; text-align: right; }
+.sync-diff-by strong, .sync-diff-by small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-diff-by strong { font-size: 12.5px; font-weight: 600; }
+.sync-diff-by small { color: var(--muted); font-size: 11.5px; }
+@media (max-width: 640px) { .sync-diff-by { max-width: 130px; } }
+/* Changes: the files with earlier versions, folded away under what changed */
+.changes-earlier { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .02); }
+.changes-earlier summary { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 12px; border-radius: 10px; color: var(--text); cursor: pointer; list-style: none; }
+.changes-earlier summary:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+.changes-earlier summary::-webkit-details-marker { display: none; }
+.changes-earlier summary .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
+.changes-earlier summary::after { content: "›"; color: var(--muted); font-size: 16px; line-height: 1; transition: transform .15s; }
+.changes-earlier[open] summary::after { transform: rotate(90deg); }
+.changes-earlier-text { display: grid; flex: 1; min-width: 0; }
+.changes-earlier-text strong { font-size: 13px; font-weight: 600; }
+.changes-earlier-text small { color: var(--muted); font-size: 12px; }
+.changes-earlier summary .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 11px; font-weight: 700; text-align: center; }
+/* The open one stands out: its edge and head in blue, the head staying in sight while its files are scrolled past,
+   and its files a quiet list on a darker ground, not more cards like the ones around it. The head covers what goes
+   under it, so its colour is opaque; -16px: up over the body's own padding */
+.changes-earlier[open] { border-color: color-mix(in srgb, var(--blue) 55%, transparent); background: rgba(0, 0, 0, .22); }
+.changes-earlier[open] > summary { position: sticky; top: -16px; z-index: 1; border-bottom: 1px solid color-mix(in srgb, var(--blue) 35%, transparent); border-radius: 9px 9px 0 0;
+	background: color-mix(in srgb, var(--blue) 16%, var(--panel)); }
+.changes-earlier[open] > summary:hover:not(:where(:disabled, .disabled, .off)) { background: color-mix(in srgb, var(--blue) 22%, var(--panel)); }
+.changes-earlier[open] > summary::after { color: var(--blue); }
+.changes-earlier > .sync-diff-groups { gap: 4px; padding: 14px 14px 10px 39px; }
+.changes-earlier > .sync-diff-groups .sync-diff-type { margin-top: 12px; }
+.changes-earlier > .sync-diff-groups .sync-diff-type:first-child { margin-top: 0; }
+.changes-earlier > .sync-diff-groups .changes-list { border: 0; border-radius: 0; }
+.changes-earlier > .sync-diff-groups .changes-row { padding-left: 0; padding-right: 0; }
+.changes-earlier > .sync-diff-groups .changes-file { padding-left: 0; }
+@media (max-width: 560px) { .changes-earlier > .sync-diff-groups { padding-left: 14px; } }
 .sync-diff-type .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--text); text-align: center; letter-spacing: 0; }
+/* Changes' history: a line across under what changed, with a small blue button on it; open, its files under it without a
+   card around them */
+.changes-earlier.changes-past, .changes-earlier.changes-past[open] { margin-top: 18px; border: 0; background: none; }
+.changes-past > summary, .changes-past[open] > summary { position: static; justify-content: center; gap: 14px; padding: 0; border: 0; background: none; }
+.changes-past > summary:hover:not(:where(:disabled, .disabled, .off)), .changes-past[open] > summary:hover:not(:where(:disabled, .disabled, .off)) { background: none; }
+.changes-past > summary::before, .changes-past > summary::after, .changes-past[open] > summary::after { content: ""; flex: 1; height: 1px; background: var(--line); transform: none; }
+.changes-past-open { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid color-mix(in srgb, var(--blue) 40%, transparent); border-radius: 8px; color: var(--blue); font-size: 13px; font-weight: 600; }
+.changes-past > summary:hover:not(:where(:disabled, .disabled, .off)) .changes-past-open { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.changes-past > summary .ico { width: 14px; height: 14px; color: inherit; }
+.changes-past > summary .ico:last-child { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .15s; }
+.changes-past[open] > summary .ico:last-child { transform: rotate(-90deg); }
+.changes-past-count { color: var(--muted); font-weight: 400; }
+.changes-past > .sync-diff-groups { padding: 14px 0 4px; }
+/* Its rows by air, not lines, each lit as a rounded one; the kinds' names level with their icons */
+.changes-past > .sync-diff-groups .sync-diff-type { padding-left: 12px; }
+.changes-past > .sync-diff-groups .changes-list { display: grid; gap: 2px; overflow: visible; }
+.changes-past > .sync-diff-groups .changes-row { padding: 2px 12px; border: 0; border-radius: 10px; }
+.changes-past > .sync-diff-groups .changes-row .changes-state { padding-right: 0; font-weight: 500; }
 /* The title wraps before the label or check mark at the card's top right, not under it */
 .sync-choice.up-to-date .tc-title { padding-right: 96px; }
 .sync-choice:has(input:checked) .tc-title { padding-right: 18px; }
@@ -1508,26 +1557,28 @@ dialog .sync-settings-first input { flex: none; width: 16px; height: 16px; min-h
 .your-address-in { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(63, 185, 80, .14); color: var(--green); font-size: 12.5px; font-weight: 600; }
 .your-address-in[hidden], .your-address > button[hidden] { display: none; }
 .your-address-in .ico { width: 13px; height: 13px; margin: 0; }
-.sync-recent { margin-top: 14px; font-size: 12px; }
-.sync-recent-title { margin-bottom: 6px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-.sync-recent table { width: 100%; border-collapse: collapse; }
-.sync-recent td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); white-space: nowrap; }
-.sync-recent tr:first-child td { border-top: 0; }
-.sync-recent-result { text-align: right; color: var(--green); }
-.sync-recent tr.failed .sync-recent-result { color: var(--red); }
-/* A phone has no room for the table's five columns: each sync becomes a small block, where to and the result at the top */
-@media (max-width: 560px) {
-	.sync-recent table, .sync-recent tbody { display: block; }
-	.sync-recent tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; padding: 6px 0; border-top: 1px solid var(--line); }
-	.sync-recent tr:first-child { border-top: 0; }
-	.sync-recent td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
-	.sync-recent td:empty { display: none; }
-	.sync-recent td:nth-child(2) { grid-row: 1; grid-column: 1 / 3; font-weight: 600; }
-	.sync-recent td:nth-child(5) { grid-row: 1; grid-column: 3; }
-	.sync-recent td:nth-child(1) { grid-row: 2; grid-column: 1; }
-	.sync-recent td:nth-child(4) { grid-row: 2; grid-column: 2 / 4; }
-	.sync-recent td:nth-child(3) { grid-row: 3; grid-column: 1 / -1; color: var(--muted); }
-}
+.sync-recent { margin-top: 14px; }
+/* The way in to the sync history: one row, all of it a button, blue as what opens something */
+button.sync-history-open { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+	background: rgba(255, 255, 255, .02); color: var(--text); text-align: left; cursor: pointer; }
+button.sync-history-open:hover:not(:where(:disabled, .disabled, .off)) { border-color: color-mix(in srgb, var(--blue) 55%, transparent); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+button.sync-history-open .ico { flex: none; width: 16px; height: 16px; margin: 0; color: var(--blue); }
+/* Sync history: each sync a card that folds out to the files it changed, as Changes' History does */
+.sync-past-list { display: grid; gap: 8px; }
+.sync-past { margin-top: 0; }
+.sync-past summary .ico { color: var(--green); }
+/* One with nothing to fold out: no card, a quiet line level with the cards' text */
+.sync-past-line { display: grid; grid-template-columns: 15px auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 3px 15px 3px 13px; color: var(--muted); font-size: 12px; }
+.sync-past-line .ico { width: 15px; height: 15px; margin: 0; color: var(--green); }
+@media (min-width: 561px) { .sync-past-sub:has(+ :empty) { grid-column: 3 / -1; } }
+.sync-past-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+.sync-past-why { opacity: .8; }
+.sync-past-why:empty { display: none; }
+.sync-past-line.failed .ico, .sync-past-line.failed .sync-past-why { color: var(--red); opacity: 1; }
+.sync-past-kinds { flex: none; font-size: 12px; }
+.sync-past-file { padding: 7px 0; }
+.sync-past-file > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
+@media (max-width: 560px) { .sync-past-line { grid-template-columns: 15px minmax(0, 1fr) auto; row-gap: 0; } .sync-past-sub { grid-row: 2; grid-column: 2 / -1; } .sync-past summary { flex-wrap: wrap; } .sync-past-kinds { flex-basis: 100%; order: 1; padding-left: 27px; } }
 .sync-chip { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--env-tone) 16%, transparent); color: var(--env-tone); font-size: 11px; font-weight: 600; text-transform: capitalize; }
 @media (max-width: 440px) { .sync-choices { grid-template-columns: 1fr; } }
 dialog.newsite .sync-options ~ .hint { margin-top: 12px; }
@@ -3351,6 +3402,15 @@ dialog label.samba-chip:has(input:checked) .ico { display: block; color: var(--b
 .samba-field .hint { margin: 0; font-size: 12px; }
 /* The description after the chips: the same air above it as between the other fields */
 .samba-field + label, .samba-options + label { margin-top: 18px; }
+/* Harbor AI in Umbraco (Backoffice login…): who is linked, a row each with Unlink at its right */
+.umbraco-ai-links { display: grid; gap: 8px; margin-top: 4px; }
+.umbraco-ai-links[hidden] { display: none; }
+.umbraco-ai[hidden] { display: none; }
+.umbraco-ai-link { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px 11px 9px 13px; border: 1px solid var(--line); border-radius: 10px; }
+.umbraco-ai-link > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
+.umbraco-ai-link > span { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.umbraco-ai-link strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
+.umbraco-ai-link small { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .samba-options, .samba-segments { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .samba-segment, .samba-chip { transition: none; } }
 .tool-impact { display: grid; gap: 8px; margin-top: 12px; }

@@ -2795,18 +2795,58 @@ async function backofficeLoginDialog(site, env) {
 	const target = isTarget(env) ? env.target : "main";
 	const url = `/api/sites/${encodeURIComponent(site.name)}/backoffice-user?target=${encodeURIComponent(target)}`;
 	const current = await api(url);
-	const user = await ask({
-		title: "Backoffice login",
-		message: current.package
-			? `The Backend button of ${environmentLabel(site, env)} logs straight in as this Umbraco user, with a link that works once. Leave it empty to open the backoffice's own login.`
+	const field = el("input", { name: "user", value: current.user || "", placeholder: "name@example.com", spellcheck: false });
+	const ai = umbracoAiChoice(site, target, current, field);
+	openFormDialog({ icon: "key", title: `Backoffice login · ${environmentLabel(site, env)}`, ok: "Save",
+		text: current.package
+			? "The Backend button logs straight in as this Umbraco user, with a link that works once. Leave it empty to open the backoffice's own login."
 			: `${siteLabel(site)} does not have the VNS.Harbor package yet. Add it to the project and publish, then the Backend button can log straight in as this Umbraco user.`,
-		value: current.user || "", placeholder: "name@example.com", ok: "Save",
-	});
-	if (user === null) return;
-	await run(async () => {
-		await api(url, { json: { user: user.trim() } });
-		toast(user.trim() ? "The Backend button logs in as " + user.trim() : "The Backend button opens the login");
-	});
+		fields: [el("label", {}, "Umbraco user", field), ...(ai ? [ai.part] : [])],
+		submit: async () => {
+			const user = field.value.trim();
+			await api(url, { json: { user, ...(ai ? { ai: user ? ai.chosen() : "" } : {}) } });
+			toast(user ? "The Backend button logs in as " + user : "The Backend button opens the login");
+		} });
+}
+// Harbor AI in that Umbraco (phase 18): off, only for a login that came from Harbor, or also for the linked user's ordinary
+// login, with what that means; and who is linked, each with Unlink. Only where Harbor offers it (never in Production), and
+// with a user to log in as. What it says follows what is chosen
+const UMBRACO_AI = [["", "Off", "Not in Umbraco"], ["harbor", "Through Harbor", "With the Backend button"], ["any", "Any login", "As the linked user"]];
+const UMBRACO_AI_SAYS = {
+	harbor: "The Harbor AI tab is there for you when you open Umbraco with the Backend button, for up to 12 hours or until you log out. Other Umbraco users never see it.",
+	any: "Also when you log in to Umbraco itself, once you have opened it with the Backend button. Whoever can log in as that Umbraco user then has your AI on this site, also an administrator who resets its password: use a personal user with two-factor login.",
+};
+function umbracoAiChoice(site, target, current, field) {
+	if (!current.package || !current.ai?.offered) return null;
+	const inputs = UMBRACO_AI.map(([value]) => el("input", { type: "radio", name: "umbraco_ai", value, checked: value === current.ai.mode }));
+	const chosen = () => inputs.find((input) => input.checked)?.value || "";
+	const says = el("p", { className: "hint" });
+	const linked = el("div", { className: "umbraco-ai-links" });
+	const part = el("div", { className: "samba-field umbraco-ai" }, el("span", { className: "samba-field-label", textContent: "Harbor AI in Umbraco" }),
+		el("div", { className: "samba-segments", role: "radiogroup", ariaLabel: "Harbor AI in Umbraco" }, ...UMBRACO_AI.map(([, title, sub], index) =>
+			el("label", { className: "samba-segment" }, inputs[index], el("strong", { textContent: title }), el("small", { textContent: sub })))), says, linked);
+	let links = current.ai.links || [];
+	const draw = () => {
+		part.hidden = !field.value.trim();
+		says.hidden = !chosen();
+		says.textContent = UMBRACO_AI_SAYS[chosen()] || "";
+		linked.hidden = !chosen() || !links.length;
+		linked.replaceChildren(...links.map((link) => {
+			const unlink = tonedButton("Unlink", "x", "red", () => run(() => busyClick(unlink, async () => {
+				await api(`/api/sites/${encodeURIComponent(site.name)}/umbraco-ai-link?target=${encodeURIComponent(target)}`, { method: "DELETE", json: { key: link.key } });
+				links = links.filter((each) => each !== link);
+				draw();
+				toast(`${link.name || "The Umbraco user"} no longer has Harbor AI there.`, "ok");
+			})));
+			unlink.classList.add("small");
+			return el("div", { className: "umbraco-ai-link" }, svgIcon("user"), el("span", {}, el("strong", { textContent: link.name || "Umbraco user" }),
+				el("small", { textContent: `Linked to ${link.user} in Harbor, ${formatDate(link.at * 1000)}` })), unlink);
+		}));
+	};
+	for (const input of inputs) input.addEventListener("change", draw);
+	field.addEventListener("input", draw);
+	draw();
+	return { part, chosen };
 }
 const backofficeLink = (binding, asButton) => openLink(binding + "/umbraco", "https://" + binding + "/umbraco", "Umbraco backoffice", asButton);
 const siteLabel = (site) => site.display_name || site.name;
@@ -4266,7 +4306,7 @@ function envPanel(site, env) {
 			changes.title = "What changed in its folder on its server, and a way back for each file";
 			// How many, as its status said it (asked of its server in the background, not once more for the button). Added
 			// after the card is drawn, as a site's own count is: its icon and colour go by its label, "Changes" alone
-			if (env.changes) queueMicrotask(() => changes.append(el("span", { className: "count changes-count", textContent: String(env.changes), title: `${env.changes} changed` })));
+			queueMicrotask(() => changesSaid(changes, env.changes || 0, env.kept > 0));
 			addWork("Ask AI", () => openAi(there, its, server), "push-right ai-button");
 		}
 	} else if (env.mode !== "windows") {
@@ -7307,17 +7347,31 @@ function openSyncDialog(site, source, data = false) {
 	$("#sync-anyway-row").hidden = true;
 	$("#sync-recent").hidden = true;
 	updateSyncSelection();
+	// On its way: each card says so where its status comes, with its kinds' names, so it does not grow when it is there
+	for (const [index, input] of syncChoices().entries()) {
+		const kinds = data ? dataSyncKinds(source, destinations[index]) : ["settings"];
+		input.closest("label").append(el("span", { className: "sync-status loading", role: "status" },
+			...kinds.map((kind) => el("span", { className: "sync-status-row" }, el("span", { className: "sync-status-kind", textContent: syncKindNames[kind] || kind }))),
+			el("span", { className: "sync-status-row diff" }, el("span", { className: "activity-spinner", ariaHidden: "true" }), el("span", { textContent: "Checking what differs…" }))));
+	}
 	syncDialog.showModal();
 	// When each was last synced, and what has not been sent: as the dashboard in Umbraco shows it
-	const asked = syncForm.dataset.source + syncForm.dataset.data;
+	const asked = syncAsked();
 	api(`/api/sites/${encodeURIComponent(site.name)}/sync-status?source=${encodeURIComponent(syncForm.dataset.source)}&kind=${data ? "data" : "settings"}`)
 		.then((status) => {
-			if (!syncDialog.open || syncForm.dataset.source + syncForm.dataset.data !== asked) return;
+			if (!syncDialog.open || syncAsked() !== asked) return;
 			syncStatus = status;
 			applySyncStatus(true);
 		})
-		.catch((error) => console.error(error));
+		.catch((error) => {
+			console.error(error);
+			if (!syncDialog.open || syncAsked() !== asked) return;
+			// No spinner left turning: it can still be synced, only not what differs told
+			for (const row of syncForm.querySelectorAll(".sync-status.loading .diff")) row.replaceChildren(el("span", { textContent: "What differs could not be checked" }));
+		});
 }
+// What the Sync dialog shows now: an answer to what it showed before (another site, the other kind) is not for it
+const syncAsked = () => [syncForm.dataset.site, syncForm.dataset.source, syncForm.dataset.data].join("\n");
 let syncStatus = null;
 let syncForced = false;
 const syncKindNames = { settings: "Settings", content: "Content", media: "Media" };
@@ -7390,17 +7444,107 @@ function applySyncStatus(choose = false) {
 	updateSyncSelection();
 }
 function renderSyncRecent() {
+	// One way in to every sync and its files: the last one said, the whole row a button (each destination's own last is
+	// on its card already)
 	const recent = syncStatus?.recent || [];
 	const box = $("#sync-recent");
 	box.hidden = !recent.length;
-	const kinds = (list) => list.map((kind) => syncKindNames[kind] || kind).join(", ");
-	box.replaceChildren(el("div", { className: "sync-recent-title", textContent: "Recent syncs" }),
-		el("table", {}, ...recent.slice(0, 5).map((entry) => el("tr", { className: entry.ok ? "" : "failed" },
-			el("td", { className: "muted", textContent: syncAgo(entry.time), title: formatDate(entry.time) }),
-			el("td", { textContent: `${entry.from} → ${entry.to}` }),
-			el("td", { textContent: kinds(entry.kinds || []) }),
-			el("td", { className: "muted", textContent: entry.who || "" }),
-			el("td", { className: "sync-recent-result", textContent: entry.ok ? "✓" : "Failed" })))));
+	if (!recent.length) return;
+	const [last] = recent;
+	box.replaceChildren(el("button", { type: "button", className: "sync-history-open", onclick: () => openSyncHistory() }, svgIcon("history"),
+		el("span", { className: "changes-earlier-text" }, el("strong", { textContent: "Sync history" }),
+			el("small", { title: formatDate(last.time), textContent: `Last: ${last.from} → ${last.to}, ${syncAgo(last.time)}${last.ok ? "" : ", failed"}` })),
+		svgIcon("chevron")));
+}
+// What a sync took, and how many files it changed there where that is known: Settings · 5 files
+function syncKindsSaid(entry) {
+	const kinds = (entry.kinds || []).map((kind) => syncKindNames[kind] || kind).join(", ");
+	return Number.isInteger(entry.count) ? `${kinds} · ${entry.count} ${entry.count === 1 ? "file" : "files"}` : kinds;
+}
+// Every sync kept from or to the Sync dialog's source, in Changes' window over it: each folds out to the files it changed
+// there, by name and state (not what they held)
+function openSyncHistory() {
+	const site = syncForm.dataset.site, source = syncForm.dataset.source, data = Boolean(syncForm.dataset.data);
+	const recent = syncStatus?.recent || [];
+	const view = { sync: true };
+	changesView = view;
+	$("#changes-title").textContent = `Sync history · ${$("#sync-from-binding").textContent}`;
+	$("#changes-status").textContent = `${recent.length === 1 ? "The last sync" : `The last ${recent.length} syncs`} of ${data ? "data" : "settings"} from or to it, and the files each changed`;
+	const said = (entry) => [svgIcon("check"), el("span", { className: "changes-earlier-text" }, el("strong", { textContent: `${entry.from} → ${entry.to}` }),
+		el("small", { title: formatDate(entry.time), textContent: [syncAgo(entry.time), entry.binding, entry.who].filter(Boolean).join(" · ") })),
+		el("span", { className: "muted sync-past-kinds", textContent: syncKindsSaid(entry) })];
+	const rows = recent.map((entry) => {
+		// Failed, nothing changed, or from before the files were kept: nothing to fold out, so no card but a quiet line
+		// that says why where that is something to know
+		if (!entry.files) return el("div", { className: `sync-past-line ${entry.ok ? "" : "failed"}`, title: formatDate(entry.time) }, svgIcon(entry.ok ? "check" : "alert"),
+			el("span", { className: "sync-past-what", textContent: `${entry.from} → ${entry.to}` }),
+			el("span", { className: "sync-past-sub", textContent: [syncAgo(entry.time), entry.binding, entry.who].filter(Boolean).join(" · ") }),
+			el("span", { className: "sync-past-why", textContent: !entry.ok ? "Failed" : entry.count === 0 ? "Nothing changed" : "" }));
+		const files = el("div", { className: "sync-diff-groups" });
+		// Asked for the first time it is opened, and again after an error
+		const load = async () => {
+			if (files.dataset.loaded) return;
+			files.dataset.loaded = "1";
+			files.replaceChildren(loadingState("Reading its files…"));
+			try {
+				const query = new URLSearchParams({ source, kind: data ? "data" : "settings", id: entry.files });
+				files.replaceChildren(...syncPastFiles((await api(`/api/sites/${encodeURIComponent(site)}/sync-files?${query}`)).files || [], entry.count));
+			} catch (error) {
+				delete files.dataset.loaded;
+				files.replaceChildren(el("p", { className: "muted changes-note", textContent: error.message || "Its files could not be read." }));
+			}
+		};
+		// One open at a time (name): which sync the files are of is never in doubt
+		return el("details", { className: "changes-earlier sync-past", name: "sync-past", ontoggle: (event) => {
+			const card = event.currentTarget;
+			if (!card.open) return;
+			load();
+			// The one open above it closed: this one's head may have gone up out of sight with it
+			if (card.getBoundingClientRect().top < $("#changes-body").getBoundingClientRect().top) card.scrollIntoView({ block: "start" });
+		} },
+			el("summary", {}, ...said(entry)), files);
+	});
+	changesDialog.classList.remove("comparing");
+	$("#changes-body").replaceChildren(el("div", { className: "sync-past-list" }, ...rows));
+	// An administrator's, where Changes has its own. Umbraco lists the same syncs, so they go there too
+	const name = $("#sync-from-binding").textContent, what = data ? "data" : "settings";
+	const clear = tonedButton("Clear history…", "trash", "red", () => run(async () => {
+		if (!(await ask({ title: `Clear the sync history of ${name}?`, input: false, danger: true, ok: "Clear history",
+			message: `Every sync of ${what} from or to it goes from the list, here and in Umbraco, with the files each changed. Nothing on the sites changes, and each destination still says when it was last synced. It cannot be undone.` }))) return;
+		await busyClick(clear, async () => {
+			await api(`/api/sites/${encodeURIComponent(site)}/sync-history?${new URLSearchParams({ source, kind: what })}`, { method: "DELETE" });
+			if (syncStatus) syncStatus.recent = [];
+			renderSyncRecent();
+			changesDialog.close();
+			toast(`The sync history of ${name} is cleared.`, "ok");
+		});
+	}));
+	clear.classList.add("small");
+	clear.title = "The syncs listed here and their files go; the sites are not touched";
+	$("#changes-head-actions").replaceChildren(...(currentUser.admin ? [clear] : []));
+	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => changesDialog.close() })));
+	changesDialog.showModal();
+	// Nothing looks chosen before the user has done anything: showModal gave the first sync the focus, with its ring
+	if (changesDialog.contains(document.activeElement)) document.activeElement.blur();
+	$("#changes-body").scrollTop = 0;
+}
+// Its files under each kind's name, as What differs has them; nothing to open, as what they held is not kept
+function syncPastFiles(files, count) {
+	const groups = SYNC_DIFF_TYPES.flatMap(([type, label]) => {
+		const items = files.filter((file) => syncDiffType(file) === type);
+		return items.length ? [el("div", { className: "sync-diff-type" }, el("span", { textContent: label }), el("span", { className: "count", textContent: String(items.length) })),
+			el("div", { className: "changes-list" }, ...items.map((file) => {
+				const [said, tone] = SYNC_DIFF_STATES[file.state] || SYNC_DIFF_STATES.changed;
+				const [title, sub] = syncDiffName(file);
+				// Who had made the change it took along, as What differs says it (not of a sync from before it was kept)
+				const by = syncDiffBy(file);
+				return el("div", { className: "changes-row sync-past-file" }, svgIcon("file"),
+					el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: title }), el("small", { textContent: sub })),
+					by ? el("span", { className: "sync-diff-by", title: by.title }, el("strong", { textContent: by.text }), el("small", { textContent: by.ago })) : "",
+					el("span", { className: `changes-state tone-${tone}`, textContent: said }));
+			}))] : [];
+	});
+	return count > files.length ? [...groups, el("p", { className: "muted changes-note", textContent: `And ${count - files.length} more.` })] : groups;
 }
 // What a sync would change on a destination, in Changes' window as Changes lists a folder's files: each file's state
 // there (New, Changed, Deleted), a uSync file by what it is (a page by its path), and each opened beside what the
@@ -7415,6 +7559,25 @@ const SYNC_DIFF_TYPES = [["template", "Templates"], ["partialView", "Partial vie
 	["memberType", "Member types"], ["relationType", "Relation types"], ["language", "Languages"], ["content", "Content"], ["dictionary", "Dictionary"],
 	["media", "Media"], ["mediaFile", "Media files"], ["other", "Other files"]];
 const syncDiffType = (file) => (SYNC_DIFF_TYPES.some(([key]) => key === file.type) ? file.type : "other");
+// Who last changed it at the source, and when: in Umbraco by name, else how it came there (a publish, a sync) where that
+// is known; nothing where it is not
+const SYNC_DIFF_BY = { saved: "Saved", published: "Published", unpublished: "Unpublished", moved: "Moved", deleted: "Deleted", publish: "With a publish", synced: "Synced", changed: "Changed" };
+function syncDiffBy(file) {
+	if (!file.by) return null;
+	const { who, at, what } = file.by;
+	const said = SYNC_DIFF_BY[what] || SYNC_DIFF_BY.changed;
+	const time = new Date(at * 1000).toISOString();
+	// What was done and by whom, as one: a name alone does not say why it is there
+	return { text: who ? `${said} by ${who}` : said, ago: syncAgo(time), title: `${said}${who ? ` in Umbraco by ${who}` : ""}, ${formatDate(time)}` };
+}
+// Where the list of files was scrolled to when one was opened, and back there when it closes: the next file is beside the
+// one just looked at. Kept from the list alone, not again from a file (its versions read anew after Roll back)
+function changesLeaveList(view) {
+	if (!changesDialog.classList.contains("comparing")) view.listTop = $("#changes-body").scrollTop;
+}
+function changesReturnToList(view) {
+	$("#changes-body").scrollTop = view.listTop || 0;
+}
 async function openSyncDiff(site, source, destination, from, to, data = false) {
 	const view = { sync: true, site, source, destination, from, to, files: [] };
 	changesView = view;
@@ -7430,9 +7593,11 @@ async function openSyncDiff(site, source, destination, from, to, data = false) {
 		const rows = view.files.map((file) => {
 			const [said, tone] = SYNC_DIFF_STATES[file.state] || SYNC_DIFF_STATES.changed;
 			const [title, sub] = syncDiffName(file);
+			const by = syncDiffBy(file);
 			return el("div", { className: "changes-row", "data-type": syncDiffType(file) },
 				el("button", { type: "button", className: "changes-file", title: `${title} on ${to} beside ${from}`, onclick: () => run(() => syncDiffFile(view, file, draw)) },
 					svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: title }), el("small", { textContent: sub })),
+					by ? el("span", { className: "sync-diff-by", title: by.title }, el("strong", { textContent: by.text }), el("small", { textContent: by.ago })) : "",
 					el("span", { className: `changes-state tone-${tone}`, textContent: said })));
 		});
 		// Each kind under its name and count, as Umbraco's tree has them apart
@@ -7475,9 +7640,9 @@ async function openSyncDiff(site, source, destination, from, to, data = false) {
 	draw();
 	// The Sync dialog's counts asked anew, as just compared: its What differs said 9 while this listed 8
 	if (syncDialog.open) {
-		const asked = syncForm.dataset.source + syncForm.dataset.data;
+		const asked = syncAsked();
 		api(`/api/sites/${encodeURIComponent(site)}/sync-status?source=${encodeURIComponent(syncForm.dataset.source)}&kind=${data ? "data" : "settings"}`).then((status) => {
-			if (!syncDialog.open || syncForm.dataset.source + syncForm.dataset.data !== asked) return;
+			if (!syncDialog.open || syncAsked() !== asked) return;
 			syncStatus = status;
 			applySyncStatus();
 		}).catch(() => {});
@@ -7485,13 +7650,14 @@ async function openSyncDiff(site, source, destination, from, to, data = false) {
 }
 // One file: what the destination has (before) beside what the sync would put there (after), as Changes shows a version
 async function syncDiffFile(view, file, draw) {
+	changesLeaveList(view);
 	changesDialog.classList.add("comparing");
 	$("#changes-body").replaceChildren(loadingState("Reading the file on both…"));
 	// At once, while it is read: Close (and Esc) back to the list, and no Sync, which is the list's (it syncs them all)
 	const opened = view.opened = {};
 	let editor = null, original = null, modified = null;
 	const dispose = () => { editor?.dispose(); original?.dispose(); modified?.dispose(); editor = null; };
-	view.back = () => { dispose(); view.opened = null; view.back = draw; draw(); };
+	view.back = () => { dispose(); view.opened = null; view.back = draw; draw(); changesReturnToList(view); };
 	$("#changes-head-actions").replaceChildren();
 	$("#changes-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", title: "Back to the list of files", onclick: () => view.back() })));
 	const data = await api(`/api/sites/${encodeURIComponent(view.site)}/sync-diff/file?${view.query({ path: file.path })}`);
@@ -7500,9 +7666,10 @@ async function syncDiffFile(view, file, draw) {
 	changesDialog.addEventListener("close", dispose, { once: true });
 	const said = (SYNC_DIFF_STATES[file.state] || SYNC_DIFF_STATES.changed)[0];
 	const [title, sub] = syncDiffName(file);
+	const by = syncDiffBy(file);
 	const head = el("div", { className: "changes-compare-head" }, el("span", { className: "changes-compare-path" }, svgIcon("file"),
 		file.kind ? el("strong", { textContent: `${(SYNC_DIFF_TYPES.find(([key]) => key === syncDiffType(file)) || [])[1] || ""} · ${title}` }) : el("code", { textContent: sub })),
-		el("span", { className: "muted", textContent: `${said} · ${view.to} → ${view.from}` }));
+		el("span", { className: "muted", title: by?.title || "", textContent: `${by ? `${by.text}, ${by.ago} · ` : ""}${said} · Sync ${view.from} → ${view.to}` }));
 	const box = el("div", { className: "changes-diff" });
 	$("#changes-body").replaceChildren(head, el("div", { className: "changes-compare sync-compare" }, box));
 	let monaco = null;
@@ -8272,11 +8439,17 @@ function changesDraw(view) {
 				svgIcon("file"), el("span", { className: "changes-path" }, el("span", { className: "changes-name", textContent: where.name }), el("small", { textContent: `/${where.shown}` })),
 				el("span", { className: "changes-state", textContent: `${file.versions} version${file.versions === 1 ? "" : "s"}` })));
 	});
-	// Grouped as the changes are; under what changed, set apart by a heading of its own
+	// Grouped as the changes are. Under what changed it is folded away, and says it is history: its files looked like more
+	// changes. Alone (the dialog says History) it is the list itself. Opened, it stays open when a file in it is closed
 	if (earlier.length) {
-		if (rows.length) grouped.push(el("div", { className: "changes-earlier" }, svgIcon("history"), el("span", { textContent: "Earlier versions" }),
-			el("span", { className: "count", textContent: String(earlier.length) })));
-		grouped.push(...groupRows(earlier));
+		// Not a card, which looked like one more file: a line across with the way in on it
+		const label = el("span", { textContent: view.earlierOpen ? "Hide history" : "Show history" });
+		grouped.push(...(rows.length ? [el("details", { className: "changes-earlier changes-past", open: Boolean(view.earlierOpen), ontoggle: (event) => {
+			view.earlierOpen = event.currentTarget.open;
+			label.textContent = view.earlierOpen ? "Hide history" : "Show history";
+		} }, el("summary", { title: "Files with earlier versions, not changed now" }, el("span", { className: "changes-past-open" }, svgIcon("history"), label,
+			el("span", { className: "changes-past-count", textContent: `${earlier.length} ${earlier.length === 1 ? "file" : "files"}` }), svgIcon("chevron"))),
+		el("div", { className: "sync-diff-groups" }, ...groupRows(earlier)))] : groupRows(earlier)));
 	}
 	$("#changes-body").replaceChildren(rows.length || earlier.length ? el("div", { className: "sync-diff-groups" }, ...grouped)
 		: el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon changes-empty-icon" }, svgIcon("history")),
@@ -8290,10 +8463,11 @@ function changesDraw(view) {
 	// (not when opened from there, beside its own). Clear history… only where there is something to clear: more than
 	// its start, or files changed since it
 	const clearable = !view.settings && (view.snapshots.length > 1 || count > 0);
-	// No Exclude… here: a file is left out from its versions (Exclude… after its path), a site's list in Settings, Changes.
+	// Exclude… where it is History alone: what is listed is what was kept, and the site's list says what to keep no more.
+	// Among changes a file is left out from its versions (Exclude… after its path), and the list is in Settings, Changes.
 	// Clear history… and Turn off in its header, small, out of the way of Accept all changes (opened from a site's card:
 	// Settings, Changes has them on its row)
-	const admin = currentUser.admin && !view.since ? [...(clearable ? [changesClearButton(view)] : []),
+	const admin = currentUser.admin && !view.since ? [...(!view.settings && !count && history.length ? [changesExcludeButton(view, history)] : []), ...(clearable ? [changesClearButton(view)] : []),
 		...(view.settings ? [] : [changesOffButton(view)])] : [];
 	for (const button of admin) button.classList.add("small");
 	$("#changes-head-actions").replaceChildren(...admin);
@@ -8418,6 +8592,16 @@ function changesExcludeFile(view, file) {
 	button.title = "Leave this file out of the site's Changes (a line in its Exclude… in Settings, Changes)";
 	return button;
 }
+// The site's Exclude…, as Settings, Changes has it, with the folders of the files listed offered
+function changesExcludeButton(view, files) {
+	const calls = excludeCalls("", view.site.name, view.server);
+	const button = excludeButton(bindingLabel(view.env) || view.site.name, { read: calls.read, save: calls.save, files, done: async () => {
+		view.changed = true;
+		await changesLoad();
+	} });
+	button.title = "Files and folders the site's Changes leaves out";
+	return button;
+}
 // The folder's history cleared, asked as Settings, Changes asks it: it starts again from its files as they are now
 function changesClearButton(view) {
 	const name = bindingLabel(view.env) || view.site.name;
@@ -8459,14 +8643,14 @@ const changesButtonOf = (view, button) => button === view.env.button
 function changesRecount(view) {
 	for (const button of document.querySelectorAll(".changes-button")) {
 		if (!changesButtonOf(view, button)) continue;
-		button.querySelector(".count")?.remove();
-		changesLabel(button, view.files.length, view.kept?.length);
-		if (view.files.length) button.append(el("span", { className: "count changes-count", textContent: String(view.files.length), title: `${view.files.length} changed` }));
+		changesSaid(button, view.files.length, view.kept?.length);
+		if (!button.dataset.via) changesRemember(view.site, view.key, view.files.length, view.kept?.length);
 	}
 }
 // A file's versions (each snapshot it changed in) beside Monaco's diff of the one chosen and now, as Files shows code:
 // the one chosen is what Roll back… brings back. Now is chosen first, with its own change
 async function changesCompare(view, file) {
+	changesLeaveList(view);
 	changesDialog.classList.add("comparing");
 	$("#changes-body").replaceChildren(loadingState("Reading the file's versions…"));
 	const listed = await api(`/api/sites/${encodeURIComponent(view.site.name)}/changes/versions?${new URLSearchParams({ env: view.key, path: file.path })}`, { server: view.server });
@@ -8479,7 +8663,7 @@ async function changesCompare(view, file) {
 	const now = changedNow || (older[0] ? { ...older[0], id: "", same: true } : null);
 	const choices = changedNow ? older : older.slice(1);
 	// Close goes back to the list, as Esc does: the file's view has no Back of its own
-	view.back = () => changesDraw(view);
+	view.back = () => { changesDraw(view); changesReturnToList(view); };
 	// One action at its foot, for the version chosen: Now's Accept file (while it is listed), an older one's Roll back…
 	const rollback = tonedButton("Roll back…", "undo", "purple", () => run(() => changesRollback(view, file, chosen)));
 	rollback.classList.add("primary");
@@ -8549,7 +8733,7 @@ async function changesCompare(view, file) {
 	let editor = null, original = null, modified = null, plain = false;
 	const dispose = () => { editor?.dispose(); original?.dispose(); modified?.dispose(); editor = null; original = null; };
 	changesDialog.addEventListener("close", dispose, { once: true });
-	view.back = () => { dispose(); changesDraw(view); };
+	view.back = () => { dispose(); changesDraw(view); changesReturnToList(view); };
 	const showDiff = async () => {
 		const version = chosen;
 		// Each its own change, as its +/− says: the version before it beside it (Now: beside the file as it is), so no two
@@ -8629,15 +8813,35 @@ function changesLabel(button, count, history) {
 	text.textContent = kept ? "History" : "Changes";
 	button.title = kept ? "Nothing changed: the earlier versions of its files, to look at and go back to" : "What changed in its folder, and a way back for each file";
 }
-// How many files changed, on the card's Changes button: asked as the card is drawn
+// What each Changes button said last ({key: {count, history}}), kept in the browser: drawn so at once, and only another
+// answer changes it. It said Changes first each time, then History once the server had answered
+const CHANGES_KNOWN = "vns-changes-known";
+let changesKnown = {};
+try { changesKnown = JSON.parse(localStorage.getItem(CHANGES_KNOWN) || "{}") || {}; } catch (error) { /* none */ }
+const changesServer = (site) => userServerOf(site.name) || site.harbor_server || serverContext || "";
+const changesKnownKey = (site, key) => [changesServer(site), site.name, key].join("|");
+function changesRemember(site, key, count, history) {
+	changesKnown[changesKnownKey(site, key)] = { count: count || 0, history: Boolean(history) };
+	try { localStorage.setItem(CHANGES_KNOWN, JSON.stringify(changesKnown)); } catch (error) { /* none */ }
+}
+// The button's word and number
+function changesSaid(button, count, history) {
+	button.querySelector(".count")?.remove();
+	changesLabel(button, count, history);
+	if (count) button.append(el("span", { className: "count changes-count", textContent: String(count), title: `${count} changed` }));
+}
+// How many files changed, on the card's Changes button: as it was known last, and asked as the card is drawn
 async function changesCount(site, env, button = null) {
-	const target = button || document.querySelector(`button.changes-button[data-site="${CSS.escape(site.name)}"][data-env="${CSS.escape(changesKey(env))}"]`);
+	const key = changesKey(env);
+	const target = button || document.querySelector(`button.changes-button[data-site="${CSS.escape(site.name)}"][data-env="${CSS.escape(key)}"]`);
 	if (!target) return;
+	const known = changesKnown[changesKnownKey(site, key)];
+	// Before it is seen, but after the card is drawn: its icon and colour go by its label, "Changes" alone
+	if (button && known) queueMicrotask(() => changesSaid(target, known.count, known.history));
 	try {
-		const data = await api(`/api/sites/${encodeURIComponent(site.name)}/changes/count?env=${encodeURIComponent(changesKey(env))}`, { server: userServerOf(site.name) || site.harbor_server || serverContext || "" });
-		target.querySelector(".count")?.remove();
-		changesLabel(target, data.count, data.history);
-		if (data.count) target.append(el("span", { className: "count changes-count", textContent: String(data.count), title: `${data.count} changed` }));
+		const data = await api(`/api/sites/${encodeURIComponent(site.name)}/changes/count?env=${encodeURIComponent(key)}`, { server: changesServer(site) });
+		changesRemember(site, key, data.count, data.history);
+		changesSaid(target, data.count, data.history);
 	} catch {
 		// The count is a help: the button works without it
 	}
@@ -24837,6 +25041,8 @@ function aiDraw(chat) {
 	if (ready) send.disabled = chat.busy || !input.value.trim();
 	$("#ai-actions").replaceChildren(
 		el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
+		// Images from this computer or phone (on a phone, where nothing is dropped, the way to add them)
+		...(ready ? [el("li", {}, tonedButton("Add an image…", "image", "green", () => aiChooseImages(chat)))] : []),
 		// Not on a phone: its lines are pointed at with a pointer, and there is no room for them there
 		...(ready ? [el("li", { className: "desktop-only" }, tonedButton("Add a file…", "file", "blue", () => run(() => aiPickFolder(chat, chat.top ? "" : chat.path || chat.site))))] : []),
 		...(chat.busy ? [el("li", {}, tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat))))] : []),
@@ -25119,6 +25325,16 @@ async function aiAddImages(chat, files) {
 		aiDrawRefs(chat);
 	}
 	$("#ai-input").focus();
+}
+// Add an image…: chosen from this computer. Its field is kept apart from the buttons, which are drawn anew while one chooses
+const aiImageInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true });
+function aiChooseImages(chat) {
+	// The same image can be chosen again after it was left out
+	aiImageInput.value = "";
+	aiImageInput.onchange = () => {
+		if (aiChat === chat && aiImageInput.files.length) run(() => aiAddImages(chat, aiImageInput.files));
+	};
+	aiImageInput.click();
 }
 // Add a file…: the site's folders (Solution AI: every site's), as Files shows them, in the chat's own window
 function aiPickerShow(...parts) {

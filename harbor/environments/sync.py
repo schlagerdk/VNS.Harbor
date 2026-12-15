@@ -328,7 +328,7 @@ def sync_environments(system, name, source_id, to, data="", dry_run=False, resta
             raise Stop(f"Nothing to sync in {source}.")
 
         # What is sent, kept with each sync, so the dashboard can tell whether the source has changed since
-        from harbor.environments import dependencies, history
+        from harbor.environments import dependencies, history, saved
         kinds = history.kinds_of(data)
         prints = history.fingerprints(source, kinds) if not dry_run else {}
         sent_files = dependencies.manifest(source, kinds) if not dry_run else {}
@@ -348,6 +348,16 @@ def sync_environments(system, name, source_id, to, data="", dry_run=False, resta
                 setup = {}
             imports = lambda target: importer.rules.clean(setup.get(target), target)["settings_import"] is True
         pushed = set()
+        changes = {}
+
+        def changing(target):
+            """The files this sync changes there, as What differs lists them and with who made each, for the history: asked just
+            before, as after it they are the same. None when it cannot be told (Windows); never in the way of the sync"""
+            from harbor.environments import compare
+            try:
+                return saved.by(system, site, source_id, compare.differences(system, site, source_id, target, data, folder=str(source)))
+            except Exception:  # noqa: BLE001
+                return None
 
         def one(name, target):
             """One destination: its settings or data, then its restart when it imports at startup. True when all went
@@ -357,6 +367,8 @@ def sync_environments(system, name, source_id, to, data="", dry_run=False, resta
                 system.skip(f"Sync {sync.what} to {name}")
                 return "missing"
             system.step(f"Sync {sync.what} to {name}")
+            if not dry_run:
+                changes[target] = changing(target)
             try:
                 sync.push(target, source, mirror, files)
             except (Failed, Stop):
@@ -404,10 +416,15 @@ def sync_environments(system, name, source_id, to, data="", dry_run=False, resta
                 continue
             failed += outcome is not True
             if not dry_run:
-                history.record(system, site.name, source_id, target, kinds, target in pushed, prints)
+                history.record(system, site.name, source_id, target, kinds, target in pushed, prints, files=changes.get(target))
                 if target in pushed:
                     # Each file as it was sent: what changes after it is compared with this (dependencies.py)
                     dependencies.keep(system, site.name, source_id, target, kinds, sent_files)
+                    # Who made what was sent goes along, for What differs from there on
+                    try:
+                        saved.synced(system, site.name, source_id, target, kinds, source)
+                    except OSError as error:
+                        system.say(f"Who changed what was not kept for {names[target]}: {error}")
         # What was sent is accepted in Changes, there and here: syncing it was the choice of what the sites hold
         if pushed and not dry_run:
             sent = [*mirror, *files]

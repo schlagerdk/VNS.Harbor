@@ -30,6 +30,63 @@ class SiteHistoryTests(unittest.TestCase):
 		(self.site / "bin").mkdir()
 		(self.site / "bin" / "shop.dll").write_bytes(b"\0dll")
 
+	def leave_out(self, *paths):
+		site_history.set_site_excludes("shop", list(paths))
+		site_history.ensure(self.site, own=site_history.site_excludes("shop"))
+
+	def test_left_out_is_not_a_version_to_roll_back_to(self):
+		"""A project file left out (Exclude…) and taken in again had a version Left out by the site, deleted, and Roll
+		back… to it removed the file from the disk"""
+		home, path = self.site / "Views" / "Home.cshtml", "Views/Home.cshtml"
+		site_history.ensure(self.site)
+		home.write_text("<h1>Hello</h1>\n<p>One</p>\n")
+		site_history.snapshot(self.site, "auto")
+		self.leave_out(path)
+		out = site_history.snapshots(self.site)[0]
+		self.assertEqual(out["reason"], "exclude")
+		self.leave_out()
+		# As it was: nothing new, and no version more
+		self.assertEqual([item["reason"] for item in site_history.versions(self.site, path)], ["auto", "start"])
+		site_history.snapshot(self.site, "auto")
+		self.assertEqual([item["reason"] for item in site_history.versions(self.site, path)], ["auto", "start"])
+		self.assertEqual(site_history.kept_files(self.site), [{"path": path, "versions": 1}])
+		home.write_text("<h1>Hello</h1>\n<p>One</p>\n<p>Two</p>\n")
+		self.assertEqual(site_history.compare(self.site, path, out["id"])["before"], "<h1>Hello</h1>\n<p>One</p>\n")
+		# Asked for it all the same (an open page, Umbraco): what it was before it was left out, never removed
+		self.assertEqual(site_history.rollback(self.site, path, out["id"]), "restored")
+		self.assertEqual(home.read_text(), "<h1>Hello</h1>\n<p>One</p>\n")
+
+	def test_changed_while_left_out_is_compared_with_the_version_before(self):
+		home, path = self.site / "Views" / "Home.cshtml", "Views/Home.cshtml"
+		site_history.ensure(self.site)
+		self.leave_out(path)
+		site_history.accept(self.site)
+		home.write_text("<h1>Hello</h1>\n<p>Two</p>\n")
+		# Still left out: what it is now is in no snapshot, so it is not written over
+		with self.assertRaises(ValueError):
+			site_history.rollback(self.site, path, site_history.snapshots(self.site)[-1]["id"])
+		self.assertIn("Two", home.read_text())
+		self.leave_out()
+		now = site_history.versions(self.site, path)[0]
+		self.assertEqual((now["said"], now["state"], now["added"], now["removed"]), ("Now", "modified", 1, 0))
+		self.assertEqual([(item["path"], item["state"]) for item in site_history.changes(self.site)], [(path, "modified")])
+		site_history.snapshot(self.site, "auto")
+		newest = site_history.versions(self.site, path)[0]
+		self.assertEqual((newest["reason"], newest["state"], newest["added"], newest["removed"]), ("auto", "modified", 1, 0))
+		self.assertEqual(site_history.rollback(self.site, path), "restored")
+		self.assertEqual(home.read_text(), "<h1>Hello</h1>\n")
+
+	def test_a_file_new_or_deleted_on_the_site_is_still_so(self):
+		"""Beside one left out: a new file rolled back is removed, a deleted one is made again"""
+		site_history.ensure(self.site)
+		self.leave_out("appsettings.json")
+		(self.site / "Views" / "New.cshtml").write_text("new\n")
+		(self.site / "Views" / "Home.cshtml").unlink()
+		self.assertEqual({item["path"]: item["state"] for item in site_history.changes(self.site)},
+			{"Views/New.cshtml": "added", "Views/Home.cshtml": "deleted"})
+		self.assertEqual(site_history.rollback(self.site, "Views/New.cshtml"), "removed")
+		self.assertEqual(site_history.rollback(self.site, "Views/Home.cshtml"), "made")
+
 	def test_files_no_one_edits_are_left_out_without_starting_again(self):
 		"""Uploads (pictures, PDFs) filled Changes: files no one edits are left out of every history by default, in any
 		case, and one that held them goes on (a snapshot that takes them out), keeping the site's own list"""
