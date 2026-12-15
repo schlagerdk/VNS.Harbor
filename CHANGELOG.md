@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.5] - Unreleased
+
+### Fixed
+- Multi action over the sites of several servers: its window stays until every server's task is done. It is a task a server and one window, which closed when the one shown went well, with the others still running. It now goes on to the next, says which server it shows and how many more run, and Processes names the server too. Run in background hides them all.
+
 ## [1.6.4] - 2026-12-15
 
 ### Fixed

@@ -7846,7 +7846,15 @@ multiForm.onsubmit = (event) => {
 		try {
 			// On a master's list (every server's sites), each site is worked on where it is: one task a server, with
 			// that server's sites. Sent all to the master, a member's sites were an "Unknown site" there
-			for (const [server, sites] of multiSitesByServer()) await openTask({ ...payload, sites }, { server });
+			const groups = [...multiSitesByServer()];
+			for (const [server, sites] of groups) {
+				const t = await openTask({ ...payload, sites }, { server });
+				// Same title on every server: which one it is, in the window and under Processes
+				if (t && groups.length > 1) {
+					t.where = server || $("meta[name=server-hostname]")?.content || "This server";
+					renderTask(t);
+				}
+			}
 			multiDialog.close();
 			multiSelecting = false;
 			multiSites.clear();
@@ -9968,7 +9976,7 @@ function updateProcesses() {
 			$("#btn-processes").setAttribute("aria-expanded", "false");
 			showTaskWindow(t);
 		} }, el("span", { className: "process-state", "aria-hidden": "true" }),
-			el("span", { className: "process-text" }, el("span", { className: "process-title", textContent: t.taskTitle }),
+			el("span", { className: "process-text" }, el("span", { className: "process-title", textContent: t.where ? `${t.taskTitle} · ${t.where}` : t.taskTitle }),
 				el("span", { className: "process-sub", textContent: lastReachedStep(t) && state === "running" ? lastReachedStep(t).text : text }))));
 	}));
 }
@@ -10247,8 +10255,11 @@ function renderTask(t) {
 	const elapsed = Math.max(0, Math.round((Date.now() - t.started) / 1000));
 	const closing = state === "done" && t.closing;
 	taskDialog.classList.toggle("closing", closing);
-	$("#task-status").textContent = state === "running" ? `Working… ${elapsed < 60 ? elapsed + " s" : Math.floor(elapsed / 60) + " min " + (elapsed % 60) + " s"}`
-		: closing ? "Done – closing" : state === "done" ? "Done" : state === "warning" ? "Finished with warnings: see the output" : `Failed${t.exitCode ? ` (exit ${t.exitCode})` : ""}: see the output`;
+	// The others started with it (Multi action, a task a server), whose windows come after this one
+	const others = waitingTasks().filter((other) => other !== t && !other.exited).length;
+	$("#task-status").textContent = (t.where ? `${t.where} · ` : "") + (state === "running" ? `Working… ${elapsed < 60 ? elapsed + " s" : Math.floor(elapsed / 60) + " min " + (elapsed % 60) + " s"}`
+		: closing ? "Done – closing" : state === "done" ? "Done" : state === "warning" ? "Finished with warnings: see the output" : `Failed${t.exitCode ? ` (exit ${t.exitCode})` : ""}: see the output`)
+		+ (others ? ` · ${others} more running` : "");
 	// The newest step is always in view: at the bottom when the window opens and with each new step, also when the
 	// list was scrolled up
 	const reached = t.steps.filter(reachedStep).length;
@@ -10303,8 +10314,22 @@ function setTaskOutput(t, open) {
 	// Again once the window has its size (the terminal also follows its own size from then on)
 	if (open) requestAnimationFrame(() => { try { t.fit.fit(); } catch (_) { /* not measured yet */ } requestAnimationFrame(() => { try { t.fit.fit(); } catch (_) { /* not measured yet */ } }); });
 }
+// There is one window, and several tasks may run (Multi action starts one a server). A task whose window another took
+// waits for it: shown when that one closes, those to be read first. Without it the window was gone as the one shown went
+// well, with the others still running
+const waitingTasks = () => Object.values(terminals).filter((t) => t.windowWaits && !t.closing);
+function closeTaskWindow() {
+	hideTaskWindow();
+	const waiting = waitingTasks();
+	const next = waiting.find((t) => t.taskState && t.taskState !== "running") || waiting[0];
+	if (next) showTaskWindow(next);
+}
 function showTaskWindow(t) {
-	if (taskShown && taskShown !== t) hideTaskWindow();
+	if (taskShown && taskShown !== t) {
+		taskShown.windowWaits = true;
+		hideTaskWindow();
+	}
+	t.windowWaits = false;
 	taskShown = t;
 	t.pane.hidden = false;
 	$("#task-details").replaceChildren(t.pane);
@@ -10350,8 +10375,14 @@ function finishTask(t, code, problem) {
 	refreshAttention();
 	// Not done, or output a custom script asked to be read: shown, and closed by the one reading it
 	if (t.taskState !== "done" || keepOpen) {
-		if (taskShown !== t) showTaskWindow(t);
-		setTaskOutput(t, true);
+		// One that has ended and is being read keeps the window; this one comes after it
+		if (taskShown && taskShown !== t && taskShown.taskState && taskShown.taskState !== "running" && !taskShown.closing) {
+			t.windowWaits = true;
+			t.outputOpen = true;
+		} else {
+			if (taskShown !== t) showTaskWindow(t);
+			setTaskOutput(t, true);
+		}
 	}
 	renderTask(t);
 	// Gone well in the background (its window closed while it ran, or another shown): what it does after (the page drawn
@@ -10368,10 +10399,12 @@ function finishTask(t, code, problem) {
 		renderTask(t);
 		t.closeTimer = setTimeout(() => {
 			if (!t.closing) return;
-			if (taskShown === t) hideTaskWindow();
+			if (taskShown === t) closeTaskWindow();
 			if (terminals[t.id]) t.remove();
 		}, 1000);
 	}
+	// The one shown says how many others still run
+	if (taskShown && taskShown !== t) renderTask(taskShown);
 }
 $("#task-toggle").onclick = () => {
 	const t = taskShown;
@@ -10384,10 +10417,14 @@ $("#task-toggle").onclick = () => {
 	}
 	setTaskOutput(t, !t.outputOpen);
 };
-$("#task-background").onclick = hideTaskWindow;
+// All that run, not only the one shown: the next one's window would be in the way at once
+$("#task-background").onclick = () => {
+	for (const t of waitingTasks()) if (!t.exited) t.windowWaits = false;
+	closeTaskWindow();
+};
 $("#task-close").onclick = () => {
 	const t = taskShown;
-	hideTaskWindow();
+	closeTaskWindow();
 	if (t && t.exited && terminals[t.id]) t.remove();
 };
 taskDialog.addEventListener("cancel", (event) => {
@@ -10529,7 +10566,7 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 		await run(() => api(`/api/term/${id}/close`, { json: {}, server: t.server || "" }));
 		t.exited = true;
 		if (t.ws) t.ws.close();
-		if (taskShown === t) hideTaskWindow();
+		if (taskShown === t) closeTaskWindow();
 		clearInterval(t.clock);
 		term.dispose(); tab.remove(); pane.remove();
 		delete terminals[id];

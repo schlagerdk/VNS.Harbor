@@ -35,6 +35,77 @@ assert.strictEqual(prevented, 2);
 		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
+	def run_windows(self, steps):
+		start = SOURCE.index("function showTaskWindow(")
+		if "const waitingTasks" in SOURCE:
+			start = SOURCE.index("const waitingTasks")
+		code = SOURCE[start:SOURCE.index('taskDialog.addEventListener("cancel"', start)]
+		script = """
+const assert = require("assert");
+const node = () => ({ append() {}, replaceChildren() {}, hidden: false });
+const nodes = {}, $ = (id) => nodes[id] ||= node();
+const taskDialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+const requestAnimationFrame = () => {}, followTaskStep = () => {}, renderTask = () => {}, updateProcesses = () => {}, refreshAttention = () => {};
+const setInterval = () => 0, clearInterval = () => {};
+let ticks = [];
+const setTimeout = (does) => ticks.push(does), clearTimeout = () => {};
+const tick = () => { const now = ticks; ticks = []; now.forEach((does) => does()); };
+let taskShown = null, membersAttentionAt = 0;
+const terminals = {};
+function setTaskOutput(t, open) { t.outputOpen = open; }
+function start(id) {
+	const t = { id, pane: {}, taskState: "running", autoClose: true, remove() { delete terminals[id]; } };
+	terminals[id] = t;
+	showTaskWindow(t);
+	return t;
+}
+function end(t, code) { t.exited = true; t.exitCode = code; finishTask(t, code, false); }
+""" + code + steps
+		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_the_window_stays_until_every_servers_task_is_done(self):
+		"""Multi action over several servers is a task a server: the window closed as the last one started went well,
+		with the first still running"""
+		self.run_windows("""
+const a = start("a"), b = start("b");
+end(b, 0); tick();
+assert.ok(taskDialog.open && taskShown === a, "the one still running is shown");
+end(a, 0); tick();
+assert.ok(!taskDialog.open && !taskShown);
+""")
+
+	def test_one_done_behind_the_window_is_not_shown_again(self):
+		self.run_windows("""
+const a = start("a"), b = start("b");
+end(a, 0); tick();
+assert.ok(taskShown === b);
+end(b, 0); tick();
+assert.ok(!taskDialog.open && !taskShown);
+""")
+
+	def test_run_in_background_hides_them_all(self):
+		self.run_windows("""
+const a = start("a"), b = start("b");
+$("#task-background").onclick();
+assert.ok(!taskDialog.open && !taskShown);
+end(b, 0); tick();
+assert.ok(!taskDialog.open && !taskShown);
+""")
+
+	def test_failed_ones_are_read_one_after_the_other(self):
+		self.run_windows("""
+const a = start("a"), b = start("b"), c = start("c");
+end(a, 1);
+assert.ok(taskShown === a);
+end(b, 1);
+assert.ok(taskShown === a, "the one being read keeps the window");
+$("#task-close").onclick();
+assert.ok(taskShown === b && b.outputOpen);
+$("#task-close").onclick();
+assert.ok(taskShown === c, "the one that runs is back");
+""")
+
 
 if __name__ == "__main__":
 	unittest.main()
