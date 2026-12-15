@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.11] - Unreleased
+
+### Added
+- Harbor AI in Umbraco for environments on other Linux servers that run Harbor: turned on in Backoffice login… as for one here, off until then. The chat, its earlier chats, images and files go through this Harbor to the one on the environment's server, as AI on it does in Harbor, so it is for administrators alone there. No new VNS.Harbor package is needed. Not on Windows, which has no Harbor.
+
+### Fixed
+- Harbor AI in Umbraco where Claude is not signed in, or not on the server: a card of its own says which and where it is set up, with Check again. It was the chat with suggestions and a message field that could not be used, and it said not signed in also where Claude was missing. Needs the next VNS.Harbor package.
+- Harbor AI in Umbraco: Escape leaves the files of Add a file wherever the focus is: first from a file to its folder, then back to the chat. It only did with the focus in the list, which it did not have when it was opened. Needs the next VNS.Harbor package.
+- Backoffice login…: less air above Harbor AI in Umbraco, and where it cannot be turned on that is said in a box of its own, with why.
+- Migrate of a whole server takes along what runs there beside Harbor: a program of its own in `/opt` was left behind though its service was copied, and that service then failed on the new server. Everything no package put in `/opt`, `/srv`, `/usr/local`, the cron folders and folders of its own in `/` is now copied, with `/root`, every user's crontab and the files its services name, and once more at Finish, when the services are stopped.
+- Migrate says what it does not copy: other disks, and services from packages Harbor does not know (their settings and data). Finish stops nothing on the old server while a service there would lack its program, folder or settings on the new one, and says which.
+
 ## [1.6.10] - 2026-12-15
 
 ### Fixed

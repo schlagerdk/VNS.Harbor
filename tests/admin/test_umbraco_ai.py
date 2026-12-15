@@ -1,6 +1,7 @@
 """Harbor AI in Umbraco: Harbor answers a site's call only for the Harbor user behind the Umbraco user, and the package's
 tab and chat"""
 import ast
+import base64
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -25,12 +28,12 @@ SITE, ANNA, BO = "shop.example.com", "11111111-2222-3333-4444-555555555555", "99
 
 class HarborApiAiTests(unittest.TestCase):
 	def setUp(self):
-		from flask import Flask, g, jsonify, request
+		from flask import Flask, Response, g, jsonify, request
 		folder = tempfile.TemporaryDirectory()
 		self.addCleanup(folder.cleanup)
 		self.system = RecordingSystem(root=Path(folder.name))
 		self.app, self.g = Flask(__name__), g
-		names = {"harbor_api_ai", "umbraco_ai_user", "umbraco_ai_folder", "umbraco_ai_why", "ai_given", "HARBOR_AI", "HARBOR_AI_WAIT",
+		names = {"harbor_api_ai", "umbraco_ai_user", "umbraco_ai_folder", "umbraco_ai_why", "umbraco_ai_closed", "umbraco_ai_there", "umbraco_ai_remote", "via_response", "ai_given", "HARBOR_AI", "HARBOR_AI_WAIT",
 				 "umbraco_ai_path", "umbraco_ai_files", "umbraco_ai_file", "UMBRACO_AI_SKIP", "UMBRACO_AI_SKIP_FILES", "harbor_changes_running", "history_skip"}
 		tree = ast.parse((ROOT / "admin/app.py").read_text())
 		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
@@ -39,7 +42,7 @@ class HarborApiAiTests(unittest.TestCase):
 			if isinstance(node, ast.FunctionDef):
 				node.decorator_list = []
 				# The one system of the test, in place of the server's own
-				node.body = [part for part in node.body if not (isinstance(part, ast.ImportFrom) and part.module == "harbor.core.system")]
+				node.body = [part for part in node.body if not (isinstance(part, ast.ImportFrom) and part.module == "harbor.core.system" and part.names[0].name == "System")]
 		self.cfg = {"user": "martin", "users": [{"id": "u_1", "username": "anna", "role": "admin", "version": 1},
 												{"id": "u_2", "username": "bo", "role": "user", "web": True, "version": 1, "sites": {SITE: {"envs": ["main"], "actions": ["files"]}}}]}
 		self.locked, self.managed, self.environment, self.asked = None, None, "Development", []
@@ -53,7 +56,11 @@ class HarborApiAiTests(unittest.TestCase):
 			self.asked.append((request.method, g.user["id"], dict(self.ns["ai_given"]()), g.ai_wait))
 			return jsonify(ok=True)
 
-		self.ns = {"os": os, "g": g, "request": request, "jsonify": jsonify, "access": access, "cfg": self.cfg, "System": lambda: self.system,
+		self.prods = {"production": {"PROD_FOLDER": "www.example.com"}, "iis": {"PROD_TARGET": "windows", "PROD_FOLDER": "x"}}
+		self.status = {"harbor": True}
+		self.ns = {"base64": base64, "json": json, "urllib": urllib, "Response": Response, "app": self.app, "parse_prod": lambda root, env: self.prods.get(env),
+				   "remote_status": lambda site, env: self.status,
+				   "os": os, "g": g, "request": request, "jsonify": jsonify, "access": access, "cfg": self.cfg, "System": lambda: self.system,
 				   "error": lambda message, status=400: (jsonify(error=message), status), "audit": lambda message: None, "ADMIN_SITE": "admin.example.com",
 				   "re": re, "Path": Path, "abort": refuse, "rel": lambda full: os.path.relpath(full, self.web), "MAX_EDIT_BYTES": 2000,
 				   "editable_file": remote_files.editable_file, "contains_editable_files": remote_files.contains_editable_files,
@@ -174,16 +181,124 @@ class HarborApiAiTests(unittest.TestCase):
 		self.locked, self.managed = None, {"host": "other.example.com"}
 		self.assertFalse(self.call()[1]["available"])
 
+	def there(self, answer=None):
+		"""The environment's server: what its Harbor is asked, and its answer"""
+		from harbor.environments import remote
+		asked = []
+
+		def ask(system, site, env, method, path, raw=None, client=None):
+			asked.append((method, path, json.loads(base64.b64decode(raw["data"])) if raw else None))
+			if isinstance(answer, Exception):
+				raise answer
+			body = {"ok": True} if answer is None else answer
+			return {"status": 200, "type": "application/json", "data": base64.b64encode(json.dumps(body).encode()).decode(), "body": body}
+		patch = mock.patch.object(remote, "ask", ask)
+		patch.start()
+		self.addCleanup(patch.stop)
+		return asked
+
+	def test_an_environment_on_another_server_is_asked_of_its_own_harbor(self):
+		"""It was only for an environment here, though AI on one elsewhere worked in Harbor"""
+		ai.set_mode(self.system, SITE, "production", "harbor")
+		asked = self.there()
+		self.assertEqual(self.call(env="production"), (200, {"available": False}))
+		session = self.login(env="production")[1]["session"]
+		self.assertTrue(self.call(session=session, env="production")[1]["available"])
+		self.assertEqual(asked, [])
+		image = "a" * 64 + ".png"
+		sent = {"text": "Hi", "site": "other.example.com", "path": "other.example.com", "top": True, "refs": [{"path": "Views/Home.cshtml", "from": 1, "to": 2}, {"image": image}]}
+		self.assertEqual(self.call("POST", "chat", session=session, body=sent, env="production"), (200, {"ok": True}))
+		self.assertEqual(asked.pop(), ("POST", "/api/ai/chat", {"text": "Hi", "site": "www.example.com",
+			"refs": [{"path": "www.example.com/Views/Home.cshtml", "from": 1, "to": 2}, {"image": image}]}))
+		self.call("GET", "chat", session=session, query="?after=4&top=1&site=other.example.com", env="production")
+		self.assertEqual(asked.pop()[1], "/api/ai/chat?after=4&site=www.example.com&wait=10")
+		self.call("DELETE", "chats", session=session, body={"id": "7"}, env="production")
+		self.assertEqual(asked.pop(), ("DELETE", "/api/ai/chats", {"id": "7", "site": "www.example.com"}))
+		for path in ("../other.example.com/a.txt", "scripts/a.sh", "vns-harbor.json"):
+			with self.assertRaisesRegex(ValueError, "400", msg=path):
+				self.call(action="file", session=session, query="?path=" + path, env="production")
+			with self.assertRaisesRegex(ValueError, "400", msg=path):
+				self.call("POST", "chat", session=session, body={"text": "x", "refs": [{"path": path}]}, env="production")
+		# Without their session nothing is asked there
+		for action in ("chat", "chats", "files", "file", "image"):
+			self.assertEqual(self.call(action=action, env="production")[0], 403)
+		self.assertEqual(asked, [])
+		# As root there: an administrator's alone
+		self.cfg["users"][0].update(role="user", web=True, sites={SITE: {"envs": ["main", "production"], "actions": ["ai"]}})
+		self.assertFalse(self.call(session=session, env="production")[1]["available"])
+
+	def test_files_of_an_environment_on_another_server(self):
+		ai.set_mode(self.system, SITE, "production", "harbor")
+		session = self.login(env="production")[1]["session"]
+		asked = self.there({"path": "www.example.com", "items": [
+			{"name": "appsettings.json", "dir": False, "size": 3, "editable": True}, {"name": "App.dll", "dir": False, "size": 3, "editable": False},
+			{"name": "vns-harbor.json", "dir": False, "size": 3, "editable": True}, {"name": "scripts", "dir": True, "has_editable_files": True},
+			{"name": "Views", "dir": True, "has_editable_files": True}, {"name": "empty", "dir": True, "has_editable_files": False}]})
+		status, said = self.call(action="files", session=session, env="production")
+		self.assertEqual((status, said["path"], [item["name"] for item in said["items"]]), (200, "", ["Views", "appsettings.json"]))
+		self.assertEqual(asked[0][:2], ("GET", "/api/fs/list?path=www.example.com"))
+
+	def test_a_server_that_does_not_answer_is_not_told_of_to_the_site(self):
+		from harbor.core.system import Stop
+		ai.set_mode(self.system, SITE, "production", "harbor")
+		session = self.login(env="production")[1]["session"]
+		self.there(Stop("10.0.0.9 did not answer"))
+		self.assertEqual(self.call("GET", "chat", session=session, env="production"), (502, {"error": "The environment's server did not answer."}))
+
+	def test_why_it_cannot_be_turned_on_elsewhere(self):
+		why = self.ns["umbraco_ai_why"]
+		self.assertEqual(why(SITE, "production"), "")
+		self.status = {"harbor": False}
+		self.assertIn("does not run Harbor", why(SITE, "production"))
+		self.status = {"remote_error": "x"}
+		self.assertIn("did not answer", why(SITE, "production"))
+		self.assertIn("Windows", why(SITE, "iis"))
+		self.locked = {"by": "anna"}
+		self.assertIn("locked", why(SITE, "production"))
+
 	def test_a_link_has_a_ticket_only_where_it_is_on(self):
 		source = (ROOT / "admin/app.py").read_text()
 		body = source[source.index("def api_backoffice_login("):source.index("def _harbor_site(")]
-		self.assertIn('if umbraco_ai_folder(site, environment) and access.can(me(), site, environment, "ai") else ""', body)
+		self.assertIn('if (umbraco_ai_folder(site, environment) or umbraco_ai_there(site, environment)) and access.can(me(), site, environment, "ai") else ""', body)
 		self.assertLess(body.index("if managed_by(site):"), body.index("ai.ticket("))
 		body = source[source.index("def api_umbraco_ai_link("):]
 		self.assertIn("require_admin()", body[:400])
 
 
 class PackageAiTests(unittest.TestCase):
+	def test_escape_leaves_the_files_wherever_the_focus_is(self):
+		"""Only with the focus in the list, which the button that opened it lost as it was turned off"""
+		source = (PLUGIN / "ai.js").read_text()
+		self.assertIn('document.addEventListener("keydown", this.#escaped)', source)
+		self.assertIn('document.removeEventListener("keydown", this.#escaped)', source)
+		code = source[source.index("	#escaped = (event) => {"):]
+		code = code[:code.index("\n	};\n") + 4].replace("#escaped", "escaped").replace("this.#back()", "this.back()")
+		script = """
+const assert = require("assert");
+let left = 0;
+class Tab { _pick = {}; _shown = null; back() { left++; } """ + code + """ }
+const tab = new Tab();
+const press = (key, ...path) => tab.escaped({ key, defaultPrevented: false, preventDefault() {}, composedPath: () => path.map((localName) => ({ localName })) });
+press("Escape", "body"); assert.equal(left, 1);
+press("Enter", "body"); press("Escape", "input", "umb-modal", "body"); assert.equal(left, 1);
+tab._shown = {}; press("Escape", "body"); tab._shown = null; tab._pick = null; press("Escape", "body"); assert.equal(left, 1);
+"""
+		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_without_claude_there_is_no_field_to_write_in(self):
+		"""The chat was shown with a field and suggestions that could not be used, under a line about signing in"""
+		source = (PLUGIN / "ai.js").read_text()
+		chat = source[source.index("	#chat() {"):]
+		self.assertLess(chat.index("return this.#notReady()"), chat.index("<textarea"))
+		card = source[source.index("	#notReady() {"):source.index("	#chat() {")]
+		for unwanted in ("<textarea", "suggest"):
+			self.assertNotIn(unwanted, card)
+		for language in ("en", "da"):
+			text = (PLUGIN / f"lang/{language}.js").read_text()
+			for key in ("signedOutTitle", "signedOutText", "missingTitle", "missingText", "checkAgain"):
+				self.assertIn(f"ai_{key}:", text)
+
 	def test_the_message_field_has_the_focus_when_the_tab_is_opened(self):
 		"""One had to click in it first. Not out of a field someone is in, nor on a touch screen (the keyboard covers the chat)"""
 		source = (PLUGIN / "ai.js").read_text()

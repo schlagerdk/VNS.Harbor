@@ -365,8 +365,11 @@ What is copied (`harbor/server/server_move.py`): Harbor's folders as a whole (si
 config), Harbor's files in the system's folders (its commands, cron.d jobs, root's crontab, sshd and apt snippets),
 the units of its sites with their drop-ins, the packages the source has that the new server lacks (its system ones
 left out: kernel, systemd, network, cloud-init, ssh), the database engines at the same version, and at Finish the data
-of SQL Server, PostgreSQL and Samba. Not copied: the system (kernel, network, cloud-init, its own SSH and units),
-SFTP's bind mounts (made again at boot).
+of SQL Server, PostgreSQL and Samba. Since 1.6.11 also what is not Harbor's: what no package put in `/opt`, `/srv`,
+`/usr/local`, the cron folders and folders of its own in `/`, `/root` (added to), every user's crontab, and the files
+the units in `/etc/systemd/system` name. Not copied: the system (kernel, network, cloud-init, its own SSH and units),
+SFTP's bind mounts (made again at boot), other disks, and the settings and data of packages Harbor does not know: the
+last two are said when the copy is made. Finish stops nothing while an enabled unit would lack what it names.
 
 Steps:
 1. [x] `harbor servers setup` and `harbor servers move NAME start|sync|finish|cancel`, an empty server left for Set up
@@ -422,6 +425,8 @@ Steps:
 - Signing in to Claude the first time the button is used, when not signed in; the login is kept, so it is not asked again.
 - Open questions when it is started: how the login is kept (per admin user, never in the page), what the chat may do on
   the site and what it asks first, and how its changes are published (the site's own Publish, its environments).
+- Done (1.6.11): Harbor AI in Umbraco for an environment on another Linux server (`umbraco_ai_there`, `umbraco_ai_remote` in `admin/app.py`):
+  the site asks this Harbor as before, which decides who it is and asks the Harbor there over the environment's SSH.
 
 ## Phase 19: Changes, a history of every site's files (asked 2026-12-11, started 2026-12-11)
 - Done (1.0.278): a git repository per folder (each site's main folder and each local environment's) in

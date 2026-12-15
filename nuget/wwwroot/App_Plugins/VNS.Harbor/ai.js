@@ -99,7 +99,7 @@ export function rowsOf(events) {
 }
 
 export default class VnsHarborAi extends UmbElementMixin(LitElement) {
-	static properties = { _state: { state: true }, _events: { state: true }, _busy: { state: true }, _ready: { state: true }, _read: { state: true },
+	static properties = { _state: { state: true }, _events: { state: true }, _busy: { state: true }, _ready: { state: true }, _installed: { state: true }, _read: { state: true },
 		_lost: { state: true }, _sending: { state: true }, _text: { state: true }, _earlier: { state: true }, _menu: { state: true }, _opened: { state: true },
 		_refs: { state: true }, _adding: { state: true }, _over: { state: true }, _pick: { state: true }, _shown: { state: true } };
 
@@ -110,6 +110,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		this._busy = false;
 		// Claude is installed and signed in, in Harbor
 		this._ready = true;
+		this._installed = true;
 		this._read = false;
 		this._lost = false;
 		this._sending = false;
@@ -153,6 +154,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		this._arrived = true;
 		document.addEventListener("visibilitychange", this.#seen);
 		document.addEventListener("pointerdown", this.#away);
+		document.addEventListener("keydown", this.#escaped);
 		if (this._auth && this._state) this.#start();
 	}
 
@@ -160,6 +162,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		this._round++;
 		document.removeEventListener("visibilitychange", this.#seen);
 		document.removeEventListener("pointerdown", this.#away);
+		document.removeEventListener("keydown", this.#escaped);
 		removeEventListener("pointerup", this.#drawn);
 		super.disconnectedCallback();
 	}
@@ -248,6 +251,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 				continue;
 			}
 			this._lost = false;
+			this._installed = body.installed !== false;
 			this._ready = Boolean(body.installed && body.signed_in);
 			if (body.events?.length) this._events = [...this._events, ...body.events];
 			this._busy = Boolean(body.busy);
@@ -446,12 +450,14 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		this._pick.view ? this.#folder(this._pick.path.split("/").slice(0, -1).join("/")) : this.#closePick();
 	}
 
-	#escaped(event) {
-		if (event.key !== "Escape" || !this._pick) return;
+	// Escape, wherever the focus is: the File button that opened the list is off while it is open, and loses it. Not one
+	// for the image shown over it, nor for a dialog of Umbraco's
+	#escaped = (event) => {
+		if (event.key !== "Escape" || !this._pick || this._shown || event.defaultPrevented) return;
+		if (event.composedPath().some((each) => /dialog|modal/.test(each.localName || ""))) return;
 		event.preventDefault();
-		event.stopPropagation();
 		this.#back();
-	}
+	};
 
 	#show(ref) {
 		if (!this.#image(ref.image)) return;
@@ -649,7 +655,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		const { path = "", items, view, loading, from, to } = this._pick;
 		const parts = path ? path.split("/") : [];
 		const crumb = (text, at) => html`<button type="button" ?disabled=${at === parts.length && !view} @click=${() => this.#folder(parts.slice(0, at).join("/"))}>${text}</button>`;
-		return html`<div class="picker" @keydown=${this.#escaped}>
+		return html`<div class="picker">
 			<div class="picker-head">
 				<nav aria-label=${this.#t("addFile")}><uui-icon name="icon-folder"></uui-icon>${crumb(this.#t("siteFolder"), 0)}${parts.map((part, index) => html`<i>/</i>${
 					view && index === parts.length - 1 ? html`<strong>${part}</strong>` : crumb(part, index + 1)}`)}</nav>
@@ -688,14 +694,23 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		</div>`;
 	}
 
+	// Claude is not installed or signed in on the server: that alone, with where it is done. No field that cannot be written in
+	#notReady() {
+		const why = this._installed ? "signedOut" : "missing";
+		return html`<section class="card notice gate"><div class="empty"><span class="mark" aria-hidden="true"><uui-icon name=${this._installed ? "icon-key" : "icon-wand"}></uui-icon></span>
+			<strong>${this.#t(why + "Title")}</strong><p>${this.#t(why + "Text")}</p>
+			<uui-button look="outline" class="check" label=${this.#t("checkAgain")} @click=${() => this.#poll()}><uui-icon name="icon-refresh"></uui-icon> ${this.#t("checkAgain")}</uui-button></div></section>`;
+	}
+
 	#chat() {
+		if (this._read && !this._ready && !this._busy) return this.#notReady();
 		const rows = rowsOf(this._events);
-		const says = this._lost ? this.#t("lost") : !this._read ? this.#t("opening") : !this._ready ? this.#t("notReady") : this._busy ? this.#t("working") : this.#t("ready");
-		const off = !this._read || !this._ready;
+		const says = this._lost ? this.#t("lost") : !this._read ? this.#t("opening") : this._busy ? this.#t("working") : this.#t("ready");
+		const off = !this._read;
 		const full = this._refs.length >= MAX_REFS;
 		return html`<section class="card ${this._over ? "over" : ""}" @dragover=${this.#dragged} @dragleave=${this.#left} @drop=${this.#dropped}>
 			<div class="bar">
-				<span class="status ${this._lost || (this._read && !this._ready) ? "warn" : this._busy ? "busy" : ""}" role="status"><i aria-hidden="true"></i>${says}</span>
+				<span class="status ${this._lost ? "warn" : this._busy ? "busy" : ""}" role="status"><i aria-hidden="true"></i>${says}</span>
 				${this._events.length ? html`<uui-button look="outline" class="green" label=${this.#t("new")} title=${this.#t("newHint")} ?disabled=${this._busy} @click=${() => this.#new()}>
 					<uui-icon name="icon-add"></uui-icon> ${this.#t("new")}</uui-button>` : nothing}
 				${this.#chats()}
@@ -769,6 +784,9 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		.empty { display: grid; justify-items: center; gap: 6px; max-width: 560px; text-align: center; }
 		.empty .mark { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 6px; border-radius: 14px; color: #fff; font-size: 21px;
 			background: linear-gradient(135deg, #6c7bff, #8b5cf6 55%, #c084fc); box-shadow: 0 6px 18px rgba(124, 77, 219, .28); }
+		section.card.gate { display: grid; padding: 56px 24px; }
+		.gate uui-button { margin-top: 14px; }
+		uui-button.check { --vns-teal: #0f766e; --uui-button-contrast: var(--vns-teal); --uui-button-contrast-hover: var(--vns-teal); --uui-button-border-color: color-mix(in srgb, var(--vns-teal) 45%, transparent); }
 		.empty strong { font-size: 16px; line-height: 24px; }
 		.empty p { margin: 0; color: var(--uui-color-text-alt); }
 		.suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }

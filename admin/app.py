@@ -10781,18 +10781,43 @@ HARBOR_AI_WAIT = 10
 
 
 def umbraco_ai_folder(site, env):
-    """The folder Harbor AI works in from an environment's Umbraco, or "" where it is not offered: only a site that is
-    this Harbor's own, here, and not locked. Production too: whether to have it there is the administrator's to choose"""
-    return "" if umbraco_ai_why(site, env) else history_folders(site).get(env) or ""
+    """The folder here Harbor AI works in from an environment's Umbraco, or "" where it has none here: only a site that is
+    this Harbor's own, and not locked. Production too: whether to have it there is the administrator's to choose"""
+    return "" if umbraco_ai_closed(site, env) else history_folders(site).get(env) or ""
 
 
-def umbraco_ai_why(site, env):
-    """Why Harbor AI cannot be turned on in an environment's Umbraco, as Backoffice login… says it; nothing where it can"""
+def umbraco_ai_there(site, env):
+    """The folder (a site of its own there) of an environment on another Linux server, whose Harbor has the AI; "" for one
+    here, on Windows, or where Harbor AI is closed"""
+    if env == "main" or umbraco_ai_closed(site, env) or history_folders(site).get(env):
+        return ""
+    prod = parse_prod(os.path.join(WEB_ROOT, site), env)
+    if not prod or prod.get("PROD_LOCAL_PATH") or prod.get("PROD_TARGET") == "windows":
+        return ""
+    return prod.get("PROD_FOLDER") or ""
+
+
+def umbraco_ai_closed(site, env):
+    """Why Harbor AI is closed in an environment's Umbraco wherever it runs, or "" """
     if site == ADMIN_SITE or managed_by(site):
         return "This site is managed from another server: Harbor AI is turned on there."
     if site_lock(site) or env_lock(site, env):
         return "It is locked: unlock it to turn on Harbor AI in Umbraco."
-    return "" if history_folders(site).get(env) else "Harbor AI in Umbraco is only for an environment on this server."
+    return ""
+
+
+def umbraco_ai_why(site, env):
+    """Why Harbor AI cannot be turned on in an environment's Umbraco, as Backoffice login… says it; nothing where it can.
+    On another server it is that server's Harbor that has the AI, so it is asked whether it runs one"""
+    closed = umbraco_ai_closed(site, env)
+    if closed or umbraco_ai_folder(site, env):
+        return closed
+    if not umbraco_ai_there(site, env):
+        return "It runs on Windows, where there is no Harbor to run the AI."
+    status = remote_status(site, env)
+    if status.get("harbor"):
+        return ""
+    return "Its server did not answer. Try again in a moment." if status.get("remote_error") else "Its server does not run Harbor, which runs the AI."
 
 
 def umbraco_ai_user(site, env):
@@ -10801,14 +10826,70 @@ def umbraco_ai_user(site, env):
     nobody AI"""
     from harbor.core.system import System
     from harbor.umbraco import ai
-    if not umbraco_ai_folder(site, env):
+    there = umbraco_ai_there(site, env)
+    if not there and not umbraco_ai_folder(site, env):
         return None, ""
     found = ai.who(System(), site, env, request.headers.get("X-Harbor-Umbraco-User", ""), request.headers.get("X-Harbor-Umbraco-Session", "")[:200])
     user = access.find(cfg, found["user"]) if found else None
     # Their password changed (or they were signed out everywhere) since they came from Harbor: that session is over
     if user is None or (found["how"] == "session" and found["version"] != user.get("version", 1)) or not access.can(user, site, env, "ai"):
         return None, ""
+    # On another server it is asked as root there (env_via), so an administrator's alone, as AI on it is in Harbor
+    if there and not access.is_admin(user):
+        return None, ""
     return user, found["how"]
+
+
+def umbraco_ai_remote(site, env, folder, action, sent):
+    """harbor_api_ai for an environment on another server: its Harbor asked over the environment's own SSH, as AI on it is
+    from Harbor's own page (env_via), about its own folder there alone, whatever the site sent"""
+    from harbor.core.system import Stop, System
+    from harbor.environments import remote
+
+    def inside(relative):
+        """A path in its folder there, never what only Harbor is to see (umbraco_ai_path; its server keeps links inside)"""
+        parts = [part for part in str(relative or "").split("/") if part not in ("", ".")]
+        if ".." in parts or "\0" in str(relative or "") or parts and (parts[0] in USER_HIDDEN_FOLDERS or parts[-1].lower() in USER_HIDDEN_FILES):
+            abort(400, "That is not a file of the site.")
+        return "/".join(parts)
+
+    def ask(path, query=None, body=None):
+        if query is not None:
+            path += "?" + urllib.parse.urlencode(query)
+        raw = None if request.method == "GET" else {"type": "application/json", "data": base64.b64encode(json.dumps(body).encode()).decode()}
+        return remote.ask(System(), site, env, request.method, path, raw=raw)
+    given = {key: sent.get(key) for key in ("text", "after", "stop", "forget", "id") if sent.get(key) is not None}
+    try:
+        if action == "files":
+            path = inside(sent.get("path"))
+            answer = ask("/api/fs/list", {"path": f"{folder}/{path}".rstrip("/")})
+            if answer.get("status") != 200:
+                return via_response(answer)
+            items = [{"name": item["name"], "dir": bool(item["dir"]), "size": item.get("size") or 0} for item in (answer.get("body") or {}).get("items") or []
+                     if (item.get("has_editable_files") and item["name"].lower() not in UMBRACO_AI_SKIP if item["dir"]
+                         else item.get("editable") and not UMBRACO_AI_SKIP_FILES.search(item["name"]))]
+            items.sort(key=lambda item: (not item["dir"], item["name"].lower()))
+            return jsonify(path=path, items=items)
+        if action == "file":
+            return via_response(ask("/api/fs/read", {"path": f"{folder}/{inside(sent.get('path'))}"}))
+        if action == "image":
+            if request.method == "POST":
+                return via_response(ask("/api/ai/image", body={"site": folder, "data": sent.get("data")}))
+            answer = ask("/api/ai/image", {"image": str(sent.get("image") or "")[:200]})
+            if answer.get("status") != 200:
+                return error("The image is gone.", 404)
+            return jsonify(type=answer.get("type") or "", data=answer.get("data") or "")
+        if request.method == "GET":
+            # wait: less than the site's own time limit, with the way there and back
+            return via_response(ask(f"/api/ai/{action}", {**given, "site": folder, **({"wait": HARBOR_AI_WAIT} if action == "chat" else {})}))
+        if action == "chat" and request.method == "POST":
+            given["refs"] = [{**ref, "path": f"{folder}/{inside(ref.get('path'))}"} if not ref.get("image") else ref
+                             for ref in (sent.get("refs") if isinstance(sent.get("refs"), list) else []) if isinstance(ref, dict)]
+        return via_response(ask(f"/api/ai/{action}", body={**given, "site": folder}))
+    except Stop as exc:
+        # Why is for Harbor's log: an address of the server's is not the site's to know
+        app.logger.warning("Harbor AI in Umbraco on %s · %s: %s", site, env, exc)
+        return error("The environment's server did not answer.", 502)
 
 
 def umbraco_ai_path(site, folder, relative):
@@ -10884,7 +10965,7 @@ def harbor_api_ai(action):
     sent = sent if hasattr(sent, "get") else {}
     if action == "open":
         # A login from Harbor: its ticket for a session, for the Umbraco user it logged in
-        opened = ai.open_session(System(), site, env, str(sent.get("ticket") or "")[:200], str(sent.get("key") or ""), str(sent.get("name") or "")) if umbraco_ai_folder(site, env) else None
+        opened = ai.open_session(System(), site, env, str(sent.get("ticket") or "")[:200], str(sent.get("key") or ""), str(sent.get("name") or "")) if umbraco_ai_folder(site, env) or umbraco_ai_there(site, env) else None
         if not opened:
             return error("Not a login Harbor made, or Harbor AI is off here.", 403)
         g.user = access.find(cfg, opened[1])
@@ -10901,6 +10982,9 @@ def harbor_api_ai(action):
     if not action:
         # images, files: what can be added to a message (an older Harbor says neither)
         return jsonify(available=True, environment=environment_name(site, env), images=True, files=access.can(user, site, env, "files"))
+    there = umbraco_ai_there(site, env)
+    if there:
+        return umbraco_ai_remote(site, env, there, action, sent)
     folder = umbraco_ai_folder(site, env)
     if action in ("files", "file"):
         if not access.can(user, site, env, "files"):
@@ -11133,7 +11217,7 @@ def api_backoffice_login(name):
     try:
         # Where Harbor AI is on in its Umbraco: the link says which Harbor user made it, for a session of their own there
         from harbor.umbraco import ai
-        ticket = ai.ticket(system, site, environment, me()["id"], me().get("version", 1)) if umbraco_ai_folder(site, environment) and access.can(me(), site, environment, "ai") else ""
+        ticket = ai.ticket(system, site, environment, me()["id"], me().get("version", 1)) if (umbraco_ai_folder(site, environment) or umbraco_ai_there(site, environment)) and access.can(me(), site, environment, "ai") else ""
         return jsonify(url=backoffice.login_link(system, site, environment, who=me().get("name") or me().get("id") or "", ticket=ticket))
     except Stop as stop:
         return error(str(stop) or "No login link could be made", 400)
@@ -11157,8 +11241,9 @@ def api_backoffice_user(name):
     from harbor.umbraco import ai, backoffice
     system = System()
     if request.method == "GET":
+        why = umbraco_ai_why(site, environment)
         return jsonify(user=backoffice.backoffice_user(system, site, environment), package=backoffice.uses_package(system, _harbor_site(site)),
-                       ai={"offered": bool(umbraco_ai_folder(site, environment)), "why": umbraco_ai_why(site, environment), "mode": ai.mode(system, site, environment),
+                       ai={"offered": not why, "why": why, "mode": ai.mode(system, site, environment),
                            "links": [{**item, "user": access.label(cfg, item["user"]) or "a removed user"} for item in ai.links(system, site, environment)]})
     data = request.get_json(silent=True) or {}
     user = data.get("user", "")
@@ -11167,8 +11252,8 @@ def api_backoffice_user(name):
     wanted = data.get("ai")
     if wanted is not None and wanted not in ("", *ai.MODES):
         abort(400, "Invalid choice")
-    if wanted and not umbraco_ai_folder(site, environment):
-        return error(umbraco_ai_why(site, environment), 400)
+    if wanted and wanted != ai.mode(system, site, environment) and (why := umbraco_ai_why(site, environment)):
+        return error(why, 400)
     if wanted and not user.strip():
         return error("Harbor AI in Umbraco needs the Umbraco user the Backend button logs in as.", 400)
     # Saving connects the site to this Harbor: never one managed from another server, which knows it and its token
@@ -13990,6 +14075,9 @@ def api_ai_chat():
         after = int(data.get("after") or 0)
     except ValueError:
         after = 0
+    # How long to wait for more: what the site's Umbraco has time for, also asked through another Harbor (umbraco_ai_remote)
+    wait = str(data.get("wait") or "")
+    wait = g.get("ai_wait") or (min(int(wait), AI_CHAT_WAIT) if re.fullmatch(r"[1-9]\d?", wait) else AI_CHAT_WAIT)
     # Kept from before (the window closed, the admin restarted): read again from its file
     chat = ai_chat_of(data, create=os.path.isfile(ai_chat_file(ai_uid(), *ai_folder(data))))
     events = []
@@ -13997,7 +14085,7 @@ def api_ai_chat():
         with chat.cond:
             last = lambda: chat.events[-1]["seq"] if chat.events else 0
             if last() <= after and chat.busy:
-                chat.cond.wait_for(lambda: last() > after or not chat.busy, timeout=g.get("ai_wait") or AI_CHAT_WAIT)
+                chat.cond.wait_for(lambda: last() > after or not chat.busy, timeout=wait)
             events = [event for event in chat.events if event["seq"] > after]
     return jsonify(events=events, busy=bool(chat and chat.busy), installed=bool(ai_claude()), signed_in=signed_in)
 

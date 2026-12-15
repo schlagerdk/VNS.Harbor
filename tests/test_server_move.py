@@ -32,7 +32,7 @@ INVENTORY = {**FACTS, "packages": {"apache2": "2.4", "mssql-server": "17.0.5065.
 	"host_keys": ["/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_ed25519_key.pub"], "hosts": ["10.0.0.21 sql-01"]}
 
 
-class MoveTests(unittest.TestCase):
+class MoveCase(unittest.TestCase):
 	def setUp(self):
 		folder = tempfile.TemporaryDirectory()
 		self.addCleanup(folder.cleanup)
@@ -73,6 +73,8 @@ class MoveTests(unittest.TestCase):
 	def on(self, host):
 		return [command for name, command, _ in self.remote if name == host]
 
+
+class MoveTests(MoveCase):
 	def test_an_empty_server_is_not_set_up_when_it_is_added_to_a_master(self):
 		system = self.system()
 		from harbor.server import servers
@@ -455,6 +457,94 @@ class MoveTests(unittest.TestCase):
 		for name in ("ssh.service", "sshd.service", "systemd-networkd.service", "cloud-init.service", "getty@.service"):
 			self.assertTrue(re.match(server_move.SYSTEM_UNITS, name), name)
 		self.assertFalse(re.match(server_move.SYSTEM_UNITS, "www.example.com.service"))
+
+
+class BesideHarborTests(MoveCase):
+	"""A server moved had a program of its own in /opt: its unit was copied, the program was not, and it was lost"""
+	APP = {**INVENTORY, "units": {**INVENTORY["units"], "example.service": "enabled"},
+		"unit_files": [*INVENTORY["unit_files"], "/etc/systemd/system/example.service"]}
+
+	def facts_of(self, files, owned=(), mounts=""):
+		"""FACTS run on a made-up server: its files in a folder of the test's, what dpkg owns given"""
+		import builtins
+		import contextlib
+		import glob
+		import io
+		root = os.path.realpath(tempfile.mkdtemp(dir=self.root))
+		for name, text in {**files, "/proc/self/mountinfo": mounts}.items():
+			path = Path(root + name)
+			path.parent.mkdir(parents=True, exist_ok=True)
+			path.write_text(text)
+
+		def there(path):
+			return root + path if isinstance(path, str) and path.startswith("/") and not path.startswith(root) else path
+
+		def mapped(call, back=False):
+			def run(path, *args, **kwargs):
+				answer = call(there(path), *args, **kwargs)
+				return answer.removeprefix(root) if back else answer
+			return run
+
+		def run(argv, **_):
+			out = "".join(f"package: {path}\n" for path in argv[2:] if path in owned) if list(argv[:2]) == ["dpkg-query", "-S"] else ""
+			return subprocess.CompletedProcess(argv, 0, out, "")
+		patches = [mock.patch.object(os, "listdir", mapped(os.listdir)), mock.patch.object(builtins, "open", mapped(open)),
+			mock.patch.object(os.path, "realpath", mapped(os.path.realpath, back=True)), mock.patch.object(subprocess, "run", run),
+			mock.patch.object(glob, "glob", lambda pattern, real=glob.glob: [path.removeprefix(root) for path in real(there(pattern))]),
+			mock.patch.object(sys, "argv", ["-", json.dumps({"inventory": True, "paths": ["/var/www", "/opt/harbor"], "system_units": server_move.SYSTEM_UNITS})])]
+		patches += [mock.patch.object(os.path, name, mapped(getattr(os.path, name))) for name in ("isdir", "isfile", "islink", "exists", "lexists")]
+		said = io.StringIO()
+		with contextlib.ExitStack() as stack:
+			for patch in patches:
+				stack.enter_context(patch)
+			with contextlib.redirect_stdout(said):
+				exec(compile(server_move.FACTS, "FACTS", "exec"), {})
+		return json.loads(said.getvalue())
+
+	def test_what_was_put_there_by_hand_is_found(self):
+		unit = ("[Service]\nWorkingDirectory=/opt/example\nEnvironmentFile=-/etc/example/app.env\n"
+			"ExecStart=/opt/example/.venv/bin/uvicorn main:app --db=/var/lib/example/app.db --hosts /etc/hosts\n")
+		found = self.facts_of({"/opt/example/.venv/bin/uvicorn": "", "/opt/harbor/current": "", "/opt/mssql/bin/sqlservr": "", "/etc/example/app.env": "",
+			"/etc/hosts": "", "/var/lib/example/app.db": "", "/var/www/www.example.com/x": "", "/usr/local/bin/tool": "", "/usr/bin/python3": "",
+			"/data/files/x": "", "/data/disk/x": "", "/root/job.sh": "", "/var/spool/cron/crontabs/anna": "", "/etc/cron.d/example": "", "/etc/cron.d/e2scrub_all": "",
+			"/etc/systemd/system/example.service": unit}, owned=("/opt/mssql", "/etc/cron.d/e2scrub_all"),
+			mounts="36 25 8:16 / /data/disk rw - ext4 /dev/sdb rw\n")
+		self.assertEqual(found["own"], ["/data", "/etc/cron.d/example", "/etc/example", "/opt/example", "/root", "/usr/local/bin/tool",
+			"/var/lib/example", "/var/spool/cron/crontabs/anna"])
+		self.assertTrue(set(found["own"]) < set(found["paths"]))
+		self.assertEqual(found["needs"]["example.service"], ["/etc/example/app.env", "/opt/example", "/opt/example/.venv/bin/uvicorn"])
+		self.assertEqual(found["disks"], ["/data/disk"])
+		self.assertIn("/data/disk", found["mounts"])
+
+	def test_root_s_folder_is_added_to_and_its_ssh_left_out(self):
+		self.facts["10.0.0.19"] = {**self.APP, "paths": [*INVENTORY["paths"], "/opt/example", "/root"]}
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "start", "--from", "old"], system), 0, system.said)
+		copies = [command for command in self.on("10.0.0.19") if command.startswith("rsync ")]
+		whole = next(command for command in copies if "/opt/example" in command)
+		self.assertIn("--delete", whole)
+		self.assertNotIn(" /root ", whole)
+		home = next(command for command in copies if " /root " in command)
+		self.assertNotIn("--delete", home)
+		self.assertIn("--exclude=/root/.ssh", home)
+
+	def test_what_is_not_copied_is_said_and_finish_stops_nothing(self):
+		self.facts["10.0.0.19"] = {**self.APP, "needs": {"example.service": ["/mnt/disk/app", "/var/www/app"]}, "disks": ["/mnt/disk"],
+			"mounts": ["/mnt/disk"], "running": ["docker.service", "postfix.service", "example.service", "ssh.service", "rsyslog.service"]}
+		ssh = self.ssh
+		lacks = {"ssh": lambda argv, given: "/mnt/disk/app\n" if "[ -e /mnt/disk/app ]" in argv[-1] else ssh(argv, given)}
+		system = self.system(**lacks)
+		self.assertEqual(main(["servers", "move", "new", "start", "--from", "old"], system), 0, system.said)
+		said = "\n".join(system.said)
+		self.assertIn("example.service will not start on new, which has no /mnt/disk/app", said)
+		self.assertIn("disks of their own: /mnt/disk", said)
+		self.assertIn("Harbor does not know: docker. Their settings", said)
+		self.remote.clear()
+		system = self.system(**lacks)
+		self.assertEqual(main(["servers", "move", "new", "finish"], system), 1)
+		self.assertIn("example.service needs /mnt/disk/app", system.said[-1])
+		self.assertFalse(any("systemctl stop" in command for command in self.on("10.0.0.19")))
+		self.assertEqual(self.moves()["new"]["state"], "copied")
 
 
 class MovesAtOnceTests(unittest.TestCase):

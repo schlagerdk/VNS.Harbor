@@ -17,9 +17,12 @@ with an internal address and Harbor's key. Its card offers Set up:
 
 The copy goes straight from SOURCE to NAME (rsync over SSH with SOURCE's Harbor key, put on NAME for it), and is made
 by name: a user or group is made on NAME first where it is missing, so files keep their owners where the numbers
-differ. Only Harbor's own (sites, state, secrets, Apache, certificates, .NET, the units of its sites, its jobs) and
-the data of the services it runs (SQL Server, PostgreSQL, Samba) go: not the system, which NAME has of its own (its
-kernel, network, cloud-init). The packages SOURCE has are installed on NAME first, the database engines at the same
+differ. Harbor's own go (sites, state, secrets, Apache, certificates, .NET, the units of its sites, its jobs), the data
+of the services it runs (SQL Server, PostgreSQL, Samba), and what else was put on the server by hand: all in /opt, /srv,
+/usr/local, /root and folders of its own in /, every unit and job, and the files the units name. Not the system, which
+NAME has of its own (its kernel, network, cloud-init), nor what a package put there. What is not copied though it runs
+on SOURCE (a disk mounted, a package's service Harbor does not know) is said, and finish stops nothing while a unit
+would lack what it names on NAME. The packages SOURCE has are installed on NAME first, the database engines at the same
 version, so their data is read as it was written.
 
   /var/lib/harbor/moves.json        (here) {target: {from, state, started, synced, finished}}; state is copying,
@@ -57,7 +60,9 @@ FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/
 	# Its time zone: cron runs the jobs at the hours it did, and the sites keep their time (a cloud image is in UTC)
 	"/etc/localtime", "/etc/timezone")
 # Folders added to on the target, never mirrored
-KEPT = ("/home",)
+KEPT = ("/home", "/root")
+# Left out of /root: its SSH is merged by finish, acme.sh is copied on its own, and a cache is made again
+EXCLUDES = ("/root/.ssh", "/root/.acme.sh", "/root/.cache")
 # The data of the database engines and of Samba: copied only while they are stopped, by finish
 DATA = ("/var/opt/mssql", "/var/opt/postgresql", "/var/lib/postgresql", "/etc/postgresql", "/var/lib/samba")
 # The services of the packages Harbor runs: stopped on the target until finish, then as they were on the source
@@ -79,6 +84,11 @@ SYSTEM_UNITS = r"(ssh|sshd|systemd-|dbus|getty|serial-getty|console-getty|contai
 SYSTEM_PACKAGES = re.compile(r"linux-.*|grub.*|shim.*|cloud-.*|qemu-guest-agent|lxc.*|lxcfs|systemd.*|netplan.*|dhcpcd.*|isc-dhcp-.*"
 	r"|.*-from-uutils|gnu-coreutils|coreutils|sudo(-rs)?|ubuntu-.*|openssh-.*|ssh|init|init-system-helpers|udev|libc.*|base-.*")
 
+# Services a server has running that need no word when the new one does not: a move copies their settings, or they are
+# the hardware's or the session's
+KNOWN_SERVICES = re.compile(r"postfix|postgresql|user|harbor-.*|ModemManager|multipathd|udisks2|polkit|snapd|unattended-upgrades|packagekit|fwupd|upower"
+	r"|accounts-daemon|iscsid|open-vm-tools|vgauth|thermald|irqbalance|rpcbind|containerd")
+
 # What a server tells about itself for a move: read there with its own python3, sent back as JSON
 FACTS = r'''
 import glob, json, os, re, subprocess, sys
@@ -98,6 +108,11 @@ except OSError:
 stat = os.statvfs("/")
 found["free"] = stat.f_bavail * stat.f_frsize
 found["cloud_init"] = os.path.isdir("/etc/cloud")
+try:
+	running = subprocess.run(["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"], capture_output=True, text=True, timeout=60).stdout
+	found["running"] = [line.split()[0] for line in running.splitlines() if line.split()]
+except (OSError, subprocess.SubprocessError):
+	found["running"] = []
 if given.get("inventory"):
 	def output(*argv):
 		try:
@@ -141,7 +156,7 @@ if given.get("inventory"):
 		# The system's own are the target's (its SSH, network, consoles, cloud-init): never copied or stopped there
 		if re.match(given.get("system_units", "^$"), name):
 			continue
-		if re.fullmatch(r"[A-Za-z0-9@._-]+\.(service|timer|socket)", name) and os.path.isfile(path) and not os.path.islink(path):
+		if re.fullmatch(r"[A-Za-z0-9@._-]+\.(service|timer|socket|path)", name) and os.path.isfile(path) and not os.path.islink(path):
 			units.append(name)
 	for name in given.get("services", []):
 		if output("systemctl", "cat", name + ".service").strip() and name + ".service" not in units:
@@ -155,6 +170,78 @@ if given.get("inventory"):
 	# acme.sh keeps each certificate in a folder of its own beside the system's certificates
 	found["paths"] += sorted(path for path in glob.glob("/etc/ssl/certs/*") if os.path.isdir(path) and not os.path.islink(path))
 	found["data"] = [path for path in given.get("data", []) if os.path.lexists(path)]
+	# What was put on the server by hand, which no package brings: programs of its own, their units' files, its jobs
+	def unowned(paths):
+		"""The paths no package has put there"""
+		owned = set()
+		for start in range(0, len(paths), 200):
+			for line in output("dpkg-query", "-S", *paths[start:start + 200]).splitlines():
+				owned.add(line.split(": ", 1)[-1])
+		return [path for path in paths if path not in owned]
+	def inside(folder):
+		return sorted(os.path.join(folder, name) for name in os.listdir(folder)) if os.path.isdir(folder) and not os.path.islink(folder) else []
+	def covered(path, by):
+		return any(path == item or path.startswith(item.rstrip("/") + "/") for item in by)
+	own = [path for path in inside("/opt") if path != "/opt/harbor"] + [path for path in inside("/srv") if path != "/srv/harbor-sftp"]
+	for path in inside("/usr/local"):
+		own += inside(path) if os.path.basename(path) in ("bin", "etc", "games", "include", "lib", "sbin", "share", "src") else [path]
+	own += [path for folder in ("cron.d", "cron.hourly", "cron.daily", "cron.weekly", "cron.monthly") for path in inside("/etc/" + folder)
+		if os.path.basename(path) != ".placeholder"]
+	own += [path for path in inside("/") if os.path.isdir(path) and not os.path.islink(path) and not re.fullmatch(
+		r"/(bin|boot|cdrom|dev|etc|home|lib|lib32|lib64|libx32|lost\+found|media|mnt|opt|proc|root|run|sbin|snap|srv|sys|tmp|usr|var|.*\.usr-is-merged)", path)]
+	own = unowned(own) + inside("/var/spool/cron/crontabs") + (["/root"] if os.path.isdir("/root") else [])
+	# What each unit names: its program, folder and settings. needs is asked for on the target before anything is stopped
+	system_files = r"/(proc|sys|dev|run|tmp|boot|mnt|media)(/.*)?|/etc/(passwd|group|shadow|gshadow|hosts|hostname|machine-id|fstab|crypttab|mtab|resolv\.conf|ld\.so\.cache|netplan|network|systemd|ssh|cloud|ssl|pam\.d)-?(/.*)?"
+	needs, named = {}, set()
+	for path in found["unit_files"]:
+		texts = []
+		for file in [path] + sorted(glob.glob(path + ".d/*.conf")):
+			try:
+				texts.append(open(file).read().replace("\\\n", " "))
+			except (OSError, UnicodeDecodeError):
+				pass
+		rooted = re.search(r"^RootDirectory=\s*/.", "\n".join(texts), re.M)
+		for key, value in re.findall(r"^(WorkingDirectory|EnvironmentFile|StateDirectory|Exec[A-Za-z]+)=(.*)$", "\n".join(texts), re.M):
+			if key == "StateDirectory":
+				words = ["/var/lib/" + word.split(":")[0] for word in value.split()]
+			else:
+				words = [word.strip("\"'") for word in value.split()]
+				words[:1] = [word.lstrip("-@:+!~") for word in words[:1]]
+				# --config=/etc/example.conf
+				words = [word if word.startswith("/") else word.partition("=")[2] for word in words]
+			for index, word in enumerate(words):
+				word = os.path.normpath(word) if re.fullmatch(r"/[^%$*?;|<>]+", word) else ""
+				# A sandboxed unit's paths are those of its own root
+				if not word or word == "/" or rooted or not os.path.exists(word):
+					continue
+				if key in ("WorkingDirectory", "EnvironmentFile") or key == "ExecStart" and not index:
+					needs.setdefault(os.path.basename(path), set()).add(word)
+				# And where it leads: the folder behind a link (a DynamicUser's state is in /var/lib/private)
+				for item in {word, os.path.realpath(word)}:
+					item = re.sub(r"^/(bin|sbin|lib|lib64)/", r"/usr/\1/", item)
+					# A link in /usr is a package's alternative, which the new server has of its own
+					if not re.fullmatch(system_files, item) and not (item.startswith("/usr/") and os.path.islink(item)):
+						named.add(item)
+	# In the system's folders the outermost folder that no package has: /etc/example of /etc/example/app.conf
+	for path in sorted(named):
+		if covered(path, found["paths"] + found["data"] + own + ["/home"]):
+			continue
+		base = next((item for item in ("/var/lib/", "/var/opt/", "/var/log/", "/var/cache/", "/var/", "/etc/") if path.startswith(item)), "")
+		parts = path[len(base):].split("/") if base else []
+		steps = [base + "/".join(parts[:index + 1]) for index in range(len(parts))] or [path]
+		own += [step for step in unowned(steps) if os.path.lexists(step)][:1]
+	found["needs"] = {name: sorted(paths) for name, paths in needs.items()}
+	found["own"] = sorted(path for path in set(own) if path not in found["paths"] and path not in found["data"])
+	found["paths"] += found["own"]
+	# Another disk mounted in what is copied is not read into the new server's
+	found["disks"] = []
+	try:
+		for line in open("/proc/self/mountinfo"):
+			point = line.split()[4].replace("\\040", " ")
+			if covered(point, found["own"]) or re.match(r"/(mnt|media)/", point):
+				found["disks"].append(point)
+	except OSError:
+		pass
 	# SFTP's bind mounts: made again at boot (harbor-sftp-mounts), never copied as the folders they show
 	mounts = []
 	try:
@@ -164,12 +251,12 @@ if given.get("inventory"):
 				mounts.append(point)
 	except OSError:
 		pass
-	found["mounts"] = mounts
+	found["mounts"] = mounts + found["disks"]
 	if os.path.isdir("/srv/harbor-sftp"):
 		found["paths"].append("/srv/harbor-sftp")
 	size = 0
 	for path in found["paths"] + found["data"]:
-		text = output("du", "-sbx", *[f"--exclude={point}" for point in mounts], path).split()
+		text = output("du", "-sbx", *[f"--exclude={point}" for point in found["mounts"] + given.get("excludes", [])], path).split()
 		size += int(text[0]) if text and text[0].isdigit() else 0
 	found["size"] = size
 	found["admin"] = given.get("admin", "")
@@ -422,7 +509,7 @@ def rsync(source, target_entry, paths, *, mirror=True, excludes=(), extra=(), de
 
 def inventory(source, admin=""):
 	found = source.python(FACTS, {"inventory": True, "paths": list(TREES + FILES), "data": list(DATA), "services": list(SERVICES),
-		"admin": admin, "system_units": SYSTEM_UNITS})
+		"admin": admin, "system_units": SYSTEM_UNITS, "excludes": list(EXCLUDES)})
 	found["packages"] = {name: version for name, version in (found.get("packages") or {}).items()
 		if ENGINES.fullmatch(name) or not SYSTEM_PACKAGES.fullmatch(name)}
 	return found
@@ -447,10 +534,41 @@ def site_units(found):
 def copy(system, source, target_entry, found, *, data=False):
 	"""Everything of Harbor's from the source to the target; with data the databases' too"""
 	paths = [*found["paths"], *found["unit_files"], *found["dropins"], *(found["data"] if data else [])]
-	excludes = found.get("mounts", [])
+	excludes = [*found.get("mounts", []), *EXCLUDES]
 	# The homes are added to the target's (a user cloud-init made there keeps theirs), the rest mirrored
-	rsync(source, target_entry, [path for path in paths if path not in KEPT], excludes=excludes, progress_shown=True)
+	rsync(source, target_entry, [path for path in paths if path not in KEPT], excludes=found.get("mounts", []), progress_shown=True)
 	rsync(source, target_entry, [path for path in paths if path in KEPT], mirror=False, excludes=excludes)
+
+
+def lacking(target_side, found):
+	"""What the source's enabled units name (their program, folder, settings) that the target has not, by unit. What is in
+	the folders copied is not asked for: the last copy brings it"""
+	copied = [path for path in [*found.get("paths", []), *found.get("data", [])] if path not in found.get("mounts", [])]
+
+	def within(path, folders):
+		return any(path == folder or path.startswith(folder.rstrip("/") + "/") for folder in folders)
+	asked = {name: [path for path in paths if not within(path, copied) or within(path, [*found.get("mounts", []), *EXCLUDES])]
+		for name, paths in (found.get("needs") or {}).items() if found.get("units", {}).get(name) == "enabled"}
+	every = sorted({path for paths in asked.values() for path in paths})
+	if not every:
+		return {}
+	answer = target_side.run("".join(f"[ -e {shlex.quote(path)} ] || echo {shlex.quote(path)}; " for path in every) + "true", check=False)
+	gone = set((answer.stdout or "").splitlines())
+	return {name: missing for name, paths in sorted(asked.items()) if (missing := [path for path in paths if path in gone])}
+
+
+def tell_left_behind(system, label, target_side, found, found_target):
+	"""Said at the end of start, while the source still runs: what runs or is mounted there and is not copied"""
+	for name, paths in lacking(target_side, found).items():
+		system.warn(f"{name} will not start on {target_side.label}, which has no {', '.join(paths)}: put it there before Finish")
+	if found.get("disks"):
+		system.warn(f"Not copied, as they are disks of their own: {', '.join(found['disks'])}")
+	moved = {name.split("@")[0].removesuffix(".service") for name in [*found.get("units", {}), *found_target.get("running", [])]}
+	names = {name.split("@")[0].removesuffix(".service") for name in found.get("running", []) if not re.match(SYSTEM_UNITS, name)}
+	others = sorted(name for name in names - moved if not KNOWN_SERVICES.fullmatch(name))
+	if others:
+		system.warn(f"Running on {label}, from packages Harbor does not know: {', '.join(others)}. Their settings and data are not copied: "
+			"move them by hand before Finish")
 
 
 def start(system, target, source_name):
@@ -474,7 +592,7 @@ def start(system, target, source_name):
 		raise Stop(f"{source.label} runs no Harbor: only a Harbor server is moved this way.")
 	target_side = Side(system, target)
 	system.plan([f"Check {source.label} and {target}", f"Let {source.label} reach {target}", f"Install {source.label}'s packages on {target}",
-		f"Make {source.label}'s users on {target}", f"Copy Harbor and the sites to {target}", f"Keep {target} in standby"])
+		f"Make {source.label}'s users on {target}", f"Copy Harbor, the sites and the rest to {target}", f"Keep {target} in standby"])
 	system.step(f"Check {source.label} and {target}")
 	found_source = inventory(source, admin_of(system, source, there))
 	found_target = target_side.python(FACTS, {})
@@ -503,10 +621,11 @@ def start(system, target, source_name):
 		raise Stop(f"{target}: {installed['error']}")
 	system.step(f"Make {source.label}'s users on {target}")
 	target_side.script(USERS, {key: found_source.get(key) for key in ("users", "groups", "shadow")})
-	system.step(f"Copy Harbor and the sites to {target}")
+	system.step(f"Copy Harbor, the sites and the rest to {target}")
 	copy(system, source, entry, found_source)
 	system.step(f"Keep {target} in standby")
 	standby(target_side, list(found_source.get("units", {})))
+	tell_left_behind(system, source.label, target_side, found_source, found_target)
 	remember(system, target, state="copied", synced=now())
 	system.say(f"{target} has a copy of {source.label}, in standby: nothing runs there yet. Sync copies what changed; "
 		f"Finish stops {source.label} and makes the last copy.")
@@ -573,6 +692,8 @@ given = json.loads(sys.stdin.read())
 def run(*argv):
 	return subprocess.run(argv, capture_output=True, text=True)
 run("systemctl", "daemon-reload")
+# The certificate authorities in /usr/local/share/ca-certificates are trusted once they are in the system's list
+run("update-ca-certificates")
 for name, state in sorted(given["units"].items()):
 	if state == "enabled":
 		run("systemctl", "enable", name)
@@ -633,6 +754,11 @@ def finish(system, target):
 	found = inventory(source, admin_of(system, source))
 	not_itself(source, found, target, target_side.python(FACTS, {}))
 	apache_starts(target_side)
+	missing = lacking(target_side, found)
+	if missing:
+		raise Stop(f"Nothing is stopped: {target} lacks what runs on {source.label}: "
+			+ "; ".join(f"{name} needs {', '.join(paths)}" for name, paths in missing.items())
+			+ f". Put it on {target}, or disable the service on {source.label} if it is not used, and Finish again.")
 	system.step(f"Stop the sites, SQL and jobs on {source.label}")
 	names = [*site_units(found), *(f"{name}.service" for name in STOPPED if f"{name}.service" in found.get("units", {}))]
 	stop = (f"mkdir -p {WORK}; : > {WORK}/stopped; "

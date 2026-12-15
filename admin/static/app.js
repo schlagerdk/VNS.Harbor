@@ -2838,7 +2838,7 @@ const UMBRACO_AI_SAYS = {
 	any: "Also when you log in to Umbraco itself, once you have opened it with the Backend button. Whoever can log in as that Umbraco user then has your AI on this site, also an administrator who resets its password: use a personal user with two-factor login.",
 };
 const umbracoAiWhy = (current) => current.package && current.ai?.why
-	? [el("div", { className: "samba-field umbraco-ai" }, el("span", { className: "samba-field-label", textContent: "Harbor AI in Umbraco" }), el("p", { className: "hint", textContent: current.ai.why }))] : [];
+	? [el("div", { className: "umbraco-ai-why" }, svgIcon("sparkle"), el("span", {}, el("strong", { textContent: "Harbor AI in Umbraco is not available here" }), el("small", { textContent: current.ai.why })))] : [];
 function umbracoAiChoice(site, target, current, field, live) {
 	if (!current.package || !current.ai?.offered) return null;
 	const inputs = UMBRACO_AI.map(([value]) => el("input", { type: "radio", name: "umbraco_ai", value, checked: value === current.ai.mode }));
@@ -27337,7 +27337,7 @@ function askSetupServer(item) {
 	}));
 	drawSources();
 	const migrate = el("div", { className: "server-kind-fields server-setup-fields" }, el("div", { className: "ns-section", textContent: `Choose the server to move to ${item.name}` }), cards, from,
-		el("p", { className: "hint", textContent: sources.length ? `Its sites, databases, users, jobs and Harbor are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`
+		el("p", { className: "hint", textContent: sources.length ? `Its sites, databases, users, jobs, Harbor and what else was put on it (in /opt, /srv, /usr/local and /root, with its services) are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`
 			: "No server with Harbor answers to be moved here." }));
 	// A mail server: mailcow there, who may send through it without a login (Harbor's servers, by their addresses), and
 	// Mail set to use it
