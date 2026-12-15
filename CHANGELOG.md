@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.12] - Unreleased
+## [1.6.12] - 2026-12-15
 
 ### Fixed
 - Backoffice login… saved from a Harbor Master no longer disconnects the site's Umbraco from Harbor: the site was given the address the master asks the server's Harbor at (127.0.0.1), and an environment on another server then said Harbor cannot be reached in Harbor Sync. It is given Harbor's own address now, and a site that has the wrong one gets the right one when its Backend button is used or its Backoffice login… is saved.
