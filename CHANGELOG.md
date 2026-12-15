@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.7] - Unreleased
+## [1.6.7] - 2026-12-15
 
 ### Changed
 - New VM has no smallest disk of its own (it was 8 GB): only the template's, which its card now shows, as a clone's disk is its template's and only grows. A smaller one is said under the field as it is typed; it was made with the template's size without a word.
