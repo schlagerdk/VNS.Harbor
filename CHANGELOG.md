@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.16] - Unreleased
+## [1.6.16] - 2026-12-15
 
 ### Changed
 - A C# or Umbraco site, and an environment of one on Linux, is woken as soon as it is published, as every site is when its server starts: it is asked until it answers, so the slow first request is not a visitor's. It slept until someone visited it or keep-alive came round. The publish does not wait for it, and nothing is woken where keep-alive is turned off. An environment on another server needs this version of Harbor there too.
