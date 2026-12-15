@@ -184,6 +184,30 @@ class HarborApiAiTests(unittest.TestCase):
 
 
 class PackageAiTests(unittest.TestCase):
+	def test_the_message_field_has_the_focus_when_the_tab_is_opened(self):
+		"""One had to click in it first. Not out of a field someone is in, nor on a touch screen (the keyboard covers the chat)"""
+		source = (PLUGIN / "ai.js").read_text()
+		code = source[source.index("	#arrive() {"):]
+		code = code[:code.index("\n	}\n") + 4].replace("#arrive()", "arrive()")
+		script = """
+const assert = require("assert");
+let coarse = false, given = 0, at = null;
+const input = { disabled: false, value: "draft", focus: () => given++, setSelectionRange: (from) => { at = from; } };
+globalThis.matchMedia = () => ({ matches: coarse });
+globalThis.document = { activeElement: { matches: () => false } };
+class Tab { constructor() { this._arrived = true; this.renderRoot = { querySelector: () => input }; } """ + code + """ }
+let tab = new Tab(); input.disabled = true; tab.arrive();
+assert.ok(tab._arrived && !given, "not ready yet: when it is");
+input.disabled = false; tab.arrive();
+assert.deepStrictEqual([given, at, tab._arrived], [1, 5, false]);
+document.activeElement = { shadowRoot: { activeElement: { matches: () => true } } }; new Tab().arrive();
+document.activeElement = null; coarse = true; new Tab().arrive();
+assert.strictEqual(given, 1);
+"""
+		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertIn("this._arrived = true;", source[source.index("	connectedCallback() {"):source.index("	disconnectedCallback() {")])
+
 	def test_the_tab_is_always_at_the_right_of_harbor_sync(self):
 		manifest = json.loads((PLUGIN / "umbraco-package.json").read_text())
 		by_alias = {item["alias"]: item for item in manifest["extensions"]}

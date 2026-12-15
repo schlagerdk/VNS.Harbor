@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.3] - 2026-12-15
+
+### Changed
+- Harbor AI in Umbraco is ready to write in when its tab is opened: the message field has the focus, after what was being written before (not on a touch screen, where the keyboard would cover the chat). Needs the next VNS.Harbor package.
+
 ## [1.6.2] - 2026-12-15
 
 ### Changed

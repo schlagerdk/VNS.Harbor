@@ -150,6 +150,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 
 	connectedCallback() {
 		super.connectedCallback();
+		this._arrived = true;
 		document.addEventListener("visibilitychange", this.#seen);
 		document.addEventListener("pointerdown", this.#away);
 		if (this._auth && this._state) this.#start();
@@ -548,6 +549,20 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 	updated() {
 		const list = this.renderRoot.querySelector(".messages");
 		if (list && this._follow) list.scrollTop = list.scrollHeight;
+		if (this._arrived) this.#arrive();
+	}
+
+	// The tab opened: ready to write in at once, after what was being written. Not on a touch screen, where the keyboard
+	// would cover the chat, and never out of a field someone went to while it was read
+	#arrive() {
+		const input = this.renderRoot.querySelector("textarea");
+		if (!input || input.disabled) return;
+		this._arrived = false;
+		let active = document.activeElement;
+		while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+		if (matchMedia("(pointer: coarse)").matches || active?.matches("input, textarea, select, [contenteditable]")) return;
+		input.focus({ preventScroll: true });
+		input.setSelectionRange(input.value.length, input.value.length);
 	}
 
 	#key(event) {
