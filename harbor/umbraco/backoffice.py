@@ -18,6 +18,7 @@ import re
 import secrets
 import shlex
 import time
+import urllib.parse
 
 from harbor.core.system import Stop
 from harbor.environments import settings
@@ -117,6 +118,13 @@ def admin_url(system):
     return ""
 
 
+def reachable(url):
+    """An address of Harbor's a site can ask it at, or "": never this server's own inside (127.0.0.1), which the admin is
+    asked at by a Harbor Master, and which is another Harbor, or none, where an environment on another server runs"""
+    host = urllib.parse.urlsplit(url if isinstance(url, str) else "").hostname or ""
+    return "" if not host or host in ("localhost", "::1", "0.0.0.0") or host.startswith("127.") else url
+
+
 def connect(system, name, environment="main", harbor_url=""):
     """vns-harbor.json where the site runs, so the package knows its Harbor, its token and its login key"""
     site = site_named(system, name)
@@ -127,7 +135,7 @@ def connect(system, name, environment="main", harbor_url=""):
         before = json.loads(read_remote(system, site, environment, "vns-harbor.json") or "{}")
     except ValueError:
         before = {}
-    data = {"harbor": harbor_url or (before if isinstance(before, dict) else {}).get("harbor", "") or admin_url(system), "site": site.name,
+    data = {"harbor": reachable(harbor_url) or reachable((before if isinstance(before, dict) else {}).get("harbor", "")) or admin_url(system), "site": site.name,
             "environment": environment, "token": keys["token"], "loginKey": keys["login_key"]}
     text = json.dumps(data, indent=2) + "\n"
     if found is None:
@@ -230,12 +238,12 @@ def login_link(system, name, environment="main", who="", now=None, ticket=""):
     if not runs_package(system, site, environment):
         raise Stop(f"{site.name} ({environment}) does not run the VNS.Harbor package yet: publish it.")
     keys = connection(system, site, environment)
-    # The site where it runs must know the key: connected now when it is not yet
+    # The site where it runs must know the key, and where Harbor is: connected now when it does not yet
     try:
         written = json.loads(read_remote(system, site, environment, "vns-harbor.json") or "{}")
     except ValueError:
         written = {}
-    if written.get("loginKey") != keys["login_key"]:
+    if written.get("loginKey") != keys["login_key"] or written.get("harbor") and not reachable(written["harbor"]):
         connect(system, site.name, environment)
     now = time.time() if now is None else now
     payload = encode(json.dumps({"site": site.name, "environment": environment, "user": user, "exp": int(now) + LIFETIME,

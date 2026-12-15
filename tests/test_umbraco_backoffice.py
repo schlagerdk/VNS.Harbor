@@ -64,6 +64,25 @@ class BackofficeTests(unittest.TestCase):
         self.run_harbor("state", "sync", "shop.dk")
         self.assertTrue(secret.is_file())
 
+    def test_a_site_is_never_told_to_ask_harbor_at_this_servers_inside_address(self):
+        """Saved from a Harbor Master, the admin is asked at 127.0.0.1: an environment on another server then asked the
+        Harbor there, which did not know it (Harbor cannot be reached)"""
+        connection = self.root / "var/www/shop.dk/_publish/vns-harbor.json"
+        harbor = lambda: json.loads(connection.read_text())["harbor"]
+        with mock.patch("harbor.umbraco.backoffice.admin_url", return_value="https://admin.example.test"):
+            for inside in ("http://127.0.0.1:4000", "http://localhost:4000", "http://[::1]:4000"):
+                backoffice.connect(self.system, "shop.dk", harbor_url=inside)
+                self.assertEqual(harbor(), "https://admin.example.test")
+            # The address it has is kept, and one written before this is put right by the Backend button
+            backoffice.connect(self.system, "shop.dk", harbor_url="https://other.example.test")
+            backoffice.connect(self.system, "shop.dk", harbor_url="http://127.0.0.1:4000")
+            self.assertEqual(harbor(), "https://other.example.test")
+            data = json.loads(connection.read_text())
+            connection.write_text(json.dumps({**data, "harbor": "http://127.0.0.1:4000"}))
+            backoffice.set_backoffice_user(self.system, "shop.dk", "anna@example.test")
+            backoffice.login_link(self.system, "shop.dk")
+            self.assertEqual(harbor(), "https://admin.example.test")
+
     def test_a_copied_connection_is_made_this_servers(self):
         """A copy's vns-harbor.json came with its files, naming another Harbor: --here writes this server's, by its name,
         and restarts it (the package reads it as it starts)"""

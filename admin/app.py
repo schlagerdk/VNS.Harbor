@@ -17341,6 +17341,8 @@ def site_kind(name):
 def export_items():
     """The exports kept here, as the admin shows them (with the link to send, never the server's paths)"""
     items = []
+    # Asked by a master it is at 127.0.0.1, which is no address to send
+    base = f"https://{ADMIN_SITE}" if ADMIN_SITE and g.get("from_master") else request.host_url.rstrip("/")
     for path in sorted(glob.glob(os.path.join(EXPORTS_DIR, "*", "meta.json"))):
         try:
             with open(path, encoding="utf-8") as stream:
@@ -17351,7 +17353,7 @@ def export_items():
             continue
         keep = item.get("keep", 72 * 3600)
         items.append({key: item.get(key) for key in ("id", "site", "os", "at", "by", "environments", "size", "state", "deleted", "downloaded", "restored", "file")}
-                     | {"link": request.host_url.rstrip("/") + "/download/" + item["token"] if item.get("token") and item.get("state") == "ready" else "",
+                     | {"link": base + "/download/" + item["token"] if item.get("token") and item.get("state") == "ready" else "",
                         "keep": keep, "expires": item["downloaded"] + keep if item.get("downloaded") and keep else None,
                         "restorable": bool(item.get("deleted") and os.path.isfile(os.path.join(os.path.dirname(path), "snapshot.tar.gz")))})
     return sorted(items, key=lambda item: item.get("at") or 0, reverse=True)
