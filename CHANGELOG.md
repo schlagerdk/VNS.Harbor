@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.11] - Unreleased
+## [1.6.11] - 2026-12-15
 
 ### Added
 - Harbor AI in Umbraco for environments on other Linux servers that run Harbor: turned on in Backoffice login… as for one here, off until then. The chat, its earlier chats, images and files go through this Harbor to the one on the environment's server, as AI on it does in Harbor, so it is for administrators alone there. No new VNS.Harbor package is needed. Not on Windows, which has no Harbor.
