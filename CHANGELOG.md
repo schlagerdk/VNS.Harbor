@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.9] - Unreleased
+## [1.6.9] - 2026-12-15
 
 ### Fixed
 - Change… on a VM: a bigger disk is in use when Save is done, also on a server that is no member. It was taken in use by a task after it, while Health still asked for Take in use. That is now only for what was changed in Proxmox itself.
