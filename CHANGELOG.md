@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.6] - Unreleased
+## [1.6.6] - 2026-12-15
 
 ### Added
 - Switch over… also for the server Harbor itself runs on: Harbor gives the new VM its address and name in Proxmox and checks that the VM has them, then has itself shut down; the VM waits until it is gone and restarts in its place. The new VM needs no way to Proxmox of its own (a firewall may know the old address only). The page waits and goes on when the new one answers. Where a step before the shutdown fails, what was changed is put back.
