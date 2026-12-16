@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.24] - Unreleased
+## [1.6.24] - 2026-12-16
 
 ### Changed
 - Settings, Packages: a site that stays on an older version than nuget.org's newest says why beside it: it has the newest for its Umbraco or .NET, or the newest is a new major version.
