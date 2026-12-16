@@ -54,6 +54,8 @@ FILES = ("/usr/local/bin/harbor", "/usr/local/bin/dotnet-outdated", "/usr/local/
 	"/usr/bin/rclone",
 	"/etc/sysctl.d/90-harbor-threads.conf", "/etc/systemd/system.conf.d/90-harbor-threads.conf", "/etc/dpkg/dpkg.cfg.d/harbor-no-www-html",
 	"/etc/profile.d/dotnet.sh", "/etc/profile.d/mssql-tools.sh", "/etc/logrotate.d/vns-harbor-jobs",
+	# The NuGet source of the packages that come with Harbor (harbor/install/packages.py)
+	"/etc/opt/NuGet/Config/harbor.config",
 	"/var/spool/cron/crontabs/root", "/etc/apt/apt.conf.d/20auto-upgrades", "/etc/apt/apt.conf.d/50unattended-upgrades",
 	"/etc/ssh/sshd_config.d/01-harbor-root-login.conf", "/etc/ssh/sshd_config.d/harbor-sftp.conf",
 	"/etc/postgresql-common/createcluster.conf",

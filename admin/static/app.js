@@ -6555,37 +6555,58 @@ let templateRequest = null;
 let dotnetTemplates = [];
 let templatesLoaded = false;
 function syncTemplateVersion() {
-	siteForm.elements.template.setCustomValidity("");
-	const name = siteForm.elements.template.value.trim();
-	const umbraco = name.toLowerCase() === "umbraco";
+	const name = siteForm.elements.template.value;
+	const umbraco = name === "umbraco";
 	const template = dotnetTemplates.find((item) => item.short_name === name);
 	siteForm.version.placeholder = umbraco ? defaultUmbracoVersion : template?.installed_version || "Installed template version";
-	if (!templateRequest) $("#template-status").textContent = umbraco
-		? "Umbraco includes uSync and VNS.Umbraco."
-		: "Default: web. Version applies to NuGet templates.";
+	if (!templateRequest && templatesLoaded) $("#template-status").textContent = umbraco
+		? "A new Umbraco gets VNS.Harbor and the packages chosen for new sites."
+		: "Version applies to templates from NuGet packages.";
+}
+// The templates of the server the site is made on, as the page's own dropdown: Umbraco, those installed there (your own),
+// then .NET's. The browser's own list showed three of them and no more, so one's own were not found
+function drawTemplates() {
+	const item = (template) => ({ value: template.short_name, sub: template.name });
+	const own = dotnetTemplates.filter((template) => template.package && template.short_name !== "umbraco");
+	const options = [{ value: "umbraco", sub: "Umbraco CMS", group: "Umbraco" }, ...own.map((template) => ({ ...item(template), group: "Installed there" })),
+		...dotnetTemplates.filter((template) => !template.package && template.short_name !== "umbraco").sort((a, b) => Number(b.short_name === "web") - Number(a.short_name === "web")).map((template) => ({ ...item(template), group: ".NET" }))];
+	const field = siteForm.elements.template;
+	if (!options.some((option) => option.value === field.value)) field.value = "web";
+	// Not read yet, or not to be read: .NET's own plain one, which every server with .NET has
+	if (!options.some((option) => option.value === "web")) options.push({ value: "web", sub: "ASP.NET Core Empty", group: ".NET" });
+	const select = premiumSelect({ options, value: field.value, label: "Template", search: options.length > 8 });
+	select.addEventListener("change", () => { field.value = select.value; syncTemplateVersion(); });
+	// Opened from its top while web, the default, is chosen: scrolled to it, one's own above it were out of sight
+	select.querySelector("button").addEventListener("click", () => {
+		const list = dialog.querySelector(".pselect-list:not([hidden])");
+		if (list && field.value === "web") list.scrollTop = 0;
+	});
+	$("#dotnet-templates").replaceChildren(select);
+	syncTemplateVersion();
 }
 async function loadDotnetTemplates() {
 	if (templateRequest) return templateRequest;
 	$("#template-status").textContent = "Loading installed templates…";
-	templateRequest = (async () => {
-		let loaded = false;
+	const request = (async () => {
 		try {
 			const data = await api("/api/dotnet/templates");
+			// Another server was chosen meanwhile: its own are on the way
+			if (templateRequest !== request) return;
 			dotnetTemplates = data.templates;
 			templatesLoaded = true;
-			$("#dotnet-templates").replaceChildren(...data.templates.map((template) =>
-				el("option", { value: template.short_name, label: `${template.name} · ${template.language} · ${template.tags}` })));
-			loaded = true;
 		} catch (error) {
-			templatesLoaded = false;
-			$("#template-status").textContent = "Could not load templates. Enter a short name (default: web).";
+			if (templateRequest !== request) return;
+			$("#template-status").textContent = "Could not read the templates there: only web and Umbraco can be chosen.";
 			throw error;
 		} finally {
-			templateRequest = null;
-			if (loaded) syncTemplateVersion();
+			if (templateRequest === request) {
+				templateRequest = null;
+				drawTemplates();
+			}
 		}
 	})();
-	return templateRequest;
+	templateRequest = request;
+	return request;
 }
 function syncSiteForm() {
 	// Published from an external source: a C# site with no project here, so only its environment is asked for
@@ -6603,7 +6624,7 @@ function syncSiteForm() {
 	$("#template-status").hidden = !csharp || fromMachine;
 	siteForm.version.disabled = !csharp || fromMachine;
 	siteForm.elements.template.disabled = !csharp || fromMachine;
-	syncTemplateVersion();
+	drawTemplates();
 	// The templates are for those who may create sites; the dialog loads them when it opens
 	if (csharp && currentUser.create_sites) run(loadDotnetTemplates);
 }
@@ -6613,7 +6634,6 @@ siteForm.elements.publish.addEventListener("input", () => { siteForm.elements.pu
 siteForm.addEventListener("click", (event) => {
 	if (event.detail > 0 && event.target.closest(".type-card")) setTimeout(() => siteForm.site.focus());
 });
-siteForm.elements.template.oninput = syncTemplateVersion;
 // A temporary address: a name under a domain whose every name points here (Settings, General), made from the folder
 // name and following it while it is typed. Chosen with its option card; the binding field is then the name it makes
 let tempDomain = null;
@@ -6729,7 +6749,7 @@ $("#setup-site-dns").replaceChildren(dnsCard($("#form-setup-site").binding, { on
 // The binding's message is about the certificate choice as well: any change clears it, or the browser keeps
 // refusing the form before it is checked again
 for (const type of ["input", "change"]) siteForm.addEventListener(type, () => siteForm.binding.setCustomValidity(""));
-$("#btn-new-site").onclick = () => { showSiteServerChoice(); siteForm.reset(); siteForm.elements.template.setCustomValidity(""); siteForm.binding.setCustomValidity(""); delete siteForm.binding.dataset.edited; delete siteForm.elements.publish.dataset.edited; tempDomain = null; showTempDomains(); syncSiteForm(); limitFieldIn(siteForm, "Size limit of the site"); siteForm.limitNote.textContent = "Optional. The site and every environment it gets later, wherever they run. Past it, it shows in Usage and is mailed with the usage alerts. Changed later under Settings, Usage."; dialog.showModal(); siteForm.site.focus(); };
+$("#btn-new-site").onclick = () => { showSiteServerChoice(); siteForm.reset(); siteForm.elements.template.value = "web"; siteForm.binding.setCustomValidity(""); delete siteForm.binding.dataset.edited; delete siteForm.elements.publish.dataset.edited; tempDomain = null; showTempDomains(); syncSiteForm(); limitFieldIn(siteForm, "Size limit of the site"); siteForm.limitNote.textContent = "Optional. The site and every environment it gets later, wherever they run. Past it, it shows in Usage and is mailed with the usage alerts. Changed later under Settings, Usage."; dialog.showModal(); siteForm.site.focus(); };
 // On a master: New site is made on a member or on the master itself when it takes sites, chosen as the dialog's first thing (its
 // templates and the rest read from it); the page goes on as every server's once the dialog closes
 function chooseSiteServer(name) {
@@ -6841,18 +6861,11 @@ $("#site-cancel").onclick = (e) => { e.preventDefault(); dialog.close(); };
 siteForm.onsubmit = (event) => {
 	event.preventDefault();
 	run(async () => {
-		const field = siteForm.elements.template;
 		if (siteForm.type.value === "csharp" && !siteForm.elements.external.checked) {
 			if (templateRequest) await templateRequest;
 			else if (!templatesLoaded) await loadDotnetTemplates();
-			const name = field.value.trim();
-			const match = dotnetTemplates.find((item) => item.short_name.toLowerCase() === (name || "web").toLowerCase());
-			if (!match && name.toLowerCase() !== "umbraco") {
-				field.setCustomValidity("Choose an installed web template by its exact short name.");
-				field.reportValidity();
-				return;
-			}
-			field.value = name ? match?.short_name || "umbraco" : "";
+			const name = siteForm.elements.template.value;
+			if (name !== "umbraco" && !dotnetTemplates.some((item) => item.short_name === name)) throw new Error(`${name} is not installed on that server: choose another template.`);
 		}
 		const data = formValues(siteForm);
 		for (const key of Object.keys(data)) if (key.startsWith("size_unit_")) delete data[key];
@@ -8306,9 +8319,78 @@ function openPackageDialog(site, action) {
 	const submit = $("#package-submit");
 	submit.classList.toggle("danger-primary", !adding);
 	submit.textContent = adding ? "Add package" : "Remove package";
-	submit.disabled = !adding;
+	submit.disabled = true;
+	// Those in Settings, Packages that the project lacks: one or more with a click, and one by its name under them.
+	// nuget.org's versions come after; one with no version that fits is shown, not chosen
+	const version = packageForm.elements.namedItem("version");
+	const listed = $("#package-local-list"), filter = $("#package-local-filter");
+	const local = adding ? site.local_packages || [] : [];
+	const picked = new Map();
+	let rows = [];
+	const wanted = () => {
+		const typed = name.value.trim(), found = [...picked.values()].filter((item) => item.name.toLowerCase() !== typed.toLowerCase());
+		return [...found.map((item) => ({ name: item.name, version: item.version || "" })), ...(typed ? [{ name: typed, version: version.value.trim() }] : [])];
+	};
+	const said = () => {
+		const chosen = wanted();
+		packageForm.dataset.packages = JSON.stringify(chosen);
+		submit.textContent = chosen.length > 1 ? `Add ${chosen.length} packages` : chosen.length ? "Add " + chosen[0].name : "Add package";
+		submit.disabled = !chosen.length;
+	};
+	const narrow = () => { for (const { item, row } of rows) row.hidden = !matchesSearch(item.name.toLowerCase(), filter.value); };
+	const drawLocal = (items, asked) => {
+		rows = items.map((item) => {
+			const unfit = item.version === "", key = item.name.toLowerCase();
+			const row = el(unfit ? "div" : "button", { className: "package-pick-row" + (unfit ? " unfit" : "") },
+				el("span", { className: "package-pick-icon" }, svgIcon("package")),
+				el("span", { className: "package-pick-name", textContent: item.name, title: item.name }),
+				el("span", { className: unfit || asked && !item.version ? "package-pick-none" : "package-pick-version", textContent: unfit ? "No version fits" : item.version || (asked ? "nuget.org did not answer" : "…") }));
+			if (unfit) picked.delete(key);
+			else {
+				if (picked.has(key)) picked.set(key, item);
+				row.type = "button";
+				row.setAttribute("role", "checkbox");
+				row.setAttribute("aria-checked", String(picked.has(key)));
+				row.onclick = () => {
+					if (!picked.delete(key)) picked.set(key, item);
+					row.setAttribute("aria-checked", String(picked.has(key)));
+					said();
+				};
+			}
+			return { item, row };
+		});
+		listed.replaceChildren(...rows.map(({ row }) => row));
+	};
+	$("#package-local").hidden = $("#package-other-title").hidden = !local.length;
+	filter.value = "";
+	filter.hidden = local.length < 7;
+	filter.oninput = () => {
+		// As tall as it was, so the dialog does not move under the typing
+		listed.style.minHeight ||= `${listed.offsetHeight}px`;
+		narrow();
+	};
+	listed.style.minHeight = "";
+	drawLocal(local, false);
+	if (adding) {
+		name.oninput = version.oninput = said;
+		said();
+	}
+	const opened = packageForm.dataset.opened = String(Date.now());
+	if (local.some((item) => item.version === null)) {
+		const answered = (items) => {
+			if (!packageDialog.open || packageForm.dataset.opened !== opened) return;
+			const at = listed.scrollTop, focused = rows.find(({ row }) => row === document.activeElement)?.item.name;
+			drawLocal(items, true);
+			narrow();
+			said();
+			listed.scrollTop = at;
+			if (focused) rows.find(({ item }) => item.name === focused)?.row.focus();
+		};
+		api(`/api/sites/${encodeURIComponent(site.name)}/packages`).then((found) => answered(found.packages), () => answered(local));
+	}
 	if (!adding) {
-		const packages = [...(site.packages || [])].sort((a, b) => a.name.localeCompare(b.name));
+		// VNS.Harbor is a part of Harbor: it stays in an Umbraco site
+		const packages = (site.packages || []).filter((item) => !site.umbraco_version || item.name.toLowerCase() !== "vns.harbor").sort((a, b) => a.name.localeCompare(b.name));
 		const list = $("#package-list");
 		packageForm.dataset.packages = "[]";
 		list.setAttribute("role", "group");
@@ -8340,7 +8422,7 @@ function openPackageDialog(site, action) {
 		};
 	}
 	packageDialog.showModal();
-	(adding ? name : $("#package-filter").hidden ? $("#package-list .package-pick-row") : $("#package-filter"))?.focus();
+	(adding ? filter.hidden ? name : filter : $("#package-filter").hidden ? $("#package-list .package-pick-row") : $("#package-filter"))?.focus();
 }
 $("#package-cancel").onclick = () => packageDialog.close();
 packageForm.onsubmit = (event) => {
@@ -8349,7 +8431,15 @@ packageForm.onsubmit = (event) => {
 	data.kind = "dotnet_package";
 	data.site = packageForm.dataset.site;
 	data.action = packageForm.dataset.action;
-	if (data.action === "remove") data.packages = JSON.parse(packageForm.dataset.packages || "[]");
+	const chosen = JSON.parse(packageForm.dataset.packages || "[]");
+	if (!chosen.length) return;
+	if (data.action === "remove") data.packages = chosen;
+	else {
+		data.packages = chosen.map((item) => item.name);
+		data.versions = chosen.map((item) => item.version);
+		delete data.version;
+	}
+	data.package = data.packages[0];
 	run(async () => {
 		await openTask(data);
 		packageDialog.close();
@@ -23973,7 +24063,7 @@ $("#audit-clear").onclick = () => run(async () => {
 // Each tool is a part of its own in the side menu; they share one pane, drawn from one look at the server
 // SSH and Samba are one part, Access: how the server itself is reached
 const TOOL_TABS = ["sql", "dotnet", "node", "access"];
-const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"];
+const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu", "packages"];
 const TOOL_OF_CARD = { "Microsoft SQL Server": "sql", "Microsoft SQL Server tools": "sql", "sa password": "sql", PostgreSQL: "sql", "PostgreSQL tools": "sql", "postgres password": "sql", Backups: "sql", "Node.js": "node", SSH: "access", Samba: "access" };
 // Settings opens on General: what most often is looked for
 let serverTab = "settings";
@@ -23984,7 +24074,7 @@ let toolsDrawn = false;
 // templates): not a member's tab, so a member chosen there opens on General
 // The network too: the master's is its members'. Servers too: each member's card there has what a member's own Servers
 // had (Roll back…), and servers are added on the master
-const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "umbraco", "dns", "mail", "menu", "users", "templates", "network", "servers"];
+const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "umbraco", "dns", "mail", "menu", "users", "templates", "network", "servers", "packages"];
 // On a master: the software still installed from before it became one (.NET, Node.js, SQL Server), each a part of
 // Software until it is removed; null until read
 let masterLeftovers = null;
@@ -24025,7 +24115,7 @@ async function showServerTab(tab) {
 		$("#server-tab-" + name).setAttribute("aria-selected", String(name === tab));
 		$("#server-tab-" + name).classList.toggle("active", name === tab);
 	}
-	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
+	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu", "packages"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
 	// The admin site's page, when it was open here, is not
 	$("#server-pane-admin").hidden = true;
 	$("#server-tab-admin").classList.remove("active");
@@ -24039,10 +24129,10 @@ async function showServerTab(tab) {
 		// Another tool is shown from what was read already; Refresh, or coming from another part, reads again
 		if (toolsDrawn && before === "tools") return;
 	}
-	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, umbraco: openUmbracoSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
-	// Users, Templates, Convert, Export, Changes, Umbraco access, Usage and Health: the filter has the focus, where there is enough for one
+	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, umbraco: openUmbracoSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings, packages: openPackages }[paneOf(tab)]);
+	// Users, Templates, Convert, Export, Changes, Umbraco access, Usage, Health and Packages: the filter has the focus, where there is enough for one
 	// (opened from the menu only, never when a list is drawn again after a task)
-	const filterOf = { users: "people", templates: "templates", convert: "convert", export: "export", changes: "changes", umbraco: "umbraco", usage: "usage", health: "health" }[tab];
+	const filterOf = { users: "people", templates: "templates", convert: "convert", export: "export", changes: "changes", umbraco: "umbraco", usage: "usage", health: "health", packages: "packages" }[tab];
 	// Usage shows its filter when its list has changed (a frame later): told now, so it is there to be given the focus
 	if (tab === "usage") applyUsageFilter();
 	if (filterOf && !$(`#${filterOf}-filter-box`).hidden && !document.querySelector("dialog[open]")) $(`#${filterOf}-filter`).focus({ preventScroll: true });
@@ -24363,6 +24453,394 @@ function userSaveError(error) {
 
 function toolButton(text, onclick, className = "") {
 	return el("button", { type: "button", textContent: text, className, onclick: () => run(onclick) });
+}
+
+// ---- Settings, Software, Packages: the NuGet packages kept on the server itself (lib/local_packages.py), and those chosen
+// from nuget.org: which of them new Umbraco sites get, and which are kept up to date in the sites. A site is built where it is, so on a master they are every server's that hosts sites: one list, and what is done here is done on all
+const ownServerName = () => $("meta[name=server-hostname]")?.content || "This server";
+const packageServers = () => ["", ...(masterSettings() ? joinedMembers().filter((name) => !(currentUser.members_no_web || []).includes(name)) : [])];
+const packagePath = (name, rest = "") => `/api/packages/${encodeURIComponent(name)}` + (rest ? `/${encodeURIComponent(rest)}` : "");
+// The names on the page, so one that is there is not added again
+let packageNames = [];
+let packagesAsked = 0;
+async function openPackages() {
+	const asked = ++packagesAsked;
+	const list = $("#server-packages-list");
+	const servers = packageServers();
+	$("#packages-text").textContent = servers.length > 1 ? "What new Umbraco sites get, and the packages kept here, on every server that hosts sites" : "What new Umbraco sites get, and the packages kept here";
+	list.setAttribute("aria-busy", "true");
+	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the packages…"));
+	try {
+		// This server's own must answer; a member that does not is named, and the rest shown
+		const answers = await Promise.all(servers.map((server) => server
+			? memberAnswer(api(viaPath(server, "/api/packages")), server).catch((error) => ({ error: error.message || "It does not answer" })) : api("/api/packages")));
+		if (asked !== packagesAsked) return;
+		drawPackages(list, servers, answers);
+	} finally {
+		if (asked === packagesAsked) list.removeAttribute("aria-busy");
+	}
+}
+// Each server's packages as one list: a name with its versions, and for each version the servers and sites it is on
+function joinPackages(servers, answers) {
+	// Newest first, and a release before its own prereleases (1.0.0, then 1.0.0-beta)
+	const newestFirst = (a, b) => {
+		const [one, two] = [a, b].map((item) => item.version.split("-"));
+		return two[0].localeCompare(one[0], "en", { numeric: true }) || one.length - two.length || b.version.localeCompare(a.version, "en", { numeric: true });
+	};
+	// What is chosen, when it is the same on every server that has the package; null when they differ
+	const same = (values) => values.every((value) => value === values[0]) ? values[0] : null;
+	const joined = new Map();
+	answers.forEach((answer, index) => {
+		for (const item of answer.packages || []) {
+			const entry = joined.get(item.name.toLowerCase()) || { name: item.name, description: "", own: false, online: false, chosen: [], uses: [], waiting: [], versions: new Map() };
+			joined.set(item.name.toLowerCase(), entry);
+			entry.description ||= item.description;
+			entry.own ||= Boolean(item.own);
+			entry.online ||= Boolean(item.online);
+			entry.chosen.push({ server: servers[index], newSites: Boolean(item.new_sites), auto: Boolean(item.auto) });
+			entry.uses.push(...(item.uses || []).map((use) => ({ ...use, server: servers[index] })));
+			entry.waiting.push(...(answer.waiting || []).filter((site) => site.package.toLowerCase() === item.name.toLowerCase()).map((site) => ({ ...site, server: servers[index] })));
+			for (const version of item.versions) {
+				const shown = entry.versions.get(version.version) || { ...version, with_harbor: false, servers: [], sites: [] };
+				entry.versions.set(version.version, shown);
+				shown.with_harbor ||= Boolean(version.with_harbor);
+				shown.servers.push(servers[index]);
+				shown.sites.push(...version.sites.map((site) => ({ site, server: servers[index] })));
+			}
+		}
+	});
+	return [...joined.values()].map((entry) => ({ ...entry, newSites: same(entry.chosen.map((item) => item.newSites)), auto: same(entry.chosen.map((item) => item.auto)), versions: [...entry.versions.values()].sort(newestFirst) }))
+		.sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
+}
+function drawPackages(list, servers, answers) {
+	const packages = joinPackages(servers, answers);
+	const answering = servers.filter((server, index) => !answers[index].error);
+	packageNames = packages.map((item) => item.name.toLowerCase());
+	$("#packages-count").textContent = String(packages.length);
+	const silent = servers.flatMap((server, index) => answers[index].error ? [toolRow(server, answers[index].error, { on: false, full: true })] : []);
+	// The sites behind Harbor's own package, with the server each is on
+	const following = { last: servers.flatMap((server, index) => answers[index].auto_last ? [{ ...answers[index].auto_last, server }] : []),
+		behind: servers.flatMap((server, index) => (answers[index].behind || []).map((site) => ({ ...site, server }))) };
+	list.replaceChildren(...(silent.length ? [Object.assign(toolCard({ icon: "server", tone: "amber", title: "Not every server answered", detail: "What is done here is not done there", rows: silent }),
+		{ className: "tool-card tone-amber packages-silent" })] : []), el("section", { className: "pkg-table" },
+		el("div", { className: "pkg-line pkg-head", ariaHidden: "true" }, el("span", { textContent: "Package" }), el("span", { textContent: "New Umbraco sites" }), el("span", { textContent: "Auto update" }), el("span")),
+		...packages.map((item) => packageLine(item, answering, following)), el("p", { id: "packages-filter-none", className: "muted pkg-none", hidden: true, textContent: "No package matches the filter." })));
+	$("#packages-filter-box").hidden = packages.length <= 2;
+	if (packages.length <= 2) $("#packages-filter").value = "";
+	applyPackagesFilter();
+}
+// Every word typed is in the package's name, what it is, where it is from, a site that has it, or what is on for it (auto, new)
+function applyPackagesFilter() {
+	const words = searchWords($("#packages-filter").value);
+	const entries = [...document.querySelectorAll("#server-packages-list .pkg-entry")];
+	// A package's name first: vns is in nearly every site's name too, and found them all
+	const by = (key) => entries.filter((entry) => matchesWords(words, (word) => entry.dataset[key].includes(word)));
+	const named = by("name"), found = named.length ? named : by("search");
+	for (const entry of entries) entry.hidden = !found.includes(entry);
+	const none = $("#packages-filter-none");
+	if (none) none.hidden = !entries.length || entries.some((entry) => !entry.hidden);
+}
+function packageOnOff(label, on, titles, change) {
+	return el("div", { className: "layout-toggle changes-toggle small", role: "group", ariaLabel: label },
+		...[[true, "On"], [false, "Off"]].map(([value, text]) => el("button", { type: "button", textContent: text, className: value ? "is-on" : "is-off", ariaPressed: String(value === on),
+			title: titles[value ? 0 : 1], onclick: () => value !== on && run(() => change(value)) })));
+}
+// The sites that have a package, each opened with a click, with a note of its own (the version it has)
+const packageSites = (sites, servers) => el("li", { className: "package-used" }, ...sites.map(({ site, server, note }) => el("span", {}, el("button", { type: "button", className: "usage-open", textContent: site,
+	title: `Open ${site}` + (servers.length > 1 ? ` on ${server || ownServerName()}` : ""), onclick: () => go(siteLink(site)) }), ...(note ? [el("small", { textContent: note })] : []))));
+const packageFacts = (item) => [item.umbraco ? `Umbraco ${item.umbraco}` : "", (item.framework || "").replace(/\bnet(\d)/g, ".NET $1")].filter(Boolean).join(" · ");
+// What nuget.org has of a package, kept a while so the page drawn again does not ask again
+const onlinePackages = new Map();
+function onlinePackage(name) {
+	const key = name.toLowerCase(), kept = onlinePackages.get(key);
+	if (kept && Date.now() - kept.at < 600000) return kept.answer;
+	const answer = api(packagePath(name, "online"));
+	onlinePackages.set(key, { at: Date.now(), answer });
+	answer.catch(() => onlinePackages.delete(key));
+	return answer;
+}
+// What a new Umbraco site lacks without one of the two that the views and document types Harbor puts in it need
+const PACKAGE_OFF = { "vns.umbraco": "The views Harbor puts in new sites use it: without it they start as an empty Umbraco",
+	usync: "Harbor's sync and the views it puts in new sites need it: without it they start as an empty Umbraco" };
+// The packages unfolded, kept so as the list is drawn again
+const openPackageLines = new Set();
+// A package is one line: what it is, what is chosen for it, and how many sites have it. A click unfolds the rest
+function packageLine(item, servers, following) {
+	const fixed = item.own, uploaded = item.versions.length > 0, key = item.name.toLowerCase();
+	const there = servers.filter((server) => item.chosen.some((each) => each.server === server));
+	const choose = (values) => packagesDo(there, (server) => api(viaPath(server, packagePath(item.name)), { method: "PUT", json: values }));
+	const differs = "Not the same on every server";
+	const count = (number) => `${number} site${number === 1 ? "" : "s"}`;
+	const uses = uploaded ? item.versions.flatMap((version) => version.sites) : item.uses;
+	// Under its name: what there is to know of it now
+	const off = item.newSites === false && PACKAGE_OFF[key];
+	const sub = el("small", { className: off ? "warns" : "", textContent: off || (uploaded ? [item.versions[0].version, packageFacts(item.versions[0])].filter(Boolean).join(" · ") : "Asking nuget.org…") });
+	const badge = (text, className, title) => el("span", { className: "badge " + className, textContent: text, title });
+	const states = el("span", { className: "pkg-states" },
+		...(item.waiting.length ? [badge(`${item.waiting.length} to publish`, "package-used-by waits", "Sites with it changed in their project, not published yet")] : []),
+		...(uses.length ? [badge(`Used by ${uses.length}`, "package-used-by", count(uses.length))] : []), svgIcon("chevron"));
+	const cell = (label, control) => el("span", { className: "pkg-choice" }, el("span", { className: "pkg-choice-label", textContent: label }), control);
+	const line = el("div", { className: "pkg-line", role: "button", tabIndex: 0, ariaExpanded: String(openPackageLines.has(key)) },
+		el("span", { className: "pkg-name" }, el("span", { className: "tool-icon" }, svgIcon("package")), el("span", { className: "pkg-title" },
+			el("span", {}, el("strong", { textContent: item.name }), el("span", { className: "tool-state role" + (fixed ? " admin" : ""), textContent: fixed ? "Comes with Harbor" : uploaded ? "Uploaded" : "nuget.org" })), sub)),
+		cell("New Umbraco sites", fixed ? el("span", { className: "pkg-always", textContent: "Always", title: "Every new Umbraco site it fits gets it" })
+			: packageOnOff(`${item.name} on new Umbraco sites`, item.newSites, ["Every new Umbraco site gets the newest that fits it", "Only added to a site by hand"], (on) => choose({ new_sites: on }))),
+		cell("Auto update", fixed ? el("span", { className: "pkg-always", textContent: "Always", title: "A part of Harbor: as Harbor is updated, every site's project gets the version that comes with it, and waits for a publish. Locked sites are left out until they are unlocked" })
+			: packageOnOff(`${item.name} is kept up to date in the sites`, item.auto, [`Each night the sites that have ${item.name} get its newest version that fits them in their project, and wait for a publish. Never a new major version, and locked sites are left out`,
+				"The sites keep the version they have until you update them"], (on) => choose({ auto: on }))),
+		states);
+
+	const about = el("p", { className: "pkg-about", textContent: item.description });
+	const rows = [];
+	if (item.newSites === null || item.auto === null) rows.push(toolRow(item.newSites === null ? "New Umbraco sites" : "Auto update", differs, { on: false }));
+	if (!fixed && item.auto !== false) rows.push(autoPackageRow(item, following.last, there));
+	// Given a new version by Auto update, and not published since
+	if (item.waiting.length) rows.push(toolRow("To publish", "Their project is changed, what runs is not yet"), packageSites(item.waiting.map((site) => ({ ...site, note: !site.to ? `${site.from} removed` : site.from ? `${site.from} → ${site.to}` : `${site.to} added` })), servers));
+	// The sites that have it, with the button that takes it out of them (Harbor's own stays); those without are under Not installed, with Add to sites…
+	const having = item.uses.filter((use) => !use.locked), shutUses = item.uses.length - having.length;
+	if (item.uses.length) rows.push(toolRow("Installed", [`On ${count(item.uses.length)}`, shutUses ? `${shutUses} locked` : ""].filter(Boolean).join(" · "), { full: true,
+		action: having.length && !fixed ? Object.assign(tonedButton("Remove from sites…", "trash", "red", () => removeFromSites(item, having, servers)), { title: "Out of the projects of the sites you choose, or of them all" }) : null }));
+	for (const version of item.versions) {
+		const row = toolRow(version.version, packageFacts(version) || "Any site");
+		row.classList.add("package-version-line");
+		const actions = el("span", { className: "tool-row-actions" });
+		if (version.with_harbor) actions.append(badge("Current", "package-with-harbor", "This version comes with the Harbor installed, so it stays"));
+		// Harbor's own follows each server's Harbor; an uploaded one is to be on them all
+		const missing = fixed ? [] : servers.filter((server) => !version.servers.includes(server));
+		if (missing.length) actions.append(copyToButton(missing, "Not on", () => copyPackage(item, version, missing)));
+		// One a site is built with, or that comes with Harbor, cannot go: no button for it
+		if (!version.with_harbor && !version.sites.length) actions.append(tonedButton("Delete", "trash", "red", () => deletePackage(item, version)));
+		if (actions.childElementCount) row.append(actions);
+		rows.push(row, ...(version.sites.length ? [packageSites(version.sites, servers)] : []));
+	}
+	const actions = [];
+	if (!uploaded) {
+		if (item.uses.length) rows.push(packageSites(item.uses.map((use) => ({ ...use, note: use.version })), servers));
+		const missing = servers.filter((server) => !there.includes(server));
+		if (missing.length) actions.push(copyToButton(missing, "Not chosen on",
+			() => packagesDo(missing, (server) => api(viaPath(server, packagePath(item.name)), { method: "PUT", json: { online: true, new_sites: item.newSites !== false, auto: item.auto === true } }))));
+		actions.push(Object.assign(tonedButton("Remove from list", "trash", "red", () => forgetPackage(item, there)), { title: "New sites no longer get it. The sites that have it keep it" }));
+		onlinePackage(item.name).then((found) => {
+			if (!off) sub.textContent = ["Newest on nuget.org " + found.version, found.umbraco ? `for Umbraco ${found.umbraco}` : "", packageFacts({ framework: found.framework })].filter(Boolean).join(" · ");
+			about.textContent = found.description;
+			if (!entry.dataset.search.includes(found.description.toLowerCase())) entry.dataset.search += " " + found.description.toLowerCase();
+		}, (failure) => { if (!off) sub.textContent = failure.message || "nuget.org did not answer"; });
+	}
+	const list = el("ul", { className: "tool-rows" }, ...rows);
+	const more = el("div", { className: "pkg-more", hidden: !openPackageLines.has(key) }, about, list, ...(actions.length ? [el("div", { className: "tool-actions" }, ...actions)] : []));
+	const unfold = () => {
+		more.hidden = !more.hidden;
+		openPackageLines[more.hidden ? "delete" : "add"](key);
+		line.setAttribute("aria-expanded", String(!more.hidden));
+	};
+	line.onclick = (event) => { if (!event.target.closest("button, .layout-toggle")) unfold(); };
+	line.onkeydown = (event) => { if (event.target === line && ["Enter", " "].includes(event.key)) { event.preventDefault(); unfold(); } };
+	const entry = el("div", { className: "pkg-entry tone-" + (fixed ? "purple" : "blue") }, line, more);
+	entry.dataset.name = key;
+	entry.dataset.search = [item.name, item.description, fixed ? "comes with harbor" : uploaded ? "uploaded" : "nuget.org", ...uses.map((use) => use.site), ...item.versions.map((version) => version.version),
+		fixed || item.newSites ? "new" : "", fixed || item.auto ? "auto" : "", item.waiting.length ? "publish" : ""].join(" ").toLowerCase();
+	// The sites with an older version than the newest that fits them: how many on the line, and unfolded a button that updates them
+	const behind = (sites, known = true) => {
+		if (!sites.length) {
+			if (known && uses.length && !item.waiting.length) states.prepend(el("span", { className: "tool-uptodate", textContent: "Up to date", title: "Every site that has it has the newest version that fits its Umbraco and .NET" }, svgIcon("check")));
+			return;
+		}
+		const open = sites.filter((site) => !site.locked), locked = sites.length - open.length;
+		states.prepend(badge(`${sites.length} behind`, "package-used-by waits", "Sites with an older version than the newest that fits them"));
+		entry.dataset.search += " behind";
+		list.prepend(toolRow("Behind", sites.map((site) => `${site.site} ${site.current} → ${site.latest}` + (site.locked ? " (locked)" : "")).join(", "),
+			{ full: true, on: false, action: open.length ? tonedButton(open.length === 1 ? "Update 1 site…" : `Update ${open.length} sites…`, "download", "green", () => updateBehind(item, open, locked)) : null }));
+		applyPackagesFilter();
+	};
+	if (fixed) behind(following.behind);
+	// The sites that could have it and do not, whatever is chosen for it: chosen among, and it is put in their projects
+	const lacking = (sites, known) => {
+		const free = sites.filter((site) => !site.locked), shut = sites.length - free.length;
+		if (!sites.length) {
+			if (known && !uses.length) list.append(toolRow("Not installed", "No site here that it fits", { full: true }));
+			return;
+		}
+		list.append(toolRow("Not installed", [`${count(sites.length)} could have it`, shut ? `${shut} locked` : ""].filter(Boolean).join(" · "),
+			{ full: true, action: free.length ? tonedButton("Add to sites…", "plus", "green", () => addToSites(item, free, servers)) : null }));
+	};
+	Promise.all(there.map((server) => api(viaPath(server, packagePath(item.name, "behind"))).then((answer) => ({ sites: answer.behind.map((site) => ({ ...site, server })), known: !answer.failed.length,
+		lacking: answer.lacking.map((site) => ({ ...site, server })), lackingKnown: !answer.lacking_failed.length }), () => ({ sites: [], known: false, lacking: [], lackingKnown: false })))).then((found) => {
+		if (!fixed) behind(found.flatMap((each) => each.sites), found.every((each) => each.known));
+		lacking(found.flatMap((each) => each.lacking), found.every((each) => each.lackingKnown));
+	});
+	return entry;
+}
+const copyToButton = (missing, why, onclick) => Object.assign(tonedButton(`Copy to ${missing.length > 1 ? `${missing.length} servers` : missing[0] || ownServerName()}`, "server", "purple", onclick),
+	{ title: `${why} ${missing.map((server) => server || ownServerName()).join(", ")}` });
+// How Auto update's last run went for a package, on the servers it is on
+function autoPackageRow(item, runs, servers) {
+	const mine = (list) => (list || []).filter((each) => each.package.toLowerCase() === item.name.toLowerCase());
+	const ran = runs.filter((each) => servers.includes(each.server));
+	const changed = ran.flatMap((each) => mine(each.changed)), failed = ran.flatMap((each) => mine(each.failed));
+	const text = !ran.length ? "Runs tonight" : [formatDate(Math.max(...ran.map((each) => each.at)) * 1000), failed.length ? `${failed[0].site}: ${failed[0].error}` + (failed.length > 1 ? `, and ${failed.length - 1} more` : "")
+		: changed.length ? `${changed.length} site${changed.length === 1 ? "" : "s"} updated` : "nothing new"].join(" · ");
+	return toolRow("Auto update", text, { full: true, on: failed.length ? false : null });
+}
+// Sites chosen in a list, all of them with one click, and a package put in or taken out of their projects: a task on each server
+function packageSitesDialog({ item, sites, servers, act, title, text, hint, ok, sub }) {
+	const boxes = sites.map((site, at) => checkOption("site_" + at, site.site, [sub(site), servers.length > 1 ? site.server || ownServerName() : ""].filter(Boolean).join(" · "), false, "globe", act === "add" ? "green" : "red"));
+	const inputs = boxes.map((box) => box.querySelector("input"));
+	const said = () => { all.textContent = inputs.every((input) => input.checked) ? "Select none" : "Select all"; };
+	const all = toolButton("Select all", () => {
+		const on = inputs.some((input) => !input.checked);
+		for (const input of inputs) input.checked = on;
+		said();
+	}, "ghost");
+	openFormDialog({ icon: "package", title, text, ok, okIcon: "plus", danger: act === "remove", extra: sites.length > 1 ? [all] : [],
+		fields: [el("div", { className: "package-sites", onchange: said }, ...boxes), el("p", { className: "hint", textContent: hint })],
+		submit: async () => {
+			const chosen = sites.filter((site, at) => inputs[at].checked);
+			if (!chosen.length) throw new Error("Choose at least one site");
+			formDialog.close();
+			for (const server of new Set(chosen.map((site) => site.server))) {
+				const t = await openTask({ kind: "server_tool", tool: "auto_packages", act, package: item.name, sites: chosen.filter((site) => site.server === server).map((site) => site.site) }, { server, fixed: true });
+				if (t) t.afterTask = () => { run(() => loadSites()); if (serverTabOpen("packages")) return openPackages(); };
+			}
+		} });
+}
+const addToSites = (item, sites, servers) => packageSitesDialog({ item, sites, servers, act: "add", title: `Add ${item.name}`, ok: "Add", sub: (site) => `${item.name} ${site.latest}`,
+	text: "To sites that are here already, each at the newest version that fits it",
+	hint: "Only the sites' projects are changed. Nothing is published or restarted: each site and its environments then wait for a publish." });
+// What a site can lose with a package Harbor knows
+const PACKAGE_LOSS = { "vns.umbraco": "The views Harbor put in the site when it was created (Website, Document, sitemap, robots) use it.", usync: "Harbor cannot sync the site's settings and content without it.", "vns.harbor": "The Backend button and sync in Umbraco stop without it." };
+const removeFromSites = (item, sites, servers) => packageSitesDialog({ item, sites, servers, act: "remove", title: `Remove ${item.name} from sites`, ok: "Remove", sub: (site) => `${item.name} ${site.version}`,
+	text: "Out of the projects of the sites you choose",
+	hint: `${PACKAGE_LOSS[item.name.toLowerCase()] ? PACKAGE_LOSS[item.name.toLowerCase()] + " " : ""}A site whose own code uses it cannot be published until that is changed too. What runs stays as it is until you publish.` });
+async function forgetPackage(item, servers) {
+	if (!(await ask({ title: `Remove ${item.name} from the list?`, input: false, ok: "Remove", danger: true,
+		message: `New Umbraco sites no longer get it, and no site's is kept up to date. ${item.uses.length ? "The sites that have it keep it." : "No site has it."}` + (PACKAGE_OFF[item.name.toLowerCase()] ? `\n\n${PACKAGE_OFF[item.name.toLowerCase()]}.` : "") }))) return;
+	await packagesDo(servers, (server) => api(viaPath(server, packagePath(item.name)), { method: "DELETE" }));
+	toast(`${item.name} removed`, "ok");
+}
+// A package added: one of nuget.org's by its name, with what its newest is said as the name is typed, or .nupkg files of one's own
+function addPackageDialog() {
+	let files = [], asked = 0, timer = 0;
+	const source = (value, title, sub) => el("label", { className: "type-card" }, el("input", { type: "radio", name: "source", value, checked: value === "online" }),
+		el("span", { className: "tc-title", textContent: title }), el("span", { className: "tc-sub", textContent: sub }));
+	const found = el("p", { className: "hint package-found", role: "status", textContent: "Each site gets the newest version that fits its Umbraco and .NET." });
+	const name = el("input", { type: "text", name: "package", placeholder: "Umbraco.Forms", spellcheck: false, maxLength: 128 });
+	const look = async () => {
+		const typed = name.value.trim(), mine = ++asked;
+		if (!typed) return found.replaceChildren("Each site gets the newest version that fits its Umbraco and .NET.");
+		if (packageNames.includes(typed.toLowerCase())) return found.replaceChildren(`${typed} is on the page already.`);
+		found.replaceChildren("Asking nuget.org…");
+		try {
+			const answer = await onlinePackage(typed);
+			if (mine === asked) found.replaceChildren(el("strong", { textContent: `${answer.name} ${answer.version}` }), [packageFacts(answer), answer.description].filter(Boolean).map((text) => ` · ${text}`).join(""));
+		} catch (failure) {
+			if (mine === asked) found.replaceChildren(failure.message || "nuget.org did not answer");
+		}
+	};
+	name.oninput = () => { clearTimeout(timer); asked++; timer = setTimeout(look, 450); };
+	const online = el("div", {}, el("label", {}, "Name on nuget.org", name), found);
+	const input = el("input", { type: "file", accept: ".nupkg", multiple: true, hidden: true });
+	const choose = addFirstCard("Choose a .nupkg", "From this computer, one or more", () => input.click());
+	input.onchange = () => {
+		files = [...input.files];
+		if (files.length) choose.querySelector(".add-first-text").replaceChildren(el("strong", { textContent: files.length > 1 ? `${files.length} packages` : files[0].name }), el("small", { textContent: files.length > 1 ? files.map((file) => file.name).join(", ") : "Click to choose another" }));
+	};
+	const upload = el("div", { className: "package-upload", hidden: true }, input, choose);
+	const cards = el("div", { className: "type-cards" }, source("online", "From nuget.org", "By its name, always the newest"), source("upload", "Your own", "A .nupkg from this computer"));
+	cards.onchange = (event) => { online.hidden = event.target.value !== "online"; upload.hidden = !online.hidden; showFormError(""); };
+	openFormDialog({ icon: "package", title: "Add a package", text: packageServers().length > 1 ? "For every server that hosts sites" : "For the sites on this server", ok: "Add", okIcon: "plus",
+		fields: [cards, online, upload, el("div", { className: "package-choices" },
+			checkOption("new_sites", "New Umbraco sites", "Every new one it fits gets it", true, "plus", "green"),
+			checkOption("auto", "Auto update", "Sites that have it get its new versions each night, to publish", false, "sync", "blue"))],
+		submit: async (form) => {
+			const values = { new_sites: form.elements.new_sites.checked, auto: form.elements.auto.checked };
+			if (form.elements.source.value === "upload") {
+				if (!files.length) throw new Error("Choose a .nupkg file");
+				await uploadPackages(files, values);
+				return;
+			}
+			const typed = name.value.trim();
+			if (!typed) throw new Error("Type the package's name");
+			if (packageNames.includes(typed.toLowerCase())) throw new Error(`${typed} is on the page already`);
+			const answer = await onlinePackage(typed);
+			await packagesDo(packageServers(), (server) => api(viaPath(server, packagePath(answer.name)), { method: "PUT", json: { online: true, ...values } }));
+			toast(`${answer.name} added`, "ok");
+		} });
+	name.focus();
+}
+// The sites behind, updated now: a task on each server that has any. Only their project files, so each waits for a publish
+async function updateBehind(item, sites, locked) {
+	const names = sites.map((site) => `${site.site}: ${site.current} → ${site.latest}`);
+	const shown = names.length > 8 ? [...names.slice(0, 7), `and ${names.length - 7} more`] : names;
+	if (!(await ask({ title: `Update ${item.name} in ${sites.length === 1 ? sites[0].site : sites.length + " sites"}?`, input: false, ok: "Update",
+		message: `Only the sites' projects are changed. Nothing is published or restarted: each site and its environments then wait for a publish.${locked ? " Locked sites are left out." : ""}\n\n${shown.join("\n")}` }))) return;
+	for (const server of new Set(sites.map((site) => site.server))) {
+		const t = await openTask({ kind: "server_tool", ...(item.own ? { tool: "follow_package" } : { tool: "auto_packages", package: item.name }) }, { server, fixed: true });
+		if (t) t.afterTask = () => { run(() => loadSites()); if (serverTabOpen("packages")) return openPackages(); };
+	}
+}
+// Done on each server, all of them tried: then the list read again, and what failed said with its server
+async function packagesDo(servers, what) {
+	const failed = [];
+	await Promise.all(servers.map((server) => Promise.resolve(what(server)).catch((error) => failed.push(servers.length > 1 ? `${server || ownServerName()}: ${error.message}` : error.message))));
+	if (serverTabOpen("packages")) await openPackages();
+	if (failed.length) throw new Error(failed.join("\n"));
+}
+function packageUpload(files) {
+	const form = new FormData();
+	for (const file of files) form.append("files", file, file.name);
+	return form;
+}
+// values: what is chosen for them as they are added (new_sites, auto); dropped on the page, nothing is
+async function uploadPackages(files, values = null) {
+	if (!files.length) return;
+	const wrong = files.find((file) => !file.name.toLowerCase().endsWith(".nupkg"));
+	if (wrong) throw new Error(`${wrong.name} is not a NuGet package (.nupkg)`);
+	await packagesDo(packageServers(), async (server) => {
+		const answer = await api(viaPath(server, "/api/packages"), { method: "POST", body: packageUpload(files) });
+		for (const name of values ? new Set(answer.added.map((item) => item.name)) : []) {
+			if (name.toLowerCase() !== "vns.harbor") await api(viaPath(server, packagePath(name)), { method: "PUT", json: values });
+		}
+	});
+	toast(files.length > 1 ? `${files.length} packages uploaded` : `${files[0].name} uploaded`, "ok");
+}
+async function copyPackage(item, version, missing) {
+	const response = await fetch(viaPath(version.servers[0], packagePath(item.name, version.version)));
+	if (!response.ok) throw new Error(`${item.name} ${version.version} could not be read`);
+	const file = new File([await response.blob()], `${item.name}.${version.version}.nupkg`);
+	await packagesDo(missing, async (server) => {
+		await api(viaPath(server, "/api/packages"), { method: "POST", body: packageUpload([file]) });
+		if (item.newSites || item.auto) await api(viaPath(server, packagePath(item.name)), { method: "PUT", json: { new_sites: item.newSites === true, auto: item.auto === true } });
+	});
+	toast(`${item.name} ${version.version} copied`, "ok");
+}
+async function deletePackage(item, version) {
+	const many = version.servers.length > 1;
+	if (!(await ask({ title: `Delete ${item.name} ${version.version}?`, input: false, ok: "Delete", danger: true,
+		message: `It goes from ${many ? "every server it is on" : version.servers[0] || "this server"}. No site uses it.` + (item.versions.length > 1 ? "" : " It is the only version here, so the package is gone.") }))) return;
+	await packagesDo(version.servers, (server) => api(viaPath(server, packagePath(item.name, version.version)), { method: "DELETE" }));
+	toast(`${item.name} ${version.version} deleted`, "ok");
+}
+$("#packages-add").onclick = addPackageDialog;
+$("#packages-filter").addEventListener("input", applyPackagesFilter);
+$("#packages-filter").addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyPackagesFilter(); }
+});
+$("#packages-filter-clear").onclick = () => { $("#packages-filter").value = ""; applyPackagesFilter(); $("#packages-filter").focus(); };
+{
+	const pane = $("#server-pane-packages");
+	const holdsFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+	pane.addEventListener("dragover", (event) => {
+		if (!holdsFiles(event)) return;
+		event.preventDefault();
+		pane.classList.add("dropping");
+	});
+	pane.addEventListener("dragleave", (event) => { if (!pane.contains(event.relatedTarget)) pane.classList.remove("dropping"); });
+	pane.addEventListener("drop", (event) => {
+		if (!holdsFiles(event)) return;
+		event.preventDefault();
+		pane.classList.remove("dropping");
+		run(() => uploadPackages([...event.dataTransfer.files]));
+	});
 }
 
 // Update where there is one to have: "Update to <version>", green; "Up to date" when there is none; the plain Update

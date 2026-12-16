@@ -141,6 +141,7 @@
         <button type="button" role="tab" id="server-tab-jobs" data-tab="jobs" aria-controls="server-pane-jobs" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2"/></svg><span>Scheduled jobs</span></button>
         <button type="button" role="tab" id="server-tab-access" data-tab="access" aria-controls="server-pane-tools" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Access</span></button>
         <div class="server-nav-group" id="server-group-software">Software</div>
+        <button type="button" role="tab" id="server-tab-packages" data-tab="packages" aria-controls="server-pane-packages" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></svg><span>Packages</span></button>
         <button type="button" role="tab" id="server-tab-dotnet" data-tab="dotnet" aria-controls="server-pane-tools" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM9 9l6 6M15 9l-6 6"/></svg><span>.NET</span></button>
         <button type="button" role="tab" id="server-tab-node" data-tab="node" aria-controls="server-pane-tools" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM12 8v8M9 10v4M15 10v4"/></svg><span>Node.js</span></button>
         <button type="button" role="tab" id="server-tab-sql" data-tab="sql" aria-controls="server-pane-tools" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>SQL Server</span></button>
@@ -197,6 +198,10 @@
         <div id="server-pane-network" class="server-pane" role="tabpanel" aria-labelledby="server-tab-network" hidden>
           <div class="server-pane-head"><div><h3>Network <span id="network-count" class="server-pane-count"></span></h3><p>The networks here, public and internal, with their names and VLANs: what each address is used by, and what is free</p></div><div id="network-find-box" class="targets-search-box sql-filter-box convert-filter-box network-find-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="network-find" class="sql-filter" type="search" placeholder="Find a name, address, note…" autocomplete="off" spellcheck="false" aria-label="Find a name, address or note" data-1p-ignore data-lpignore="true"><span id="network-find-count" class="network-find-count" aria-live="polite"></span><button type="button" id="network-find-clear" class="search-clear" aria-label="Clear" title="Clear"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div><div id="network-tools" class="network-tools"></div></div>
           <div id="network-list" class="server-tools"></div>
+        </div>
+        <div id="server-pane-packages" class="server-pane" role="tabpanel" aria-labelledby="server-tab-packages" hidden>
+          <div class="server-pane-head"><div><h3>Packages <span id="packages-count" class="server-pane-count"></span></h3><p id="packages-text">What new Umbraco sites get, and the packages kept here</p></div><div id="packages-filter-box" class="targets-search-box sql-filter-box convert-filter-box" hidden><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="packages-filter" class="sql-filter" type="search" placeholder="Filter by name, site, auto…" autocomplete="off" spellcheck="false" aria-label="Filter the list" data-1p-ignore data-lpignore="true"><button type="button" id="packages-filter-clear" class="search-clear" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div><button type="button" id="packages-add" class="primary">＋ Add package</button></div>
+          <div id="server-packages-list" class="server-tools packages-list" aria-busy="true"></div>
         </div>
         <div id="server-pane-apache" class="server-pane" role="tabpanel" aria-labelledby="server-tab-apache" hidden>
           <div class="server-pane-head"><div><h3>Apache</h3><p>The web server in front of every site here</p></div></div>
@@ -852,9 +857,8 @@
       <div class="ns-grid">
         <div class="choice-field wide"><span class="choice-label">Environment</span><div class="env-choices" role="radiogroup" aria-label="Environment"><label class="env-choice env-development"><input type="radio" name="environment" value="Development" checked><span>Development</span></label><label class="env-choice env-test"><input type="radio" name="environment" value="Test"><span>Test</span></label><label class="env-choice env-staging"><input type="radio" name="environment" value="Staging"><span>Staging</span></label><label class="env-choice env-production"><input type="radio" name="environment" value="Production"><span>Production</span></label></div></div>
         <label class="sync-option copy-option external-choice wide"><input name="external" type="checkbox"><span class="sync-option-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg></span><span class="sync-option-text"><span class="sync-option-title">Published from an external source</span><span class="sync-option-sub">The site is made and runs now, from an empty project's build; only the build is kept. Publish your project from your own machine to replace it: it must build the same dll</span></span></label>
-        <label id="template-name-option" hidden>Template (optional)
-          <input name="template" list="dotnet-templates" placeholder="Search templates…" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" aria-describedby="template-status">
-          <datalist id="dotnet-templates"></datalist>
+        <label id="template-name-option" hidden>Template
+          <input type="hidden" name="template"><span id="dotnet-templates" class="template-select" aria-describedby="template-status"></span>
         </label>
         <label class="csharp-here">Version (optional) <input name="version" placeholder="Installed template version" autocomplete="off" spellcheck="false"></label>
         <label><span id="project-label">C# project name</span> <input name="project" placeholder="same as folder name"></label>
@@ -1102,12 +1106,20 @@
       <span class="ns-icon" data-header-icon="package" aria-hidden="true"></span>
       <div><h2 id="package-title">Add package</h2><p id="package-description">Add a NuGet package to this site's project.</p></div>
     </header>
-    <label id="package-name-row">Package name <input name="package" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" autocomplete="off" spellcheck="false" placeholder="Package.Name"></label>
+    <div id="package-local" class="package-pick" hidden>
+      <span class="package-local-title">From Packages</span>
+      <input id="package-local-filter" type="search" placeholder="Filter packages…" autocomplete="off" spellcheck="false" aria-label="Filter the packages in Settings, Packages">
+      <div id="package-local-list" class="package-pick-list" role="group" aria-label="The packages in Settings, Packages"></div>
+    </div>
+    <span id="package-other-title" class="package-local-title" hidden>Another package</span>
+    <div id="package-fields" class="ns-grid">
+    <label id="package-name-row">Package name <input name="package" maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" autocomplete="off" spellcheck="false" placeholder="Package.Name"></label>
+    <label id="package-version-row">Version (optional) <input name="version" maxlength="128" pattern="[0-9][0-9A-Za-z.+-]*" autocomplete="off" spellcheck="false" placeholder="1.2.3"></label>
+    </div>
     <div id="package-pick" class="package-pick" hidden>
       <input id="package-filter" type="search" placeholder="Filter packages…" autocomplete="off" spellcheck="false" aria-label="Filter packages">
       <div id="package-list" class="package-pick-list" role="radiogroup" aria-label="Installed packages"></div>
     </div>
-    <label id="package-version-row">Version (optional) <input name="version" maxlength="128" pattern="[0-9][0-9A-Za-z.+-]*" autocomplete="off" spellcheck="false" placeholder="1.2.3"></label>
     <menu><button type="button" id="package-cancel" class="cancel-link">Cancel</button><button type="submit" id="package-submit" class="primary">Add package</button></menu>
   </form>
 </dialog>

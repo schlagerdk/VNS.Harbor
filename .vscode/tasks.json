@@ -21,8 +21,7 @@
 		{
 			"label": "Pack Nuget",
 			"type": "process",
-			"command": "dotnet",
-			"args": ["pack", "${workspaceFolder}/nuget/VNS.Harbor.csproj", "-c", "Release", "-o", "${workspaceFolder}/nuget/artifacts"],
+			"command": "${workspaceFolder}/dev/pack.sh",
 			"problemMatcher": "$msCompile",
 			"group": "build"
 		}

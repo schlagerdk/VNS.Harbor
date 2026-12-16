@@ -73,6 +73,28 @@ class UserShellTests(unittest.TestCase):
         for command, said in (("sudo reboot", "sudo: No access\n"), ("su -", "su: No access\n"), ("systemctl reboot", "systemctl reboot: No access\n"),
                               ("systemctl --no-pager restart shop.dk", "systemctl restart: No access\n"), ("nosuchcommand-x", "nosuchcommand-x: command not found\n")):
             self.assertEqual(run(command).stderr, said, command)
+        # VNS.Harbor stays in an Umbraco site, also in a shell without the mark; anything else goes to dotnet as it was
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            fake = root / "dotnet"
+            fake.write_text("#!/bin/sh\necho \"dotnet called: $*\"\n")
+            fake.chmod(0o755)
+            for name, text in (("shop", '<PackageReference Include="Umbraco.Cms" Version="18.4.0" />'), ("plain", "")):
+                (root / name).mkdir()
+                (root / name / "Shop.csproj").write_text(f"<Project>{text}</Project>")
+            here = root / "harbor-shell.sh"
+            here.write_text(profile.read_text().replace("/var/www/*.csproj", f"{root}/*.csproj"))
+
+            def dotnet(where, command):
+                return subprocess.run([bash, "-c", f". {here}; {command}"], capture_output=True, text=True, cwd=root / where, env={"PATH": f"{root}:/usr/bin:/bin:/opt/homebrew/bin"})
+            for where, command in (("shop", "dotnet remove package vns.harbor"), ("shop", "dotnet remove Shop.csproj package VNS.Harbor"), ("shop", "dotnet package remove VNS.Harbor"),
+                                   ("plain", "dotnet remove ../shop package VNS.Harbor"), ("plain", "dotnet package remove VNS.Harbor --project ../shop/Shop.csproj"),
+                                   ("plain", "dotnet package remove VNS.Harbor --project=../shop/Shop.csproj")):
+                found = dotnet(where, command)
+                self.assertEqual((found.returncode, found.stdout), (1, ""), command)
+                self.assertIn("part of Harbor", found.stderr)
+            for where, command in (("shop", "dotnet remove package uSync"), ("plain", "dotnet remove package VNS.Harbor"), ("shop", "dotnet add package VNS.Harbor"), ("shop", "dotnet --info")):
+                self.assertEqual(dotnet(where, command).stdout, f"dotnet called: {command[7:]}\n", command)
         # rm of the whole system, a folder right under it, the sites' folder or a site's own folder: No access. Never the
         # real rm here: a stand-in that only says it was called is first in PATH, so a broken check removes nothing
         with tempfile.TemporaryDirectory() as folder:

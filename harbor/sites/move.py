@@ -13,6 +13,7 @@ A new project name is built there, and only a site without environments can get 
 
 The new server sets the sites up with `move_site.sh --receive`, whichever VNS it has: receive() is that, with harbor.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -271,6 +272,15 @@ def set_apart(system, site, target_id):
         system.say(f"{folder} is a separate site again. Its files and service were not touched.")
 
 
+def local_packages_of(system, folders):
+    """The files of the NuGet packages on this server itself (VNS.Harbor) that the sites' projects name"""
+    spec = importlib.util.spec_from_file_location("vns_move_local_packages", LIB / "local_packages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    feed = system.path(module.FEED)
+    return sorted({f"{module.FEED}/{Path(file).name}" for folder in folders for file in module.used_by(system.path(folder), feed)})
+
+
 def move_site(system, name):
     site = Site(site_name(name))
     copy = os.environ.get("VNS_MOVE_COPY", "")
@@ -469,6 +479,10 @@ def move_site(system, name):
             system.step(f"Copy {source} to {host}:{destination}")
             on_new_server(f"mkdir -p {bash_quote(destination)}")
             copy_to_new_server(f"{system.path(source)}/", f"{destination}/", excluded if source == site.site_root else ())
+        # The packages from this server they are built with: the Harbor there may have another version of them
+        for package in local_packages_of(system, folders):
+            on_new_server(f"mkdir -p {bash_quote(os.path.dirname(package))}")
+            copy_to_new_server(str(system.path(package)), package)
         on_new_server(f"mkdir -p {bash_quote(incoming)}")
         copy_to_new_server(f"{staging}/", f"{incoming}/")
         system.step(f"Set up the sites on {host}")

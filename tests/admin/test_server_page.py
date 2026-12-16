@@ -1,7 +1,9 @@
 """Server tools, Scheduled jobs and Servers are tabs of a page (#server/tools, #server/jobs, #server/servers), not
 dialogs on top of each other (1.0.69)"""
+import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 
@@ -142,3 +144,57 @@ class TopMenuOfAUserTests(unittest.TestCase):
         self.assertFalse(self.top_menu({"id": "root", "role": "admin"}, cfg={"dns_menu": "hide"})["dns"])
         user = {"id": "u_1", "role": "user", "web": False, "sql": False, "mail": True, "mail_domains": {"example.com": {}}}
         self.assertTrue(self.top_menu(user, cfg={"mail_menu": "hide"})["mail"])
+
+
+class PackagesPageTests(unittest.TestCase):
+    def test_software_stays_on_a_master_without_sites_and_sql(self):
+        """Packages is under Software there too; only a member that hosts nothing has no Software"""
+        style = (ROOT_DIR / "admin/static/style.css").read_text()
+        rules = [line for line in style.splitlines() if "#server-group-software" in line]
+        self.assertEqual(len(rules), 1)
+        self.assertTrue(rules[0].startswith("body.on-member.no-sites-here.no-sql-here"), rules[0])
+        self.assertNotIn("packages", re.search(r"const MASTER_SOFTWARE = \[([^\]]*)\]", SOURCE)[1])
+        self.assertIn('"packages"', re.search(r"const MASTER_WIDE_TABS = \[([^\]]*)\]", SOURCE)[1])
+
+    def test_every_servers_packages_are_one_list(self):
+        code = SOURCE[SOURCE.index("function joinPackages("):SOURCE.index("function drawPackages(")]
+        script = code + """
+const version = (number, sites = []) => ({ version: number, sites, framework: "net10.0" });
+const found = joinPackages(["", "two", "three"], [
+    { packages: [{ name: "Shop.Tools", own: false, versions: [version("1.9.0", ["a.dk"]), version("1.10.0")] }] },
+    { packages: [{ name: "VNS.Harbor", own: true, versions: [version("18.4.0.10")] }, { name: "Shop.Tools", new_sites: true, versions: [version("1.9.0", ["b.dk"])] }] },
+    { error: "away" }]);
+console.log(JSON.stringify(found));
+"""
+        found = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([item["name"] for item in found], ["VNS.Harbor", "Shop.Tools"])
+        tools = found[1]
+        # Given to new sites on one server alone: neither On nor Off
+        self.assertIsNone(tools["newSites"])
+        self.assertEqual([(item["version"], item["servers"]) for item in tools["versions"]], [("1.10.0", [""]), ("1.9.0", ["", "two"])])
+        self.assertEqual(tools["versions"][1]["sites"], [{"site": "a.dk", "server": ""}, {"site": "b.dk", "server": "two"}])
+
+    def test_the_filter_finds_a_package_by_its_name_first(self):
+        """vns found every package: it is in the name of nearly every site that has one"""
+        code = "".join(SOURCE[SOURCE.index(start):SOURCE.index(end, SOURCE.index(start))] for start, end in (
+            ("function searchWords(", "// One text searched"), ("function applyPackagesFilter(", "function packageOnOff(")))
+        script = """
+const entry = (name, search) => ({ hidden: false, dataset: { name, search: name + " " + search } });
+const entries = [entry("vns.umbraco", "shop.vns.example new"), entry("usync", "shop.vns.example new auto"), entry("example.tools", "blog.example")];
+const field = { value: "" }, none = { hidden: true };
+const $ = (selector) => selector === "#packages-filter" ? field : none;
+const document = { querySelectorAll: () => entries };
+""" + code + """
+console.log(JSON.stringify(["vns", "auto", "blog", "!usync", "nothing", ""].map((text) => { field.value = text; applyPackagesFilter(); return [entries.filter((each) => !each.hidden).length, none.hidden]; })));
+"""
+        found = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(found, [[1, True], [1, True], [1, True], [2, True], [0, False], [3, True]])
+        self.assertIn('packages: "packages" }[tab]', SOURCE)
+
+    def test_only_the_packages_own_line_is_clicked(self):
+        """A version's line had the class of a site's own packages, which are clicked to copy: a hand and a hover on every one"""
+        line = SOURCE[SOURCE.index("function packageLine("):SOURCE.index("// How Auto update's last run went")]
+        self.assertNotIn('"package-row"', line)
+        self.assertEqual(line.count("onclick = "), 1)
+        # On and Off on it are not the line
+        self.assertIn('closest("button, .layout-toggle")', line)

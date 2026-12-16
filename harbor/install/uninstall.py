@@ -14,7 +14,8 @@ import shutil
 from harbor.core.system import Stop
 
 BACKUP_FOLDER = "/root"
-GONE = ("/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/etc/cron.d/vns-geoip", "/usr/local/sbin/harbor-gate", "/etc/systemd/system/harbor-wake.service", "/etc/systemd/system/multi-user.target.wants/harbor-wake.service", "/var/lib/vns", "/etc/vns")
+# NuGet's source goes before its folder: one that names a missing folder stops every restore on the server
+GONE = ("/etc/opt/NuGet/Config/harbor.config", "/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/etc/cron.d/vns-auto-packages", "/etc/cron.d/vns-geoip", "/etc/profile.d/harbor-shell.sh", "/usr/local/sbin/harbor-gate", "/etc/systemd/system/harbor-wake.service", "/etc/systemd/system/multi-user.target.wants/harbor-wake.service", "/var/lib/vns", "/etc/vns")
 
 
 def uninstall(system, assume_yes=False):

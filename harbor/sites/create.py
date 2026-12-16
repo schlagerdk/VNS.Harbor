@@ -5,6 +5,7 @@ The arguments are the script's, in its order, and asked for when not given:
   [Debug|Release] [y|n certificate] [template-name] [Development|Test|Staging|Production] [NuGet-template-package]
 """
 from datetime import datetime
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,9 @@ def copy(system, source, target):
 
 
 SERVICE_STEP = "Set up Apache and start the service"
+# The packages the pages of a new Umbraco site are built on, and imported with. Every new site gets them until Settings,
+# Packages says otherwise; without both it starts as an empty Umbraco
+STANDARD_PACKAGES = ("VNS.Umbraco", "uSync")
 ANY_NAME_STEP = "Answer any name that no other site has"
 
 
@@ -97,6 +101,7 @@ class Creation:
         self.template_provided = len(arguments) >= 10
         self.dotnet_version = DOTNET_VERSION
         self.reservation = None
+        self.found_packages, self.left_out = None, []
 
     def publish(self, site, project):
         """The build into the publish folder, as the admin's Publish shows it"""
@@ -156,6 +161,31 @@ class Creation:
         if system.path(self.site.service_path).exists():
             raise Stop(f"A service already uses this site's canonical name: {self.site.service_name}")
 
+    def chosen_packages(self):
+        """The packages this new Umbraco site gets beside VNS.Harbor (Settings, Packages), each at the newest version that
+        fits it: [(name, version)], looked up once. "" for a standard one without: it is tried as before. Another is
+        left out, and said"""
+        if self.found_packages is None:
+            online = library("online_packages")
+            settings, folder = local_paths(self.system)
+            self.found_packages, self.left_out = [], []
+            for entry in local_packages().for_new_sites(settings):
+                name, standard = entry["name"], entry["name"] in STANDARD_PACKAGES
+                if name == "VNS.Harbor":
+                    continue
+                version, why = "", f"no version of it fits Umbraco {self.umbraco_version}"
+                try:
+                    # Umbraco 13's two are at the version its project has always been made with
+                    version = "13.0.0" if standard and self.dotnet_version == "net8.0" and not local_packages().has(name, folder) else \
+                        online.version_for(name, self.umbraco_version, self.dotnet_version, online=entry["online"], folder=folder)
+                except online.ERRORS as error:
+                    why = f"nuget.org could not be asked: {error}"
+                if version or standard:
+                    self.found_packages.append((name, version))
+                else:
+                    self.left_out.append(f"{name} was not added, as {why}. Add it later, with Add under NuGet packages")
+        return self.found_packages
+
     def certificate_step(self):
         return [f"Issue a certificate for {self.binding}"] if self.certificate == "y" else []
 
@@ -167,8 +197,10 @@ class Creation:
             steps = [*self.certificate_step(), "Create python app and virtual environment", SERVICE_STEP]
         elif self.csharp_kind == "umbraco":
             major = int(self.umbraco_version.split(".")[0])
-            steps = [*self.certificate_step(), "Create new umbraco instance in folder", "Install VNS.Umbraco", "Install uSync",
-                     *(["Install VNS.Harbor"] if major >= 18 else []), "Publish site", SERVICE_STEP]
+            steps = [*self.certificate_step(), "Create new umbraco instance in folder",
+                     *(f"Install {name}" for name, _ in self.chosen_packages() if name in STANDARD_PACKAGES), *(["Install VNS.Harbor"] if major >= 18 else []),
+                     *(f"Install {name}" for name, _ in self.chosen_packages() if name not in STANDARD_PACKAGES),
+                     "Publish site", SERVICE_STEP]
         else:
             steps = [*([self.template_package_step()] if self.umbraco_version else []), *self.certificate_step(),
                      f"Create .NET project from template: {self.template_name}", f"Build {self.project_name}", SERVICE_STEP]
@@ -340,11 +372,14 @@ class Creation:
         system.path(project).write_text(exclude_from_build(text, site.publish_folder))
         if major >= 17:
             system.run("dotnet", "add", "package", "Umbraco.Cms.DevelopmentMode.Backoffice", "-v", self.umbraco_version, cwd=root)
-        for package in ("VNS.Umbraco", "uSync"):
+        standard = [item for item in self.chosen_packages() if item[0] in STANDARD_PACKAGES]
+        # The pages Harbor gives a new site use VNS.Umbraco, and their document types are imported by uSync
+        pages = major >= 18 and len(standard) == len(STANDARD_PACKAGES)
+        for package, version in standard:
             system.step(f"Install {package}")
             # The newest for this Umbraco: without a version dotnet takes the newest of all, and uSync 19 needs the .NET of
             # Umbraco 19, so an Umbraco 18 site could not be made
-            version = "13.0.0" if self.dotnet_version == "net8.0" else newest_package_version(system, root, package, major)
+            version = version or newest_package_version(system, root, package, major)
             if not version:
                 system.warn(f"No version of {package} was found for Umbraco {major}: the newest is tried")
             system.run("dotnet", "add", "package", package, *(["-v", version] if version else []), cwd=root)
@@ -354,14 +389,24 @@ class Creation:
             system.step("Install VNS.Harbor")
             # Only a version made for this Umbraco: dotnet add package takes the newest, also one for an older Umbraco,
             # which writes it into the project though its restore fails (exit 0), and then the site cannot be built
-            version = newest_package_version(system, root, "VNS.Harbor", major)
+            version = local_package_version(system, "VNS.Harbor", self.umbraco_version)
+            if version is None:
+                version = newest_package_version(system, root, "VNS.Harbor", major)
             if not version:
                 system.warn(f"VNS.Harbor has no version for Umbraco {major} yet. Add it to the project later: dotnet add package VNS.Harbor")
             elif not system.run("dotnet", "add", "package", "VNS.Harbor", "-v", version, cwd=root, check=False).ok:
                 system.warn("VNS.Harbor could not be added. Add it to the project later: dotnet add package VNS.Harbor")
+        for package, version in self.chosen_packages():
+            if package in STANDARD_PACKAGES:
+                continue
+            system.step(f"Install {package}")
+            if not system.run("dotnet", "add", "package", package, "-v", version, cwd=root, check=False).ok:
+                system.warn(f"{package} could not be added. Add it to the project later, with Add under NuGet packages")
+        for text in self.left_out:
+            system.warn(text)
         if major >= 18:
-            system.say("Delete default wwwroot, views and default settings")
-            remove(system, *(f"{root}/{name}" for name in ("wwwroot", "Views", "appsettings.json", "appsettings.Development.json")))
+            system.say("Delete default wwwroot, views and default settings" if pages else "Delete default settings")
+            remove(system, *(f"{root}/{name}" for name in (*(("wwwroot", "Views") if pages else ()), "appsettings.json", "appsettings.Development.json")))
         remove(system, f"{root}/Properties", f"{root}/.gitignore", *(f"{root}/{name}" for name in SCHEMA_FILES if name != "appsettings-schema.usync.json"))
 
         system.step("Publish site")
@@ -374,7 +419,9 @@ class Creation:
             system.path(f"{publish}/appsettings.json").write_text(text)
         if self.certificate == "n":
             configure_umbraco_https(system, f"{publish}/appsettings.json", self.binding, False)
-        if major >= 18:
+        if major >= 18 and not pages:
+            system.say("The views and document types Harbor puts in a new site need both VNS.Umbraco and uSync, which new sites do not get (Settings, Packages): it starts as an empty Umbraco")
+        if pages:
             system.say("Add default wwwroot, views and uSync")
             for folder in ("wwwroot", "Views", "uSync"):
                 copy(system, files / folder, publish)
@@ -449,6 +496,32 @@ def name_problem(system, name):
 
 def create_site(system, arguments=()):
     Creation(system, arguments).run()
+
+
+def local_packages():
+    """lib/local_packages.py: the NuGet packages on this server itself"""
+    return library("local_packages")
+
+
+def library(name):
+    spec = importlib.util.spec_from_file_location(f"vns_create_{name}", LIB / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def local_paths(system):
+    """Where what new sites get is chosen, and where the packages are"""
+    module = local_packages()
+    return system.path(module.SETTINGS), system.path(module.FEED)
+
+
+def local_package_version(system, name, umbraco):
+    """The newest version of a package that came with Harbor for this Umbraco ("" when it has none for it), or None when
+    the package is not on this server"""
+    module = local_packages()
+    feed = system.path(module.FEED)
+    return module.newest(name, umbraco, folder=feed) if module.has(name, feed) else None
 
 
 def newest_package_version(system, root, name, major):

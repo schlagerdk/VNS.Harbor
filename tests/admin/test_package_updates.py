@@ -42,6 +42,8 @@ class PackageUpdateTests(unittest.TestCase):
         # NuGet is not asked: the newest version a project can use is the one dotnet named
         nuget = patch.object(tracking, "compatible_latest", side_effect=lambda name, current, frameworks: {"example": "2.0"}.get(name.lower()))
         nuget.start()
+        # Nor are the packages on the server the tests run on
+        patch.object(tracking, "_local_packages", return_value=Mock(has=lambda name: False)).start()
         self.addCleanup(patch.stopall)
         self.addCleanup(nuget.stop)
 

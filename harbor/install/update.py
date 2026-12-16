@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import tempfile
 
-from harbor.core.paths import INSTALL
+from harbor.core.paths import INSTALL, TEMPLATES
 from harbor.core.system import Stop
 
 # HARBOR_UPDATE_REPOSITORY points a test at another repository
@@ -180,11 +180,30 @@ def after_update(system):
         worked.append(attempt(system, "The health job was not installed.", "python3", f"{LIB}/server_health.py", "--install"))
         # Every site's permissions fixed each night (1.0.156): one of Harbor's own jobs, on every server
         worked.append(attempt(system, "The Fix permissions job was not installed.", "python3", harbor, "server", "fix-permissions", "install"))
+        # The packages with Auto update looked for each night (1.6.23). None has it until it is turned on
+        worked.append(attempt(system, "The Auto update job was not installed.", "python3", harbor, "server", "auto-packages", "install"))
+    # The packages that belong to this release (VNS.Harbor), a NuGet source of this server's own
+    from harbor.install import packages
+    try:
+        packages.install(system)
+    except OSError as exc:
+        system.warn(f"The NuGet packages that come with Harbor were not put on this server: {exc}")
     system.step("Bring the sites up to date")
     worked.append(attempt(system, "Harbor's copy of the sites' state was not updated.", "python3", harbor, "state", "sync"))
     worked.append(attempt(system, "Not every site was migrated: sudo harbor migrate --dry-run tells why.", "python3", harbor, "migrate"))
     worked.append(attempt(system, "The sa password was not kept in Harbor.", "python3", harbor, "sql", "import-sa-password"))
     worked.append(attempt(system, "The backup jobs were not changed to harbor commands.", "python3", harbor, "server", "cron", "upgrade"))
+    # What a shell is told by Harbor (No access; VNS.Harbor stays): the admin keeps it too, as a shell is opened there
+    try:
+        profile = system.path("/etc/profile.d/harbor-shell.sh")
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text((TEMPLATES / "shell/harbor-shell.sh").read_text(encoding="utf-8"), encoding="utf-8")
+        profile.chmod(0o644)
+    except OSError as exc:
+        system.warn(f"The shells' profile was not put in /etc/profile.d: {exc}")
+    # VNS.Harbor is a part of Harbor: the sites' projects take the one that came with it. Only their project files: each
+    # waits for a publish
+    attempt(system, "Not every site's VNS.Harbor was updated: Settings, Packages shows which are behind.", "python3", harbor, "server", "follow-package")
     # Harbor has uSync import what it syncs or publishes (1.0.92): ImportAtStartup off on the sites and their
     # environments, without a restart. Its own step, so a server not reached does not hold the rest of the update
     attempt(system, "ImportAtStartup was not turned off everywhere: sudo harbor env import-at-startup-off tells why.",

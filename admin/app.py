@@ -87,6 +87,12 @@ if HARBOR_DIR not in sys.path:
 _publish_spec = importlib.util.spec_from_file_location("vns_publish_status", os.path.join(LIB_DIR, "publish_status.py"))
 _publish_module = importlib.util.module_from_spec(_publish_spec)
 _publish_spec.loader.exec_module(_publish_module)
+_local_packages_spec = importlib.util.spec_from_file_location("vns_local_packages", os.path.join(LIB_DIR, "local_packages.py"))
+_local_packages = importlib.util.module_from_spec(_local_packages_spec)
+_local_packages_spec.loader.exec_module(_local_packages)
+_online_packages_spec = importlib.util.spec_from_file_location("vns_online_packages", os.path.join(LIB_DIR, "online_packages.py"))
+_online_packages = importlib.util.module_from_spec(_online_packages_spec)
+_online_packages_spec.loader.exec_module(_online_packages)
 _database_spec = importlib.util.spec_from_file_location("vns_database_info", os.path.join(LIB_DIR, "database_info.py"))
 _database_module = importlib.util.module_from_spec(_database_spec)
 _database_spec.loader.exec_module(_database_module)
@@ -6745,6 +6751,9 @@ def site_info(name, states):
         "dotnet": (environments[0].get("dotnet") if environments else "") or (
             _database_module.project_dotnet(root) if kind in ("csharp", "umbraco") else ""),
         "packages": packages,
+        # What Add package lists: those in Settings, Packages the project does not have (/api/sites/<name>/packages has
+        # the versions of nuget.org's)
+        "local_packages": _local_packages.listed(projects[0]) if len(projects) == 1 else [],
         "package_errors": package_errors,
         "scripts": scripts,
         # Its scripts folder root's alone, or its scripts are not run (an administrator can make it so)
@@ -7626,6 +7635,133 @@ def check_all_updates(names):
             UPDATE_CHECK["running"] = False
 
 
+# ---- Settings, Packages: the NuGet packages on this server itself (lib/local_packages.py). On a master the page asks
+# each member too, as a site is built where it is
+
+def packages_shown():
+    auto = _local_packages.read_settings(_local_packages.STATE).get("last")
+    return {"packages": _local_packages.overview(WEB_ROOT), "auto_last": auto if isinstance(auto, dict) else None,
+            "waiting": _local_packages.waiting(WEB_ROOT, lambda root: ["test", *(target_scope(target) for target in target_ids(root))]),
+            "behind": [{key: item[key] for key in ("site", "current", "latest", "locked")} for item in _local_packages.behind(WEB_ROOT)]}
+
+
+@app.route("/api/packages", methods=["GET", "POST"])
+def api_packages():
+    """The packages here, or .nupkg files uploaded"""
+    require_admin()
+    if request.method == "GET":
+        return jsonify(**packages_shown())
+    uploads = [upload for upload in request.files.getlist("files") if upload.filename]
+    if not uploads:
+        return error("Choose a .nupkg file")
+    added = []
+    with tempfile.TemporaryDirectory(prefix="harbor-packages-") as folder:
+        for index, upload in enumerate(uploads):
+            path = os.path.join(folder, f"{index}.nupkg")
+            upload.save(path)
+            try:
+                package = _local_packages.add(path)
+            except ValueError as exc:
+                return error(f"{os.path.basename(upload.filename)}: {exc}")
+            added.append({"name": package["name"], "version": package["version"]})
+            audit(f"Put the package {package['name']} {package['version']} on this server")
+    return jsonify(ok=True, added=added, **packages_shown())
+
+
+def package_named(name, version=None):
+    if not PACKAGE_RE.fullmatch(name) or version is not None and not VERSION_RE.fullmatch(version):
+        abort(400, "Invalid package name or version")
+
+
+@app.route("/api/packages/<name>", methods=["PUT", "DELETE"])
+def api_package_chosen(name):
+    """What is chosen for a package: new_sites (every new Umbraco site it fits gets it), auto (the sites that have it get
+    its new versions, to publish), online (it is nuget.org's, added by its name). Deleted: no longer among them"""
+    require_admin()
+    package_named(name)
+    if _local_packages.belongs(name):
+        return error(f"{name} comes with Harbor: every new Umbraco site it fits gets it")
+    if request.method == "DELETE":
+        if _local_packages.has(name):
+            return error(f"{name} is uploaded here: delete its versions", 409)
+        _local_packages.forget(name)
+        audit(f"Took the package {name} off the packages of this server's sites")
+        return jsonify(ok=True, **packages_shown())
+    data = request.get_json(silent=True) or {}
+    values = {key: data[key] for key in ("online", "new_sites", "auto") if key in data}
+    if not values or any(not isinstance(value, bool) for value in values.values()):
+        return error("Say on or off")
+    if _local_packages.is_umbraco(name):
+        return error("Umbraco itself is updated on each site, not here")
+    if values.get("online") and name.lower() not in _local_packages.chosen():
+        # Added: as nuget.org writes its name
+        name = online_package(name)["name"]
+    try:
+        _local_packages.choose(name, **values)
+    except ValueError as exc:
+        return error(str(exc), 404)
+    if "new_sites" in values:
+        audit(f"New Umbraco sites {'get' if values['new_sites'] else 'no longer get'} the package {name}")
+    if "auto" in values:
+        audit(f"The package {name} is {'kept' if values['auto'] else 'no longer kept'} up to date in the sites that have it")
+    return jsonify(ok=True, **packages_shown())
+
+
+def online_package(name):
+    try:
+        return _online_packages.about(name)
+    except LookupError as exc:
+        # KeyError is one too: an answer that is not as nuget.org's are
+        abort(502 if isinstance(exc, KeyError) else 404, "nuget.org's answer could not be read" if isinstance(exc, KeyError) else str(exc))
+    except _online_packages.ERRORS as exc:
+        app.logger.warning("Could not ask nuget.org for %s: %s", name, exc)
+        abort(502, "nuget.org could not be asked. Try again in a moment")
+
+
+@app.route("/api/packages/<name>/behind")
+def api_package_behind(name):
+    """The sites here that have the package in an older version than the newest that fits them, within the same major
+    version, and the sites without it that it fits: asked for by itself, as nuget.org may be slow to answer"""
+    require_admin()
+    package_named(name)
+    from harbor.core.system import System
+    from harbor.sites import auto_packages
+    found, failed = auto_packages.behind(System(), name)
+    without, unknown = auto_packages.lacking(System(), name)
+    return jsonify(behind=[{key: item[key] for key in ("site", "current", "latest", "locked")} for item in found], failed=failed,
+                   lacking=[{key: item[key] for key in ("site", "latest", "locked")} for item in without], lacking_failed=unknown)
+
+
+@app.route("/api/packages/<name>/online")
+def api_package_online(name):
+    """The newest of a package on nuget.org: its version, what it says it is, and the Umbraco and .NET it is for"""
+    require_admin()
+    package_named(name)
+    if _local_packages.is_umbraco(name):
+        return error("Umbraco itself is updated on each site, not here")
+    return jsonify(**online_package(name))
+
+
+@app.route("/api/packages/<name>/<version>", methods=["GET", "DELETE"])
+def api_package(name, version):
+    """A package's file, or it deleted: not one a site's project names, nor the one that comes with this Harbor"""
+    require_admin()
+    package_named(name, version)
+    if request.method == "GET":
+        package = _local_packages.find(name, version)
+        if not package:
+            return error("No such package here", 404)
+        return send_file(package["file"], as_attachment=True, download_name=os.path.basename(package["file"]), mimetype="application/octet-stream")
+    try:
+        _local_packages.remove(name, version, WEB_ROOT)
+    except LookupError as exc:
+        return error(str(exc), 404)
+    except ValueError as exc:
+        return error(str(exc), 409)
+    audit(f"Deleted the package {name} {version} from this server")
+    return jsonify(ok=True, **packages_shown())
+
+
 @app.route("/api/package-updates", methods=["GET", "POST"])
 def api_package_updates():
     if request.method == "POST":
@@ -7846,7 +7982,7 @@ def api_sites():
                          "locked": None, "env_locks": {}}
                 # The NuGet packages only to those who may see them
                 if not access.can(user, site["name"], "main", "packages_view"):
-                    shown.update(packages=[], package_updates=[], package_errors=[], updates="", packages_hidden=True)
+                    shown.update(packages=[], local_packages=[], package_updates=[], package_errors=[], updates="", packages_hidden=True)
                 visible.append(shown)
         sites = visible
         names = {site["name"] for site in sites}
@@ -10196,6 +10332,22 @@ def server_tool_command(data):
         if scope not in ("security", "all"):
             abort(400, "Install the security updates or all of them")
         return ("Install the security updates" if scope == "security" else "Install the OS updates"), harbor + ["server", "os-update", scope], env
+    if tool == "auto_packages":
+        package = data.get("package")
+        if not isinstance(package, str) or not PACKAGE_RE.fullmatch(package):
+            abort(400, "Choose a package")
+        if "sites" in data:
+            sites = data["sites"]
+            if not isinstance(sites, list) or not sites or any(not isinstance(site, str) or site not in site_dirs() for site in sites):
+                abort(400, "Choose the sites")
+            act = data.get("act")
+            if act not in ("add", "remove"):
+                abort(400, "Add the package or remove it")
+            return f"{'Add' if act == 'add' else 'Remove'} {package} {'to' if act == 'add' else 'from'} {sites[0] if len(sites) == 1 else f'{len(sites)} sites'}", \
+                harbor + ["server", "auto-packages", act, "--package", package, *(f"--site={site}" for site in sites)], env
+        return f"Update {package} in the sites' projects", harbor + ["server", "auto-packages", "run", "--package", package], env
+    if tool == "follow_package":
+        return "Update VNS.Harbor in the sites' projects", harbor + ["server", "follow-package"], env
     if tool in ("unattended_on", "unattended_off"):
         on = tool == "unattended_on"
         return ("Turn on" if on else "Turn off") + " automatic security updates", harbor + ["server", "unattended-upgrades", "on" if on else "off"], env
@@ -11324,6 +11476,16 @@ def api_python_outdated(name):
     if access.site_access(me(), site) is None:
         abort(404, "Unknown site")
     return jsonify(outdated=python_outdated(site, request.args.get("refresh") == "1"))
+
+
+@app.route("/api/sites/<name>/packages")
+def api_site_packages(name):
+    """What its Add package lists: the packages in Settings, Packages its project lacks, each with the version it gets.
+    Asked for by itself, as nuget.org may be slow to answer"""
+    site = site_arg({"site": name})
+    require_site(site, "main", "packages")
+    projects = sorted(glob.glob(os.path.join(WEB_ROOT, site, "*.csproj")))
+    return jsonify(packages=_online_packages.for_project(projects[0]) if len(projects) == 1 else [])
 
 
 @app.route("/api/sites/<name>/permissions")
@@ -12493,7 +12655,7 @@ def shell_folders(user, action="terminal", only=""):
 
 
 # What a user's shell says to a command that is not theirs (No access), in /etc/profile.d, which their shell reads: it
-# does anything only where HARBOR_SHELL is set, so root's and every other shell on the server are left alone
+# does so only where HARBOR_SHELL is set. In every shell it keeps VNS.Harbor in the Umbraco sites' projects
 SHELL_PROFILE = os.path.join(os.path.dirname(BASE), "templates/shell/harbor-shell.sh")
 SHELL_PROFILE_AT = "/etc/profile.d/harbor-shell.sh"
 
@@ -12547,7 +12709,6 @@ def user_shell(site, cwd):
                   *("BindReadOnlyPaths=-/etc/" + item for item in SHELL_ETC),
                   "BindPaths=/home/" + name, *("BindPaths=" + folder for folder in folders),
                   *("InaccessiblePaths=-" + item for item in (*SHELL_HIDDEN, *hidden)), "WorkingDirectory=" + cwd]
-    shell_profile()
     argv = ["/usr/bin/systemd-run", "--quiet", "--pty", "--wait", "--collect", "--uid=" + name, "--gid=" + name]
     for item in properties:
         argv += ["-p", item]
@@ -13568,7 +13729,13 @@ def package_version_key(version):
 def newest_package_version(package, project=""):
     """The newest stable version of a package on nuget.org that runs in the project (its target framework): the newest
     one is for a newer .NET (Umbraco.Forms 19 for .NET 11) than a site on .NET 10 can take. For a package added
-    without a version"""
+    without a version. One that is on this server itself (VNS.Harbor, which comes with Harbor) is taken from here"""
+    if _local_packages.has(package):
+        umbraco, wanted = _local_packages.project_needs(project) if project else ("", "")
+        version = _local_packages.newest(package, umbraco, wanted)
+        if not version:
+            abort(400, f"This Harbor has no version of {package} for {'Umbraco ' + umbraco if umbraco else 'a site without Umbraco'}. Give the version to install.")
+        return version
     name = urllib.parse.quote(package.lower())
     framework = framework_of(project) if project else ""
 
@@ -15343,6 +15510,7 @@ def build_command(data):
             return "Sign in to Claude", ["/bin/bash", "-c", AI_SCRIPT, "harbor-ai", *sandbox], folder
         return "Claude for every server" if data.get("token") is True else "Sign in to Claude", ["/bin/bash", "-c", AI_SCRIPT], folder
     if kind == "shell":
+        shell_profile()
         site = data.get("site") or ""
         if site:
             site = site_arg(data)
@@ -15447,8 +15615,8 @@ def build_command(data):
             abort(400, "NuGet packages can only be managed for C# sites")
         action = data.get("action", "")
         package = data.get("package", "")
-        # Removing can take several at once: one task, one restore after them
-        packages = data.get("packages") if action == "remove" and isinstance(data.get("packages"), list) else [package]
+        # Several can be added or removed at once: one task, one restore after them
+        packages = data.get("packages") if isinstance(data.get("packages"), list) else [package]
         if (action not in ("add", "remove") or not packages or len(packages) > 50
                 or any(not isinstance(item, str) or not PACKAGE_RE.fullmatch(item) for item in packages)):
             abort(400, "Invalid package action or name")
@@ -15456,23 +15624,25 @@ def build_command(data):
         projects = sorted(glob.glob(os.path.join(WEB_ROOT, site, "*.csproj")))
         if len(projects) != 1:
             abort(400, "Expected exactly one C# project in this site")
-        version = data.get("version", "")
+        if (action == "remove" and any(item.lower() == _local_packages.HARBOR_PACKAGE.lower() for item in packages)
+                and _local_packages.project_needs(projects[0])[0]):
+            abort(400, f"{_local_packages.HARBOR_PACKAGE} is a part of Harbor, and stays in an Umbraco site")
         if action == "add":
-            if not isinstance(version, str) or len(version) > 128 or (version and not VERSION_RE.fullmatch(version)):
+            versions = data.get("versions") if isinstance(data.get("packages"), list) and "versions" in data else [data.get("version", "")] * len(packages)
+            if (not isinstance(versions, list) or len(versions) != len(packages)
+                    or any(not isinstance(item, str) or len(item) > 128 or (item and not VERSION_RE.fullmatch(item)) for item in versions)):
                 abort(400, "Invalid package version")
             # Without a version given, the newest stable one that runs on the project's .NET is named
-            version = version or newest_package_version(package, projects[0])
-            change = ["set", projects[0], package, version]
-            title = "Add NuGet package: " + package
+            changes = [["set", projects[0], item, version or newest_package_version(item, projects[0])] for item, version in zip(packages, versions)]
         else:
-            change = ["remove", projects[0], *packages]
-            title = "Remove NuGet package" + ("s: " + ", ".join(packages) if len(packages) > 1 else ": " + package)
+            changes = [["remove", projects[0], *packages]]
+        title = ("Add" if action == "add" else "Remove") + " NuGet package" + ("s: " + ", ".join(packages) if len(packages) > 1 else ": " + package)
         # The project file is changed as text, never with dotnet add/remove: dotnet reads the project with MSBuild, which
         # can run code, and this runs as root (lib/csproj_packages.py). The restore, which can run build steps, runs as
         # the build user, once after them
-        edit = [sys.executable, os.path.join(LIB_DIR, "csproj_packages.py"), *change]
+        edits = [[sys.executable, os.path.join(LIB_DIR, "csproj_packages.py"), *change] for change in changes]
         restore = [sys.executable, os.path.join(LIB_DIR, "build_as.py"), "--", "dotnet", "restore"]
-        argv = ["/bin/bash", "-c", " && ".join(" ".join(shlex.quote(item) for item in command) for command in (edit, restore))]
+        argv = ["/bin/bash", "-c", " && ".join(" ".join(shlex.quote(item) for item in command) for command in (*edits, restore))]
         return title + " (" + site + ")", argv, os.path.dirname(projects[0])
     if kind == "create_prod":
         site = site_arg(data)

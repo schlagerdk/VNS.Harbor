@@ -22,8 +22,8 @@ RELEASES = f"{ROOT}/releases"
 CURRENT = f"{ROOT}/current"
 COMMAND = "/usr/local/bin/harbor"
 KEEP = 3
-# What Harbor runs; the rest of a repository (tests, dev tools, the NuGet package) is not part of a release
-PARTS = ("bin", "harbor", "admin", "lib", "templates", "VERSION", "REPOSITORY")
+# What Harbor runs; the rest of a repository (tests, dev tools, the NuGet package's source) is not part of a release
+PARTS = ("bin", "harbor", "admin", "lib", "templates", "packages", "VERSION", "REPOSITORY")
 LEFT_OUT = ("tests", "__pycache__", "*.pyc", ".DS_Store")
 
 

@@ -818,6 +818,28 @@ def _server_fix_permissions(args, system):
     return 0
 
 
+def _server_auto_packages(args, system):
+    import json
+    from harbor.sites import auto_packages
+    if args.state == "install":
+        auto_packages.install(system)
+    elif args.state == "run":
+        return auto_packages.run(system, args.dry_run, args.package)
+    elif args.state in ("add", "remove"):
+        if not args.package or not args.site:
+            raise Stop("Give the package and the sites: --package NAME --site SITE")
+        return getattr(auto_packages, args.state)(system, args.package, args.site)
+    else:
+        print(json.dumps(auto_packages.status(system)))
+    return 0
+
+
+def _server_follow_package(args, system):
+    from harbor.sites import follow_package
+    follow_package.update(system, args.dry_run)
+    return 0
+
+
 def _server_samba(args, system):
     import json
     from harbor.server import samba
@@ -1107,6 +1129,17 @@ def parser():
     command = server.add_parser("fix-permissions", help="every site's permissions fixed each night, one of Harbor's own jobs: install it, run: the nightly run, status: as JSON")
     command.add_argument("state", choices=("install", "run", "status"))
     command.set_defaults(handler=_server_fix_permissions)
+    command = server.add_parser("auto-packages", help="the packages with Auto update brought up to their newest version in the sites' projects each night, one of "
+                                                      "Harbor's own jobs; nothing is published: install it, run: the nightly run, status: as JSON")
+    command.add_argument("state", choices=("install", "run", "add", "remove", "status"))
+    command.add_argument("--site", action="append", default=[], help="with add and remove: a site whose project gets the package, or no longer has it; once for each")
+    command.add_argument("--dry-run", action="store_true", help="with run: only say which sites")
+    command.add_argument("--package", default="", help="with run: this package alone, also when it has no Auto update")
+    command.set_defaults(handler=_server_auto_packages)
+    command = server.add_parser("follow-package", help="VNS.Harbor in every site's project brought up to the one that came with this Harbor; "
+                                                       "nothing is published, and a locked site is left out")
+    command.add_argument("--dry-run", action="store_true", help="only say which sites")
+    command.set_defaults(handler=_server_follow_package)
     command = server.add_parser("ssh-root", help="how root may log in over SSH: yes (a password or a key), prohibit-password (a key only) or no")
     command.add_argument("mode", choices=("yes", "prohibit-password", "no"))
     command.set_defaults(handler=_server_ssh_root)

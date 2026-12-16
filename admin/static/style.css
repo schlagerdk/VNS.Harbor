@@ -2601,6 +2601,81 @@ dialog .switch.small:checked::after { transform: translateX(14px); }
 .package-pick { display: grid; gap: 10px; }
 .package-pick[hidden] { display: none; }
 .package-pick-list { display: grid; gap: 6px; max-height: min(420px, 55vh); overflow-y: auto; padding: 2px; }
+/* Settings, Packages: a line each, with what is chosen for it; a click unfolds the rest */
+.server-tools.packages-list { grid-template-columns: minmax(0, 1fr); }
+.pkg-table { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.pkg-line { display: grid; grid-template-columns: minmax(0, 1fr) 136px 100px 270px; align-items: center; gap: 14px; padding: 9px 14px; }
+.pkg-head { padding-block: 8px; color: var(--muted); font-size: 11.5px; font-weight: 600; background: rgba(0, 0, 0, .18); }
+.pkg-entry { border-top: 1px solid var(--line); }
+.pkg-entry.tone-purple { --tone: var(--purple); } .pkg-entry.tone-blue { --tone: var(--blue); }
+.pkg-entry[hidden], .pkg-none[hidden] { display: none; }
+.pkg-entry > .pkg-line { cursor: pointer; transition: background .15s; }
+.pkg-entry > .pkg-line:hover { background: rgba(255, 255, 255, .03); }
+.pkg-entry > .pkg-line:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.pkg-name { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.pkg-name .tool-icon { flex: none; width: 30px; height: 30px; border-radius: 8px; }
+.pkg-name .tool-icon .ico { width: 16px; height: 16px; }
+.pkg-title { display: grid; gap: 1px; min-width: 0; }
+.pkg-title > span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pkg-title strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.pkg-title .tool-state { flex: none; margin: 0; padding: 1px 8px; font-size: 10.5px; }
+.pkg-title small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.pkg-title small.warns { color: #f0c36a; }
+.pkg-choice-label { display: none; }
+.pkg-always { color: var(--green); font-size: 12.5px; font-weight: 600; }
+.pkg-states { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.pkg-states > * { flex: none; white-space: nowrap; }
+.pkg-states > .ico { flex: none; width: 14px; height: 14px; margin: 0; color: var(--muted); transition: transform .15s; }
+.pkg-line[aria-expanded="true"] .pkg-states > .ico { transform: rotate(90deg); }
+.pkg-more { display: grid; gap: 10px; padding: 2px 14px 14px 55px; }
+.pkg-more[hidden] { display: none; }
+.pkg-more .tool-actions { margin: 0; }
+.pkg-about { margin: 0; color: var(--muted); font-size: 12.5px; }
+.pkg-about:empty { display: none; }
+.package-version-line .tool-row-name { font-family: ui-monospace, Menlo, monospace; }
+.pkg-more .tool-row-actions { align-items: center; }
+.pkg-more :is(.tool-row, .tool-actions) button { padding: 4px 10px; font-size: 12px; }
+.package-used-by { color: var(--blue); border-color: rgba(88, 166, 255, .35); background: rgba(88, 166, 255, .12); }
+.package-used-by.waits { color: #f0c36a; border-color: rgba(210, 153, 34, .4); background: rgba(210, 153, 34, .12); }
+.package-with-harbor { color: #c9a8ff; border-color: rgba(163, 113, 247, .4); background: rgba(163, 113, 247, .12); }
+.package-used { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 2px 10px 4px; font-size: 12.5px; }
+.package-used small { margin-left: 6px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
+.pkg-none { margin: 0; padding: 14px; border-top: 1px solid var(--line); }
+#server-pane-packages.dropping .pkg-table { border-color: rgba(88, 166, 255, .7); box-shadow: 0 0 0 1px rgba(88, 166, 255, .7); }
+@media (max-width: 860px) {
+	.pkg-head { display: none; }
+	.pkg-entry:nth-child(2) { border-top: 0; }
+	.pkg-line { grid-template-columns: auto auto minmax(0, 1fr); gap: 8px 18px; }
+	.pkg-name { grid-column: 1 / -1; }
+	.pkg-choice-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
+	.pkg-states { flex-wrap: wrap; align-self: end; padding-bottom: 4px; }
+	.pkg-more { padding-left: 14px; }
+	.package-version-line { flex-wrap: wrap; }
+}
+/* Add a package: where it is from, and what is chosen for it */
+.package-upload .add-first-card { width: 100%; min-height: 84px; }
+.package-upload[hidden] { display: none; }
+.package-found { min-height: 36px; margin: 6px 0 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.package-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+@media (max-width: 560px) { .package-choices { grid-template-columns: 1fr; } }
+#server-pane-packages.dropping .add-first-card { border-color: rgba(88, 166, 255, .7); background: rgba(88, 166, 255, .08); }
+@media (max-width: 640px) { .tool-row.package-version-line { flex-wrap: wrap; } .tool-row.package-version-line .tool-row-detail { flex-basis: calc(100% - 110px); white-space: normal; } }
+/* Add package: those in Settings, Packages, above another by its name; chosen is added (green), not removed */
+.package-local-title { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+#package-fields { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+#package-fields:not(:has(> :not([hidden]))) { display: none; }
+@media (max-width: 480px) { #package-fields { grid-template-columns: minmax(0, 1fr); } }
+#dlg-package #package-local:not([hidden]) { margin-bottom: 18px; }
+#package-other-title { display: block; margin-bottom: 10px; }
+#package-other-title[hidden] { display: none; }
+#dlg-package #package-local .package-pick-list { min-height: 0; max-height: min(320px, 40vh); }
+.package-pick-none { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+/* Shown to know of, not to choose */
+.package-pick-row.unfit { cursor: default; opacity: .6; }
+.package-pick-row.unfit:hover { border-color: var(--line) !important; }
+.package-pick-row.unfit::after { visibility: hidden; }
+#dlg-package #package-local .package-pick-row[aria-checked="true"] { border-color: rgba(63, 185, 80, .55); background: linear-gradient(135deg, rgba(63, 185, 80, .1), transparent 70%), var(--panel2); }
+#dlg-package #package-local .package-pick-row[aria-checked="true"]::after { border-color: var(--green); background-color: var(--green); }
 /* Removing: only the list scrolls. The dialog stops scrolling itself, the header, filter and buttons stay put,
    and the list takes the height that is left, so the two never scroll inside each other. */
 #dlg-package[open]:has(#package-pick:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
@@ -4982,7 +5057,7 @@ body.on-member #server-tab-dns, body.on-member #server-tab-mail, body.on-member 
 body.on-member #server-group-users,
 /* Nor what the master shows of every member at once (Health, Usage, Convert DB, Export Site): a member's Settings have
    only what is its own, and what it may override (Notifications) */
-body.on-member #server-tab-network,
+body.on-member #server-tab-network, body.on-member #server-tab-packages,
 body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export, body.on-member #server-tab-changes, body.on-member #server-tab-umbraco,
 body.on-member #server-group-sites,
 body.on-member #server-tab-servers { display: none; }
@@ -5106,8 +5181,8 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .member-pane-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
 /* A server that hosts no sites has no .NET or Node.js, one that hosts no databases no SQL Server (the master and a member
    chosen at the top alike): each only while it is still installed from before, until it is removed. The heading goes with
-   the last of them */
-body.no-sites-here.no-sql-here:not(.master-has-dotnet):not(.master-has-node):not(.master-has-sql) #server-group-software,
+   the last of them on a member; the master always has Packages under it */
+body.on-member.no-sites-here.no-sql-here:not(.master-has-dotnet):not(.master-has-node):not(.master-has-sql) #server-group-software,
 body.no-sites-here:not(.master-has-dotnet) #server-tab-dotnet, body.no-sites-here:not(.master-has-node) #server-tab-node,
 body.no-sql-here:not(.master-has-sql) #server-tab-sql { display: none; }
 /* New site on a master: the member it is made on, as the kind of site is chosen */
@@ -6473,3 +6548,10 @@ button.changes-button .changes-count { margin-left: 2px; background: rgba(88, 16
 	.changes-versions { width: auto; max-height: 130px; }
 	.changes-compare .changes-diff { flex: 1; min-height: 200px; }
 }
+.package-sites { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-height: min(380px, 50vh); margin-bottom: 12px; overflow-y: auto; }
+dialog .package-sites > label.sync-option.action-option, dialog .package-choices > label.sync-option.action-option { margin: 0; }
+.package-sites .sync-option-title { overflow-wrap: anywhere; }
+@media (max-width: 560px) { .package-sites { grid-template-columns: 1fr; } }
+/* New site: the templates of the server it is made on */
+.template-select { display: block; }
+.template-select .pselect-trigger { height: 38px; }

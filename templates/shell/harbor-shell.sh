@@ -1,7 +1,8 @@
 # Made by Harbor (put here by the admin): a user's shell in the admin (HARBOR_SHELL set, a sandbox as their own Linux
 # user) says No access for what is not theirs: a command of an administrator's (in sbin, out of their PATH), sudo and
 # su, and systemctl's changes to the server. Anything else not found is said as bash says it, without Ubuntu's
-# command-not-found, which cannot read apt in the sandbox and printed its warnings. Every other shell is left alone.
+# command-not-found, which cannot read apt in the sandbox and printed its warnings. Every other shell is left alone, but
+# for dotnet (last here).
 if [ -n "${HARBOR_SHELL:-}" ] && [ -n "${BASH_VERSION:-}" ]; then
 	command_not_found_handle() {
 		for folder in /usr/local/sbin /usr/sbin /sbin; do
@@ -58,5 +59,40 @@ if [ -n "${HARBOR_SHELL:-}" ] && [ -n "${BASH_VERSION:-}" ]; then
 			esac
 		done
 		command systemctl "$@"
+	}
+fi
+# In every shell, an administrator's too: VNS.Harbor is a part of Harbor, and stays in an Umbraco site's project. Taken out
+# another way (by hand in the file, another kind of shell), it is put back each night and by the next publish
+if [ -n "${BASH_VERSION:-}" ]; then
+	dotnet() {
+		local word own="" project="." file
+		# dotnet remove [project] package NAME, and .NET 10's dotnet package remove NAME [--project project]
+		case "${1:-} ${2:-}" in
+			"remove "* | "package remove")
+				for word in "$@"; do
+					word=${word#--project=}
+					case "$word" in
+						remove | package | --*) ;;
+						[Vv][Nn][Ss].[Hh][Aa][Rr][Bb][Oo][Rr]) own=1 ;;
+						*.csproj) project=$word ;;
+						*) if [ -d "$word" ]; then project=$word; fi ;;
+					esac
+				done
+				;;
+		esac
+		if [ -n "$own" ]; then
+			project=$(realpath -m -- "$project" 2>/dev/null) || project=$PWD
+			for file in "$project" "$project"/*.csproj; do
+				case "$file" in
+					/var/www/*.csproj) ;;
+					*) continue ;;
+				esac
+				if grep -qiE "Include *= *[\"']Umbraco\.Cms[\"']" -- "$file" 2>/dev/null; then
+					printf 'VNS.Harbor is a part of Harbor: it stays in an Umbraco site and cannot be removed\n' >&2
+					return 1
+				fi
+			done
+		fi
+		command dotnet "$@"
 	}
 fi

@@ -110,6 +110,10 @@ def init(system):
     keep_www_html_out(system)
     fix_thread_limits(system)
 
+    # The NuGet packages that come with Harbor (VNS.Harbor), for the Umbraco sites made here
+    from harbor.install import packages
+    packages.install(system)
+
     if not system.path(ACME).is_file():
         system.step("Install acme.sh")
         system.run("bash", "-c", "set -e; folder=$(mktemp -d); trap 'rm -rf \"$folder\"' EXIT; "
@@ -126,6 +130,8 @@ def init(system):
     system.run("python3", f"{LIB}/server_health.py", "--install")
     # Every site's permissions fixed each night: one of Harbor's own jobs
     system.run("python3", str(BIN), "server", "fix-permissions", "install")
+    # The packages with Auto update looked for each night; none has it until it is turned on
+    system.run("python3", str(BIN), "server", "auto-packages", "install")
     system.run("systemctl", "enable", "--now", "cron")
     marker = system.path(INITIALIZED)
     marker.parent.mkdir(parents=True, exist_ok=True)

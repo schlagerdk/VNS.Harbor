@@ -3,6 +3,7 @@ import json
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.harness import Server, as_migrated, harbor_commands, without_temporary
 from tests.test_core_bindings import NEEDS_BASH_4
@@ -36,6 +37,13 @@ VNS_HARBOR_VERSIONS = json.dumps({"version": 2, "problems": [], "searchResult": 
 
 
 @NEEDS_BASH_4
+def setUpModule():
+    """nuget.org is never asked: the packages' versions are then dotnet package search's, answered here"""
+    away = mock.patch("urllib.request.urlopen", side_effect=OSError("not asked in a test"))
+    away.start()
+    unittest.addModuleCleanup(away.stop)
+
+
 class CreateSiteTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

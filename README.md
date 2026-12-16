@@ -192,7 +192,7 @@ Each action runs as a task with its steps shown as they come, and its output fol
 
 ## VNS.Harbor for Umbraco
 
-The NuGet package [VNS.Harbor](https://www.nuget.org/packages/VNS.Harbor) (Umbraco 18; its versions follow Umbraco's) links a site to the
+The NuGet package VNS.Harbor (Umbraco 18; its versions follow Umbraco's) links a site to the
 Harbor that publishes it:
 
 - The admin's **Backend** button logs straight into the backoffice.
@@ -204,7 +204,10 @@ Harbor that publishes it:
   seen only by the Harbor user's own Umbraco user. It makes document types, templates, pages and their content through
   uSync while the site runs.
 
-A new Umbraco site gets the package; the source is in `nuget/`, with its own README in `nuget/docs`.
+The package comes with Harbor: each release brings the version that belongs to it (`packages/`), every server keeps it as a
+NuGet source of its own, and a new Umbraco site gets it from there. Settings, Packages
+has the other packages new Umbraco sites get, from nuget.org or uploaded, and can keep them up to date in the sites'
+projects (Auto update). The source is in `nuget/`, with its own README in `nuget/docs`.
 
 ## Requirements
 

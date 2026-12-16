@@ -2,6 +2,26 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.23] - Unreleased
+
+### Added
+- VNS.Harbor, the package for Umbraco, comes with Harbor: each release brings the version that belongs to it, and every server keeps it as a NuGet source of its own (`/var/lib/harbor/nuget`). A new Umbraco site gets it from there, without nuget.org.
+- Settings, Packages, under Software: the NuGet packages the sites use, a line each: VNS.Harbor, those from nuget.org and your own. New Umbraco sites, On gives a package to every new Umbraco site, at the newest version that fits its Umbraco and .NET, and the sites that have it are listed. Add package takes one from nuget.org by its name, or a .nupkg of your own, which can be dropped on the list too; one no site uses can be deleted. The list can be filtered by name, site and what is on. On Harbor Master it is one list of every server that hosts sites, what is chosen goes to them all, and a package one of them lacks is copied to it. Software is there also on a master without sites and databases.
+- Settings, Packages: VNS.Umbraco and uSync, which every new Umbraco site gets, are there too and can be turned off. The views and document types Harbor puts in a new site (Website, Document, the error page, sitemap and robots) need both: without one of them it starts as an empty Umbraco.
+- Settings, Packages: Auto update, off until you turn it on for a package. On, each night the sites that have the package get its newest version that fits them in their project, and wait for a publish: the list says which. Never a new major version, nor a site that lacks the package. Nothing is published or restarted by itself, and locked sites are left out. Also without it, the sites behind the newest that fits them are counted, and Update … sites… updates them at once.
+- Settings, Packages: Add to sites… puts any package in the list, also one with both choices off, in the sites that are there already and lack it: those it fits are listed, each with the version it gets, to choose one, several or all. Remove from sites… takes it out of the sites chosen in the same way. They wait for a publish.
+- A site's Add package lists the packages in Settings, Packages that the site lacks, each with the version that fits it: choose one or several with a click, filter the list, or name another package under it, and they are added in one go. One with no version for the site is shown as such. VNS.Harbor added by name without a version gets the one that fits too.
+- VNS.Harbor is a part of Harbor, and every Umbraco site has it: each update of Harbor puts the one that comes with it in their projects, also where it was missing, and the sites and their environments wait for a publish. Nothing is published or restarted by itself. A locked site is left out, and gets it the night after it is unlocked. It cannot be removed from an Umbraco site, neither in Settings, Packages, with the site's Remove package nor with `dotnet remove package` in a terminal. Taken out of the project file by hand, it is put back each night and before the next publish.
+
+### Changed
+- A new Umbraco site gets the VNS.Umbraco and uSync that fit its exact Umbraco version, by what the packages themselves ask for. It got the newest with the same first number, which could be for a newer Umbraco than the site's.
+- Check offers the VNS.Harbor that came with this Harbor and fits the site's Umbraco, never a newer one on nuget.org.
+- A site migrated or copied to another server takes the VNS.Harbor it is built with along, as Harbor there may have another version.
+
+### Fixed
+- New site, Template: the templates are in Harbor's own dropdown, those installed on the server the site is made on first under Umbraco, and a field to find one. The browser's own list showed only a few at a time, so one's own were not found, and Umbraco was not in it.
+- New site on Harbor Master: the templates are always those of the server chosen, also when it is changed while the first one's are read.
+
 ## [1.6.22] - 2026-12-16
 
 ### Added

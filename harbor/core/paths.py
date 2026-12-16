@@ -6,6 +6,7 @@
   lib/         helpers that the program, the admin and the sites' services run (some also on other servers)
   templates/   what Harbor puts on a server: sites/ (a site's Apache config, service and starting files),
                admin/ (the admin site's), apache/ (the server-wide Apache configs) and sql/ (the SQL it runs)
+  packages/    the NuGet packages that belong to it (VNS.Harbor), put on the server by harbor/install/packages.py
 
 From a release in /opt/harbor/releases/<version> they are named through /opt/harbor/current, the release in use, so
 what is kept elsewhere (a cron line, a service, a command sent to another server) never names a release that is

@@ -38,7 +38,7 @@ class NewestVersionTests(unittest.TestCase):
         nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
         version = next(node for node in tree.body if isinstance(node, ast.Assign)
                        and any(getattr(target, "id", "") == "VERSION_RE" for target in node.targets))
-        self.ns = {"urllib": urllib, "json": json, "re": re, "gzip": gzip, "abort": abort, "app": mock.Mock()}
+        self.ns = {"urllib": urllib, "json": json, "re": re, "gzip": gzip, "abort": abort, "app": mock.Mock(), "_local_packages": mock.Mock(has=lambda name: False)}
         exec(compile(ast.Module(body=[version, *nodes], type_ignores=[]), "app", "exec"), self.ns)
         self.source = source
         folder = tempfile.mkdtemp()
@@ -71,6 +71,17 @@ class NewestVersionTests(unittest.TestCase):
     def test_the_newest_stable_without_a_project(self):
         with self.answer(self.forms()):
             self.assertEqual(self.ns["newest_package_version"]("Umbraco.Forms"), "19.0.0")
+
+    def test_a_package_on_the_server_itself_is_taken_from_there(self):
+        # VNS.Harbor comes with Harbor: nuget.org is not asked
+        local = mock.Mock(has=lambda name: name == "VNS.Harbor", project_needs=lambda project: ("18.4.0", "net10.0"), newest=mock.Mock(return_value="18.4.0.11"))
+        self.ns["_local_packages"] = local
+        with mock.patch.object(urllib.request, "urlopen", side_effect=AssertionError("asked")):
+            self.assertEqual(self.ns["newest_package_version"]("VNS.Harbor", self.project), "18.4.0.11")
+            local.newest.assert_called_once_with("VNS.Harbor", "18.4.0", "net10.0")
+            local.newest.return_value = ""
+            with self.assertRaisesRegex(BadRequest, "no version of VNS.Harbor for Umbraco 18.4.0"):
+                self.ns["newest_package_version"]("VNS.Harbor", self.project)
 
     def test_older_pages_unlisted_and_other_frameworks(self):
         pages = {self.INDEX: {"items": [{"items": [entry("1.2.0", "netstandard2.0"), entry("1.10.0", ".NETFramework4.8")]},

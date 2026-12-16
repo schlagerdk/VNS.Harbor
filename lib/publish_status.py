@@ -167,6 +167,14 @@ def parse_updates(output):
 NUGET_REGISTRATION = "https://api.nuget.org/v3/registration5-gz-semver2/{}/index.json"
 
 
+def _local_packages():
+    """lib/local_packages.py, as _build_as: the packages kept on this server itself"""
+    spec = importlib.util.spec_from_file_location("vns_local_packages", Path(__file__).with_name("local_packages.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def version_key(version):
     """Sort key for a NuGet version: numbers first, and a release after its pre-releases"""
     base, _, pre = version.split("+")[0].partition("-")
@@ -229,12 +237,30 @@ def project_frameworks(output):
                    if isinstance(framework, dict) and isinstance(framework.get("framework"), str)})
 
 
-def fit_to_frameworks(found, frameworks, show_output=False):
-    """The updates the project can use: each package's newest version for the project's frameworks"""
-    if not frameworks:
-        return found
+def fit_to_frameworks(found, frameworks, show_output=False, project=None):
+    """The updates the project can use: each package's newest version for the project's frameworks. VNS.Harbor, which
+    comes with Harbor, is never asked of nuget.org: it has none of the newer ones, or one for a newer Harbor. One
+    uploaded to this server is offered at the newest of the two"""
+    local = _local_packages() if project else None
     fitted = []
     for item in found:
+        if local and local.has(item["name"]):
+            umbraco, framework = local.project_needs(project)
+            latest = local.newest(item["name"], umbraco, framework)
+            if not local.belongs(item["name"]):
+                try:
+                    latest = max(latest, compatible_latest(item["name"], item["current"], frameworks) or "", key=version_key)
+                except (OSError, ValueError, KeyError):
+                    # Not on nuget.org, or it could not be asked: the one here
+                    pass
+            if latest and version_key(latest) > version_key(item["current"]):
+                fitted.append({**item, "latest": latest})
+            elif show_output:
+                print(f'{item["name"]} {item["latest"]} is not for this {"Harbor or this Umbraco" if local.belongs(item["name"]) else "project"}: {item["current"]} is kept', flush=True)
+            continue
+        if not frameworks:
+            fitted.append(item)
+            continue
         try:
             latest = compatible_latest(item["name"], item["current"], frameworks)
         except (OSError, ValueError, KeyError) as exc:
@@ -306,7 +332,7 @@ def check_updates(root, show_output=False, planned=False):
                 result = subprocess.run(argv, cwd=root, env=(env or os.environ) | {"DOTNET_CLI_UI_LANGUAGE": "en-US", "VSLANG": "1033", "NUGET_HTTP_CACHE_PATH": cache},
                                         capture_output=True, text=True, timeout=180, check=True)
                 found = [item for item in parse_updates(result.stdout) if "-" in item["current"] or "-" not in item["latest"]]
-                found = fit_to_frameworks(found, project_frameworks(result.stdout), show_output)
+                found = fit_to_frameworks(found, project_frameworks(result.stdout), show_output, project)
                 for item in found:
                     key = item["name"].lower()
                     if key in packages and packages[key] != item:
@@ -380,7 +406,25 @@ def script_scope(script):
     return "prod" if path.name == "publish_prod.sh" else "test"
 
 
+def with_harbor_package(root):
+    """VNS.Harbor is a part of Harbor: an Umbraco site's project that lacks it (taken out by hand) gets it before it is
+    built. Not one that is locked. What goes wrong is said, and the site is published as it is"""
+    projects = sorted(Path(root).glob("*.csproj"))
+    if len(projects) != 1 or projects[0].is_symlink():
+        return
+    try:
+        local = _local_packages()
+        version = local.missing(projects[0])
+        if version and not local.locked(Path(root).name):
+            _csproj_packages().set_package(projects[0], local.HARBOR_PACKAGE, version)
+            print(f"{local.HARBOR_PACKAGE} {version} is put in the project: it is a part of Harbor", flush=True)
+    except (OSError, ValueError) as exc:
+        print(f"VNS.Harbor was not put in the project: {exc}", file=sys.stderr, flush=True)
+
+
 def run_publish(root, scope, command):
+    # Before its state is read, so the publish is recorded with it
+    with_harbor_package(root)
     value = fingerprint(root)
     result = subprocess.run(command, cwd=root, env=os.environ | {"VNS_PUBLISH_TRACKED": scope})
     if result.returncode == 0:

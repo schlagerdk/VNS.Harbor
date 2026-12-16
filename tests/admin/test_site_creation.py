@@ -31,6 +31,31 @@ class UnicodeScriptTests(unittest.TestCase):
             self.ns["build_command"]({"kind": "unit_tool", "site": "æøå.test",
                                       "unit": "other.test", "tool": "configure_sql_startup"})
 
+    def test_several_packages_are_added_in_one_task(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder, "shop.test/Shop.csproj")
+            project.parent.mkdir()
+            project.write_text("<Project></Project>")
+            local = Mock(HARBOR_PACKAGE="VNS.Harbor", project_needs=lambda path: ("18.4.0", "net10.0"))
+            self.ns.update(WEB_ROOT=folder, site_arg=lambda data: data["site"], site_info=lambda site, checks: {"kind": "umbraco"}, sys=sys, shlex=shlex, LIB_DIR="/lib",
+                           _local_packages=local, newest_package_version=lambda name, path: "9.9.9", PACKAGE_RE=re.compile(r"[A-Za-z0-9._-]+"), VERSION_RE=re.compile(r"[0-9][0-9A-Za-z.+-]*"))
+            build = lambda **data: self.ns["build_command"]({"kind": "dotnet_package", "site": "shop.test", **data})
+            title, argv, _ = build(action="add", packages=["Shop.A", "Shop.B"], versions=["1.0.0", ""])
+            self.assertEqual(title, "Add NuGet packages: Shop.A, Shop.B (shop.test)")
+            self.assertIn(f"set {project} Shop.A 1.0.0 && ", argv[2])
+            self.assertIn(f"set {project} Shop.B 9.9.9 && ", argv[2])
+            self.assertEqual(argv[2].count("dotnet restore"), 1)
+            # One alone, as Multi action sends it
+            self.assertIn("Shop.A 2.0.0 && ", build(action="add", package="Shop.A", version="2.0.0")[1][2])
+            for wrong in ({"versions": ["1.0.0"]}, {"versions": ["1.0.0", "; reboot"]}):
+                with self.assertRaises(BadRequest):
+                    build(action="add", packages=["Shop.A", "Shop.B"], **wrong)
+            # Harbor's own stays in an Umbraco site, and can go from another
+            with self.assertRaises(BadRequest):
+                build(action="remove", packages=["Shop.A", "vns.harbor"])
+            local.project_needs = lambda path: ("", "net10.0")
+            self.assertIn("remove", build(action="remove", packages=["vns.harbor"])[1][2])
+
     def test_remote_sql_startup_task_is_removed(self):
         self.ns.update(WEB_ROOT="/var/www", remote_site=Mock(), REMOTE_STATUS={})
         with self.assertRaises(BadRequest):
