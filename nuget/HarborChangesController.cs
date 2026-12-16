@@ -10,28 +10,27 @@ namespace VNS.Harbor;
 
 /// <summary>
 /// The Harbor Changes dashboard's way to Harbor: what changed in this site's files, a file's versions and one of them,
-/// and Accept or Roll back of one file, as in Harbor's Changes. Only users with access to the Settings section may: the
-/// files are the templates, views, scripts and stylesheets edited there. Turning Changes off and Clear stay in Harbor.
+/// and Accept or Roll back of one file, as in Harbor's Changes. The files are the templates, views, scripts and
+/// stylesheets edited in Settings. Harbor is told who is logged in and decides what they may, as chosen there. Turning
+/// Changes off and Clear stay in Harbor.
 /// </summary>
 [VersionedApiBackOfficeRoute("vns-harbor/changes")]
 [ApiExplorerSettings(GroupName = "VNS Harbor")]
 public sealed class HarborChangesController(IWebHostEnvironment host, IBackOfficeSecurityAccessor security, IHttpClientFactory clients): ManagementApiControllerBase {
-	private bool Allowed => security.BackOfficeSecurity?.CurrentUser?.AllowedSections.Contains(Umbraco.Cms.Core.Constants.Applications.Settings) == true;
-
 	// A file's path in the folder, a snapshot's id: no more than Harbor takes
 	private const int MaxPath = 1024;
 
 	[HttpGet("")]
 	public async Task<IActionResult> List() {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed) {
-			return Ok(new { allowed = false });
+		if (HarborApiController.For(security) is not { } headers) {
+			return Forbid();
 		}
 		if (connection is null || string.IsNullOrEmpty(connection.Harbor)) {
 			return Ok(new { allowed = true, connected = false });
 		}
-		var (status, body) = await HarborApiController.AskHarbor(clients, connection, HttpMethod.Get, "changes", null);
-		return Ok(new { allowed = true, connected = true, answer = status, changes = status == 200 ? body : null,
+		var (status, body) = await HarborApiController.AskHarbor(clients, connection, HttpMethod.Get, HarborApiController.AsUser + "changes", null, headers);
+		return Ok(new { allowed = status != StatusCodes.Status403Forbidden, connected = true, answer = status, changes = status == 200 ? body : null,
 			error = status != 200 && body?.ValueKind == JsonValueKind.Object && body.Value.TryGetProperty("error", out var said) ? said.GetString() : null });
 	}
 
@@ -57,13 +56,13 @@ public sealed class HarborChangesController(IWebHostEnvironment host, IBackOffic
 
 	private async Task<IActionResult> Pass(HttpMethod method, string path, string? file, object? content, params string?[] snapshots) {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed || connection is null || string.IsNullOrEmpty(connection.Harbor)) {
+		if (HarborApiController.For(security) is not { } headers || connection is null || string.IsNullOrEmpty(connection.Harbor)) {
 			return Forbid();
 		}
 		if (string.IsNullOrWhiteSpace(file) || file.Length > MaxPath || snapshots.Any(snapshot => snapshot is { Length: > 64 })) {
 			return BadRequest();
 		}
-		var (status, body) = await HarborApiController.AskHarbor(clients, connection, method, path, content);
+		var (status, body) = await HarborApiController.AskHarbor(clients, connection, method, HarborApiController.AsUser + path, content, headers);
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 }

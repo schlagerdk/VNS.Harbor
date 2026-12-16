@@ -4,6 +4,7 @@ Each command has the arguments its script had, and reads the same VNS_* settings
 that has become a wrapper behaves as before.
 """
 import argparse
+from contextlib import nullcontext
 import os
 import sys
 
@@ -1923,6 +1924,37 @@ def touched_sites(args):
     return [name for name in names if isinstance(name, str) and name]
 
 
+# The commands a site does not answer during: keep-alive does not report it meanwhile (lib/working.py)
+WORK = {
+    "site": {"action", "copy", "convert", "convert-move", "setup", "convert-kind", "to-environment", "rename", "receive-build", "rollback",
+             "delete", "create", "create-external", "adopt", "release", "move", "restart-service", "clear-logs", "update-packages",
+             "reissue-certificate", "publish", "binding"},
+    "env": {"windows-move", "action", "sync", "data-sync", "rename", "move", "clear-logs", "publish", "create", "binding"},
+}
+
+
+def worked_on(args):
+    """What a command works on, as keep-alive names it: a site here by its service, an environment as site/environment"""
+    if args.command not in WORK.get(args.group, ()) and not (
+            (args.group, args.command) == ("env", "remote") and args.action in ("start", "stop", "restart")):
+        return []
+    from harbor.core.names import service_name
+    if args.group == "env":
+        site = getattr(args, "site", "")
+        targets = {target()}
+        if args.command in ("sync", "data-sync"):
+            # The sites it syncs to: main is the site here
+            targets = set((getattr(args, "destination", "") or getattr(args, "destinations", "") or "").split(","))
+        elif args.command == "windows-move":
+            targets = {args.target}
+        if not site:
+            return []
+        return [service_name(site) if each == "main" else f"{site}/{each}" for each in sorted(targets) if each]
+    names = [*(touched_sites(args) or []), *([args.unit] if getattr(args, "unit", "") else []),
+             *([args.new_name] if getattr(args, "new_name", "") else [])]
+    return [service_name(name) for name in names]
+
+
 def keep_site_rights(system, args):
     """After a command that sets the modes in a site's folder, the site's group gets its rights again (phase 8b)"""
     if os.environ.get("VNS_WEB_ROOT") or (args.group, args.command) not in (("site", "fix-permissions"), ("site", "publish"), ("env", "publish")):
@@ -1953,13 +1985,24 @@ def keep_state(system, args):
         system.warn(f"Harbor's copy of the state was not updated: {problem}")
 
 
+def marked_as_working(args):
+    from harbor.core.working import marks
+    try:
+        names = worked_on(args) if not os.environ.get("VNS_WEB_ROOT") else []
+    except (Stop, ValueError):
+        # A name that is not one: the command itself says so
+        names = []
+    return marks().on(names)
+
+
 def main(argv=None, system=None, keep=None):
     """keep: update Harbor's copy of the state after the command; by default only on the server itself (no system given)"""
     args = parser().parse_args(argv)
     keep = system is None if keep is None else keep
     system = system or System()
     try:
-        args.handler(args, system)
+        with marked_as_working(args) if keep else nullcontext():
+            args.handler(args, system)
         system.finished()
     except Stop as error:
         if str(error):

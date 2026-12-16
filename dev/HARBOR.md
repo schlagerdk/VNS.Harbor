@@ -631,7 +631,8 @@ Phases 3–8 change how servers are installed and updated; they are done with Ma
 ## Phase 9 steps (NuGet package VNS.Harbor, Umbraco 17+)
 - The package (`nuget/`): App_Plugins/VNS.Harbor (umbraco-package.json, a dashboard as a plain ES module on the
   backoffice's own import map, no build step) and controllers. Who may use it: members of the Umbraco user group
-  "VNS Harbor" (alias vnsHarbor), made empty by the package; administrators add who should.
+  "VNS Harbor" (alias vnsHarbor), made empty by the package; administrators add who should. Since 1.6.18: chosen in Harbor
+  for each Umbraco user and environment (harbor/umbraco/access.py, Umbraco access… in the admin), the group is gone.
 - The site's connection: `vns-harbor.json` in the folder the site runs from (root:www-data 0640), written by Harbor when
   it publishes: Harbor's address, the site and environment, a token for Harbor's API and a key for backoffice logins.
   Never in appsettings or the repository. The token and key are kept in /etc/harbor/secrets/sites/<site>/harbor.json.

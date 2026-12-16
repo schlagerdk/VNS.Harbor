@@ -366,18 +366,10 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	}
 
 	// Tabs of its own: uui-tab keeps its colours, weight and mark inside it, where they cannot be changed from here
-	#tabs() {
-		const tab = (key, icon) => html`<button type="button" role="tab" aria-selected=${this._tab === key ? "true" : "false"} @click=${() => { this._tab = key; }}>
+	#tabs(shown) {
+		const tab = (key, icon) => html`<button type="button" role="tab" aria-selected=${shown === key ? "true" : "false"} @click=${() => { this._tab = key; }}>
 			<uui-icon name=${icon}></uui-icon><span data-text=${this.#t("tab_" + key)}>${this.#t("tab_" + key)}</span></button>`;
 		return html`<div class="tabs" role="tablist">${tab("sync", "icon-sync")}${tab("history", "icon-time")}</div>`;
-	}
-
-
-	// Who the site saw, and in which groups, when it refused: the reason, also when it is not the one expected
-	#seenAs(state) {
-		if (!("groups" in state)) return nothing;
-		const groups = state.groups.length ? this.#list(state.groups) : this.#t("noGroups");
-		return html`<span class="seen-as">${state.user ? this.#t("seenAs", state.user, groups) : this.#t("seenAsNobody")}</span>`;
 	}
 
 	#notice(icon, title, text) {
@@ -388,7 +380,8 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	#destination(destination) {
 		const name = (destination.environment || destination.id).toLowerCase();
 		const tone = COLORS[name] || COLORS.production;
-		const kinds = this.#list((destination.data || []).map((kind) => this.#kind(kind).toLowerCase()));
+		const mine = this.#mine(destination);
+		const kinds = this.#list(mine.data.map((kind) => this.#kind(kind).toLowerCase()));
 		const link = (label, url, text) => html`<div class="link"><span class="label">${label}</span>
 			<a href=${url} target="_blank" rel="noopener" title=${text}><span class="address">${text}</span><uui-icon name="icon-out"></uui-icon></a></div>`;
 		return html`<div class="destination" style="--tone:${tone}">
@@ -402,7 +395,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 				? html`${link(this.#t("frontend"), destination.url, destination.binding)}${link(this.#t("backend"), destination.url + "umbraco", destination.binding + "/umbraco")}`
 				: html`<span class="label">${destination.binding || destination.id}</span>`}</div>
 			${this.#status(destination.history, this.#from(), false)}
-			<div class="actions">${this.#diffButton(destination)}${this.#buttons(destination, kinds)}</div>
+			<div class="actions">${this.#diffButton(destination)}${mine.settings || kinds ? this.#buttons(mine, kinds) : nothing}</div>
 		</div>`;
 	}
 
@@ -516,7 +509,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	// are not behind), each asked first as there, the dialog closed for the sync's own
 	#diffSync(diff) {
 		if (!diff.groups) return nothing;
-		const destination = diff.destination;
+		const destination = this.#mine(diff.destination);
 		const differs = (what) => diff.groups.some((group) => group.what === what && (group.files.length || group.unknown));
 		const data = this.#list((destination.data || []).map((kind) => this.#kind(kind).toLowerCase()));
 		const all = destination.id === "all";
@@ -591,6 +584,12 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 	// Whether a kind is known to be up to date there: synced, and this site has not changed since
 	#current(destination, kind) {
 		return destination.history?.[kind]?.last?.ok === true && destination.history[kind].changed === false;
+	}
+
+	// A destination with only what the user may sync there: one who only sees sync has its status and What differs
+	#mine(destination) {
+		const may = this._state.site.access.sync;
+		return { ...destination, settings: destination.settings && may.settings, data: may.data ? destination.data || [] : [] };
 	}
 
 	// The buttons a card has. What is up to date says so on its button, which is off, with "Sync … anyway" under it for
@@ -676,15 +675,18 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		if (settings.length < 2 && data.length < 2) return nothing;
 		const all = { id: "all", environment: this.#t("allEnvironments") };
 		const shared = this.#shared(settings, data);
+		const may = this._state.site.access.sync;
+		const toSettings = may.settings && settings.length > 1, toData = may.data && data.length > 1;
+		if (!shared && !toSettings && !toData) return nothing;
 		const look = shared ? this.#t("diff") + (shared.only ? ` (${shared.only})` : "") : "";
 		return html`<div class="everywhere">
-			<div><strong>${this.#t("allEnvironments")}</strong><span>${settings.length > 1 ? this.#t("settingsTo", settings.map((item) => item.environment).join(", ")) : ""}${
-				settings.length > 1 && data.length > 1 ? " · " : ""}${data.length > 1 ? this.#t("dataTo", data.map((item) => item.environment).join(", ")) : ""}</span></div>
+			<div><strong>${this.#t("allEnvironments")}</strong><span>${toSettings ? this.#t("settingsTo", settings.map((item) => item.environment).join(", ")) : ""}${
+				toSettings && toData ? " · " : ""}${toData ? this.#t("dataTo", data.map((item) => item.environment).join(", ")) : ""}</span></div>
 			<div class="actions">
 				${shared ? html`<uui-button look="outline" class="diff-button" label=${look} ?disabled=${this._busy} title=${this.#t("diffAllTitle")}
 					@click=${() => this.#openDiff(shared)}><uui-icon name="icon-eye"></uui-icon>${look}${shared.count ? html`<span class="count">${shared.count}</span>` : nothing}</uui-button>` : nothing}
-				${data.length > 1 ? html`<uui-button look="primary" color="positive" label=${this.#t("syncDataToAll")} ?disabled=${this._busy} @click=${() => this.#sync(all, "data")}>${this.#t("syncDataToAll")}</uui-button>` : nothing}
-				${settings.length > 1 ? html`<uui-button look="primary" label=${this.#t("syncSettingsToAll")} ?disabled=${this._busy} @click=${() => this.#sync(all, "settings")}>${this.#t("syncSettingsToAll")}</uui-button>` : nothing}
+				${toData ? html`<uui-button look="primary" color="positive" label=${this.#t("syncDataToAll")} ?disabled=${this._busy} @click=${() => this.#sync(all, "data")}>${this.#t("syncDataToAll")}</uui-button>` : nothing}
+				${toSettings ? html`<uui-button look="primary" label=${this.#t("syncSettingsToAll")} ?disabled=${this._busy} @click=${() => this.#sync(all, "settings")}>${this.#t("syncSettingsToAll")}</uui-button>` : nothing}
 			</div>
 		</div>`;
 	}
@@ -732,14 +734,20 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 			<div class="loading" role="status"><uui-loader-circle></uui-loader-circle><span>${this.#t("loading")}</span></div></div>`;
 		let body;
 		if (state.failed) body = this.#notice("icon-alert", this.#t("failedTitle"), this.#t("failedText"));
-		else if (!state.allowed) body = this.#notice("icon-lock", this.#t("noAccessTitle"), html`${this.#t("noAccessText")}${this.#seenAs(state)}`);
+		else if (!state.allowed) body = this.#notice("icon-lock", this.#t("noAccessTitle"), this.#t("noAccessText"));
 		else if (!state.connected) body = this.#notice("icon-plug", this.#t("notConnectedTitle"), this.#t("notConnectedText"));
 		else if (!state.reachable) body = this.#notice("icon-wifi", this.#t("unreachableTitle"), this.#t("unreachableText"));
-		else if (!state.site.destinations.length && !(state.site.sources || []).length) body = this.#notice("icon-settings", this.#t("noSyncTitle"), this.#t("noSyncText"));
+		else if (!state.site.syncs) body = this.#notice("icon-settings", this.#t("noSyncTitle"), this.#t("noSyncText"));
 		else {
 			const site = state.site;
+			// Only what the user was given in Harbor: the syncs, the history, or both on a tab each
+			const may = site.access.sync;
+			const tabs = [...(may.see || may.settings || may.data ? ["sync"] : []), ...(may.history ? ["history"] : [])];
+			const tab = tabs.includes(this._tab) ? this._tab : tabs[0];
+			const none = !site.destinations.length && !site.sources.length;
 			// The dialogs on both: one open stays open whichever tab is under it
-			body = html`${this.#tabs()}${this._tab === "history" ? this.#history(site.recent || []) : html`${this.#thisSite()}
+			body = html`${tabs.length > 1 ? this.#tabs(tab) : nothing}${tab === "history" ? this.#history(site.recent || []) : none ? this.#notice("icon-settings", this.#t("noSyncTitle"), this.#t("noSyncForYou")) : html`${this.#thisSite()}
+				${site.destinations.length && !may.settings && !may.data ? html`<p class="see-only"><uui-icon name="icon-eye"></uui-icon>${this.#t("seeOnly")}</p>` : nothing}
 				${site.destinations.length ? html`<h3 class="section">${this.#t("syncTo")}</h3>${this.#everywhere(site.destinations)}
 					<div class="destinations">${site.destinations.map((destination) => this.#destination(destination))}</div>` : nothing}
 				${(site.sources || []).length ? html`<h3 class="section">${this.#t("receivesFrom")}</h3>
@@ -762,6 +770,7 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.loading uui-loader-circle { font-size: 32px; color: var(--uui-color-interactive); }
 		header h2 { margin: 0 0 4px; font-size: 1.4rem; }
 		header p { margin: 0; color: var(--uui-color-text-alt); }
+		.see-only { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--uui-color-text-alt); }
 		.destinations { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--uui-size-space-4); }
 		.destination { background: var(--uui-color-surface); border: 1px solid var(--uui-color-border); border-top: 3px solid var(--tone);
 			border-radius: var(--uui-border-radius); padding: var(--uui-size-space-5); display: flex; flex-direction: column; gap: var(--uui-size-space-3);
@@ -906,7 +915,6 @@ export default class VnsHarborDashboard extends UmbElementMixin(LitElement) {
 		.notice-body { display: flex; gap: var(--uui-size-space-4); align-items: flex-start; }
 		.notice-body uui-icon { flex: none; font-size: 1.6rem; color: var(--uui-color-text-alt); margin-top: 2px; }
 		.notice-body p { margin: 4px 0 0; color: var(--uui-color-text-alt); }
-		.notice-body .seen-as { display: block; margin-top: 6px; }
 		.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 		/* Each check of one size, never squeezed by a step of two lines, and level with its first line */
 		.steps li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 22px; }

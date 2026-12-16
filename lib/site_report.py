@@ -453,13 +453,14 @@ def append_events(state, new):
 
 def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None, mail=None, sender=send, hostname=None):
     """This run's results ([{name, problems: {check: message}}]) against what was wrong before: the problems that
-    started or ended go into the log, and to the report's recipients as it says. What is wrong now is kept in
+    started or ended (not those of a site that is busy: published, restarted) go into the log, and to the report's recipients as it says. What is wrong now is kept in
     report.json, with the last mail error and the last daily report."""
     now = now or time.time()
     state = Path(state)
     saved = read_json(state / "report.json", {})
     previous = saved.get("open", {}) if isinstance(saved.get("open"), dict) else {}
     checked = {item["name"] for item in results}
+    busy = {item["name"] for item in results if item.get("busy")}
     current = {f"{item['name']}|{check}": message for item in results for check, message in item["problems"].items()}
     opened, new = {}, []
     for key, message in current.items():
@@ -472,6 +473,10 @@ def record(results, report=None, state=Path("/var/lib/vns/keep-alive"), now=None
     for key, value in previous.items():
         name, check = key.split("|", 1)
         if key in current:
+            continue
+        if name in busy and check in ("down", "service", "stopped"):
+            # Worked on now: neither solved nor new, until it can be told
+            opened[key] = value
             continue
         if name in checked:
             new.append({"at": int(now), "name": name, "check": check, "event": "recovered", "message": value.get("message", ""),

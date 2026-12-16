@@ -68,7 +68,7 @@ class CreateSiteTests(unittest.TestCase):
         # The script ran the .NET installer with bash, which the fake server does not record
         # VNS.Harbor is added to an Umbraco 17+ site by harbor, which the script did not (test_umbraco_gets_vns_harbor)
         commands = [line for line in without_temporary(harbor_commands(system))
-                    if not line.startswith("bash TEMP ") and not line.startswith(("dotnet add package VNS.Harbor", "dotnet package search VNS.Harbor"))
+                    if not line.startswith("bash TEMP ") and not line.startswith(("dotnet add package VNS.Harbor", "dotnet package search "))
                     and not line.startswith("/usr/lib/dotnet/dotnet --list-")
                     # harbor sets up the service's security settings (lib/harden_service.py), which the script did not
                     and "harden_service.py" not in line
@@ -139,6 +139,43 @@ class CreateSiteTests(unittest.TestCase):
         system = Server(tempfile.mkdtemp(), "x").system(answers={SEARCH: VNS_HARBOR_VERSIONS, "dotnet add package VNS.Harbor": __import__("harbor.core.system", fromlist=["Result"]).Result(1)})
         self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", "18.3.1", "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
         self.assertIn("VNS.Harbor could not be added. Add it to the project later: dotnet add package VNS.Harbor", system.said)
+
+    def test_umbraco_gets_the_packages_of_its_own_major_version(self):
+        # uSync 19 needs .NET 11: an Umbraco 18 site got it as the newest, and was not made (1.6.18)
+        def found(name, *versions):
+            return json.dumps({"searchResult": [{"packages": [{"id": name, "version": version} for version in versions]}]})
+        answers = {f"dotnet package search {name} --exact-match --format json": found(name, *versions) for name, versions in (
+            ("uSync", ("17.3.3", "18.3.5", "18.3.10", "19.0.0-rc1", "19.0.1")), ("VNS.Umbraco", ("17.5.3", "18.3.3.1", "18.3.3")))}
+        for version, usync, vns in (("18.3.3", "18.3.10", "18.3.3.1"), ("19.0.0", "19.0.1", "")):
+            with self.subTest(version=version):
+                system = Server(tempfile.mkdtemp(), "x").system(answers=answers)
+                self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", version, "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
+                self.assertIn(f"dotnet add package uSync -v {usync}", system.commands)
+                # A step for each package
+                self.assertEqual([line for line in system.said if line.startswith("Install ") and ".NET" not in line], ["Install VNS.Umbraco", "Install uSync", "Install VNS.Harbor"])
+                # None for it yet: the newest is tried, and it says so
+                self.assertIn(f"dotnet add package VNS.Umbraco -v {vns}" if vns else "dotnet add package VNS.Umbraco", system.commands)
+                self.assertEqual("No version of VNS.Umbraco was found for Umbraco 19: the newest is tried" in system.said, not vns)
+
+    def test_a_new_umbraco_site_is_connected_to_harbor(self):
+        # It said Not connected to Harbor until it was published again
+        server = Server(tempfile.mkdtemp(), "x")
+        system = server.system(answers={SEARCH: VNS_HARBOR_VERSIONS})
+        real = system.run
+
+        def run(*argv, **options):
+            if argv[:4] == ("dotnet", "add", "package", "VNS.Harbor"):
+                project = server.root / "var/www/x.dk/X.csproj"
+                project.write_text(project.read_text().replace("</Project>", '<ItemGroup><PackageReference Include="VNS.Harbor" Version="18.3.3.1" /></ItemGroup></Project>'))
+            if argv[:2] == ("systemctl", "enable") or argv[:2] == ("systemctl", "start"):
+                started.append((server.root / "var/www/x.dk/_publish/vns-harbor.json").is_file())
+            return real(*argv, **options)
+        started = []
+        system.run = run
+        self.assertEqual(main(["site", "create", "x.dk", "csharp", "umbraco", "18.3.1", "X", "x.dk", "_publish", "Release", "n"], system), 0, system.said)
+        found = json.loads((server.root / "var/www/x.dk/_publish/vns-harbor.json").read_text())
+        self.assertEqual((found["site"], found["environment"], len(found["token"])), ("x.dk", "main", 64))
+        self.assertTrue(all(started), "before it starts")
 
     def test_umbraco_program_has_the_projects_name(self):
         # The .csproj's name, not the folder's or the address

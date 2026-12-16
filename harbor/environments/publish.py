@@ -17,6 +17,7 @@ import shutil
 import tempfile
 
 from harbor.core.dotnet import runtime_identifier
+from harbor.core.names import service_name
 from harbor.core.system import CommandFailed, Stop
 from harbor.environments import settings
 from harbor.sites.actions import site_named
@@ -403,10 +404,12 @@ class Publish:
     def remote(self, command, **options):
         return self.system.run(*self.ssh, self.host, command, env=self.env, **options)
 
-    def run_script(self, variables, script):
+    def run_script(self, variables, script, working):
         """A script run as root where the environment is (here when it is a folder on this server), changing Apache there
-        holding its lock (harbor/core/apache_lock.py)"""
-        script = apache_lock.with_shell(script)
+        holding its lock (harbor/core/apache_lock.py). working: how long keep-alive there takes it as worked on from now
+        (lib/working.py), as the site is stopped from the first script to the last"""
+        from harbor.core.working import marks
+        script = apache_lock.with_shell(marks().shell(service_name(self.environment.FOLDER), working) + script)
         if self.local:
             return self.system.run("bash", "-c", f"env {variables} bash -s", input=script, cwd=self.site.site_root)
         return self.remote(f"{self.sudo} env {variables} bash -s", input=script)
@@ -461,7 +464,7 @@ class Publish:
             variables = (f"SITE='{environment.FOLDER}' BINDING='{environment.BINDING}' ENVIRONMENT='{environment.other.get('ENVIRONMENT', '')}' "
                          f"MAIL='{environment.ADMIN_MAIL}' PROJECT='{self.project}' UMBRACO='{umbraco}' ROOT='{self.root}' HTTPS='{environment.HTTPS}'")
             system.step(prepare)
-            self.run_script(variables, PREPARE)
+            self.run_script(variables, PREPARE, 30 * 60)
 
             if not self.migrate_only:
                 if self.local:
@@ -525,7 +528,7 @@ class Publish:
             # The connection is written before the site starts, as it reads it then (VNS.Harbor package): here, or over SSH
             from harbor.sites.tools import keep_connection
             keep_connection(system, site, self.target)
-            self.run_script(variables, START)
+            self.run_script(variables, START, 5 * 60)
             system.say("Delete schema files and bin")
             for name in (*SCHEMA_FILES, "App_Plugins", "bin"):
                 path = system.path(f"{site.site_root}/{name}")

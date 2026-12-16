@@ -157,7 +157,7 @@ class MasterImportTests(unittest.TestCase):
 		self.assertEqual(hosts_nothing(given()), {**given(), "create_sites": False})
 		# Web Server off and no site, no connection: nothing of it here
 		self.ns.update(web_state=lambda: "off", site_environments=lambda: {}, sql_connection_ids=lambda: [])
-		self.assertEqual(hosts_nothing(given()), {"web": False, "create_sites": False, "sftp": False, "sites": {}, "sql": False, "manage_connections": False, "connections": {}})
+		self.assertEqual(hosts_nothing(given()), {"web": False, "create_sites": False, "umbraco_access": False, "sftp": False, "sites": {}, "sql": False, "manage_connections": False, "connections": {}})
 
 	def test_only_a_member_and_a_known_action(self):
 		self.assertEqual(self.post("keep")[1], 400)

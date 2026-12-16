@@ -32,7 +32,7 @@ Without the file, the package does nothing: the dashboard shows that the site ha
 
 ## Logging in from Harbor
 
-1. In the Harbor admin, choose which Umbraco user the Backend button logs in as.
+1. In **Umbraco access…** on the site in Harbor, choose which Umbraco user the Backend button logs in as.
 2. A click on Backend makes Harbor sign a one-time link to `/umbraco/vns-harbor/login`.
 3. The package checks the link and signs that user in with Umbraco's own sign-in. Then it opens `/umbraco`.
 
@@ -44,6 +44,24 @@ A link is accepted only if all of these hold:
 - it has not been used before
 
 Every other link is refused and sends you to the normal login. Harbor logs each login: who logged in, when, and as which Umbraco user. Only Harbor users with access to the site get the button.
+
+## Who may use it
+
+Harbor decides, not Umbraco. An administrator of Harbor chooses what each Umbraco user may do, in **Umbraco access…** on
+the site in Harbor, which lists the site's Umbraco users:
+
+- **Sync**: see sync, see history, sync settings, sync data. See sync shows what is synced and what is not, and What
+  differs, without a button to start a sync.
+- **Changes**: see changes, accept and roll back.
+- **AI**: Harbor AI, as the Harbor user it is given with.
+
+Each environment has its own: a user who may sync from Test has nothing on Production until it is given there. Nobody has
+anything until it is given, Umbraco administrators neither, and no one can give it to others from Umbraco. A user sees only
+the tabs and buttons they were given, and Harbor refuses every other call. A change counts at once, without a restart.
+
+This needs Harbor 1.6.18 or newer. Versions of the package up to 18.4.0.9 gave Harbor Sync to administrators and the user
+group **Harbor Sync** (alias `vnsHarbor`), and Harbor Changes to everyone with Settings. The group is no longer used, and
+can be deleted. After the update, give your users access in Harbor.
 
 ## The dashboard
 
@@ -81,10 +99,6 @@ dashboard shows when it was synced, but not whether it has changed since.
 
 The rules are the same as in the Harbor admin: which environments may send, which may receive, and what each takes part in. The sync itself runs in Harbor, never in the site. The site runs as `www-data` and has no rights to run anything as root.
 
-### Who may use it
-
-Administrators (the Umbraco group **Administrators**) may always sync. The package also creates the user group **VNS Harbor Sync** (alias `vnsHarbor`), empty at first: add the other users who may sync. Everyone else sees no sync buttons, and the API refuses their requests.
-
 ### Access to Harbor
 
 The dashboard first checks that the site can reach Harbor's address over HTTPS.
@@ -97,7 +111,7 @@ backoffice.
 
 ## Harbor Changes
 
-**Harbor Changes** is a tab in the Settings section, for users with access to Settings. Harbor keeps a history of the
+**Harbor Changes** is a tab in the Settings section, for users who were given it in Harbor and have Settings in Umbraco. Harbor keeps a history of the
 site's files, whoever changes them (the backoffice, SFTP, Harbor's editor). The tab shows the files Settings edits:
 
 - what has changed since the changes were last accepted, grouped as Settings' tree has them (Templates, Partial Views,
@@ -126,11 +140,8 @@ On a site with uSync it makes and changes document types, data types and templat
 dictionary texts, while the site runs: uSync imports only what it changed, without a restart. An item someone saved in
 Umbraco in the meantime is not overwritten.
 
-It is off until a Harbor administrator turns it on for the environment, in **Backoffice login…** in Harbor:
-
-- **Through Harbor**: only for a login that came from Harbor's Backend button, for up to 12 hours or until logging out.
-- **Any login**: also for an ordinary login as the Umbraco user who came from Harbor before. Whoever can log in as that
-  user then has that Harbor user's AI on the site, so use a personal user with two-factor login.
+A Harbor administrator gives it to an Umbraco user in **Umbraco access…** in Harbor, as one of the Harbor users who has AI
+on the site: the Umbraco user then has that Harbor user's chats and rights there.
 
 No other Umbraco user sees the tab, administrators neither, and Harbor refuses their calls. It is not offered for a
 locked site or an environment on another server than Harbor. In Production, what it changes is live at once.

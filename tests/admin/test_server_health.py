@@ -249,5 +249,38 @@ class ContainerCpuTests(unittest.TestCase):
 			self.assertIsNone(health.container_busy(stat=stat, marker=marker, sleep=lambda seconds: None))
 
 
+class OpenOsUpdatesTests(unittest.TestCase):
+	def test_updates_waiting_opens_where_they_are_installed(self):
+		"""Updates waiting on the mail server's line was a badge, with no way to the updates from it"""
+		import json
+		import subprocess
+		source = (Path(__file__).resolve().parents[2] / "admin/static/app.js").read_text()
+		def lift(start, end="\n}\n"):
+			at = source.index(start)
+			return source[at:source.index(end, at) + len(end)]
+		harness = """
+const opened = [];
+const go = (hash) => opened.push(hash), chooseServer = (name, hash) => opened.push(name + hash);
+const el = (tag, props, ...children) => ({ tag, ...props, children });
+const tonedButton = (text, icon, tone, onclick) => ({ tag: "button", textContent: text, onclick, classList: { add() {} }, children: [] });
+const toneServer = (node) => node, svgIcon = () => null, healthMeasures = () => [], healthHardware = () => null, pickedServer = "";
+%s
+%s
+%s
+const find = (node) => !node ? [] : [...(node.tag === "button" || /tool-state/.test(node.className || "") ? [node] : []), ...(node.children || []).flatMap(find)];
+const said = (open, server, mail) => {
+	const found = find(healthLine({ now: {}, open, mail }, server, server));
+	for (const node of found) node.onclick?.();
+	return found.map((node) => `${node.tag}: ${node.textContent}`);
+};
+const updates = { why: "2 security updates waiting" }, reboot = { why: "Reboot needed" }, disk = { why: "Disk / 95 %%" };
+console.log(JSON.stringify([said({ updates }, "mail", true), said({ reboot }, "", false), said({ updates, "disk:/": disk }, "web-01", false), said({ "disk:/": disk }, "", false), said({}, "", false), opened]));
+""" % (lift("const HEALTH_NAMES = ", ";\n"), lift("let osUpdatesFocus = false;"), lift("function healthLine("))
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["button: Updates waiting"], ["button: Reboot needed"], ["span: 2 alerts", "button: Updates"],
+			["span: Disk almost full"], ["span: Fine"], ["#mail/status", "#server/updates", "web-01#server/updates"]])
+
+
 if __name__ == "__main__":
 	unittest.main()

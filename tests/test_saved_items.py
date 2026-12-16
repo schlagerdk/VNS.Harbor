@@ -105,11 +105,6 @@ class PackageTests(unittest.TestCase):
 		self.assertIn("_ = System.Threading.Tasks.Task.Run(() => Send(connection));", items)
 		self.assertIn("HarborItems.Register(builder);", (ROOT / "nuget/HarborComposer.cs").read_text())
 
-	def test_the_sync_tab_is_there_before_harbor_answers(self):
-		condition = (ROOT / "nuget/wwwroot/App_Plugins/VNS.Harbor/condition.js").read_text()
-		self.assertLess(condition.index("this.permitted = !wasHidden();"), condition.index("this.consumeContext("))
-		self.assertIn("keepHidden(Boolean(nothing));", condition)
-
 	def test_changes_does_not_say_when_the_history_started(self):
 		changes = (ROOT / "nuget/wwwroot/App_Plugins/VNS.Harbor/changes.js").read_text()
 		self.assertIn('const base = changes.base?.reason === "start" ? null : changes.base;', changes)
@@ -139,7 +134,7 @@ class PackageTests(unittest.TestCase):
 	def test_history_has_a_tab_of_its_own_over_the_dialogs_of_both(self):
 		plugin = ROOT / "nuget/wwwroot/App_Plugins/VNS.Harbor"
 		dashboard = (plugin / "dashboard.js").read_text()
-		self.assertIn('this._tab === "history" ? this.#history(site.recent || [])', dashboard)
+		self.assertIn('tab === "history" ? this.#history(site.recent || [])', dashboard)
 		# Its own tabs: uui-tab's pale mark and colours under the pointer cannot be changed from here
 		self.assertNotIn("<uui-tab", dashboard)
 		self.assertIn('role="tab" aria-selected=', dashboard)

@@ -25,6 +25,7 @@ from harbor.environments import settings
 from harbor.sites.actions import site_named
 from harbor.sites.tools import working_folder
 from harbor.state.store import SECRETS, STATE, read_json, write_json
+from harbor.umbraco.ai import KEY
 
 LIFETIME = 60
 PACKAGE = re.compile(r'<PackageReference\s+Include="VNS\.Harbor"', re.I)
@@ -125,11 +126,12 @@ def reachable(url):
     return "" if not host or host in ("localhost", "::1", "0.0.0.0") or host.startswith("127.") else url
 
 
-def connect(system, name, environment="main", harbor_url=""):
-    """vns-harbor.json where the site runs, so the package knows its Harbor, its token and its login key"""
+def connect(system, name, environment="main", harbor_url="", folder=""):
+    """vns-harbor.json where the site runs, so the package knows its Harbor, its token and its login key. folder: where a
+    new site will run, whose service is not there to say it yet"""
     site = site_named(system, name)
     keys = connection(system, site, environment)
-    folder = running_folder(system, site, environment)
+    folder = folder or running_folder(system, site, environment)
     found = where(system, site, environment)
     try:
         before = json.loads(read_remote(system, site, environment, "vns-harbor.json") or "{}")
@@ -269,6 +271,77 @@ def command_token(keys, site, environment, action, group, now=None):
     return f"{payload}.{encode(hmac.new(keys['login_key'].encode(), payload.encode(), hashlib.sha256).digest())}"
 
 
+def command_keys(system, site, environment):
+    """The keys a command for an environment is signed with, which the site there must know: connected now when it does not"""
+    keys = connection(system, site, environment)
+    try:
+        written = json.loads(read_remote(system, site, environment, "vns-harbor.json") or "{}")
+    except ValueError:
+        written = {}
+    if written.get("loginKey") != keys["login_key"]:
+        connect(system, site.name, environment)
+    return keys
+
+
+# Who has access is chosen from the list the site itself gives (harbor/umbraco/access.py)
+USERS_PACKAGE = "18.4.0.10"
+
+
+def older_package(system, site, environment):
+    """What lists the users of a site whose package is too old for it: a publish, where its project has another version
+    than the one that runs, else an update too"""
+    for project in system.path(site.site_root).glob("*.csproj"):
+        wanted = re.search(r'<PackageReference\s+Include="VNS\.Harbor"\s+Version="([^"]+)"', project.read_text(errors="replace"), re.I)
+        running = re.search(r'"VNS\.Harbor/([^"]+)"', read_remote(system, site, environment, f"{project.stem}.deps.json")) if wanted else None
+        if running and running[1] != wanted[1]:
+            return f"It still runs VNS.Harbor {running[1]}, and its project has {wanted[1]}: publish it, then its users are listed here."
+    return f"It runs an older VNS.Harbor package: update it to {USERS_PACKAGE} or newer and publish, then its users are listed here."
+
+
+def umbraco_users(system, name, environment="main", opener=None):
+    """The users of an environment's Umbraco, asked of the VNS.Harbor package there with a command: [{key, name, email,
+    login, groups, active, state, last_login, sections}], by name. Stop says why they cannot be listed"""
+    import urllib.error
+    import urllib.request
+    site = site_named(system, name)
+    if not runs_package(system, site, environment):
+        raise Stop("It does not run the VNS.Harbor package yet: add it to the project and publish.")
+    keys = command_keys(system, site, environment)
+    base = address(system, site, environment)
+    request = urllib.request.Request(f"{base}/umbraco/vns-harbor/users", method="POST", data=b"",
+                                     headers={"User-Agent": "VNS-Harbor", "X-Harbor-Command": command_token(keys, site.name, environment, "users", "")})
+    try:
+        with (opener or urllib.request.build_opener()).open(request, timeout=20) as response:
+            found = json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        error.close()
+        if error.code in (404, 405):
+            raise Stop(older_package(system, site, environment)) from None
+        raise Stop("The site refused to list its users. Publish it, so it has its connection to Harbor, and try again." if error.code in (401, 403)
+                   else f"The site could not list its users (HTTP {error.code}). Its log tells why.") from None
+    except ValueError:
+        # Its own page in place of an answer: the address is not known there
+        raise Stop(older_package(system, site, environment)) from None
+    except OSError as error:
+        raise Stop(f"{base} did not answer: {getattr(error, 'reason', error)}") from None
+    listed = found.get("users") if isinstance(found, dict) else None
+    if not isinstance(listed, list):
+        raise Stop(older_package(system, site, environment))
+    text = lambda value: "".join(ch for ch in str(value or "") if ch.isprintable())[:200]  # noqa: E731
+    users = [{"key": item["key"], "name": text(item.get("name")), "email": text(item.get("email")), "login": text(item.get("login")), "groups": [text(group) for group in item.get("groups") or []],
+              "active": item.get("active") is not False,
+              "state": item["state"] if item.get("state") in ("active", "disabled", "locked", "invited") else "active" if item.get("active") is not False else "disabled",
+              # "" for never; None from a package that does not say
+              "last_login": None if "lastLogin" not in item else item["lastLogin"] if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", str(item["lastLogin"])) else "",
+              "sections": [text(section) for section in item.get("sections") or []]}
+             for item in listed if isinstance(item, dict) and KEY.fullmatch(str(item.get("key")))]
+    # Umbraco says Inactive of one who may log in and never has
+    for user in users:
+        if user["state"] == "active" and user["last_login"] == "":
+            user["state"] = "inactive"
+    return sorted(users, key=lambda item: (not item["active"], item["name"].lower(), item["email"].lower()))
+
+
 def usync_import(system, name, environment, groups=("Settings",), label="", opener=None, sleep=time.sleep, wait=IMPORT_WAIT, ready_wait=0, names=False, action="import"):
     """uSync on an environment imports what was just synced to it, while it runs: the VNS.Harbor package there imports
     each group in turn (Settings, then Content for content, media and dictionary), as uSync's Import button does.
@@ -285,14 +358,7 @@ def usync_import(system, name, environment, groups=("Settings",), label="", open
     try:
         if not runs_package(system, site, environment):
             return None
-        keys = connection(system, site, environment)
-        # The site must know the key the command is signed with: connected now when it does not
-        try:
-            written = json.loads(read_remote(system, site, environment, "vns-harbor.json") or "{}")
-        except ValueError:
-            written = {}
-        if written.get("loginKey") != keys["login_key"]:
-            connect(system, site.name, environment)
+        keys = command_keys(system, site, environment)
     except (OSError, RuntimeError, Stop) as error:
         system.warn(f"{label}: the import could not be asked for: {error}")
         return None

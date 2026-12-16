@@ -14,29 +14,41 @@ namespace VNS.Harbor;
 
 /// <summary>
 /// The dashboard's way to Harbor: what this site may sync to, starting a sync, and its steps. The site asks Harbor with
-/// its own token (vns-harbor.json); only administrators and members of the VNS Harbor user group may.
+/// its own token (vns-harbor.json) and names the Umbraco user: what they may do is chosen in Harbor and decided there.
 /// </summary>
 [VersionedApiBackOfficeRoute("vns-harbor")]
 [ApiExplorerSettings(GroupName = "VNS Harbor")]
 public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSecurityAccessor security, IHttpClientFactory clients, ILogger<HarborApiController> logger): ManagementApiControllerBase {
-	// Administrators, and the users added to the VNS Harbor group
-	private bool Allowed => security.BackOfficeSecurity?.CurrentUser?.Groups.Any(group => group.Alias is HarborGroup.Alias or AdministratorsAlias) == true;
-	private const string AdministratorsAlias = Umbraco.Cms.Core.Constants.Security.AdminGroupAlias;
+	/// <summary>Harbor's addresses for a call made for an Umbraco user, where it decides what they may. A Harbor older than
+	/// 1.6.18 does not have them, so nobody gets more from it than from a newer one</summary>
+	internal const string AsUser = "user/";
+
+	/// <summary>Who a call is for: the Umbraco user by key, or null when nobody is logged in</summary>
+	internal static Dictionary<string, string>? For(IBackOfficeSecurityAccessor security) =>
+		security.BackOfficeSecurity?.CurrentUser is { } user ? new() { ["X-Harbor-Umbraco-User"] = user.Key.ToString("D") } : null;
+
+	/// <summary>What the user may do with Harbor here, for the tabs and their buttons: nothing when Harbor does not say</summary>
+	[HttpGet("access")]
+	public async Task<IActionResult> Access() {
+		var connection = HarborConnection.Read(host);
+		if (For(security) is not { } headers || connection is null || string.IsNullOrEmpty(connection.Harbor)) {
+			return Ok(new { });
+		}
+		var (status, body) = await AskHarbor(clients, connection, HttpMethod.Get, AsUser + "access", null, headers);
+		// Harbor out of reach is told apart from having no access: the tab then stays as it was
+		return status == 200 && body is not null ? Ok(body) : Ok(new { reachable = status is not 0 and < 500 });
+	}
 
 	[HttpGet("status")]
 	public async Task<IActionResult> Status() {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed) {
-			// Who the site sees, and in which groups, so a refusal says why (an administrator was refused on a site where
-			// others got in)
-			var user = security.BackOfficeSecurity?.CurrentUser;
-			return Ok(new { allowed = false, connected = connection is not null, user = user?.Name,
-				groups = user?.Groups.Select(group => $"{group.Name} ({group.Alias})").ToArray() ?? [] });
+		if (For(security) is not { } headers) {
+			return Forbid();
 		}
 		if (connection is null || string.IsNullOrEmpty(connection.Harbor)) {
 			return Ok(new { allowed = true, connected = false });
 		}
-		var (status, body, redirect, signed) = await Ask(connection, HttpMethod.Get, "site", null);
+		var (status, body, redirect, signed) = await Ask(clients, connection, HttpMethod.Get, AsUser + "site", null, headers);
 		// Reached only when Harbor itself answered (signed): a page from elsewhere (a redirect, a proxy's error) is not
 		// its answer. Why goes to the site's log, with Harbor's address, never to the backoffice: it is nothing to its users
 		var reachable = status == 200 && body?.ValueKind == JsonValueKind.Object;
@@ -45,9 +57,14 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 			: redirect is not null ? $"the request was sent on to {redirect}: when the admin site is kept to some addresses, this server's own address must be one of them"
 			: status >= 500 ? $"HTTP {status}: Harbor is restarting or stopped"
 			: !signed ? $"HTTP {status}, not signed with this site's key: something else answers there, or a Harbor older than 1.0.134"
+			: status == 404 ? "HTTP 404: the site is not there, or Harbor is older than 1.6.18, which this package needs"
 			: $"Harbor answered HTTP {status}");
-		return Ok(new { allowed = true, connected = true, reachable, site = reachable ? body : null });
+		return Ok(new { allowed = !reachable || MaySync(body!.Value), connected = true, reachable, site = reachable ? body : null });
 	}
+
+	// Any of Harbor Sync's rights
+	private static bool MaySync(JsonElement site) => site.TryGetProperty("access", out var access) && access.TryGetProperty("sync", out var sync)
+		&& sync.EnumerateObject().Any(right => right.Value.ValueKind == JsonValueKind.True);
 
 	// The dashboards ask every half minute: a reason is logged when it is new, not each time
 	private static string? unreachable;
@@ -63,22 +80,22 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 	[HttpPost("sync")]
 	public async Task<IActionResult> Sync([FromBody] SyncRequest request) {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed || connection is null) {
+		if (For(security) is not { } headers || connection is null) {
 			return Forbid();
 		}
 		// Who asked, for Harbor's sync history: the Umbraco user, by name
 		var who = security.BackOfficeSecurity?.CurrentUser?.Name ?? "";
-		var (status, body, _, _) = await Ask(connection, HttpMethod.Post, "sync", new { destination = request.Destination, what = request.What, who });
+		var (status, body, _, _) = await Ask(clients, connection, HttpMethod.Post, AsUser + "sync", new { destination = request.Destination, what = request.What, who }, headers);
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
 	[HttpGet("task/{id}")]
 	public async Task<IActionResult> Task(string id) {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed || connection is null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{12}$")) {
+		if (For(security) is not { } headers || connection is null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{12}$")) {
 			return Forbid();
 		}
-		var (status, body, _, _) = await Ask(connection, HttpMethod.Get, "task/" + id, null);
+		var (status, body, _, _) = await Ask(clients, connection, HttpMethod.Get, AsUser + "task/" + id, null, headers);
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
@@ -87,13 +104,13 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 	[HttpGet("diff")]
 	public async Task<IActionResult> Diff(string destination, string what, string? path = null) {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed || connection is null) {
+		if (For(security) is not { } headers || connection is null) {
 			return Forbid();
 		}
 		var query = "destination=" + Uri.EscapeDataString(destination ?? "") + "&what=" + Uri.EscapeDataString(what ?? "");
 		var (status, body, _, _) = path is null
-			? await Ask(connection, HttpMethod.Get, "sync-diff?" + query, null)
-			: await Ask(connection, HttpMethod.Get, "sync-diff/file?" + query + "&path=" + Uri.EscapeDataString(path), null);
+			? await Ask(clients, connection, HttpMethod.Get, AsUser + "sync-diff?" + query, null, headers)
+			: await Ask(clients, connection, HttpMethod.Get, AsUser + "sync-diff/file?" + query + "&path=" + Uri.EscapeDataString(path), null, headers);
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
@@ -101,10 +118,10 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 	[HttpGet("synced/{id}")]
 	public async Task<IActionResult> Synced(string id) {
 		var connection = HarborConnection.Read(host);
-		if (!Allowed || connection is null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{12}$")) {
+		if (For(security) is not { } headers || connection is null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{12}$")) {
 			return Forbid();
 		}
-		var (status, body, _, _) = await Ask(connection, HttpMethod.Get, "sync-files?id=" + id, null);
+		var (status, body, _, _) = await Ask(clients, connection, HttpMethod.Get, AsUser + "sync-files?id=" + id, null, headers);
 		return StatusCode(status == 0 || body is null ? StatusCodes.Status502BadGateway : status, body);
 	}
 
@@ -114,9 +131,6 @@ public sealed class HarborApiController(IWebHostEnvironment host, IBackOfficeSec
 		var (status, body, _, _) = await Ask(clients, connection, method, path, content, headers, seconds);
 		return (status, body);
 	}
-
-	private Task<(int Status, JsonElement? Body, string? Redirect, bool Signed)> Ask(HarborConnection connection, HttpMethod method, string path, object? content) =>
-		Ask(clients, connection, method, path, content);
 
 	/// <summary>Harbor's answer as JSON, or status 0 when it could not be reached. Body is null unless Harbor itself
 	/// answered: its X-Harbor-Signature is an HMAC-SHA256 with this site's token over the nonce sent here and the answer's

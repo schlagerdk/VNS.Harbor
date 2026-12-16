@@ -167,8 +167,8 @@ class Creation:
             steps = [*self.certificate_step(), "Create python app and virtual environment", SERVICE_STEP]
         elif self.csharp_kind == "umbraco":
             major = int(self.umbraco_version.split(".")[0])
-            steps = [*self.certificate_step(), "Create new umbraco instance in folder", "Install VNS Umbraco and uSync package",
-                     *(["Install VNS Harbor package"] if major >= 18 else []), "Publish site", SERVICE_STEP]
+            steps = [*self.certificate_step(), "Create new umbraco instance in folder", "Install VNS.Umbraco", "Install uSync",
+                     *(["Install VNS.Harbor"] if major >= 18 else []), "Publish site", SERVICE_STEP]
         else:
             steps = [*([self.template_package_step()] if self.umbraco_version else []), *self.certificate_step(),
                      f"Create .NET project from template: {self.template_name}", f"Build {self.project_name}", SERVICE_STEP]
@@ -308,6 +308,8 @@ class Creation:
         system.step(SERVICE_STEP)
         conf, service = kind_folder / "apache.conf.tpl", kind_folder / "service.tpl"
         install_apache_config(system, site, conf if conf.is_file() else SOLUTION / "csharp/apache.conf.tpl", certificate=self.certificate == "y")
+        if self.csharp_kind == "umbraco":
+            self.connect_package(site)
         install_service(system, site, service if service.is_file() else SOLUTION / "csharp/service.tpl")
         # Its project www-data's too, as Fix permissions leaves it, so it can be changed as the site's files are (a
         # Samba share as www-data, the browser, SFTP): obj and bin stay the build user's (lib/site_permissions.py)
@@ -338,17 +340,21 @@ class Creation:
         system.path(project).write_text(exclude_from_build(text, site.publish_folder))
         if major >= 17:
             system.run("dotnet", "add", "package", "Umbraco.Cms.DevelopmentMode.Backoffice", "-v", self.umbraco_version, cwd=root)
-        system.step("Install VNS Umbraco and uSync package")
         for package in ("VNS.Umbraco", "uSync"):
-            version = ["-v", "13.0.0"] if self.dotnet_version == "net8.0" else []
-            system.run("dotnet", "add", "package", package, *version, cwd=root)
+            system.step(f"Install {package}")
+            # The newest for this Umbraco: without a version dotnet takes the newest of all, and uSync 19 needs the .NET of
+            # Umbraco 19, so an Umbraco 18 site could not be made
+            version = "13.0.0" if self.dotnet_version == "net8.0" else newest_package_version(system, root, package, major)
+            if not version:
+                system.warn(f"No version of {package} was found for Umbraco {major}: the newest is tried")
+            system.run("dotnet", "add", "package", package, *(["-v", version] if version else []), cwd=root)
         if major >= 18:
             # VNS Harbor in the backoffice (the Backend login and the sync dashboard), for Umbraco 18 and newer: its versions
             # follow Umbraco's. A site is made also when it cannot be added, for instance before it is on the package source.
-            system.step("Install VNS Harbor package")
+            system.step("Install VNS.Harbor")
             # Only a version made for this Umbraco: dotnet add package takes the newest, also one for an older Umbraco,
             # which writes it into the project though its restore fails (exit 0), and then the site cannot be built
-            version = vns_harbor_version(system, root, major)
+            version = newest_package_version(system, root, "VNS.Harbor", major)
             if not version:
                 system.warn(f"VNS.Harbor has no version for Umbraco {major} yet. Add it to the project later: dotnet add package VNS.Harbor")
             elif not system.run("dotnet", "add", "package", "VNS.Harbor", "-v", version, cwd=root, check=False).ok:
@@ -376,6 +382,17 @@ class Creation:
             stamp = f"{datetime.now():%Y%m%d%H%M}"
             edit(system, f"{publish}/Views/ROOT.cshtml",
                  lambda text: re.sub(r'(var cacheDate = ")[0-9]{12}(")', lambda match: f"{match[1]}{stamp}{match[2]}", text))
+
+    def connect_package(self, site):
+        """Its VNS.Harbor connected to this Harbor before it starts, as a publish does: it said Not connected to Harbor
+        until it was published again"""
+        from harbor.umbraco import backoffice
+        if not backoffice.uses_package(self.system, site):
+            return
+        try:
+            backoffice.connect(self.system, site.name, folder=f"{site.site_root}/{site.publish_folder}")
+        except (Stop, OSError) as error:
+            self.system.warn(f"The site's connection to Harbor was not written: {error}")
 
     def run(self):
         system = self.system
@@ -434,14 +451,14 @@ def create_site(system, arguments=()):
     Creation(system, arguments).run()
 
 
-def vns_harbor_version(system, root, major):
-    """The newest released VNS.Harbor for an Umbraco major version (its versions follow Umbraco's), or nothing"""
-    result = system.run("dotnet", "package", "search", "VNS.Harbor", "--exact-match", "--format", "json", cwd=root, check=False, capture=True)
+def newest_package_version(system, root, name, major):
+    """The newest released version of a package whose versions follow Umbraco's, for an Umbraco major version, or nothing"""
+    result = system.run("dotnet", "package", "search", name, "--exact-match", "--format", "json", cwd=root, check=False, capture=True)
     try:
         found = json.loads(result.stdout or "{}")
     except ValueError:
         return ""
     versions = [package.get("version", "") for source in found.get("searchResult", []) for package in source.get("packages", [])
-                if package.get("id", "").lower() == "vns.harbor"]
+                if package.get("id", "").lower() == name.lower()]
     versions = [version for version in versions if re.fullmatch(r"[0-9]+(\.[0-9]+)*", version) and int(version.split(".")[0]) == major]
     return max(versions, key=lambda version: [int(part) for part in version.split(".")], default="")

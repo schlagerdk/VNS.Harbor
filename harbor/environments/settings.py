@@ -187,6 +187,9 @@ def remove(system, site_root, target):
     name = site_name(site_root)
     system.path(f"{STATE}/{name}/environments/{target}.json").unlink(missing_ok=True)
     system.path(f"{SECRETS}/{name}/{target}.json").unlink(missing_ok=True)
+    # What its Umbraco users could do with Harbor: never given to another environment made under its id
+    from harbor.umbraco import access
+    access.forget(system, name, target)
 
 
 def values(system, site_root, target="prod"):

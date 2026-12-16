@@ -213,6 +213,8 @@ def as_frozen(script):
     script = script.replace(today + "\ndir=${ROOT}\n", "dir=${ROOT}\n").replace(today, "source /vns/apache/lib/common.sh").replace("Run harbor server init there first.", "Run apache/init.sh there first.")
     # The service's security settings (lib/harden_service.py) are a step harbor has that the script never did
     script = re.sub(r'(?m)^python3 "\$\{_apacheDir\}/lib/harden_service\.py" .*\n', "", script)
+    # Nor did it tell keep-alive there that the site is worked on (lib/working.py)
+    script = re.sub(r"(?m)^mkdir -p /run/harbor-working .*\n", "", script)
     # Nor did it wake the site after a publish (lib/keep_alive.py)
     script = re.sub(r'(?m)^# Asked until it answers, .*\nsystemd-run .*keep_alive\.py" --wake .*\n', "", script)
     # As its service running the dll the build has now, after a project renamed (Rename…): another step it never did

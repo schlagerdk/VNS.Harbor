@@ -3407,22 +3407,72 @@ dialog label.samba-chip:has(input:checked) .ico { display: block; color: var(--b
 .samba-field .hint { margin: 0; font-size: 12px; }
 /* The description after the chips: the same air above it as between the other fields */
 .samba-field + label, .samba-options + label { margin-top: 18px; }
-/* Harbor AI in Umbraco (Backoffice login…): who is linked, a row each with Unlink at its right */
-.umbraco-ai-links { display: grid; gap: 8px; margin-top: 4px; }
-.umbraco-ai-links[hidden] { display: none; }
-/* The label above has its own air below it */
-.umbraco-ai { margin-top: 4px; }
-.umbraco-ai[hidden] { display: none; }
+/* Umbraco access…: why its users cannot be listed */
 .umbraco-ai-why { display: flex; align-items: center; gap: 12px; margin-top: 4px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
 .umbraco-ai-why > .ico { flex: none; width: 17px; height: 17px; margin: 0; color: var(--muted); }
 .umbraco-ai-why > span { display: grid; gap: 2px; min-width: 0; }
 .umbraco-ai-why strong { font-size: 13.5px; font-weight: 600; }
 .umbraco-ai-why small { color: var(--muted); font-size: 12px; line-height: 1.45; }
-.umbraco-ai-link { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px 11px 9px 13px; border: 1px solid var(--line); border-radius: 10px; }
-.umbraco-ai-link > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: var(--muted); }
-.umbraco-ai-link > span { display: grid; flex: 1; min-width: 0; gap: 1px; }
-.umbraco-ai-link strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
-.umbraco-ai-link small { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+/* Umbraco access…: a user a row, opened to what they may do, part by part */
+#form-dialog-fields .umbraco-users ~ p.hint { margin: 10px 0 0; font-size: 12px; }
+.umbraco-access-login { display: grid; flex: none; place-items: center; }
+.umbraco-access-login[hidden] { display: none; }
+.umbraco-user summary .umbraco-access-login .ico { color: var(--blue); }
+.umbraco-users { display: grid; gap: 8px; max-height: min(50vh, 520px); margin-top: 4px; overflow-y: auto; }
+.umbraco-user { margin: 0; min-width: 0; }
+.umbraco-user[hidden] { display: none; }
+/* The disabled ones, folded away under the others, as Changes' history is, and the same rows in it */
+.umbraco-users .umbraco-disabled, .umbraco-users .umbraco-disabled[open] { margin: 4px 0 0; }
+.umbraco-disabled[hidden] { display: none; }
+.umbraco-disabled > div { display: grid; gap: 8px; margin-top: 10px; }
+.umbraco-disabled .umbraco-user:not([open]) > summary::after { transform: none; }
+.umbraco-user .changes-earlier-text :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.umbraco-user-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.umbraco-user-name .badge { flex: none; padding: 1px 6px; font-size: 10px; }
+.badge.umbraco-locked { background: rgba(210, 153, 34, .18); color: #d29922; }
+.umbraco-access-has { display: grid; flex: none; justify-items: end; gap: 2px; color: var(--green); font-size: 12px; }
+.umbraco-access-has.none { color: var(--muted); }
+/* On a phone the dialog itself scrolls, not a list in it, and what a user has stands under who they are */
+@media (max-width: 560px) {
+	.umbraco-users { max-height: none; }
+	.umbraco-user summary { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; gap: 6px 12px; }
+	.umbraco-user summary::after { grid-area: 1 / 3; }
+	.umbraco-user summary .umbraco-access-login { grid-area: 2 / 1; }
+	.umbraco-user summary .umbraco-access-has { display: flex; flex-wrap: wrap; grid-area: 2 / 2; gap: 2px 12px; }
+}
+.umbraco-access-body { border-top: 1px solid var(--line); }
+/* A part a row, as a user's access has them: what it is at the left, and the controls under each other from one edge */
+.umbraco-access-line { --part: var(--blue); display: grid; grid-template-columns: 32px minmax(0, 1fr) 312px; align-items: center; gap: 0 12px; min-height: 58px; padding: 9px 14px; }
+.umbraco-access-line + .umbraco-access-line { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.umbraco-access-line[hidden], .umbraco-segments[hidden], .umbraco-segments .cf-segment[hidden] { display: none; }
+.umbraco-access-line[data-part=sync] { --part: #a371f7; }
+.umbraco-access-line[data-part=history] { --part: #39c5bb; }
+.umbraco-access-line[data-part=sparkle] { --part: #db8cff; }
+.umbraco-access-line[data-part=server] { --part: #adbac7; }
+.umbraco-access-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: color-mix(in srgb, var(--part) 14%, transparent); color: var(--part); }
+.umbraco-access-icon .ico { width: 16px; height: 16px; margin: 0; }
+.umbraco-access-part { display: grid; gap: 1px; min-width: 0; }
+.umbraco-access-part strong { font-size: 13.5px; font-weight: 600; }
+.umbraco-access-part small { color: var(--muted); font-size: 12px; }
+.umbraco-access-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+dialog .umbraco-segments label.cf-segment { position: relative; display: block; margin: 0; padding: 6px 12px; color: var(--muted); font-size: 12.5px; white-space: nowrap; transition: background .15s, color .15s; }
+.umbraco-segments .cf-segment input { position: absolute; opacity: 0; pointer-events: none; width: auto; }
+dialog .umbraco-segments label.cf-segment:hover:not(:where(:disabled, .disabled, .off)) { color: var(--text); }
+dialog .umbraco-segments label.cf-segment:has(input:checked) { background: rgba(88, 166, 255, .18); color: #cfe3ff; box-shadow: inset 0 0 0 1px rgba(88, 166, 255, .55); }
+.umbraco-segments .cf-segment:has(input:focus-visible) { outline: 2px solid rgba(88, 166, 255, .55); outline-offset: 1px; }
+.umbraco-users .umbraco-access-line > p.hint { grid-column: 2 / -1; margin: 7px 0 1px; font-size: 12px; }
+.umbraco-users .umbraco-access-body > p.umbraco-follows { margin: 0; padding: 11px 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); font-size: 12px; }
+.umbraco-users p.umbraco-access-missing { margin: 0; font-size: 12.5px; }
+.umbraco-access-missing a { color: var(--blue); text-decoration: none; }
+/* On a phone a row of segments stands under its name; Off and On alone stay at the right of it */
+@media (max-width: 560px) {
+	.umbraco-access-line { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 0 10px; }
+	.umbraco-access-control:has(> p), .umbraco-access-line:is([data-part=sync], [data-part=history], [data-part=server], :has(.umbraco-segments > :nth-child(3))) .umbraco-access-control { grid-column: 1 / -1; margin-top: 8px; }
+	.umbraco-users .umbraco-access-line > p.hint { grid-column: 1 / -1; }
+	.umbraco-segments { width: 100%; }
+	dialog .umbraco-segments label.cf-segment { flex: auto; padding: 8px 6px; text-align: center; }
+}
+@media (prefers-reduced-motion: reduce) { dialog .umbraco-segments label.cf-segment { transition: none; } }
 @media (max-width: 560px) { .samba-options, .samba-segments { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .samba-segment, .samba-chip { transition: none; } }
 .tool-impact { display: grid; gap: 8px; margin-top: 12px; }
@@ -3677,7 +3727,7 @@ dialog .windows-field input, dialog .windows-field select { width: 100%; min-hei
 #dlg-multi .multi-choice:has(input:checked)::after { content: ""; position: absolute; top: 10px; right: 10px; width: 16px; height: 16px; border-radius: 50%;
 	background: #a371f7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E") center / 10px no-repeat; }
 #dlg-multi #multi-action-description:not(:empty) { margin-top: 16px; padding: 10px 12px; border-radius: 10px; color: var(--text); background: rgba(163,113,247,.08); border: 1px solid rgba(163,113,247,.25); }
-#dlg-multi .multi-footnote { margin-top: 12px; }
+#dlg-multi :is(.multi-footnote, #multi-skipped:not(:empty)) { margin-top: 12px; }
 @media (max-width: 640px) { #dlg-multi .multi-choice { padding: 12px; } }
 /* Nothing looks chosen before a choice is made: no focus ring (the arrow keys move the choice, which shows) */
 #dlg-multi:focus, #dlg-multi .multi-choice, #dlg-multi .multi-choice:focus-within { outline: none; }
@@ -3961,7 +4011,7 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.convert-group > .convert-rows { margin-left: -4px; margin-right: -4px; }
 	.convert-group-head { flex-wrap: wrap; row-gap: 10px; }
 	.convert-group-head .convert-site-link { flex: 0 1 auto; }
-	.convert-group-head .export-site-action { flex: 1 1 100%; margin-left: 0; }
+	.convert-group-head .export-site-action { flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; }
 	.convert-group-head .export-site-action > button { flex: 1 1 0; justify-content: center; }
 	.convert-card .tool-title small { white-space: normal; }
 }
@@ -4012,6 +4062,10 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-line-row > :is(.loading-state, .health-line-note) { grid-column: 2; }
 .health-line-who { display: grid; grid-template-columns: minmax(0, 1fr) 150px; align-items: center; gap: 12px; min-width: 0; }
 .health-line-who > .tool-state { justify-self: start; margin: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+/* Its updates or reboot: a button where the badge is, amber as Updates on the cards; under the badge beside other alerts */
+.health-line-state { display: grid; justify-items: start; gap: 6px; min-width: 0; }
+.health-line-state > .tool-state { margin: 0; font-size: 11px; }
+.health-line-fix { justify-self: start; max-width: 100%; white-space: nowrap; }
 .health-line-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .health-line-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .health-line-name .site-server-icon { flex: none; }
@@ -4245,7 +4299,7 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 }
 /* A card in the grid of environments is never wider than its column */
 .envs > .env, .env-targets > .env { min-width: 0; }
-/* A fact with an action of its own at its right, as a link in the button's own icon and colour (Backoffice login…
+/* A fact with an action of its own at its right, as a link in the button's own icon and colour (Umbraco access…
    beside the backoffice) */
 .meta dd.meta-with-action { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 button.meta-action, button.meta-action[data-tone] { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 0; border: 0;
@@ -6111,6 +6165,14 @@ dialog.ai-dialog .ns-head { margin-bottom: 0; }
 .ai-text h4 { margin: 10px 0 6px; font-size: 14px; }
 .ai-text code { padding: 1px 5px; border-radius: 5px; background: var(--hover); font-size: 12.5px; }
 .ai-text pre { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, .25); overflow-x: auto; }
+/* A grid: as a plain block, Safari at times left the scrollbar out of its height, and it lay over the words under it */
+.ai-code { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0 0 8px; }
+/* Its scrollbar thin and dim */
+.ai-text .ai-code pre { margin: 0; scrollbar-width: thin; scrollbar-color: rgba(139, 148, 158, .35) transparent; }
+.ai-copy-room { display: inline-block; width: 34px; }
+.ai-code .ai-copy { position: absolute; top: 6px; right: 6px; background: var(--panel); }
+/* One line alone: in the middle of its box */
+.ai-code.one .ai-copy { top: 0; bottom: 0; height: fit-content; margin-block: auto; }
 .ai-text pre code { padding: 0; background: none; white-space: pre; }
 .ai-tool { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; }
 .ai-tool .ico { flex: none; width: 13px; height: 13px; margin: 0; color: #a78bfa; }

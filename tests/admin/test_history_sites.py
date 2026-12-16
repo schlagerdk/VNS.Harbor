@@ -255,10 +255,10 @@ class ChangesChipsTests(unittest.TestCase):
 	def test_chips_count_and_filter_the_sites(self):
 		"""Changes has the overview's chips: how many sites have changes, a history, are on or off; one chosen filters"""
 		text = (ROOT / "admin/static/app.js").read_text()
-		self.assertIn('Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "" });', text)
+		self.assertIn('Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "", off: off ? "1" : "" });', text)
 		chips = text[text.index("function sitesChips("):]
 		chips = chips[:chips.index("\n}\n")]
-		self.assertIn("(chip.always ? chip.n > 0 : chip.n > 0 && chip.n < groups.length)", chips)
+		self.assertIn("(chip.pair ? paired(chip) : chip.always ? chip.n > 0 : chip.n > 0 && chip.n < groups.length)", chips)
 		self.assertIn('key === "all" ? null : chips.find((chip) => chip.key === key).test', chips)
 		self.assertIn('sitesChips($("#server-changes-list"), $("#changes-filter"), $("#changes-chips")', text)
 		# Convert DB: a chip a database engine, where the sites run on more than one
@@ -276,6 +276,33 @@ class ChangesChipsTests(unittest.TestCase):
 		fold = text[text.index("function serverFold("):]
 		self.assertIn('if (section.classList.contains("fold-open")) return;', fold[:fold.index("\n}\n")])
 		self.assertIn('id="changes-chips" class="stats changes-chips" hidden', (ROOT / "admin/templates/index.html").read_text())
+
+	def test_on_and_off_are_there_when_one_environment_differs(self):
+		"""Ten sites on, one of them with an environment off: neither On nor Off was there"""
+		import json
+		import subprocess
+		text = (ROOT / "admin/static/app.js").read_text()
+		def lift(start, end):
+			at = text.index(start)
+			return text[at:text.index(end, at) + len(end)]
+		harness = """
+const searchWords = () => [], matchesWords = () => true, applySitesFilter = (list, words, none, test) => { found = test ? groups.filter(test).length : groups.length; };
+let groups = [], found = 0;
+const el = (tag, props, ...children) => ({ ...props, children });
+%s
+%s
+const chips = (...sites) => {
+	groups = sites.map((dataset) => ({ dataset }));
+	const box = { replaceChildren(...nodes) { this.nodes = nodes; } };
+	sitesChips({ querySelectorAll: () => groups }, { value: "" }, box, "", CHANGES_CHIPS, "off", () => null);
+	return [box.nodes.map((node) => node.children.map((child) => child.textContent).join(" ")), found];
+};
+const on = { on: "1", off: "" }, off = { on: "", off: "1" }, mixed = { on: "1", off: "1" };
+console.log(JSON.stringify([chips(on, on, mixed), chips(on, off), chips(on, on), chips(off, off)]));
+""" % (lift("const CHANGES_CHIPS = ", "\n];"), lift("function sitesChips(", "\n}\n"))
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [[["3 All", "3 On", "1 Off"], 1], [["2 All", "1 On", "1 Off"], 1], [["2 All"], 2], [["2 All"], 2]])
 
 	def test_a_history_cleared_on_another_server_leaves_no_changes_button(self):
 		"""Clear history… on an environment on another server left its Changes button with the count it had: the button
@@ -324,7 +351,7 @@ class ChangesChipsTests(unittest.TestCase):
 		calls = source[source.index("const excludeCalls = "):source.index("function changesExcludeFile(")]
 		self.assertIn('{ method: "PUT", json: { site, excludes: lines }', calls)
 		# And in Settings, Changes, on each site that is on: here, and the same list sent to its environments on other servers
-		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), total, onOff(", source)
+		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), clearAll, total, onOff(", source)
 		self.assertIn("await onRemotes(item, ({ env, via }) => excludeCalls(via, env.folder).save(kept));", source)
 		# Harbor's own list shown beside it (uSync/, umbraco/Data/, *.pdf …), folded, only to look at; commas split too
 		self.assertIn("return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes(os.path.join(WEB_ROOT, site)))", (ROOT / "admin/app.py").read_text())
@@ -364,6 +391,54 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertLess(code.rindex("await busyClick(button"), code.index('call("clear")'))
 		for start in ("const clearButton = (name, call) => {", "function changesClearButton(view) {"):
 			self.assertIn("askClearHistory(button, name, ", source[source.index(start):][:600])
+
+	def clear_all(self, answer, failing=()):
+		"""Clear all history… clicked: the calls made and what was said"""
+		import json
+		import subprocess
+		text = (ROOT / "admin/static/app.js").read_text()
+		start = text.index("		const clearAllButton = ")
+		button = text[start:text.index("\n		};\n", start) + 5]
+		start = text.index("const historyCall = ")
+		call = text[start:text.index("\n// Clear history…", start)]
+		harness = """
+const calls = [], said = [], failing = %s;
+const viaPath = (via, path) => (via ? `/via/${via}` : "") + path;
+const api = async (path, options) => { calls.push([path, options.json]); if (failing.some((name) => path.includes(name))) throw new Error("no answer"); return {}; };
+const ask = async (question) => { said.push(question.message); return %s; };
+const toast = (message, tone) => said.push(tone + ": " + message);
+const busyClick = (button, work) => work();
+const run = (work) => work();
+const loadSites = () => null, redraw = () => null, server = "";
+const tonedButton = (text, icon, tone, onclick) => ({ onclick, classList: { add() {} } });
+const remotesOf = () => [{ env: { folder: "www.example.com", binding: "www.example.com" }, via: "shop@prod" }, { env: { folder: "qa.example.com", binding: "qa.example.com" }, via: "shop@qa" }];
+%s
+%s
+(async () => {
+	await clearAllButton({ site: "shop.example.com" }, () => ["shop.example.com", "www.example.com"]).onclick();
+	console.log(JSON.stringify({ calls, said }));
+})();
+""" % (json.dumps(list(failing)), json.dumps(answer), call, button)
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		return json.loads(result.stdout)
+
+	def test_all_history_of_a_site_is_cleared_at_once(self):
+		"""Clear all history…: the main site and its environments here in one call (no env), and each on another server"""
+		done = self.clear_all(True)
+		self.assertEqual([path for path, _ in done["calls"]], ["/api/history-sites/clear?site=shop.example.com",
+			"/via/shop@prod/api/history-sites/clear?site=www.example.com", "/via/shop@qa/api/history-sites/clear?site=qa.example.com"])
+		self.assertEqual([sent for _, sent in done["calls"]], [{"site": "shop.example.com"}, {"site": "www.example.com"}, {"site": "qa.example.com"}])
+		self.assertIn("shop.example.com, www.example.com", done["said"][0])
+		self.assertEqual(done["said"][1], "ok: All history of shop.example.com is cleared.")
+
+	def test_all_history_is_not_cleared_unasked_and_one_that_fails_is_named(self):
+		self.assertEqual(self.clear_all(False)["calls"], [])
+		done = self.clear_all(True, ["qa.example.com"])
+		self.assertEqual(len(done["said"]), 2)
+		self.assertTrue(done["said"][1].startswith("error: Not cleared"))
+		self.assertIn("qa.example.com", done["said"][1])
+		self.assertNotIn("www.example.com", done["said"][1])
 
 if __name__ == "__main__":
 	unittest.main()

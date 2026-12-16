@@ -604,9 +604,25 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 			: piece.type === "a" ? html`<a href=${piece.href} target="_blank" rel="noopener noreferrer">${piece.text}</a>` : piece.text);
 	}
 
+	// A code block's Copy: its icon a check for a moment once it is copied
+	async #copy(button, text) {
+		try {
+			await navigator.clipboard.writeText(text);
+		} catch {
+			// Not allowed, or a site without https
+			this.#problem(this.#t("notCopied"), { error: this.#t("notCopiedText") });
+			return;
+		}
+		const icon = button.querySelector("uui-icon");
+		button.classList.add("copied");
+		icon?.setAttribute("name", "icon-check");
+		setTimeout(() => { button.classList.remove("copied"); icon?.setAttribute("name", "icon-documents"); }, 1200);
+	}
+
 	#words(text) {
 		return blocksOf(text).map((block) => {
-			if (block.type === "pre") return html`<pre><code>${block.text}</code></pre>`;
+			if (block.type === "pre") return html`<div class="code ${block.text.includes("\n") ? "" : "one"}"><pre><code>${block.text.split("\n", 1)[0]}<span class="copy-room" aria-hidden="true"></span>${block.text.slice(block.text.split("\n", 1)[0].length)}</code></pre><button type="button" class="copy" title=${this.#t("copy")}
+				aria-label=${this.#t("copy")} @click=${(event) => this.#copy(event.currentTarget, block.text)}><uui-icon name="icon-documents"></uui-icon></button></div>`;
 			if (block.type === "h") return html`<h4>${this.#line(block.text)}</h4>`;
 			if (block.type === "ul") return html`<ul>${block.items.map((item) => html`<li>${this.#line(item)}</li>`)}</ul>`;
 			if (block.type === "ol") return html`<ol>${block.items.map((item) => html`<li>${this.#line(item)}</li>`)}</ol>`;
@@ -855,6 +871,17 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		.claude a { color: var(--uui-color-interactive); }
 		code { padding: 1px 5px; border-radius: 5px; background: var(--uui-color-surface-alt); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 		pre { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--uui-color-border); border-radius: 8px; background: var(--uui-color-surface-alt); overflow-x: auto; line-height: 19px; }
+		/* A grid: as a plain block, Safari at times left the scrollbar out of its height, and it lay over the words under it */
+		.code { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0 0 10px; }
+		.code pre { margin: 0; scrollbar-width: thin; }
+		/* Room for the button after the first line alone, which it is beside: the other lines have the whole width */
+		.copy-room { display: inline-block; width: 34px; }
+		.copy { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 28px; height: 26px; padding: 0; border: 1px solid var(--uui-color-border); border-radius: 7px;
+			background: var(--uui-color-surface); color: var(--uui-color-text-alt); font-size: 14px; cursor: pointer; transition: color .15s, border-color .15s; }
+		/* One line alone: in the middle of its box */
+		.code.one .copy { top: 0; bottom: 0; margin-block: auto; }
+		.copy:hover { border-color: var(--uui-color-border-emphasis); color: var(--uui-color-text); }
+		.copy.copied { border-color: var(--vns-green); color: var(--vns-green); }
 		pre code { padding: 0; background: none; white-space: pre; }
 		.steps { min-width: 0; color: var(--uui-color-text-alt); font-size: 13px; line-height: 18px; }
 		.steps-line { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 5px 11px; border: 1px solid var(--uui-color-border); border-radius: 999px;

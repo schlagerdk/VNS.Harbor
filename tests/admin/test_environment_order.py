@@ -171,9 +171,10 @@ console.log(JSON.stringify([
         source = (APP / "static/app.js").read_text()
         # Beside the backoffice, in an Umbraco site's details (1.0.92): an administrator's, never on a managed site
         self.assertIn('if (site.kind === "umbraco" && address.url) {', source)
-        self.assertIn('if (currentUser.admin && !site.managed_by && backofficeLoginFits(site)) {', source)
-        self.assertIn('textContent: "Backoffice login…"', source)
-        self.assertNotIn('addManage("Backoffice login…"', source)
+        self.assertIn('if (currentUser.umbraco_access && !site.managed_by && backofficeLoginFits(site)) {', source)
+        self.assertIn('textContent: "Umbraco access…"', source)
+        # One place for an environment's Umbraco users: the Backend button's login stood beside it as a dialog of its own
+        self.assertNotIn("Backoffice login…", source)
         app = (APP / "app.py").read_text()
         start = app.index("def api_backoffice_user")
         body = app[start:app.index("\n\n\n", start)]

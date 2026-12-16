@@ -499,7 +499,7 @@ def users_for(users, name, no_web=(), closed=()):
         item = {key: user[key] for key in USER_SENT if key in user}
         item.update(access or {})
         if name in no_web:
-            item.update(web=False, create_sites=False, create_envs=False, sftp=False, sites={})
+            item.update(web=False, create_sites=False, create_envs=False, umbraco_access=False, sftp=False, sites={})
         elif name in closed:
             item.update(create_sites=False, create_envs=False)
         # The other members they may make sites on: an environment of a site here may go there, and nowhere else

@@ -23,6 +23,9 @@ service_name = _domains.service_name
 _report_spec = importlib.util.spec_from_file_location("vns_site_report", Path(__file__).with_name("site_report.py"))
 report = importlib.util.module_from_spec(_report_spec)
 _report_spec.loader.exec_module(report)
+_working_spec = importlib.util.spec_from_file_location("vns_working", Path(__file__).with_name("working.py"))
+working = importlib.util.module_from_spec(_working_spec)
+_working_spec.loader.exec_module(working)
 
 
 CONFIG = Path("/etc/vns/keep-alive.json")
@@ -101,9 +104,22 @@ def local_request(name, command, configs):
     return request, config
 
 
+def starting(unit, clock=time.monotonic):
+    """Whether a service was started a moment ago (a restart, the server's own start), and not again by itself as one that
+    keeps failing is: that one is a problem"""
+    try:
+        shown = subprocess.run(["systemctl", "show", unit, "-p", "ActiveEnterTimestampMonotonic", "-p", "NRestarts"],
+                               capture_output=True, text=True, timeout=10).stdout
+        values = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+        return int(values["NRestarts"]) == 0 and 0 <= clock() - int(values["ActiveEnterTimestampMonotonic"]) / 1e6 < working.GRACE
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return False
+
+
 def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                configs=Path("/etc/apache2/sites-available"), results=None, certificates=None):
-    """Request each active site here. With results, what is wrong with each is added to it: {name, problems}."""
+    """Request each active site here. With results, what is wrong with each is added to it: {name, problems}. One that
+    does not answer while it is published, restarted and the like (working.py) has no problem but busy: True."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     certificates = certificates or report.certificate_problems
     failures = []
@@ -121,7 +137,9 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                 # Failed by itself, or stopped while Apache still serves it (visitors see the page that says it is
                 # updating): each a problem of its own, so the report can leave out a site stopped on purpose
                 if results is not None:
-                    if state.stdout.strip() == "failed":
+                    if working.busy(service_name(folder.name)):
+                        results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": {}, "busy": True})
+                    elif state.stdout.strip() == "failed":
                         results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": {"service": f"{unit} has failed"}})
                     elif (Path("/etc/apache2/sites-enabled") / (folder.name + ".conf")).exists():
                         results.append({"name": folder.name, "url": site_url(folder.name, configs),
@@ -142,11 +160,15 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                 exc.close()
             except (OSError, urllib.error.URLError) as exc:
                 problems["down"] = str(getattr(exc, "reason", exc))
+            # Asked once it did not answer: the work can have begun meanwhile
+            busy = "down" in problems and (working.busy(service_name(folder.name)) or starting(unit))
+            if busy:
+                print(f"{folder.name} does not answer, as it is being worked on or has just started: {problems.pop('down')}")
             # Its certificate as Apache here serves it, by its name
             if ":443>" in config and results is not None:
                 problems.update(certificates(binding[1], "127.0.0.1"))
             if results is not None:
-                results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": problems})
+                results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": problems, **({"busy": True} if busy else {})})
             if "down" in problems:
                 raise RuntimeError(problems["down"])
         except (OSError, ValueError, RuntimeError, urllib.error.URLError, subprocess.SubprocessError) as exc:
@@ -273,20 +295,29 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
     certificates = certificates or report.certificate_problems
     failures = []
     answers = {}
+    before = environment_states(results.parent) if results is not None else {}
     # The environments on other servers, and the sites the Windows servers in Servers list on Web Server
     for name, url in [*environment_urls(web_root), *windows_urls(web_root)]:
         # Where a visitor lands: a site whose address only sends on (elements.example.com to an IIS name) is down when
         # the page it sends to is
         error = answer(opener, url)
+        # Published, restarted and the like from here: what it answered before stands until that is done
+        busy = bool(error) and working.busy(name)
+        if busy:
+            print(f"{name} ({url}) does not answer, as it is being worked on: {error}")
+            error = ""
         if error:
             print(f"Keep-alive failed for {name} ({url}): {error}", file=sys.stderr)
             failures.append(name)
-        answers[name] = {"state": "failed" if error else "active", "checked": int(time.time()), "error": error}
+        if not busy:
+            answers[name] = {"state": "failed" if error else "active", "checked": int(time.time()), "error": error}
+        elif name in before:
+            answers[name] = before[name]
         if found is not None:
             problems = {"down": error} if error else {}
             if url.startswith("https://"):
                 problems.update(certificates(url.split("/")[2]))
-            found.append({"name": name, "url": url, "problems": problems})
+            found.append({"name": name, "url": url, "problems": problems, **({"busy": True} if busy else {})})
     if results is not None:
         try:
             results.parent.mkdir(parents=True, exist_ok=True)

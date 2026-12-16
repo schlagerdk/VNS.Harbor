@@ -2,6 +2,28 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.18] - 2026-12-16
+
+### Added
+- Settings, Changes: Clear all history… on a site clears its main site's history and every environment's at once, also those on other Linux servers with Harbor. It is there when two or more of them have a history; an environment whose server does not answer is named, and keeps its history.
+- Umbraco access… on an Umbraco site and each of its environments: lists its Umbraco users, and gives each what they may do with Harbor there: Sync (see sync, with what differs but no way to start one, see history, sync settings, sync data; only what Sync setup lets the site sync, and a site with nothing to sync says what it takes), Changes (see changes, accept and roll back) and AI (as one of the Harbor users who has AI on the site). Nobody has anything until it is given, Umbraco administrators neither, and what is given on Test is nothing on Production. Harbor checks every call. It needs the VNS.Harbor package after 18.4.0.9; a site with an older one goes on as before. The user the Backend button logs in as is chosen there too, one of the listed, in place of Backoffice login…. Each user says whether they are active, inactive (never logged in), disabled, locked out or invited, and when they last logged in to Umbraco, the list can be searched, and those disabled are folded away at its end. AI is each user's own: Any login, chosen before, is in the list, and Through Harbor ends when the dialog is saved.
+- Umbraco access… on the main site: Save for All environments gives a user the same on the site's other environments they are a user of, found by their email, and the Backend button's login with it. It is there only when they are a user of another, and says which. It is remembered, until they are given something else on one of the environments, also another login for the Backend button: the main site then says This environment again.
+- Users: Umbraco access, under Web Server, gives a user Umbraco access… and the Backend button's login on their Umbraco sites. They give the site's Umbraco users what they may do themselves (Sync, Changes and their own AI), never more.
+- AI: a code block in Claude's answers has a Copy button at its top right (in the middle of a single line), in Harbor and in Harbor AI in Umbraco (the latter with VNS.Harbor 18.4.0.9).
+
+### Changed
+- VNS.Harbor, the version after 18.4.0.9: who may use Harbor Sync and Harbor Changes in Umbraco is chosen in Harbor alone (Umbraco access…). Umbraco's administrators, the user group Harbor Sync and users with Settings no longer have it by themselves, so give your users access after the update. The group is no longer made, and one there can be deleted.
+- New site, Umbraco: VNS.Umbraco, uSync and VNS.Harbor are a step each.
+- Settings, Changes: the filters On and Off are both there as soon as anything differs, also within one site: a site with Changes on and an environment turned off is found under both. They were only there when whole sites differed.
+- Health as a list: Updates waiting and Reboot needed are buttons, which open where the updates are installed and the server is rebooted: the server's Updates, or Mail's Status for the mail server. Updates and Mail on Health's cards open at the same place.
+
+### Fixed
+- A new Umbraco site is connected to Harbor as it is created. Harbor Sync and Harbor Changes said Not connected to Harbor until it was published again.
+- A new Umbraco site gets the newest uSync and VNS.Umbraco made for its own major version. It got the newest of all, so an Umbraco 18 site was given uSync 19, which needs .NET 11, and could not be created.
+- VNS.Harbor, the version after 18.4.0.9: the Backend button logs in as the user chosen, also when another is logged in to that Umbraco in the browser. It went on as the one before until they logged out.
+- Esc closes a dialog also when its search field has the focus (Umbraco access… and the others with one). With text in the field, Esc clears it first.
+- Site problems: no mail any more about a site that does not answer because it is being published, restarted, moved and the like, or was until a few minutes ago. Keep-alive looks at what Harbor is doing with a site before it says that it does not answer; one that still does not answer 5 minutes after is reported as before. This also goes for environments on other servers.
+
 ## [1.6.17] - 2026-12-15
 
 ### Added

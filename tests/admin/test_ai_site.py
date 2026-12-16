@@ -455,13 +455,19 @@ console.log(JSON.stringify([added, aiImageInput.clicks]));"""
 		source = (APP.parent / "static/app.js").read_text()
 		markdown = source[source.index("function aiInline("):source.index("function aiEvent(")]
 		harness = markdown + r"""
-const el = (tag, props = {}, ...children) => ({ tag, text: props.textContent, children, append(...more) { children.push(...more); } });
+const el = (tag, props = {}, ...children) => ({ tag, text: props.textContent, children, append(...more) { children.push(...more); }, replaceChildren() {}, classList: { add() {}, remove() {} } });
 const document = { createTextNode: (text) => ({ tag: "#text", text }) };
-const shape = (node) => node.tag === "#text" ? node.text : node.text !== undefined ? `<${node.tag}>${node.text}` : `<${node.tag}>` + node.children.map(shape).join("");
+let copied = null;
+const svgIcon = () => ({ tag: "#text", text: "" }), run = (work) => work(), copyText = async (text) => { copied = text; };
+const shape = (node) => typeof node === "string" ? node : node.tag === "#text" ? node.text : node.text !== undefined ? `<${node.tag}>${node.text}` : `<${node.tag}>` + node.children.map(shape).join("");
 const box = aiMarkdown("**Det har jeg lavet:**\n- En ny sektion\n- Felter til navn\n\n**Hvor skal de hen?** To muligheder:\n1. En tjeneste\n2. Serveren\n\n```\nls -la\n```");
 const got = box.children.map(shape).join("|");
-const want = "<p><strong>Det har jeg lavet:|<ul><li>En ny sektion<li>Felter til navn|<p><strong>Hvor skal de hen? To muligheder:|<ol><li>En tjeneste<li>Serveren|<pre><code>ls -la";
+const want = "<p><strong>Det har jeg lavet:|<ul><li>En ny sektion<li>Felter til navn|<p><strong>Hvor skal de hen? To muligheder:|<ol><li>En tjeneste<li>Serveren|<div><pre><code>ls -la<span><button>";
 if (got !== want) throw new Error(got);
+// Its Copy takes the block's text alone, and says it did
+const copy = box.children.at(-1).children[1];
+copy.onclick();
+if (copied !== "ls -la") throw new Error("copied: " + copied);
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)

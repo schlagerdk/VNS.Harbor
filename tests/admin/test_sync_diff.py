@@ -210,13 +210,13 @@ class PackageTests(unittest.TestCase):
 		# Synced from What differs, through the same confirmation
 		self.assertIn("this.#closeDiff();\n\t\t\tthis.#sync(destination, what);", dashboard)
 		# One of the card's buttons, with them
-		self.assertIn('<div class="actions">${this.#diffButton(destination)}${this.#buttons(destination, kinds)}</div>', dashboard)
+		self.assertIn('<div class="actions">${this.#diffButton(destination)}${mine.settings || kinds ? this.#buttons(mine, kinds) : nothing}</div>', dashboard)
 		controller = (ROOT / "nuget/HarborApiController.cs").read_text()
 		self.assertIn('[HttpGet("diff")]', controller)
 		self.assertIn('"sync-diff/file?" + query + "&path=" + Uri.EscapeDataString(path)', controller)
 		app = (ROOT / "admin/app.py").read_text()
-		self.assertIn('@app.route(HARBOR_API + "sync-diff")', app)
-		self.assertIn('@app.route(HARBOR_API + "sync-diff/file")', app)
+		self.assertIn('@harbor_user_route("sync-diff")', app)
+		self.assertIn('@harbor_user_route("sync-diff/file")', app)
 
 	def test_its_texts_in_both_languages(self):
 		import re
@@ -374,7 +374,7 @@ class UmbracoFileDialogTests(unittest.TestCase):
 		self.assertNotIn("this.#rollback(chosen)", head)
 		foot = changes[changes.index('<footer class="modal-foot">'):changes.index("</footer>")]
 		self.assertLess(foot.index("this.#rollback(chosen)"), foot.index("this.#accept()"))
-		self.assertIn("const canRollback = Boolean(chosen?.id);", changes)
+		self.assertIn("const canRollback = Boolean(chosen?.id) && this._accepts;", changes)
 		# Now always on top, as Harbor shows it
 		self.assertIn('[{ ...older[0], id: "", same: true }, ...older.slice(1)]', changes)
 		for lang in ("en.js", "da.js"):

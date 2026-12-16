@@ -9,6 +9,8 @@ import { umbConfirmModal } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 
 const API = "/umbraco/management/api/v1/vns-harbor/changes";
+// What the user may do with Harbor here (Accept and Roll back)
+const ACCESS = "/umbraco/management/api/v1/vns-harbor/access";
 // The files Settings edits, as its tree has them (Templates, Partial Views, Scripts, Stylesheets, by Umbraco's own names
 // and icons), first and in that order; the others after them by their paths
 const KINDS = [
@@ -113,7 +115,7 @@ export function foldLines(lines) {
 }
 
 export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
-	static properties = { _state: { state: true }, _file: { state: true }, _busy: { state: true } };
+	static properties = { _state: { state: true }, _file: { state: true }, _busy: { state: true }, _accepts: { state: true } };
 
 	constructor() {
 		super();
@@ -121,6 +123,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		// The file looked at: {path, state, versions, chosen, diff}
 		this._file = null;
 		this._busy = false;
+		this._accepts = false;
 		this.consumeContext(UMB_AUTH_CONTEXT, (auth) => {
 			this._auth = auth;
 			this.#load();
@@ -151,9 +154,9 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		super.disconnectedCallback();
 	}
 
-	async #call(path, options = {}) {
+	async #call(path, options = {}, api = API) {
 		const token = await this._auth.getLatestToken();
-		const response = await fetch(API + path, {
+		const response = await fetch(api + path, {
 			...options,
 			headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(options.headers || {}) },
 		});
@@ -163,7 +166,9 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 
 	// The list, and the file looked at with it (its versions anew: a save adds one)
 	async #load(again = false) {
-		const { ok, body } = await this.#call("");
+		// What they may with it, as chosen in Harbor: Accept and Roll back are there for those who were given them
+		const [{ ok, body }, access] = await Promise.all([this.#call(""), this.#call("", {}, ACCESS)]);
+		if (access.ok && access.body.reachable !== false) this._accepts = Boolean(access.body.changes?.accept);
 		this._state = ok ? body : { allowed: false, failed: true };
 		if (again && this._file && !this._busy) await this.#versions(this._file.path, this._file.chosen?.id ?? null);
 	}
@@ -368,7 +373,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 			return html`<div class="empty"><uui-icon name="icon-check"></uui-icon><div><strong>${this.#t("none")}</strong><span>${since}</span></div></div>`;
 		}
 		// Accept all at the right of the first heading, not on a line of its own with nothing beside it
-		const acceptAll = html`<uui-button look="primary" class="tone accept" label=${this.#t("acceptAll")} ?disabled=${this._busy} title=${this.#t("acceptAllHint")}
+		const acceptAll = !this._accepts ? nothing : html`<uui-button look="primary" class="tone accept" label=${this.#t("acceptAll")} ?disabled=${this._busy} title=${this.#t("acceptAllHint")}
 			@click=${() => this.#acceptAll()}><uui-icon name="icon-check"></uui-icon> ${this.#t("acceptAll")}</uui-button>`;
 		const groups = [...KINDS, ["other", null, "icon-folder"]].map(([kind, , icon]) => ({ kind, icon, items: files.filter((file) => whereOf(file.path).kind === kind) }))
 			.filter((group) => group.items.length);
@@ -398,7 +403,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 		const listed = (this._state?.changes?.files || []).some((item) => item.path === file.path);
 		const chosen = file.chosen;
 		// One action at its foot, for the version chosen: Now's Accept (while it is listed), an older one's Roll back
-		const canRollback = Boolean(chosen?.id);
+		const canRollback = Boolean(chosen?.id) && this._accepts;
 		return html`<dialog class="modal file-modal ${file.state}" aria-labelledby="file-title" @close=${() => { this._file = null; }}>
 			<header class="modal-head">
 				<span class="state-icon" aria-hidden="true"><uui-icon name=${where.icon}></uui-icon></span>
@@ -422,7 +427,7 @@ export default class VnsHarborChanges extends UmbElementMixin(LitElement) {
 				<uui-button look="secondary" label=${this.#t("close")} @click=${() => this.#closeFile()}>${this.#t("close")}</uui-button>
 				${canRollback ? html`<uui-button look="primary" class="tone rollback" label=${this.#t("rollback")} ?disabled=${this._busy}
 					title=${this.#t("rollbackHint")} @click=${() => this.#rollback(chosen)}><uui-icon name="icon-undo"></uui-icon> ${this.#t("rollback")}</uui-button>`
-				: listed && chosen ? html`<uui-button look="primary" class="tone accept" label=${this.#t("accept")} ?disabled=${this._busy}
+				: listed && chosen && !chosen.id && this._accepts ? html`<uui-button look="primary" class="tone accept" label=${this.#t("accept")} ?disabled=${this._busy}
 					title=${this.#t("acceptHint")} @click=${() => this.#accept()}><uui-icon name="icon-check"></uui-icon> ${this.#t("accept")}</uui-button>` : nothing}
 			</footer>
 		</dialog>`;

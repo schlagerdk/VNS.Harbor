@@ -18,7 +18,7 @@ class ActionToneTests(unittest.TestCase):
 		labels = {
 			# Settings changed are gray for now, as what is secondary (purple tried as too many colours on a page)
 			"gray": ["Back", "Cancel", "Copy link", "Edit…", "Edit service", "Change bindings…", "Rename…", "Sync setup…", "Settings…", "Set",
-				"Backoffice login…", "Change environment"],
+				"Umbraco access…", "Change environment"],
 			"red": ["Delete site…", "Remove environment", "Stop", "Clear logs", "Reset", "Turn off", "Purge cache…", "Cancel move…"],
 			"orange": ["Restart", "Restart Apache", "Switch over…", "Take over…"],
 			"amber": ["Lock", "Lock site"],

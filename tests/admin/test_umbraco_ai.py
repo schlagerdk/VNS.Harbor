@@ -261,8 +261,6 @@ class HarborApiAiTests(unittest.TestCase):
 		body = source[source.index("def api_backoffice_login("):source.index("def _harbor_site(")]
 		self.assertIn('if (umbraco_ai_folder(site, environment) or umbraco_ai_there(site, environment)) and access.can(me(), site, environment, "ai") else ""', body)
 		self.assertLess(body.index("if managed_by(site):"), body.index("ai.ticket("))
-		body = source[source.index("def api_umbraco_ai_link("):]
-		self.assertIn("require_admin()", body[:400])
 
 
 class PackageAiTests(unittest.TestCase):
@@ -322,6 +320,13 @@ assert.strictEqual(given, 1);
 		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertIn("this._arrived = true;", source[source.index("	connectedCallback() {"):source.index("	disconnectedCallback() {")])
+
+	def test_copy_is_in_the_middle_of_a_single_line(self):
+		"""At the top of its box it stood too high beside the one line"""
+		self.assertIn('<div class="code ${block.text.includes("\\n") ? "" : "one"}">', (PLUGIN / "ai.js").read_text())
+		self.assertIn(".code.one .copy { top: 0; bottom: 0; margin-block: auto; }", (PLUGIN / "ai.js").read_text())
+		self.assertIn('text.includes("\\n") ? "ai-code" : "ai-code one"', (ROOT / "admin/static/app.js").read_text())
+		self.assertIn(".ai-code.one .ai-copy { top: 0; bottom: 0; height: fit-content; margin-block: auto; }", (ROOT / "admin/static/style.css").read_text())
 
 	def test_the_tab_is_always_at_the_right_of_harbor_sync(self):
 		manifest = json.loads((PLUGIN / "umbraco-package.json").read_text())
@@ -468,12 +473,25 @@ const send = (tab) => handler(tab.render(), "@keydown").call(tab, { key: "Enter"
 		self.assertEqual(said["image"], [image])
 		self.assertEqual(said["refs"], [[image], [], []], "sent with the message, and gone from the field")
 
+	def test_a_code_block_has_a_copy_button(self):
+		source = (PLUGIN / "ai.js").read_text()
+		self.assertIn("@click=${(event) => this.#copy(event.currentTarget, block.text)}", source)
+		self.assertIn("await navigator.clipboard.writeText(text);", source)
+		# Outside the part that scrolls sideways, so it stays in its corner
+		self.assertIn('</pre><button type="button" class="copy"', source)
+
 	def test_the_session_is_the_browsers_and_no_scripts(self):
 		code = (ROOT / "nuget/HarborAi.cs").read_text()
 		self.assertIn('HttpOnly = true, Secure = context.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/umbraco"', code)
 		self.assertIn("builder.AddNotificationAsyncHandler<UserLogoutSuccessNotification, HarborAiLogout>();", (ROOT / "nuget/HarborComposer.cs").read_text())
 		login = (ROOT / "nuget/LoginController.cs").read_text()
 		self.assertLess(login.index("SignInAsync("), login.index("HarborAi.Open("))
+		# Another user logged in before: the backoffice went on as them, with their tokens or another tab's session
+		self.assertIn('["umbAccessToken", "umbRefreshToken"]', login)
+		self.assertIn("return ForgetTokens() ? Handover(target) : Redirect(target);", login)
+		handover = (PLUGIN / "login.js").read_text()
+		self.assertLess(handover.index('new BroadcastChannel("umb:auth")'), handover.index("location.replace(to)"))
+		self.assertIn('{ type: "sessionCleared" }', handover)
 		# Nothing of the session is given to the page or the log
 		self.assertNotIn("{Session}", code)
 

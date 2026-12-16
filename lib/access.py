@@ -329,7 +329,7 @@ def forget_made(user, kind, name, connection=None):
 # A user template: rules under a name to start new users from. Which sites and SQL connections a user gets is chosen
 # for each user; the template says what they may do on each one they are given (1.0.77). A name, password, lock or
 # what they made is never in it.
-TEMPLATE_KEYS = ("web", "create_sites", "sftp", "sql", "manage_connections", "connection_engines", "limits", "site_rules", "sql_rules", "dns", "cloudflare_parts", "simply_parts", "servers")
+TEMPLATE_KEYS = ("web", "create_sites", "umbraco_access", "sftp", "sql", "manage_connections", "connection_engines", "limits", "site_rules", "sql_rules", "dns", "cloudflare_parts", "simply_parts", "servers")
 # The SQL Servers a connection can be to: Microsoft SQL Server and PostgreSQL
 ENGINES = ("mssql", "postgres")
 
@@ -347,6 +347,34 @@ def creates_sites(user):
     if is_admin(user):
         return True
     return bool(user and user.get("web") and user.get("create_sites"))
+
+
+def umbraco_access(user, site=None, env=None):
+    """Whether a user may choose the Umbraco access of their sites (VNS.Harbor): who the Backend button logs in as, and
+    what each Umbraco user may do with Harbor there. With a site and an environment, of that one: one they see"""
+    if is_admin(user):
+        return True
+    return bool(user and user.get("web") and user.get("umbraco_access")) and (site is None or sees_env(user, site, env or "main"))
+
+
+def umbraco_gives(user, site, env, environments):
+    """What a user may give an Umbraco user on an environment: what they may do themselves, never more. A sync from
+    Umbraco goes to any of the site's environments (Sync setup), so it is theirs to give only with it on every one"""
+    if not umbraco_access(user, site, env):
+        return set()
+    everywhere = {*environments, "main", env}
+    gives = {f"sync.{kind}" for kind in ("settings", "data") if all(can(user, site, each, f"sync_{kind}") for each in everywhere)}
+    # What is synced shows settings and data both
+    if len(gives) == 2:
+        gives.add("sync.see")
+    if gives:
+        gives.add("sync.history")
+    if can(user, site, env, "changes"):
+        gives.add("changes.see")
+        # Accept and roll back: a file put back is a file changed
+        if can(user, site, env, "files"):
+            gives.add("changes.accept")
+    return gives
 
 
 def has_web(user):
@@ -535,7 +563,7 @@ def template_rules(given):
         sql = {"actions": [action for grant in grants for action in grant.get("actions") or []] if grants else DEFAULT_SQL_ACTIONS,
                "own": bool(grants) and all(grant.get("own") for grant in grants),
                "limits": next((grant["limits"] for grant in grants if isinstance(grant.get("limits"), dict)), None)}
-    rules = {key: bool(given.get(key, key == "web")) for key in ("web", "create_sites", "sftp", "sql", "manage_connections", "dns")}
+    rules = {key: bool(given.get(key, key == "web")) for key in ("web", "create_sites", "umbraco_access", "sftp", "sql", "manage_connections", "dns")}
     parts = given.get("cloudflare_parts")
     rules["cloudflare_parts"] = chosen_parts(parts, CLOUDFLARE_PARTS, "dns")
     parts = given.get("simply_parts")
@@ -555,7 +583,7 @@ def template_rules(given):
     for name, part in given["servers"].items() if isinstance(given.get("servers"), dict) else []:
         if not SERVER_NAME.fullmatch(str(name)) or not isinstance(part, dict):
             continue
-        kept = {key: bool(part.get(key)) for key in ("web", "create_sites", "create_envs", "sftp", "sql", "manage_connections")}
+        kept = {key: bool(part.get(key)) for key in ("web", "create_sites", "create_envs", "umbraco_access", "sftp", "sql", "manage_connections")}
         if not (kept["web"] or kept["sql"] or kept["create_envs"]):
             continue
         kept["connection_engines"] = clean_engines(part.get("connection_engines"))
@@ -626,6 +654,8 @@ def clean(data, existing=None, sites=None, connections=None):
     user["two_factor"] = existing.get("two_factor") or {}
     user["web"] = bool(data.get("web", existing.get("web", False)))
     user["create_sites"] = bool(data.get("create_sites", existing.get("create_sites", False)))
+    # Umbraco access… on their sites: the Backend button's user, and what each Umbraco user may do with Harbor there
+    user["umbraco_access"] = bool(data.get("umbraco_access", existing.get("umbraco_access", False)))
     # SFTP to the sites they have Files on, as their own Linux user (harbor/server/sftp.py)
     user["sftp"] = bool(data.get("sftp", existing.get("sftp", False)))
     user["sql"] = bool(data.get("sql", existing.get("sql", False)))
@@ -739,6 +769,7 @@ def clean(data, existing=None, sites=None, connections=None):
     if not user["web"]:
         user["sites"] = {}
         user["create_sites"] = False
+        user["umbraco_access"] = False
     user["limits"] = clean_limits(data.get("limits", existing.get("limits")))
     # What they made is kept by the admin as they make it, never sent by a form
     user["made"] = existing.get("made") or {}
@@ -767,7 +798,7 @@ def clean(data, existing=None, sites=None, connections=None):
 
 
 # What of a user's access a master keeps for each member: the parts that are a server's own (not Cloudflare's)
-SERVER_PARTS = ("web", "create_sites", "create_envs", "sftp", "sql", "manage_connections", "connection_engines", "sites", "connections", "limits")
+SERVER_PARTS = ("web", "create_sites", "create_envs", "umbraco_access", "sftp", "sql", "manage_connections", "connection_engines", "sites", "connections", "limits")
 SERVER_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 

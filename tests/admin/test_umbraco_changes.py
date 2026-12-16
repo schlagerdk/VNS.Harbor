@@ -57,6 +57,7 @@ class HarborApiChangesTests(unittest.TestCase):
 						 site_history=site_history, WEB_ROOT=str(self.web), ADMIN_SITE="admin.example.com",
 						 error=lambda message, status=400: (jsonify(error=message), status), audit=self.audits.append,
 						 history_folders=lambda site: self.folders, history_ready=lambda site, folder: site_history.ensure(folder),
+						 umbraco_refused=lambda right: None,
 						 parse_prod=lambda root, target: self.prod, REMOTE_STATUS=self.remote, remote_key=lambda site, target: (site, target))
 		self.folders = {"main": str(self.site)}
 		self.prod = None
@@ -174,13 +175,11 @@ class HarborApiChangesTests(unittest.TestCase):
 
 
 class PackageTests(unittest.TestCase):
-	def test_only_users_with_settings_see_and_use_it(self):
+	def test_it_is_in_settings_and_neither_clears_nor_is_turned_off_there(self):
 		manifest = json.loads((PLUGIN / "umbraco-package.json").read_text())
 		dashboard = next(item for item in manifest["extensions"] if item["alias"] == "VNS.Harbor.Changes")
-		self.assertEqual(dashboard["conditions"], [{"alias": "Umb.Condition.SectionAlias", "match": "Umb.Section.Settings"}])
+		self.assertIn({"alias": "Umb.Condition.SectionAlias", "match": "Umb.Section.Settings"}, dashboard["conditions"])
 		controller = (ROOT / "nuget/HarborChangesController.cs").read_text()
-		self.assertIn("AllowedSections.Contains(Umbraco.Cms.Core.Constants.Applications.Settings)", controller)
-		self.assertEqual(controller.count("if (!Allowed"), 2)
 		# Neither Clear nor turning Changes off from Umbraco
 		self.assertEqual(re.findall(r'\[Http(?:Get|Post)\("([^"]*)"\)\]', controller), ["", "versions", "file", "accept", "rollback"])
 

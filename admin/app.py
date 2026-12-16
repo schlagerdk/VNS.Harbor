@@ -5662,7 +5662,7 @@ LOCK_FILE = "locked.json"
 # An environment locked alone: locked.<main or its id>.json beside the site's
 ENV_LOCK_RE = re.compile(r"main|[a-z0-9][a-z0-9-]{0,62}")
 # What a locked site may still have done: only looking at it
-LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|custom-scripts|data-sync|config/[a-z]+)|publish/([^/]+))$")
+LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+)|publish/([^/]+))$")
 
 
 def site_lock(name):
@@ -5789,7 +5789,8 @@ def refuse_changing_locked_site():
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     found = LOCKED_PATHS.fullmatch(request.path)
-    if found and not is_admin():
+    if found and not is_admin() and not (request.path.endswith(("/backoffice-user", "/umbraco-access"))
+                                         and access.umbraco_access(me(), found.group(1), request.args.get("target") or "main")):
         return None
     name = found and (found.group(1) or found.group(2))
     if name and site_lock(name):
@@ -10266,6 +10267,12 @@ def harbor_modules():
     return System, harbor_settings, harbor_service
 
 
+def require_umbraco_access(site, environment):
+    """An administrator, or a user given Umbraco access, on an environment they see"""
+    if not access.umbraco_access(me(), site, environment):
+        abort(403, "You do not have access to do this here.")
+
+
 def backoffice_environment(site):
     """main, or the id of an environment of the site; the backoffice login is for a site on this server"""
     target = request.values.get("target") or "main"
@@ -10280,6 +10287,60 @@ def main_environment(site):
 
 
 # ---- The VNS.Harbor package's API (phase 9b): a site asks with its own token, and only about itself
+def harbor_user_route(path, **options):
+    """A call the site makes for one of its Umbraco users, at two addresses. Under user/ it names them
+    (X-Harbor-Umbraco-User), and Harbor decides what they may (umbraco_rights). Without user/ it is the call of a package
+    older than 18.4.0.10, which decided itself. An address of its own, so a newer package gets nothing from a Harbor that
+    would not check"""
+    def add(view):
+        # An endpoint each: with one, Flask sends the second address on to the first where both have defaults, and the
+        # package follows no redirect
+        app.add_url_rule(HARBOR_API + "user/" + path, endpoint=view.__name__ + "_user", view_func=view, **options)
+        app.add_url_rule(HARBOR_API + path, view_func=view, **options)
+        return view
+    return add
+
+
+def umbraco_rights():
+    """What the Umbraco user of this call may do in the site that asks (harbor/umbraco/access.py). An older package names no
+    user: it has what it always had, until access has been chosen for that environment, and from then on nothing"""
+    from harbor.core.system import System
+    from harbor.umbraco import access as umbraco_access
+    site, env = g.harbor_site
+    if request.path.startswith(HARBOR_API + "user/"):
+        return umbraco_access.rights(System(), site, env, request.headers.get("X-Harbor-Umbraco-User", ""))
+    return set() if umbraco_access.chosen(System(), site, env) else set(umbraco_access.RIGHTS)
+
+
+def umbraco_refused(right):
+    """None when the call's Umbraco user has the right, else the answer that says who gives it"""
+    return None if right in umbraco_rights() else error("You do not have access to that. A Harbor administrator gives it.", 403)
+
+
+def umbraco_may(rights):
+    """The rights as the dashboards ask for them: {sync: {see, history, settings, data}, changes: {see, accept}}"""
+    found = {}
+    for right in ("sync.see", "sync.history", "sync.settings", "sync.data", "changes.see", "changes.accept"):
+        part, name = right.split(".")
+        found.setdefault(part, {})[name] = right in rights
+    return found
+
+
+@app.route(HARBOR_API + "user/access")
+def harbor_api_access():
+    """What the Umbraco user may do: their tabs in the backoffice are shown by it"""
+    return jsonify(umbraco_may(umbraco_rights()))
+
+
+def harbor_api_for(items, rights):
+    """Destinations or sources with only the kinds the user may sync, those with none left out. All of them for one who
+    may see sync: what they may start is in access"""
+    if "sync.see" in rights:
+        return items
+    found = [{**item, "settings": item["settings"] and "sync.settings" in rights, "data": item["data"] if "sync.data" in rights else []} for item in items]
+    return [item for item in found if item["settings"] or item["data"]]
+
+
 def harbor_api_destinations(site, source):
     """Where the site may sync to: its other environments, with what Sync setup lets it send each"""
     root = os.path.join(WEB_ROOT, site)
@@ -10315,7 +10376,7 @@ def harbor_api_destinations(site, source):
     return found
 
 
-@app.route(HARBOR_API + "site")
+@harbor_user_route("site")
 def harbor_api_site():
     site, source = g.harbor_site
     if not os.path.isdir(os.path.join(WEB_ROOT, site)):
@@ -10325,15 +10386,21 @@ def harbor_api_site():
         name = main_environment(site)
     else:
         name = (parse_prod(os.path.join(WEB_ROOT, site), source) or {}).get("PROD_ENVIRONMENT") or source
+    rights = umbraco_rights()
+    if not any(right.startswith("sync.") for right in rights):
+        return jsonify(access=umbraco_may(rights), destinations=[], sources=[], recent=[])
     destinations = harbor_api_destinations(site, source)
     sources = harbor_api_sources(site, source)
+    # Whether the site takes part in a sync at all, told apart from what this user may
+    syncs = bool(destinations or sources)
+    destinations, sources = harbor_api_for(destinations, rights), harbor_api_for(sources, rights)
     try:
         add_sync_history(site, source, destinations, sources)
-        recent = recent_syncs(site, source, count=50)
+        recent = recent_syncs(site, source, count=50) if "sync.history" in rights else []
     except (ImportError, OSError, ValueError) as exc:
         app.logger.error("Sync history of %s could not be read: %s", site, exc)
         recent = []
-    return jsonify(site=site, environment=source, environment_name=name, setup=harbor_api_setup(site, source),
+    return jsonify(site=site, environment=source, environment_name=name, setup=harbor_api_setup(site, source), access=umbraco_may(rights), syncs=syncs,
                    destinations=destinations, sources=sources, recent=recent)
 
 
@@ -10538,7 +10605,7 @@ def harbor_api_setup(site, source):
             "receives": {"settings": own["settings_receive"] and source != "main", "data": data if own["receive"] else []}}
 
 
-@app.route(HARBOR_API + "sync", methods=["POST"])
+@harbor_user_route("sync", methods=["POST"])
 def harbor_api_sync():
     """Settings or data from this site to one of its environments: the same task as the admin's Sync"""
     site, source = g.harbor_site
@@ -10547,6 +10614,8 @@ def harbor_api_sync():
     allowed = {item["id"]: item for item in harbor_api_destinations(site, source)}
     if what not in ("settings", "data"):
         return error("Choose settings or data.", 400)
+    if refused := umbraco_refused("sync." + what):
+        return refused
     # all: every environment that may receive it from this site
     names = [item for item, found in allowed.items() if found["settings" if what == "settings" else "data"]] if destination == "all" else [destination]
     if destination == "all" and what == "data":
@@ -10583,6 +10652,8 @@ def harbor_api_diff_args():
     destination, what = request.args.get("destination") or "", request.args.get("what") or ""
     if what not in ("settings", "data"):
         abort(400, "Choose settings or data.")
+    if not {"sync.see", "sync." + what} & umbraco_rights():
+        abort(403, "You do not have access to that. A Harbor administrator gives it.")
     allowed = {item["id"]: item for item in harbor_api_destinations(site, source)}
     if destination not in allowed or not allowed[destination]["settings" if what == "settings" else "data"]:
         abort(403, "This site may not sync that there. Sync setup in Harbor decides.")
@@ -10599,7 +10670,7 @@ def sync_diff_files(system, named, source, destination, data):
     return saved.by(system, named, source, compare.differences(system, named, source, destination, data))
 
 
-@app.route(HARBOR_API + "sync-diff")
+@harbor_user_route("sync-diff")
 def harbor_api_sync_diff():
     """What a sync from this site would change on one of its environments, file by file, as the Sync dialog's What
     differs lists it (harbor/environments/compare.py)"""
@@ -10612,18 +10683,20 @@ def harbor_api_sync_diff():
         return jsonify(files=[], unknown=str(exc))
 
 
-@app.route(HARBOR_API + "sync-files")
+@harbor_user_route("sync-files")
 def harbor_api_sync_files():
     """The files a sync from or to this site changed (History in the dashboard): their names and states as it was sent,
     not what they held"""
     from harbor.core.system import System
     from harbor.environments import history
     site, source = g.harbor_site
+    if refused := umbraco_refused("sync.history"):
+        return refused
     found = history.files_of(System(), site, source, request.args.get("id") or "")
     return error("Unknown sync", 404) if found is None else jsonify(files=found)
 
 
-@app.route(HARBOR_API + "sync-diff/file")
+@harbor_user_route("sync-diff/file")
 def harbor_api_sync_diff_file():
     """One of those files, as the destination has it (before) and as this site has it (after)"""
     from harbor.environments import compare
@@ -10693,10 +10766,10 @@ UMBRACO_EDITS = re.compile(r"Views/[^/]+\.cshtml|Views/Partials/.+|wwwroot/(?:sc
 HARBOR_CHANGES = {"": "GET", "versions": "GET", "file": "GET", "accept": "POST", "rollback": "POST"}
 
 
-@app.route(HARBOR_API + "changes", defaults={"action": ""})
-@app.route(HARBOR_API + "changes/<action>", methods=["GET", "POST"])
+@harbor_user_route("changes", defaults={"action": ""})
+@harbor_user_route("changes/<action>", methods=["GET", "POST"])
 def harbor_api_changes(action):
-    """Changes as Harbor shows them, asked by the site's Umbraco for its users with access to Settings there: what
+    """Changes as Harbor shows them, asked by the site's Umbraco for a user who was given it: what
     changed in its folder, a file's versions and one of them, and Accept or Roll back of one file, by whom. Here, or
     on the server where the environment runs, through its Harbor"""
     site, source = g.harbor_site
@@ -10704,6 +10777,8 @@ def harbor_api_changes(action):
         return error("Unknown call", 404)
     if HARBOR_CHANGES[action] != request.method:
         return error("Not allowed", 405)
+    if refused := umbraco_refused("changes.see" if request.method == "GET" else "changes.accept"):
+        return refused
     if site == ADMIN_SITE or not os.path.isdir(os.path.join(WEB_ROOT, site)):
         return error("The site is not on this server", 404)
     sent = request.args if request.method == "GET" else request.get_json(silent=True)
@@ -10835,7 +10910,7 @@ def umbraco_ai_closed(site, env):
 
 
 def umbraco_ai_why(site, env):
-    """Why Harbor AI cannot be turned on in an environment's Umbraco, as Backoffice login… says it; nothing where it can.
+    """Why Harbor AI cannot be turned on in an environment's Umbraco, as Umbraco access… says it; nothing where it can.
     On another server it is that server's Harbor that has the AI, so it is asked whether it runs one"""
     closed = umbraco_ai_closed(site, env)
     if closed or umbraco_ai_folder(site, env):
@@ -10850,14 +10925,16 @@ def umbraco_ai_why(site, env):
 
 def umbraco_ai_user(site, env):
     """(the Harbor user, how) of the Umbraco user a site's call is for, or (None, ""). Asked of every call: the choice for
-    the environment, their session or link, and that the Harbor user still has AI there. The site's token alone gives
-    nobody AI"""
+    the environment, their session or link, or that it was given to them (harbor/umbraco/access.py), and that the Harbor
+    user still has AI there. The site's token alone gives nobody AI"""
     from harbor.core.system import System
-    from harbor.umbraco import ai
+    from harbor.umbraco import access as umbraco_access, ai
     there = umbraco_ai_there(site, env)
     if not there and not umbraco_ai_folder(site, env):
         return None, ""
     found = ai.who(System(), site, env, request.headers.get("X-Harbor-Umbraco-User", ""), request.headers.get("X-Harbor-Umbraco-Session", "")[:200])
+    if found is None and (given := umbraco_access.ai_user(System(), site, env, request.headers.get("X-Harbor-Umbraco-User", ""))):
+        found = {"user": given, "version": None, "how": "access"}
     user = access.find(cfg, found["user"]) if found else None
     # Their password changed (or they were signed out everywhere) since they came from Harbor: that session is over
     if user is None or (found["how"] == "session" and found["version"] != user.get("version", 1)) or not access.can(user, site, env, "ai"):
@@ -11037,9 +11114,11 @@ def harbor_api_ai(action):
     return api_ai_chat() if action == "chat" else api_ai_chats()
 
 
-@app.route(HARBOR_API + "task/<sid>")
+@harbor_user_route("task/<sid>")
 def harbor_api_task(sid):
     """A sync the site started: its steps so far, and how it ended"""
+    if not umbraco_rights() & {"sync.settings", "sync.data"}:
+        return error("You do not have access to that. A Harbor administrator gives it.", 403)
     with SESSIONS_LOCK:
         task = SESSIONS.get(sid)
     if task is None or getattr(task, "harbor_site", None) != g.harbor_site:
@@ -11229,9 +11308,9 @@ def api_site_permissions(name):
 def api_backoffice_login(name):
     """A one-time link that logs in to the site's backoffice as its chosen Umbraco user (the VNS.Harbor package), or
     no link when the site has none chosen: the Backend button then opens the backoffice's own login"""
-    require_admin()
     site = site_arg({"site": name})
     environment = backoffice_environment(site)
+    require_umbraco_access(site, environment)
     System, _, _ = harbor_modules()
     from harbor.core.system import Stop
     from harbor.umbraco import backoffice
@@ -11261,9 +11340,9 @@ def _harbor_site(name):
 def api_backoffice_user(name):
     """The Umbraco user the Backend button logs in as, and whether Harbor AI is in that Umbraco (ai: "", harbor or any).
     Saving it also connects the site to Harbor (vns-harbor.json)."""
-    require_admin()
     site = site_arg({"site": name})
     environment = backoffice_environment(site)
+    require_umbraco_access(site, environment)
     System, _, _ = harbor_modules()
     from harbor.core.system import Stop
     from harbor.umbraco import ai, backoffice
@@ -11271,8 +11350,7 @@ def api_backoffice_user(name):
     if request.method == "GET":
         why = umbraco_ai_why(site, environment)
         return jsonify(user=backoffice.backoffice_user(system, site, environment), package=backoffice.uses_package(system, _harbor_site(site)),
-                       ai={"offered": not why, "why": why, "mode": ai.mode(system, site, environment),
-                           "links": [{**item, "user": access.label(cfg, item["user"]) or "a removed user"} for item in ai.links(system, site, environment)]})
+                       ai={"offered": not why, "why": why, "mode": ai.mode(system, site, environment)})
     data = request.get_json(silent=True) or {}
     user = data.get("user", "")
     if not isinstance(user, str):
@@ -11280,6 +11358,8 @@ def api_backoffice_user(name):
     wanted = data.get("ai")
     if wanted is not None and wanted not in ("", *ai.MODES):
         abort(400, "Invalid choice")
+    if wanted and not is_admin():
+        return error("Only an administrator can do this.", 403)
     if wanted and wanted != ai.mode(system, site, environment) and (why := umbraco_ai_why(site, environment)):
         return error(why, 400)
     if wanted and not user.strip():
@@ -11287,11 +11367,17 @@ def api_backoffice_user(name):
     # Saving connects the site to this Harbor: never one managed from another server, which knows it and its token
     managing = managed_by(site)
     if managing:
-        return error(f"{site} is managed from {managing.get('host') or 'another server'}: set its Backoffice login there.", 400)
+        return error(f"{site} is managed from {managing.get('host') or 'another server'}: set its Umbraco access there.", 400)
     try:
         backoffice.set_backoffice_user(system, site, user.strip(), environment)
+        # Another login here than main's: main's user, given the same everywhere, has not that here any more
+        on_main = backoffice.backoffice_user(system, site, "main")
+        if environment != "main" and on_main and user.strip().casefold() != on_main.casefold():
+            from harbor.umbraco import access as umbraco_access
+            umbraco_access.part(system, site, "", on_main)
         if user.strip() and backoffice.uses_package(system, _harbor_site(site)):
-            backoffice.connect(system, site, environment, request.host_url.rstrip("/"))
+            # The address an administrator has Harbor open at; a user's request does not say where a site finds its Harbor
+            backoffice.connect(system, site, environment, request.host_url.rstrip("/") if is_admin() else "")
         # Without a user to log in as, nobody can come to it from Harbor: off
         wanted = wanted if user.strip() else ""
         if wanted is not None and wanted != ai.mode(system, site, environment):
@@ -11303,18 +11389,203 @@ def api_backoffice_user(name):
     return jsonify(ok=True)
 
 
-@app.route("/api/sites/<name>/umbraco-ai-link", methods=["DELETE"])
-def api_umbraco_ai_link(name):
-    """An Umbraco user no longer linked to a Harbor user (Harbor AI in Umbraco): closed to them at once"""
-    require_admin()
+def ai_works_for(user):
+    """Whether a user's AI can answer on this server: signed in to their own Claude, or on Harbor's. The right to AI alone
+    (a site they made has it) is not that"""
+    if access.ai_harbor(user):
+        return bool(ai_harbor_token())
+    return os.path.isfile(os.path.join(AI_DIR, re.sub(r"[^A-Za-z0-9_-]", "", str(user["id"])) or "admin", ".credentials.json"))
+
+
+def umbraco_ai_lenders(site, env):
+    """The Harbor users an Umbraco user can be given the AI of on an environment: those who have it there themselves, with a
+    Claude that answers (on another server its own Harbor knows that)"""
+    there = bool(umbraco_ai_there(site, env))
+    everyone = [access.find(cfg, user_id) for user_id in (access.ROOT, *(user["id"] for user in cfg.get("users", [])))]
+    found = [user for user in everyone if user and access.can(user, site, env, "ai") and (access.is_admin(user) if there else ai_works_for(user))]
+    # A user lends their own AI alone, and is not told who else there is
+    return found if is_admin() else [user for user in found if user["id"] == me()["id"]]
+
+
+def umbraco_access_save(system, site, environment, wanted, about=None):
+    """The access of an environment saved, with what changed in the log. about: only these users were chosen for, so the
+    others keep the AI they have by a login chosen before 1.6.18. Returns the users it changed"""
+    from harbor.umbraco import access as umbraco_access, ai
+    linked = [item["key"] for item in ai.links(system, site, environment)] if ai.mode(system, site, environment) == "any" else []
+    before, now = umbraco_access.set_users(system, site, environment, wanted)
+    for key in linked:
+        if (about is None or key in about) and not (now.get(key) or {}).get("ai"):
+            ai.unlink(system, site, environment, key)
+    where = site + (f" · {environment}" if environment != "main" else "")
+    changed = []
+    for key in {**before, **now}:
+        old, new = before.get(key) or {}, now.get(key) or {}
+        if (old.get("rights") or [], old.get("ai") or "") != (new.get("rights") or [], new.get("ai") or ""):
+            changed.append(key)
+            says = [*(new.get("rights") or []), *([f"AI as {access.label(cfg, new['ai']) or new['ai']}"] if new.get("ai") else [])]
+            audit(f"Umbraco access on {where}: {new.get('name') or old.get('name') or key} may {', '.join(says) if says else 'nothing'}")
+    return changed
+
+
+def umbraco_users_on(system, site, environments):
+    """The Umbraco users of several environments, asked at once: [(id, users, why not)]"""
+    from concurrent.futures import ThreadPoolExecutor
+    from harbor.core.system import CommandFailed, Stop
+    from harbor.umbraco import backoffice
+
+    def listed(target):
+        try:
+            return target, backoffice.umbraco_users(system, site, target), ""
+        except (Stop, CommandFailed, OSError, RuntimeError) as exc:
+            return target, [], str(exc) or "Its users could not be listed."
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(listed, environments))
+
+
+def umbraco_same_user(there, key, email):
+    """The same person among another environment's users: each has its own, found by their key, else by their email"""
+    email = str(email or "").strip().casefold()
+    found = [user for user in there if user["key"] == key] or [user for user in there if email and user["email"].casefold() == email]
+    return found[0] if len(found) == 1 else None
+
+
+@app.route("/api/sites/<name>/umbraco-access/elsewhere")
+def api_umbraco_access_elsewhere(name):
+    """On which of the site's other environments each user of this one is a user too: {key: [ids]}. Asked beside the
+    dialog, which does not wait for every environment to answer"""
     site = site_arg({"site": name})
     environment = backoffice_environment(site)
+    require_umbraco_access(site, environment)
+    # From the main site alone: an environment's dialog is that environment's
+    if environment != "main" or managed_by(site):
+        return jsonify(users={})
     from harbor.core.system import System
-    from harbor.umbraco import ai
-    if not ai.unlink(System(), site, environment, str((request.get_json(silent=True) or {}).get("key") or "")):
-        return error("That user is not linked any longer.", 404)
-    audit(f"Unlinked an Umbraco user from Harbor AI on {site}" + (f" · {environment}" if environment != "main" else ""))
-    return jsonify(ok=True)
+    others = [target for target in ("main", *target_ids(os.path.join(WEB_ROOT, site))) if target != environment and access.umbraco_access(me(), site, target)]
+    (_, here, _), *rest = umbraco_users_on(System(), site, [environment, *others])
+    return jsonify(users={user["key"]: [target for target, there, _ in rest if umbraco_same_user(there, user["key"], user["email"])] for user in here})
+
+
+def umbraco_access_everywhere(system, site, environment, people):
+    """What these users were given on an environment, given them on the site's others too: {key: {rights, ai, name, email}}.
+    Each environment has its own users, so they are found there by their key, else by their email; the others there keep
+    what they have. [{id, given: {key: their email there}, missing, refused, without_ai, why}], an environment each"""
+    from harbor.umbraco import access as umbraco_access
+    environments = ["main", *target_ids(os.path.join(WEB_ROOT, site))]
+    others = [target for target in environments if target != environment and access.umbraco_access(me(), site, target)]
+    results = []
+    for target, there, why in umbraco_users_on(system, site, others):
+        result = {"id": target, "given": {}, "missing": [], "refused": [], "without_ai": [], "why": why}
+        results.append(result)
+        if why:
+            continue
+        lenders = {user["id"] for user in umbraco_ai_lenders(site, target)} if any(item["ai"] for item in people.values()) and not umbraco_ai_why(site, target) else set()
+        wanted, about = dict(umbraco_access.users(system, site, target)), set()
+        for key, item in people.items():
+            found = umbraco_same_user(there, key, item.get("email"))
+            if not found:
+                result["missing"].append(item["name"])
+                continue
+            has = set((wanted.get(found["key"]) or {}).get("rights") or [])
+            if not is_admin() and not set(item["rights"]) - has <= access.umbraco_gives(me(), site, target, environments):
+                result["refused"].append(item["name"])
+                continue
+            lent = item["ai"] if item["ai"] in lenders else ""
+            if item["ai"] and not lent:
+                result["without_ai"].append(item["name"])
+            wanted[found["key"]] = {"rights": item["rights"], "ai": lent, "name": found["name"] or item["name"]}
+            about.add(found["key"])
+            result["given"][key] = found["email"] or found["login"]
+        if result["given"]:
+            umbraco_access_save(system, site, target, wanted, about)
+    return results
+
+
+def umbraco_syncs(site, environment):
+    """The sync rights there is something to use for on an environment, by Sync setup: none on a site that syncs nowhere.
+    On the main site those of every environment, as what is given there can be given on all of them"""
+    targets = ["main", *target_ids(os.path.join(WEB_ROOT, site))] if environment == "main" else [environment]
+    found = set()
+    for target in targets:
+        destinations = harbor_api_destinations(site, target)
+        if destinations or harbor_api_sources(site, target):
+            found |= {"sync.see", "sync.history"}
+        if any(item["settings"] for item in destinations):
+            found.add("sync.settings")
+        if any(item["data"] for item in destinations):
+            found.add("sync.data")
+    return found
+
+
+@app.route("/api/sites/<name>/umbraco-access", methods=["GET", "POST"])
+def api_umbraco_access(name):
+    """What each user of an environment's Umbraco may do with Harbor there (harbor/umbraco/access.py): the users as the site
+    lists them, and the choice saved; with everywhere, those users' on the site's other environments too. A
+    user given Umbraco access gives what they may do themselves (access.umbraco_gives), and their own AI"""
+    site = site_arg({"site": name})
+    environment = backoffice_environment(site)
+    require_umbraco_access(site, environment)
+    managing = managed_by(site)
+    if managing:
+        return error(f"{site} is managed from {managing.get('host') or 'another server'}: set its Umbraco access there.", 400)
+    from harbor.core.system import Stop, System
+    from harbor.umbraco import access as umbraco_access, ai, backoffice
+    system = System()
+    why = umbraco_ai_why(site, environment)
+    lenders = [] if why else umbraco_ai_lenders(site, environment)
+    # AI by any login (chosen before 1.6.18) gave it too: it is in the list, where it can be taken away
+    linked = {item["key"]: item["user"] for item in ai.links(system, site, environment)} if ai.mode(system, site, environment) == "any" else {}
+    admin = is_admin()
+    gives = set(umbraco_access.RIGHTS) if admin else access.umbraco_gives(me(), site, environment, target_ids(os.path.join(WEB_ROOT, site)))
+    # AI that is another Harbor user's: a user is told only that it is
+    shown_ai = lambda lent: lent if admin or not lent or lent == me()["id"] else "other"  # noqa: E731
+    if request.method == "GET":
+        # A user with AI here but no Claude to run it on is told what is missing; one without AI has nothing to give
+        sign_in = False
+        if not admin and not access.can(me(), site, environment, "ai"):
+            why = ""
+        elif not lenders and not why:
+            sign_in = not access.ai_harbor(me()) and not umbraco_ai_there(site, environment)
+            why = "Sign in to Claude to give your AI here." if sign_in else "Claude is not set up on this server." if access.ai_harbor(me()) else "No Harbor user has AI here."
+        given = umbraco_access.users(system, site, environment)
+        try:
+            users = backoffice.umbraco_users(system, site, environment)
+        except (Stop, OSError, RuntimeError) as exc:
+            return jsonify(users=[], why=str(exc) or "The site's users could not be listed.")
+        return jsonify(why="", gives=sorted(gives), syncs=sorted(umbraco_syncs(site, environment)), chosen=umbraco_access.chosen(system, site, environment),
+                       users=[{**user, "rights": (given.get(user["key"]) or {}).get("rights", []),
+                               "ai": shown_ai((given.get(user["key"]) or {}).get("ai") or linked.get(user["key"], "")),
+                               "everywhere": environment == "main" and (given.get(user["key"]) or {}).get("everywhere") is True,
+                               "follows": environment != "main" and bool(umbraco_access.follows(system, site, user["key"], user["email"]))} for user in users],
+                       ai={"why": why, "sign_in": sign_in, "me": me()["id"], "users": [{"id": user["id"], "name": access.label(cfg, user["id"])} for user in lenders]})
+    data = request.get_json(silent=True) or {}
+    sent, everywhere = data.get("users"), data.get("everywhere") or []
+    before = umbraco_access.users(system, site, environment)
+    if not isinstance(sent, dict) or not isinstance(everywhere, list) or any(not isinstance(key, str) or not isinstance(sent.get(key), dict) for key in everywhere):
+        return error("Send the users and what each may do.", 400)
+    try:
+        wanted = umbraco_access.clean({key: {**item, "everywhere": key in everywhere} if isinstance(item, dict) else item for key, item in sent.items()})
+    except ValueError as exc:
+        return error(str(exc), 400)
+    if everywhere and environment != "main":
+        return error("All environments are chosen for on the main site.", 400)
+    for key, item in wanted.items():
+        had = before.get(key) or {}
+        if item["ai"] == "other":
+            item["ai"] = had.get("ai") or linked.get(key) or ""
+        if not set(item["rights"]) - set(had.get("rights") or []) <= gives:
+            return error("You can only give what you may do yourself here.", 403)
+    may_lend = {user["id"] for user in lenders}
+    for key, item in wanted.items():
+        if item["ai"] and item["ai"] not in may_lend and item["ai"] not in ((before.get(key) or {}).get("ai"), linked.get(key)):
+            return error(why or "That Harbor user does not have AI on this site.", 400)
+    changed = umbraco_access_save(system, site, environment, wanted)
+    if environment != "main":
+        # Something else here than on main: they are no longer given the same everywhere
+        for key in changed:
+            umbraco_access.part(system, site, key, (sent.get(key) or {}).get("email"))
+    # One with nothing is taken off the others the same
+    people = {key: {**wanted[key], "name": wanted[key]["name"] or key, "email": sent[key].get("email")} for key in everywhere}
+    return jsonify(ok=True, elsewhere=umbraco_access_everywhere(system, site, environment, people) if people else [])
 
 
 @app.route("/api/sites/<name>/service")
@@ -12005,6 +12276,7 @@ def api_me():
                    manage_connections=admin or bool(user.get("manage_connections")),
                    # AI (phase 18): an administrator's always; a user's on the sites given AI; Solution AI an administrator's it is given to
                    ai_site=admin or any("ai" in (access.site_access(user, name) or {}).get("actions", []) for name in (user.get("sites") or {})),
+                   umbraco_access=access.umbraco_access(user),
                    ai_solution=access.ai_solution(user),
                    # Their AI on Harbor's Claude: no login of their own to sign in or out of, no terminal for it
                    ai_harbor=access.ai_harbor(user),
@@ -12296,7 +12568,7 @@ def hosts_nothing(user):
     if has_members():
         state = web_state()
         if state == "off" and not site_environments():
-            user.update(web=False, create_sites=False, sftp=False, sites={})
+            user.update(web=False, create_sites=False, umbraco_access=False, sftp=False, sites={})
         elif state != "on":
             user.update(create_sites=False)
         if not sql_connection_ids():

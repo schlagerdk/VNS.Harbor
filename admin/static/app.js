@@ -2225,11 +2225,11 @@ const iconPaths = {
 const ACTION_TONES = [
 	["gray", /^(Back|Cancel|Copy link)$/],
 	["red", /^(Delete|Remove|Stop|Clear|Reset|Turn off|Blocking|Purge|Drop|Cancel move)(?!\w)/],
-	["orange", /^(Restart|Reboot|Reload|Switch over|Take over)(?!\w)/],
+	["orange", /^(Restart|Reboot(?! needed)|Reload|Switch over|Take over)(?!\w)/],
 	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
 	["teal", /^(Check|Test|Measure|Send test|Send a test|Verify)(?!\w)/],
 	// Settings changed: gray for now, not purple (1.0.194, tried as fewer colours on a page)
-	["gray", /^(Change(?!s$)|Edit|Rename|Sync setup|Backoffice login|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
+	["gray", /^(Change(?!s$)|Edit|Rename|Sync setup|Umbraco access|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
 	// Moves or copies data: purple (1.0.194; pink before)
 	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
 	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup|Use on every server|Send to every server)/],
@@ -2263,7 +2263,7 @@ const buttonStyles = {
 	"Migrate…": ["server", "purple"],
 	"Check outdated": ["download", "amber"], "Restart": ["restart", "amber"], "Restart Apache": ["restart", "amber"],
 	"Stop": ["stop", "red"], "Clear logs": ["eraser", "gray"], "Clear log": ["eraser", "amber"], "Clear errors": ["eraser", "red"], "Run": ["play", "green"], "Logs": ["file", "gray"],
-	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Backoffice login…": ["key", "purple"], "Change bindings…": ["globe", "blue"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
+	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Umbraco access…": ["users", "purple"], "Change bindings…": ["globe", "blue"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
 	"Apache error logs": ["file", "teal"],
 	"Copy site": ["file", "blue"], "Convert to environment…": ["sync", "purple"], "Convert to main site…": ["sync", "purple"], "Lock": ["lock", "amber"], "Lock site": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
@@ -2829,7 +2829,7 @@ function backendButton(site, env, url, title) {
 }
 // A link to the backoffice that logs in as the Backend button does: the button, and the Backoffice link in the details
 function backofficeLogin(link, site, env, url) {
-	if (!currentUser.admin) return link;
+	if (!currentUser.umbraco_access) return link;
 	link.onclick = (event) => {
 		event.stopPropagation();
 		event.preventDefault();
@@ -2846,64 +2846,230 @@ function backofficeLogin(link, site, env, url) {
 	};
 	return link;
 }
-async function backofficeLoginDialog(site, env) {
+// What each user of an environment's Umbraco may do with Harbor there: the rights by part, each a chip that is on or off.
+// This environment's alone: what is given on Test is nothing on Production
+const UMBRACO_RIGHTS = [
+	["Sync", "sync", [["sync.see", "See", "See what is synced and what differs"], ["sync.history", "History", "See the syncs there were"], ["sync.settings", "Settings", "Sync settings"], ["sync.data", "Data", "Sync data"]], "Between environments"],
+	["Changes", "history", [["changes.see", "See", "See changes"], ["changes.accept", "Accept and roll back", "Accept a change, or roll a file back"]], "Views, css and scripts"],
+];
+async function umbracoAccessDialog(site, env) {
 	const target = isTarget(env) ? env.target : "main";
-	const url = `/api/sites/${encodeURIComponent(site.name)}/backoffice-user?target=${encodeURIComponent(target)}`;
-	const current = await api(url);
-	const field = el("input", { name: "user", value: current.user || "", placeholder: "name@example.com", spellcheck: false });
-	const ai = umbracoAiChoice(site, target, current, field, environmentLabel(site, env) === "Production");
-	openFormDialog({ icon: "key", title: `Backoffice login · ${environmentLabel(site, env)}`, ok: "Save",
-		text: current.package
-			? "The Backend button logs straight in as this Umbraco user, with a link that works once. Leave it empty to open the backoffice's own login."
-			: `${siteLabel(site)} does not have the VNS.Harbor package yet. Add it to the project and publish, then the Backend button can log straight in as this Umbraco user.`,
-		fields: [el("label", {}, "Umbraco user", field), ...(ai ? [ai.part] : umbracoAiWhy(current))],
+	const url = (what) => `/api/sites/${encodeURIComponent(site.name)}/${what}?target=${encodeURIComponent(target)}`;
+	const title = `Umbraco access · ${environmentLabel(site, env)}`;
+	// Which user the Backend button logs in as is Harbor's own to know: there also when the site cannot list its users
+	const got = await openLoadingDialog({ icon: "users", title, waiting: "Asking the site for its Umbraco users…" }, () => Promise.all([api(url("backoffice-user")), api(url("umbraco-access"))]));
+	if (!got) return;
+	delete formDialog.dataset.loading;
+	const [login, found] = got;
+	const loginOf = (user) => user.email || user.login || "";
+	const same = (one, other) => Boolean(one) && one.toLowerCase() === String(other || "").toLowerCase();
+	const isLogin = (user) => same(user.email, login.user) || same(user.login, login.user);
+	// The site's environments, which a user can be given the same on: from the main site alone, as an environment's dialog is
+	// that environment's
+	const others = target === "main" ? (site.environments || []).filter((each) => envKeyOf(each) !== "main") : [];
+	// As the Sign in… of AI's own window, and back here when it is done
+	const signIn = async () => {
+		formDialog.close();
+		const t = await openTask({ kind: "ai_login" }, { server: userServerOf(site.name) || site.harbor_server || serverContext || "", fixed: true });
+		if (t) t.afterTask = () => run(() => umbracoAccessDialog(site, env));
+	};
+	// A site with nothing to sync says what it takes, with the way there for one who may
+	const open = (text, show) => el("a", { href: "#", textContent: text, onclick: (event) => { event.preventDefault(); formDialog.close(); run(show); } });
+	const mayAdd = site.has_project && !site.locked && !site.env_locks?.main && canAnywhere(site, "create_env");
+	const noSync = () => hasProd(site)
+		? (allowedButton("Sync setup…", site, envKeyOf(env)) ? ["Not set up here. Choose what to sync in ", open("Sync setup", () => openDataSyncDialog(site, env)), "."] : ["Not set up here."])
+		: mayAdd ? [open("Add an environment", () => openCreateProdDialog(site)), " to sync settings and data with it."] : ["Possible when the site has one or more environments."];
+	// By name, whatever each has: a user stays where they were when their access or the Backend button's user changes
+	const called = (user) => user.name || user.email;
+	const rows = [...found.users].sort((a, b) => called(a).localeCompare(called(b)) || a.key.localeCompare(b.key)).map((user) => umbracoAccessRow(user, { ...found, signIn, noSync }, isLogin(user), () => {
+		// One user at a time
+		for (const other of rows) if (other.key !== user.key) other.leaveLogin();
+	}));
+	// Disabled in Umbraco: folded away under the others, as they cannot log in. Not the Backend button's user, where another
+	// is to be chosen
+	const away = rows.filter(({ user }) => user.state === "disabled" && !isLogin(user));
+	const here = rows.filter((row) => !away.includes(row));
+	const given = away.filter(({ user }) => user.rights.length || user.ai).length;
+	const disabled = el("details", { className: "changes-earlier changes-past umbraco-disabled", open: !here.length,
+		// Opened at the bottom of the list: into sight
+		ontoggle: () => { if (disabled.open && here.length && !filter.value.trim()) disabled.scrollIntoView({ block: "nearest" }); } },
+		el("summary", { title: "Users who are disabled in Umbraco and cannot log in" }, el("span", { className: "changes-past-open" }, svgIcon("user"), "Disabled",
+			el("span", { className: "changes-past-count", textContent: `${away.length} ${away.length === 1 ? "user" : "users"}${given ? `, ${given} with access` : ""}` }), svgIcon("chevron"))),
+		el("div", {}, ...away.map((row) => row.part)));
+	// The only one there is: nothing to choose between, so it is open
+	if ((here.length || rows.length) === 1) (here[0] || rows[0]).part.open = true;
+	const name = (id) => { const there = others.find((each) => envKeyOf(each) === id); return there ? environmentLabel(site, there) : id; };
+	// Where else each is a user: asked beside the dialog, as every environment is. Save for comes with the answer
+	if (!found.why && others.length) api(`/api/sites/${encodeURIComponent(site.name)}/umbraco-access/elsewhere?target=${encodeURIComponent(target)}`)
+		.then(({ users }) => { for (const row of rows) row.alsoOn((users[row.key] || []).map(name)); }, () => {});
+	const filter = el("input", { type: "search", placeholder: "Find a user, group or status", ariaLabel: "Find a user", spellcheck: false });
+	const none = el("p", { className: "hint", textContent: "No user matches.", hidden: true });
+	filter.addEventListener("input", () => {
+		for (const row of rows) row.part.hidden = !row.matches(filter.value);
+		none.hidden = rows.some((row) => !row.part.hidden);
+		// Open while what is searched for is in it
+		disabled.hidden = away.every((row) => row.part.hidden);
+		disabled.open = !here.length || Boolean(filter.value.trim()) && !disabled.hidden;
+	});
+	const hint = (text) => el("p", { className: "hint", textContent: text });
+	// A site that cannot list its users (an older package): the Backend button's user is typed
+	const field = el("input", { name: "user", value: login.user || "", placeholder: "name@example.com", spellcheck: false });
+	const before = found.why ? login.user || "" : loginOf(found.users.find(isLogin) || {});
+	openFormDialog({ icon: "users", title, ok: "Save", text: `Who the Backend button logs in as, and what each user may do with Harbor.${others.length ? " For this environment, unless you choose all for a user." : ""}`,
+		fields: found.why ? [el("label", {}, "The Backend button logs in as", field), hint("Leave it empty to open Umbraco's own login."),
+			el("div", { className: "umbraco-ai-why" }, svgIcon("users"), el("span", {}, el("strong", { textContent: "Its users cannot be listed" }), el("small", { textContent: found.why })))]
+			: [...(rows.length > 1 ? [filter] : []), el("div", { className: "umbraco-users" }, ...here.map((row) => row.part), ...(away.length ? [disabled] : [])), none,
+				hint("Nobody has anything until it is given here, Umbraco administrators neither."),
+				...(login.user && !before ? [hint(`The Backend button is set to ${login.user}, who is not a user here: choose another.`)] : []),
+				...(login.ai.mode === "harbor" ? [hint("AI with the Backend button alone, as it was chosen before, ends when you save: give the user AI here instead.")] : [])],
 		submit: async () => {
-			const user = field.value.trim();
-			await api(url, { json: { user, ...(ai ? { ai: user ? ai.chosen() : "" } : {}) } });
-			toast(user ? "The Backend button logs in as " + user : "The Backend button opens the login");
+			const everywhere = rows.filter((row) => row.everywhere());
+			const saved = found.why ? {} : await api(url("umbraco-access"), { json: { users: Object.fromEntries(rows.map((row) => [row.key, row.chosen()])), everywhere: everywhere.map((row) => row.key) } });
+			const after = found.why ? field.value.trim() : loginOf(rows.find((row) => row.isLogin())?.user || {});
+			// AI as it was turned on for the whole environment before is each user's own in the list, once that is saved
+			const ends = !found.why && Boolean(login.ai.mode);
+			if (after !== before || ends) await api(url("backoffice-user"), { json: { user: after === before ? login.user || "" : after, ...(ends ? { ai: "" } : {}) } });
+			const elsewhere = saved.elsewhere || [];
+			// The Backend button there too, when theirs is the one used here
+			const byLogin = everywhere.find((row) => row.isLogin());
+			const not = elsewhere.flatMap((each) => [...(each.why ? [`${name(each.id)}: ${each.why}`] : []),
+				...each.refused.map((who) => `${name(each.id)}: you may not give ${who} that there.`),
+				...each.without_ai.map((who) => `${name(each.id)}: ${who} was not given AI, which is not there for them.`)]);
+			for (const each of elsewhere) {
+				if (!byLogin || !each.given[byLogin.key]) continue;
+				try {
+					await api(`/api/sites/${encodeURIComponent(site.name)}/backoffice-user?target=${encodeURIComponent(each.id)}`, { json: { user: each.given[byLogin.key] } });
+				} catch (error) { not.push(`${name(each.id)}: the Backend button was not changed: ${error.message}`); }
+			}
+			toast(`Umbraco access is saved for ${[environmentLabel(site, env), ...elsewhere.filter((each) => Object.keys(each.given).length).map((each) => name(each.id))].join(", ")}`, "ok");
+			if (not.length) toast(`Not everywhere. ${not.join(" ")}`, "error");
 		} });
 }
-// Harbor AI in that Umbraco (phase 18): off, only for a login that came from Harbor, or also for the linked user's ordinary
-// login, with what that means; and who is linked, each with Unlink. Only where Harbor offers it (else why not, in its
-// place), and with a user to log in as. What it says follows what is chosen, and in Production that it is live
-const UMBRACO_AI = [["", "Off", "Not in Umbraco"], ["harbor", "Through Harbor", "With the Backend button"], ["any", "Any login", "As the linked user"]];
-const UMBRACO_AI_SAYS = {
-	harbor: "The Harbor AI tab is there for you when you open Umbraco with the Backend button, for up to 12 hours or until you log out. Other Umbraco users never see it.",
-	any: "Also when you log in to Umbraco itself, once you have opened it with the Backend button. Whoever can log in as that Umbraco user then has your AI on this site, also an administrator who resets its password: use a personal user with two-factor login.",
-};
-const umbracoAiWhy = (current) => current.package && current.ai?.why
-	? [el("div", { className: "umbraco-ai-why" }, svgIcon("sparkle"), el("span", {}, el("strong", { textContent: "Harbor AI in Umbraco is not available here" }), el("small", { textContent: current.ai.why })))] : [];
-function umbracoAiChoice(site, target, current, field, live) {
-	if (!current.package || !current.ai?.offered) return null;
-	const inputs = UMBRACO_AI.map(([value]) => el("input", { type: "radio", name: "umbraco_ai", value, checked: value === current.ai.mode }));
-	const chosen = () => inputs.find((input) => input.checked)?.value || "";
-	const says = el("p", { className: "hint" });
-	const linked = el("div", { className: "umbraco-ai-links" });
-	const part = el("div", { className: "samba-field umbraco-ai" }, el("span", { className: "samba-field-label", textContent: "Harbor AI in Umbraco" }),
-		el("div", { className: "samba-segments", role: "radiogroup", ariaLabel: "Harbor AI in Umbraco" }, ...UMBRACO_AI.map(([, title, sub], index) =>
-			el("label", { className: "samba-segment" }, inputs[index], el("strong", { textContent: title }), el("small", { textContent: sub })))), says, linked);
-	let links = current.ai.links || [];
+// Esc in a search field in a dialog: Safari keeps the key for the field, also when it is empty, and the dialog stayed open.
+// With text in it the text is cleared first, as in Harbor's other search fields; else the dialog closes as it does
+// by Esc elsewhere in it (one that is working refuses)
+document.addEventListener("keydown", (event) => {
+	if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !event.target.matches?.("dialog[open] input[type=search]")) return;
+	event.preventDefault();
+	const field = event.target;
+	if (field.value) {
+		field.value = "";
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+		return;
+	}
+	const dialog = field.closest("dialog");
+	if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+});
+// Whether a user can log in to Umbraco, as its own Users says it
+const UMBRACO_STATES = { active: ["Active", "state-active"], inactive: ["Inactive", "umbraco-locked"], disabled: ["Disabled", "env-missing"], locked: ["Locked out", "umbraco-locked"], invited: ["Invited", ""] };
+// What a user has, said as what they can do: which of settings and data they sync, and whether they only see
+function umbracoAccessSays(rights, ai) {
+	const has = (right) => rights.includes(right);
+	const sync = ["settings", "data"].filter((what) => has(`sync.${what}`));
+	const sees = [["see", "sync"], ["history", "history"]].filter(([right]) => has(`sync.${right}`)).map(([, what]) => what);
+	return [
+		...(sync.length ? [`Sync ${sync.join(" and ")}`] : sees.length ? [sees[0] === "history" ? "See sync history" : `See ${sees.join(" and ")}`] : []),
+		...(has("changes.accept") ? ["Accept changes"] : has("changes.see") ? ["See changes"] : []),
+		...(ai ? ["AI"] : []),
+	];
+}
+// One user: who they are and what they have in a line, opened to the chips it is chosen with
+function umbracoAccessRow(user, { ai, gives, syncs, signIn, noSync }, isLogin, onLogin) {
+	const segment = (input, text, title = "") => el("label", { className: "cf-segment", title }, input, el("span", { textContent: text }));
+	const segments = (label, role, ...parts) => el("div", { className: "cf-segments umbraco-segments", role, ariaLabel: label }, ...parts);
+	const rights = new Map(UMBRACO_RIGHTS.flatMap(([label, , items]) => items.map(([right, text, title]) => {
+		const input = el("input", { type: "checkbox", checked: user.rights.includes(right), ariaLabel: `${label}: ${title}` });
+		return [right, { input, part: segment(input, text, title) }];
+	})));
+	// What you may not give is not offered; what they have already can be taken away
+	// A sync the site is not set up for is not to choose: what they had of it is kept as it was
+	const unused = (right) => right.startsWith("sync.") && !syncs.includes(right);
+	for (const [right, { part }] of rights) part.hidden = unused(right) || (!gives.includes(right) && !user.rights.includes(right));
+	const on = (right) => rights.get(right).input.checked;
+	// A change is accepted by someone who sees it
+	rights.get("changes.accept").input.addEventListener("change", () => { if (on("changes.accept")) rights.get("changes.see").input.checked = true; });
+	rights.get("changes.see").input.addEventListener("change", () => { if (!on("changes.see")) rights.get("changes.accept").input.checked = false; });
+	// A sync is started by someone who sees it: there to choose once See is, where you may give them that
+	const seesSync = rights.get("sync.see");
+	const starts = ["sync.settings", "sync.data"].map((right) => rights.get(right)).filter(({ part }) => !part.hidden);
+	if (!seesSync.part.hidden) {
+		if (starts.some(({ input }) => input.checked)) seesSync.input.checked = true;
+		const follow = () => {
+			for (const { input, part } of starts) {
+				part.hidden = !seesSync.input.checked;
+				if (part.hidden) input.checked = false;
+			}
+		};
+		seesSync.input.addEventListener("change", () => {
+			follow();
+			// Also one that is not shown, as the site is not set up for it: it would be theirs again later
+			if (!seesSync.input.checked) for (const right of ["sync.settings", "sync.data"]) rights.get(right).input.checked = false;
+		});
+		follow();
+	}
+	const radio = (name, value, checked) => el("input", { type: "radio", name: `umbraco_${name}_${user.key}`, value, checked });
+	const login = { off: radio("login", "", !isLogin), input: radio("login", "on", isLogin) };
+	// AI runs as a Harbor user: you, or another who has AI here, by name where there is more than one
+	const lenders = [...ai.users, ...(user.ai && !ai.users.some((each) => each.id === user.ai) ? [{ id: user.ai, name: user.ai === "other" ? "Another Harbor user" : "A user without AI here" }] : [])];
+	const radios = lenders.map((each) => radio("ai", each.id, each.id === user.ai));
+	const lender = () => radios.find((each) => each.checked)?.value || "";
+	const whose = segments("Harbor AI", "radiogroup", segment(radio("ai", "", !user.ai), "Off"), ...lenders.map((each, index) => segment(radios[index], lenders.length > 1 ? each.name : "On")));
+	const uses = el("p", { className: "hint" });
+	const where = [["", "This environment"], ["all", "All environments"]].map(([value, text]) => ({ value, text, input: el("input", { type: "radio", name: `umbraco_where_${user.key}`, value, checked: Boolean(value) === Boolean(user.everywhere) }) }));
+	const everywhere = () => where[1].input.checked;
+	const alike = el("p", { className: "hint" });
+	// A part of it: its icon, name and what it is, its control where the others' begin, and what there is to say of it under
+	const line = (label, icon, about, control, ...notes) => el("div", { className: "umbraco-access-line", "data-part": icon }, el("span", { className: "umbraco-access-icon" }, svgIcon(icon)),
+		el("span", { className: "umbraco-access-part" }, el("strong", { textContent: label }), el("small", { textContent: about })), el("div", { className: "umbraco-access-control" }, control), ...notes);
+	const says = el("span", { className: "umbraco-access-has" });
+	const [state, stateTone] = UMBRACO_STATES[user.state] || UMBRACO_STATES.active;
+	const key = el("span", { className: "umbraco-access-login", title: "The Backend button logs in as this user" }, svgIcon("key"));
+	const saveFor = line("Save for", "server", "Where this counts", segments("Save for", "radiogroup", ...where.map(({ text, input }) => segment(input, text))), alike);
+	saveFor.hidden = true;
+	let also = [];
+	const settings = el("p", { className: "hint", textContent: "The tab is in Umbraco's Settings, which this user does not have." });
+	const part = el("details", { className: "changes-earlier umbraco-user" },
+		el("summary", {}, svgIcon("user"), el("span", { className: "changes-earlier-text" }, el("span", { className: "umbraco-user-name" }, el("strong", { textContent: user.name || user.email }), el("span", { className: `badge ${stateTone}`, textContent: state })),
+			el("small", { textContent: [user.email, user.groups.join(", ")].filter(Boolean).join(" · ") }),
+			...(user.last_login === null ? [] : [el("small", { textContent: user.last_login ? `Last login ${syncAgo(user.last_login)}` : "Has never logged in", title: user.last_login ? formatDate(user.last_login) : "" })])), key, says),
+		el("div", { className: "umbraco-access-body" },
+			// Not a user who cannot log in, but for the one chosen already, to leave it
+			...(user.follows ? [el("p", { className: "hint umbraco-follows", textContent: "Given with All environments on the main site. Change something here, and the main site goes back to This environment for them." })] : []),
+			...(user.active || isLogin ? [line("Login", "key", "With the Backend button", segments("Used by the Backend button", "radiogroup", segment(login.off, "Off"), segment(login.input, "On", "The Backend button in Harbor logs in as this user, with a link that works once")))] : []),
+			// Nothing to sync yet: that it can be is said to those who could give it
+			...(!syncs.length && gives.some((right) => right.startsWith("sync.")) ? [line("Sync", "sync", "Between environments", el("p", { className: "hint umbraco-access-missing" }, ...noSync()))] : []),
+			...UMBRACO_RIGHTS.filter(([, , items]) => items.some(([right]) => !rights.get(right).part.hidden)).map(([label, icon, items, about]) => line(label, icon, about, segments(label, "group", ...items.map(([right]) => rights.get(right).part)), ...(label === "Changes" ? [settings] : []))),
+			// A user without AI on the site has none to give: not shown. With it but no Claude, why says what is missing
+			...(!lenders.length && !ai.why && !currentUser.admin ? [] : [line("AI", "sparkle", "Claude in the backoffice", ...(lenders.length ? [whose, uses] : [el("p", { className: "hint umbraco-access-missing" }, ...(ai.sign_in
+				? [el("a", { href: "#", textContent: "Sign in to Claude", onclick: (event) => { event.preventDefault(); run(signIn); } }), " to give your AI here."]
+				: [ai.why || "No Harbor user has AI on this site."]))]))]),
+			saveFor));
 	const draw = () => {
-		part.hidden = !field.value.trim();
-		says.hidden = !chosen();
-		says.textContent = (UMBRACO_AI_SAYS[chosen()] || "") + (live ? " This is Production: what it changes is live at once." : "");
-		linked.hidden = !chosen() || !links.length;
-		linked.replaceChildren(...links.map((link) => {
-			const unlink = tonedButton("Unlink", "x", "red", () => run(() => busyClick(unlink, async () => {
-				await api(`/api/sites/${encodeURIComponent(site.name)}/umbraco-ai-link?target=${encodeURIComponent(target)}`, { method: "DELETE", json: { key: link.key } });
-				links = links.filter((each) => each !== link);
-				draw();
-				toast(`${link.name || "The Umbraco user"} no longer has Harbor AI there.`, "ok");
-			})));
-			unlink.classList.add("small");
-			return el("div", { className: "umbraco-ai-link" }, svgIcon("user"), el("span", {}, el("strong", { textContent: link.name || "Umbraco user" }),
-				el("small", { textContent: `Linked to ${link.user} in Harbor, ${formatDate(link.at * 1000)}` })), unlink);
-		}));
+		const parts = umbracoAccessSays([...rights.keys()].filter((right) => on(right) && !unused(right)), Boolean(lender()));
+		says.replaceChildren(...(parts.length ? parts : ["No access"]).map((text) => el("span", { textContent: text })));
+		says.classList.toggle("none", !parts.length);
+		key.hidden = !login.input.checked;
+		settings.hidden = !on("changes.see") || user.sections.some((section) => section.toLowerCase().replace("umb.section.", "") === "settings");
+		uses.hidden = !lender();
+		alike.hidden = !everywhere();
+		alike.textContent = `They get exactly this on ${also.length > 1 ? `${also.slice(0, -1).join(", ")} and ${also.at(-1)}` : also[0]} too${login.input.checked ? ", and the Backend button logs in as them there" : ""}.`;
+		const name = lenders.find((each) => each.id === lender())?.name || "";
+		uses.textContent = `They use ${lender() === ai.me ? "your" : name + "'s"} AI: the same chats, and the same rights on this site.`;
 	};
-	for (const input of inputs) input.addEventListener("change", draw);
-	field.addEventListener("input", draw);
+	login.input.addEventListener("change", () => { if (login.input.checked) onLogin(); });
+	// Opened: all of it into sight, or from its top where the list has not the height for it
+	part.addEventListener("toggle", () => {
+		const list = part.closest(".umbraco-users");
+		if (!part.open || !list) return;
+		const fits = part.offsetHeight <= Math.min(list.clientHeight, innerHeight * .6);
+		part.scrollIntoView({ block: fits ? "nearest" : "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+	});
+	part.addEventListener("change", draw);
 	draw();
-	return { part, chosen };
+	return { part, user, key: user.key, everywhere, alsoOn: (names) => { also = names; saveFor.hidden = !names.length; draw(); }, isLogin: () => login.input.checked, leaveLogin: () => { login.off.checked = true; draw(); },
+		// "active" is the state, not a part of Inactive
+		matches: (value) => matchesWords(searchWords(value), (word) => word === "active" ? state === "Active" : [user.name, user.email, ...user.groups, state].join(" ").toLowerCase().includes(word)),
+		chosen: () => ({ name: user.name || user.email, email: user.email, rights: [...rights.keys()].filter(on), ai: lender() }) };
 }
 const backofficeLink = (binding, asButton) => openLink(binding + "/umbraco", "https://" + binding + "/umbraco", "Umbraco backoffice", asButton);
 const siteLabel = (site) => site.display_name || site.name;
@@ -4234,11 +4400,11 @@ function envPanel(site, env) {
 	if (site.kind === "umbraco" && address.url) {
 		const backoffice = el("dd", { className: "meta-with-action" }, backofficeLogin(openLink((bindingLabel(env) || address.hostname) + "/umbraco", address.url + "umbraco", address.title), site, env, address.url + "umbraco"));
 		// Which Umbraco user the Backend button logs in as: beside the backoffice it is for, as a link at the right
-		// (an administrator's alone; not on a site managed from another server, where it is set)
-		if (currentUser.admin && !site.managed_by && backofficeLoginFits(site)) {
+		// (an administrator's, and a user's given Umbraco access; not on a site managed from another server, where it is set)
+		if (currentUser.umbraco_access && !site.managed_by && backofficeLoginFits(site)) {
 			// Its icon and colour are the button's own (decorate), shown as a link
-			backoffice.append(el("button", { type: "button", className: "meta-action", textContent: "Backoffice login…", title: "Which Umbraco user the Backend button logs in as",
-				onclick: () => run(() => backofficeLoginDialog(site, env)) }));
+			backoffice.append(el("button", { type: "button", className: "meta-action", textContent: "Umbraco access…", title: "Which Umbraco user the Backend button logs in as, and what each user may do with Harbor",
+				onclick: () => run(() => umbracoAccessDialog(site, env)) }));
 		}
 		meta.append(el("dt", { textContent: "Backoffice" }), backoffice);
 	}
@@ -4294,7 +4460,7 @@ function envPanel(site, env) {
 			if (server) meta.append(el("dt", { textContent: "Server" }), el("dd", { textContent: server, title: site.harbor_server ? `${server}: a member of this Harbor` : `${server}: this server` }));
 		}
 		const folder = el("dd", { className: "meta-with-action" }, el("span", { textContent: "/var/www/" + env.path }));
-		// A name that was a mistake: Rename… at the right of its folder, as Backoffice login… beside the backoffice (an
+		// A name that was a mistake: Rename… at the right of its folder, as Umbraco access… beside the backoffice (an
 		// administrator's; its environments are taken along)
 		if (currentUser.admin && !isTarget(env) && !site.admin && !site.managed_by) {
 			folder.append(el("button", { type: "button", className: "meta-action desktop-only", textContent: "Rename…", title: "Rename its folder, service and config",
@@ -4500,9 +4666,9 @@ function envPanel(site, env) {
 		}
 	}
 	// Each environment has its own Umbraco users, also one on another server or on Windows (its connection is written there)
-	// Not on a site managed from another server: its Backoffice login is set where it is managed, and saving it here
+	// Not on a site managed from another server: its Umbraco access is set where it is managed, and saving it here
 	// connected the site to this Harbor, which does not know it (aogtillon.dk lost its sync)
-	// Backoffice login… stands beside the backoffice in the list above (1.0.92)
+	// Umbraco access… stands beside the backoffice in the list above (1.0.92)
 	// A site published from a developer's machine, or any C# site that is only a build here (no project, not an
 	// environment of a site elsewhere): the script that sends it a new build
 	// Python and static sites too: their files are published the same way
@@ -13145,6 +13311,12 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 		// in its own Settings, the site here is On with it)
 		const othersOn = (item, env = null, via = null) => item.folders.some((folder) => item.on && folder.on && folder.env !== env)
 			|| remotesOf(item).some((remote) => remote.via !== via && remoteHistorySaid.get(remote.via + "|" + remote.env.folder)?.on === true);
+		// Whether any of them is off, also where the rest of the site is on: Off over the list finds it (one on another server
+		// as it said last)
+		const anyOff = (item) => item.folders.some((folder) => !(item.on && folder.on)) || remotesOf(item).some(({ env, via }) => {
+			const there = remoteHistorySaid.get(via + "|" + env.folder);
+			return there && !(there.on && there.folders.every((folder) => folder.on));
+		});
 		const siteOff = (item) => api(viaPath(server, "/api/history-sites"), { method: "PUT", json: { site: item.site, on: false } });
 		const setOn = async (item, on, folder = null) => {
 			const what = folder ? `${item.site} · ${folder.name}` : item.site;
@@ -13182,6 +13354,26 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					toast(clearedText(name, paths), "ok");
 					await redraw();
 				})));
+			button.classList.add("small");
+			return button;
+		};
+		// Clear all history…: a whole site's at once, its main site's and every environment's, here and on their own servers.
+		// One that does not answer keeps its history, and is named. names: those that have one now, said in the question
+		const clearAllButton = (item, names) => {
+			const button = tonedButton("Clear all history…", "trash", "red", () => run(async () => {
+				if (!(await ask({ title: `Clear all history of ${item.site}?`, input: false, danger: true, ok: "Clear all history",
+					message: `Every snapshot of ${names().join(", ")} goes, and with them each file's versions and what Changes lists. Where Changes is on, it starts again from the files as they are now. It cannot be undone.` }))) return;
+				await busyClick(button, async () => {
+					await historyCall(server, item.site, "")("clear");
+					const remotes = remotesOf(item);
+					const results = await Promise.allSettled(remotes.map(({ env, via }) => historyCall(via, env.folder, "")("clear")));
+					const failed = remotes.filter((_, index) => results[index].status === "rejected").map(({ env }) => env.binding || env.folder);
+					if (failed.length) toast(`Not cleared, as its server did not do it: ${failed.join(", ")}. The rest of ${item.site} is cleared.`, "error");
+					else toast(`All history of ${item.site} is cleared.`, "ok");
+					run(loadSites);
+					await redraw();
+				});
+			}));
 			button.classList.add("small");
 			return button;
 		};
@@ -13262,6 +13454,13 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 						group.dataset.kept = keptNow ? "1" : "";
 						const words = group.dataset.search.split(" ").filter((word) => word !== "history");
 						group.dataset.search = [...words, ...(keptNow ? ["history"] : [])].join(" ");
+						applyChangesFilter();
+					}
+					// And Off over the list, as it answers now
+					const offNow = !siteOn || anyOff(item);
+					if (group && (group.dataset.off === "1") !== offNow) {
+						group.dataset.off = offNow ? "1" : "";
+						group.dataset.search = [...group.dataset.search.split(" ").filter((word) => word !== "off"), ...(offNow ? ["off"] : [])].join(" ");
 						applyChangesFilter();
 					}
 					const size = withHistory.reduce((all, folder) => all + (folder.size || 0), 0);
@@ -13354,10 +13553,16 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			// when they answer). Nothing to say with no history yet: not "0 B"
 			const remoteSizes = new Map();
 			const total = el("span", { className: "changes-total" });
+			// Those with a history to clear, here and on other servers: Clear all history… is there for two or more (one has
+			// its own Clear history…)
+			const withHistory = () => [...entries.filter(({ folder }) => hasHistory(folder)).map(nameOf),
+				...remotesOf(item).filter(({ via }) => remoteSizes.get(via) > 0).map(({ env }) => env.binding || env.folder)];
+			const clearAll = clearAllButton(item, withHistory);
 			const showTotal = () => {
 				const here = item.folders.reduce((all, folder) => all + (hasHistory(folder) ? folder.size || 0 : 0), 0);
 				const there = [...remoteSizes.values()].reduce((all, size) => all + size, 0);
 				total.hidden = !(here + there);
+				clearAll.hidden = withHistory().length < 2;
 				total.textContent = here + there ? sizeText(here + there) : "";
 				total.title = there ? "What its histories take on the disk together, here and on its environments' servers (not what changed)"
 					: "What its histories here take on the disk together (not what changed)";
@@ -13368,15 +13573,16 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
 					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []), ...listedLockMarks(listed),
 					// What its histories take together, beside the site's own On | Off
-					el("span", { className: "export-site-action" }, ...(siteOn ? [settingsExclude(item)] : []), total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
+					el("span", { className: "export-site-action" }, ...(siteOn ? [settingsExclude(item)] : []), clearAll, total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
 			// "changes" finds those with something changed, here or in an environment on another server
 			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));
 			// "history": those with Clear history… shown, here or on another server (as it said last)
 			const kept = item.folders.some(hasHistory) || remoteKept.has(item.site);
-			// For the chips over the list: changed, a history kept, on or off
-			Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "" });
-			node.dataset.search = [item.site, kindLabel[kind], siteOn ? "on" : "off", ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
+			// For the chips over the list: changed, a history kept, on or off (both, where its environments differ)
+			const off = !siteOn || anyOff(item);
+			Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "", off: off ? "1" : "" });
+			node.dataset.search = [item.site, kindLabel[kind], ...(siteOn ? ["on"] : []), ...(off ? ["off"] : []), ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
 				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
@@ -13436,8 +13642,8 @@ let changesChip = keptFilter("changes", "all");
 const CHANGES_CHIPS = [
 	{ key: "changed", label: "With changes", test: (group) => group.dataset.changed === "1", always: true, attention: true, title: "Sites with files changed in their folder, here or in an environment on another server" },
 	{ key: "kept", label: "With history", test: (group) => group.dataset.kept === "1", title: "Sites with a history kept beyond its start (Clear history… on them)" },
-	{ key: "on", label: "On", test: (group) => group.dataset.on === "1", title: "Sites that keep a history of their files" },
-	{ key: "off", label: "Off", test: (group) => group.dataset.on !== "1", title: "Sites with Changes turned off" },
+	{ key: "on", label: "On", test: (group) => group.dataset.on === "1", pair: "off", title: "Sites with Changes on, for the site or one of its environments" },
+	{ key: "off", label: "Off", test: (group) => group.dataset.off === "1", pair: "on", title: "Sites with Changes turned off, for the site or one of its environments" },
 ];
 function applyChangesFilter() {
 	sitesChips($("#server-changes-list"), $("#changes-filter"), $("#changes-chips"), "changes-filter-none", CHANGES_CHIPS, changesChip,
@@ -13445,13 +13651,15 @@ function applyChangesFilter() {
 }
 // Chips over a list of sites in groups (Changes, Convert DB), as the overview's: All and how many sites each holds, with
 // the filter typed; one chosen shows those alone (clicked again, or All, every one). A chip is shown where it tells some
-// sites from the rest (always: whenever a site has it). Filters the list, and gives the chip chosen (All when it is gone)
+// sites from the rest (always: whenever a site has it; pair: whenever a site has it and one, the same or another, has the
+// other, so both are there or none). Filters the list, and gives the chip chosen (All when it is gone)
 function sitesChips(list, input, box, noneId, defs, chosen, choose) {
 	const words = searchWords(input.value);
 	const every = [...list.querySelectorAll(".convert-group")];
 	const groups = every.filter((group) => matchesWords(words, (word) => group.dataset.search.includes(word)));
+	const paired = (chip) => groups.some(chip.test) && groups.some(defs.find((other) => other.key === chip.pair).test);
 	const chips = [{ key: "all", label: "All", test: () => true }, ...defs].map((chip) => ({ ...chip, n: groups.filter(chip.test).length }))
-		.filter((chip) => chip.key === "all" || (chip.always ? chip.n > 0 : chip.n > 0 && chip.n < groups.length));
+		.filter((chip) => chip.key === "all" || (chip.pair ? paired(chip) : chip.always ? chip.n > 0 : chip.n > 0 && chip.n < groups.length));
 	const key = chips.some((chip) => chip.key === chosen) ? chosen : "all";
 	box.hidden = every.length <= 1 || chips.length <= 1;
 	box.replaceChildren(...chips.map((chip) => el("div", { className: "chip" + (chip.attention && chip.n ? " attention" : "") + (key === chip.key ? " active" : ""),
@@ -13949,6 +14157,7 @@ async function openUpdatesSettings() {
 	osUpdates = os;
 	harborAutoUpdate = auto;
 	drawUpdates();
+	showOsUpdates($('#server-updates-list [data-attention="os-updates"]'));
 }
 // How Harbor's own daily run ended last: said under its card
 function autoUpdateLast(last) {
@@ -14429,7 +14638,7 @@ function mailHealthPane({ name, data }) {
 			// Its updates and reboot are Mail's: there, with their buttons
 			...(data.open.reboot || data.open.updates ? [el("ul", { className: "health-open" }, el("li", {}, svgIcon(data.open.reboot ? "restart" : "shield"),
 				el("strong", { textContent: data.open.reboot ? "Reboot" : "Updates" }), el("span", { textContent: (data.open.reboot || data.open.updates).why }),
-				tonedButton("Mail", "mail", "blue", () => go("#mail"))))] : []),
+				tonedButton("Mail", "mail", "blue", () => openOsUpdates(name, true))))] : []),
 			healthHardware(name));
 	}
 	return el("div", { className: "health-servers health-mail" }, el("section", { className: "member-pane", "data-harbor-server": name },
@@ -14550,6 +14759,20 @@ function healthTiles(now, limits = {}, past = new Set()) {
 			el("small", { textContent: item.detail }));
 	});
 }
+// Where a server's OS updates are installed and it is rebooted, opened from Health and shown there: its Updates, or the
+// mail server's Status in Mail (Harbor does not run on it)
+let osUpdatesFocus = false;
+function openOsUpdates(server, mail = false) {
+	osUpdatesFocus = true;
+	if (mail) return go("#mail/status");
+	return server ? chooseServer(server, "#server/updates") : go("#server/updates");
+}
+// Once it is drawn: scrolled to with the blue ring, when it was opened from Health
+function showOsUpdates(node) {
+	if (!osUpdatesFocus || !node) return;
+	osUpdatesFocus = false;
+	ringTargets([node]);
+}
 // Health as a list: a server a line, its name and how it is, then each measure small beside it (its value and a thin bar,
 // the rest on hover), as far as the line goes. What is past its limit, and its VM's hardware rows, under it
 function healthLine(data, server, label) {
@@ -14570,11 +14793,19 @@ function healthLine(data, server, label) {
 			el("small", { className: "health-line-detail", textContent: item.detail }));
 	});
 	// Short, as there is little room: the numbers are in its measures, the whole of it under the pointer
-	const state = open.length === 1 ? el("span", { className: "tool-state bad", textContent: HEALTH_NAMES[open[0][0].split(":")[0]], title: open[0][1].why })
+	// Updates and a reboot are done elsewhere: a button there, in the badge's place when nothing else is wrong
+	const fixes = open.filter(([key]) => key === "updates" || key === "reboot");
+	const fix = fixes.length ? tonedButton(open.length === 1 ? HEALTH_NAMES[fixes[0][0]] : "Updates", fixes[0][0] === "reboot" ? "restart" : "shield", "amber", () => openOsUpdates(server, data.mail)) : null;
+	if (fix) {
+		fix.classList.add("small", "health-line-fix");
+		fix.title = fixes.map(([, item]) => item.why).join("\n");
+	}
+	const state = fix && open.length === 1 ? fix
+		: open.length === 1 ? el("span", { className: "tool-state bad", textContent: HEALTH_NAMES[open[0][0].split(":")[0]], title: open[0][1].why })
 		: open.length ? el("span", { className: "tool-state bad", textContent: `${open.length} alerts`, title: open.map(([, item]) => item.why).join("\n") })
 		: el("span", { className: "tool-state ok", textContent: "Fine" });
 	return el("div", { className: "health-line" },
-		el("div", { className: "health-line-row" }, el("span", { className: "health-line-who" }, head, state),
+		el("div", { className: "health-line-row" }, el("span", { className: "health-line-who" }, head, fix && fix !== state ? el("span", { className: "health-line-state" }, state, fix) : state),
 			el("div", { className: "health-line-measures", style: `--measures:${measures.length}` }, ...measures)),
 		healthHardware(server || pickedServer || ""));
 }
@@ -14807,7 +15038,7 @@ function healthCards(data, server = "") {
 		...(open.length ? [el("ul", { className: "health-open" }, ...open.map(([key, item]) => el("li", {}, svgIcon(key === "updates" ? "shield" : key === "reboot" ? "restart" : "alert"),
 			el("strong", { textContent: HEALTH_NAMES[key.split(":")[0]] + (key.startsWith("disk:") ? " " + key.slice(5) : "") }),
 			el("span", { textContent: item.why }), el("small", { textContent: "since " + formatDate(item.since * 1000) }),
-			...(key === "updates" || key === "reboot" ? [tonedButton("Updates", "download", "amber", () => server ? chooseServer(server, "#server/updates") : go("#server/updates"))] : []))))] : []),
+			...(key === "updates" || key === "reboot" ? [tonedButton("Updates", "download", "amber", () => openOsUpdates(server))] : []))))] : []),
 		...(data.installed ? [] : [el("p", { className: "server-action-note", textContent: "Nothing samples it yet: Harbor's next update installs the job, or save Server health under Notifications." })]),
 		healthHardware(server || pickedServer || ""));
 	const charts = el("section", { className: "tool-card tool-card-wide tone-purple health-charts" },
@@ -19237,7 +19468,9 @@ async function mailServerHealth(box, note) {
 						if (!await ask({ title: `Reboot ${found.server}?`, message: `The mail server reboots: mail waits at its senders for the minute or two it is away, and mailcow's containers start again with Docker.`, input: false, ok: "Reboot" })) return;
 						afterServers(await runServers({ action: "mail_reboot", name: found.server }), () => run(showMailStatus));
 					})] : []))));
+		showOsUpdates(box.querySelector(".mail-update-row"));
 	} catch (failure) {
+		osUpdatesFocus = false;
 		box.replaceChildren(el("p", { className: "muted relay-none", textContent: failure.message }));
 	}
 }
@@ -22194,7 +22427,7 @@ function userChips(user) {
 	const partsOn = (access) => [access?.web && "Web", access?.sql && "SQL"].filter(Boolean).join(", ") || "Nothing yet";
 	const chips = [
 		...(user.web ? [chip("globe", "blue", "Web", plural(count(user.sites), "site") + (user.create_sites ? " · makes" : ""),
-			`Web Server: ${Object.keys(user.sites || {}).join(", ") || "no site yet"}${user.create_sites ? "; may make sites" : ""}`)] : []),
+			`Web Server: ${Object.keys(user.sites || {}).join(", ") || "no site yet"}${user.create_sites ? "; may make sites" : ""}${user.umbraco_access ? "; Umbraco access" : ""}`)] : []),
 		...(user.sql ? [chip("database", "purple", "SQL", plural(count(user.connections), "connection"),
 			`SQL Server: ${plural(count(user.connections), "connection")}${user.manage_connections ? "; may add connections" : ""}`)] : []),
 		...(user.ai_solution ? [chip("sparkle", "blue", "AI", "Solution AI", "Solution AI: Claude over the sites they have AI on, as them")] : []),
@@ -22836,6 +23069,7 @@ function fillUserAccess(access, owner, asTemplate = false) {
 	// A new user has nothing chosen: each part is turned on as it is wanted
 	userForm.web.checked = Boolean(access?.web);
 	userForm.create_sites.checked = Boolean(access?.create_sites);
+	userForm.umbraco_access.checked = Boolean(access?.umbraco_access);
 	// On a member: whether it hosts their environments (a master hosts nothing, so not asked there)
 	userForm.create_envs.checked = Boolean(access?.create_envs);
 	$("#user-create-envs").hidden = !userServer;
@@ -22950,7 +23184,7 @@ userForm.addEventListener("change", (event) => {
 	if (!$("#user-servers").hidden && event.target.type !== "text" && event.target.type !== "search") drawUserServers(userForm.dataset.mode === "template");
 });
 // What of a user's access is a server's own (not who they are, nor Cloudflare's)
-const SERVER_ACCESS = ["web", "create_sites", "create_envs", "sftp", "sql", "manage_connections", "connection_engines", "sites", "connections", "limits"];
+const SERVER_ACCESS = ["web", "create_sites", "create_envs", "umbraco_access", "sftp", "sql", "manage_connections", "connection_engines", "sites", "connections", "limits"];
 const serverAccess = (access) => Object.fromEntries(SERVER_ACCESS.filter((key) => key in access).map((key) => [key, access[key]]));
 // A template's rules for each site a user is given: what they may do there, and whether environments added later follow
 function templateSiteRules(rules) {
@@ -22988,7 +23222,7 @@ function templateSqlRules(rules) {
 }
 // A template's parts on the server the window shows: what a user made from it has there
 function templateServerParts() {
-	return { web: userForm.web.checked, create_sites: userForm.create_sites.checked, create_envs: userForm.create_envs.checked, sftp: userForm.sftp.checked,
+	return { web: userForm.web.checked, create_sites: userForm.create_sites.checked, create_envs: userForm.create_envs.checked, umbraco_access: userForm.umbraco_access.checked, sftp: userForm.sftp.checked,
 		sql: userForm.sql.checked, manage_connections: userForm.manage_connections.checked, connection_engines: connectionEngines(), limits: userLimits() };
 }
 // What the template window gives: the parts and limits here and on each member, Cloudflare, and the rules for each
@@ -23001,7 +23235,7 @@ function templateAccess() {
 		simply_parts: [...userForm.querySelectorAll("input[name=simply_part]:checked")].map((box) => box.value),
 		site_rules: $("#template-site-rules").firstChild.read(), sql_rules: $("#template-sql-rules").firstChild.read(), servers };
 }
-const TEMPLATE_PARTS = ["web", "create_sites", "create_envs", "sftp", "sql", "manage_connections", "connection_engines", "limits"];
+const TEMPLATE_PARTS = ["web", "create_sites", "create_envs", "umbraco_access", "sftp", "sql", "manage_connections", "connection_engines", "limits"];
 const pickParts = (parts) => Object.fromEntries(TEMPLATE_PARTS.filter((key) => key in parts).map((key) => [key, parts[key]]));
 function showUserScope() {
 	const admin = userForm.role.value === "admin";
@@ -23175,7 +23409,7 @@ function userAccess() {
 		const grant = row.collect();
 		if (grant) connections[(userServerData[userServer] || usersData).connections[index].id] = grant;
 	});
-	return { role: userForm.role.value, web: userForm.web.checked, create_sites: userForm.create_sites.checked, create_envs: userServer ? userForm.create_envs.checked : false, sql: userForm.sql.checked,
+	return { role: userForm.role.value, web: userForm.web.checked, create_sites: userForm.create_sites.checked, create_envs: userServer ? userForm.create_envs.checked : false, umbraco_access: userForm.umbraco_access.checked, sql: userForm.sql.checked,
 		manage_connections: userForm.manage_connections.checked, connection_engines: connectionEngines(), sites, connections, sftp: userForm.sftp.checked, limits: userLimits(),
 		dns: userForm.dns.checked, dns_domains: [...userForm.querySelectorAll("input[name=dns_domain]:checked")].map((box) => box.value),
 		mail: userForm.mail.checked, mail_domains: userMailDomains(),
@@ -23248,7 +23482,7 @@ function saveUserForm(close) {
 		// This server keeping its sites: no new one made here, as on a member so set
 		const own = currentUser.hosts_sites && currentUser.takes_sites === false ? { ...mine, create_sites: false, create_envs: false } : mine;
 		// On a member that hosts no sites, no Web Server is kept (its part is not shown there)
-		const noWeb = (name, access) => (currentUser.members_no_web || []).includes(name) ? { ...access, web: false, create_sites: false, create_envs: false, sftp: false, sites: {} }
+		const noWeb = (name, access) => (currentUser.members_no_web || []).includes(name) ? { ...access, web: false, create_sites: false, create_envs: false, umbraco_access: false, sftp: false, sites: {} }
 			: (currentUser.members_closed || []).includes(name) ? { ...access, create_sites: false, create_envs: false } : access;
 		const servers = Object.fromEntries(Object.entries(userDrafts).filter(([name]) => name).map(([name, access]) => [name, serverAccess(noWeb(name, access))]));
 		const body = { username: userForm.elements.handle.value.trim(), name: userForm.elements.name.value.trim(), email: userForm.email.value.trim(), disabled: userForm.disabled.checked,
@@ -23577,7 +23811,10 @@ function attentionTargets(tab, keys) {
 }
 function focusAttention(tab) {
 	const targets = attentionTargets(tab, attentionFound[tab]?.focus || []);
-	if (!targets.length) return;
+	if (targets.length) ringTargets(targets);
+}
+// Scrolled to, each with the blue ring for a moment
+function ringTargets(targets) {
 	requestAnimationFrame(() => {
 		targets[0].scrollIntoView({ block: "center", behavior: "smooth" });
 		for (const item of targets) {
@@ -25081,10 +25318,24 @@ function aiInline(text) {
 			: piece.length > 4 && piece.startsWith("**") && piece.endsWith("**") ? el("strong", { textContent: piece.slice(2, -2) })
 				: document.createTextNode(piece));
 }
+// A code block with its Copy at the top right (in the middle of a single line), which stays there while a long line is scrolled sideways
+function aiCode(text) {
+	const button = el("button", { type: "button", className: "dns-copy ai-copy", title: "Copy", ariaLabel: "Copy" }, svgIcon("copy"));
+	button.onclick = () => run(async () => {
+		// Copied from inside the chat, so it works in its dialog too
+		await copyText(text, button.parentElement);
+		button.classList.add("copied");
+		button.replaceChildren(svgIcon("check"));
+		setTimeout(() => { button.classList.remove("copied"); button.replaceChildren(svgIcon("copy")); }, 1200);
+	});
+	// Room for the button after the first line alone, which it is beside: the other lines have the whole width
+	const end = (text + "\n").indexOf("\n");
+	return el("div", { className: text.includes("\n") ? "ai-code" : "ai-code one" }, el("pre", {}, el("code", {}, text.slice(0, end), el("span", { className: "ai-copy-room", ariaHidden: "true" }), text.slice(end))), button);
+}
 function aiMarkdown(text) {
 	const box = el("div", { className: "ai-text" });
 	String(text).split(/^```[^\n]*\n?/m).forEach((part, index) => {
-		if (index % 2) return box.append(el("pre", {}, el("code", { textContent: part.replace(/\n$/, "") })));
+		if (index % 2) return box.append(aiCode(part.replace(/\n$/, "")));
 		// Each run of lines a paragraph, a list (- or 1.) or a heading of its own: a list straight under a line of words
 		// (**What I did:** and its points) is a list, not words with dashes
 		const item = /^\s*(?:[-*]|\d+\.)\s+/;
@@ -25929,7 +26180,7 @@ function releaseVersion(name) {
 	return String(name || "").split("-")[0].split(".").map((part) => parseInt(part, 10) || 0);
 }
 
-// Backoffice login needs the VNS.Harbor package, which needs Umbraco 18.3.1 or later: a site with an older Umbraco does
+// Umbraco access needs the VNS.Harbor package, which needs Umbraco 18.3.1 or later: a site with an older Umbraco does
 // not get the button, unless it has the package already
 const UMBRACO_FOR_PACKAGE = [18, 3, 1];
 function backofficeLoginFits(site) {
