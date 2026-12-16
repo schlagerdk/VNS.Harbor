@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.24] - Unreleased
+
+### Changed
+- Settings, Packages: a site that stays on an older version than nuget.org's newest says why beside it: it has the newest for its Umbraco or .NET, or the newest is a new major version.
+- Settings, Packages: where every site behind is locked, it says to unlock the site to update it, in place of the button that was missing.
+
+### Fixed
+- Harbor Master: after a member's own settings had been open, its pages took every member for one that hosts sites, until they were loaded again. Settings, Packages offered Copy to a server with SQL Server only.
+
 ## [1.6.23] - 2026-12-16
 
 ### Added

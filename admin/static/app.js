@@ -1013,6 +1013,9 @@ async function api(url, options = {}) {
 		if (mine.admin && serverContext) {
 			const there = await apiCall(`/api/via/${encodeURIComponent(serverContext)}/me`, {});
 			return { ...there, id: mine.id, username: mine.username, name: mine.name, master: mine.master, members: mine.members, member_hosts: mine.member_hosts,
+				// Which of them host no sites or keep theirs: a member knows none, and back on the master's pages a SQL server
+				// was taken for one with sites
+				members_no_web: mine.members_no_web, members_closed: mine.members_closed,
 				// The member's own: it is a member (Servers there makes no members)
 				member_of: there.member_of, server_home: mine.server_me,
 				header: mine.header, dns: mine.dns, dns_account: mine.dns_account, dns_domains: mine.dns_domains, cloudflare_parts: mine.cloudflare_parts,
@@ -24548,6 +24551,9 @@ function packageOnOff(label, on, titles, change) {
 // The sites that have a package, each opened with a click, with a note of its own (the version it has)
 const packageSites = (sites, servers) => el("li", { className: "package-used" }, ...sites.map(({ site, server, note }) => el("span", {}, el("button", { type: "button", className: "usage-open", textContent: site,
 	title: `Open ${site}` + (servers.length > 1 ? ` on ${server || ownServerName()}` : ""), onclick: () => go(siteLink(site)) }), ...(note ? [el("small", { textContent: note })] : []))));
+// Why a site stays on the version it has, beside it: what it is the newest for, or the new major version that is a choice
+const heldBack = ({ newest, why, umbraco, framework }) => why === "major" ? `${newest} is a new major version`
+	: `newest for ${why === "umbraco" ? "Umbraco " + umbraco.split(".").slice(0, 2).join(".") : framework.replace(/^net(\d+)(\.0)?/, ".NET $1")}`;
 const packageFacts = (item) => [item.umbraco ? `Umbraco ${item.umbraco}` : "", (item.framework || "").replace(/\bnet(\d)/g, ".NET $1")].filter(Boolean).join(" · ");
 // What nuget.org has of a package, kept a while so the page drawn again does not ask again
 const onlinePackages = new Map();
@@ -24614,8 +24620,9 @@ function packageLine(item, servers, following) {
 		rows.push(row, ...(version.sites.length ? [packageSites(version.sites, servers)] : []));
 	}
 	const actions = [];
+	let usesRow = null;
 	if (!uploaded) {
-		if (item.uses.length) rows.push(packageSites(item.uses.map((use) => ({ ...use, note: use.version })), servers));
+		if (item.uses.length) rows.push(usesRow = packageSites(item.uses.map((use) => ({ ...use, note: use.version })), servers));
 		const missing = servers.filter((server) => !there.includes(server));
 		if (missing.length) actions.push(copyToButton(missing, "Not chosen on",
 			() => packagesDo(missing, (server) => api(viaPath(server, packagePath(item.name)), { method: "PUT", json: { online: true, new_sites: item.newSites !== false, auto: item.auto === true } }))));
@@ -24649,7 +24656,8 @@ function packageLine(item, servers, following) {
 		states.prepend(badge(`${sites.length} behind`, "package-used-by waits", "Sites with an older version than the newest that fits them"));
 		entry.dataset.search += " behind";
 		list.prepend(toolRow("Behind", sites.map((site) => `${site.site} ${site.current} → ${site.latest}` + (site.locked ? " (locked)" : "")).join(", "),
-			{ full: true, on: false, action: open.length ? tonedButton(open.length === 1 ? "Update 1 site…" : `Update ${open.length} sites…`, "download", "green", () => updateBehind(item, open, locked)) : null }));
+			{ full: true, on: false, action: open.length ? tonedButton(open.length === 1 ? "Update 1 site…" : `Update ${open.length} sites…`, "download", "green", () => updateBehind(item, open, locked))
+				: el("span", { className: "pkg-locked" }, svgIcon("lock"), el("span", { textContent: locked === 1 ? "Locked: unlock the site to update it" : "All locked: unlock a site to update it" })) }));
 		applyPackagesFilter();
 	};
 	if (fixed) behind(following.behind);
@@ -24664,8 +24672,15 @@ function packageLine(item, servers, following) {
 			{ full: true, action: free.length ? tonedButton("Add to sites…", "plus", "green", () => addToSites(item, free, servers)) : null }));
 	};
 	Promise.all(there.map((server) => api(viaPath(server, packagePath(item.name, "behind"))).then((answer) => ({ sites: answer.behind.map((site) => ({ ...site, server })), known: !answer.failed.length,
-		lacking: answer.lacking.map((site) => ({ ...site, server })), lackingKnown: !answer.lacking_failed.length }), () => ({ sites: [], known: false, lacking: [], lackingKnown: false })))).then((found) => {
+		// held: not from a Harbor before 1.6.24
+		held: (answer.held || []).map((site) => ({ ...site, server })), lacking: answer.lacking.map((site) => ({ ...site, server })), lackingKnown: !answer.lacking_failed.length }),
+	() => ({ sites: [], known: false, held: [], lacking: [], lackingKnown: false })))).then((found) => {
 		if (!fixed) behind(found.flatMap((each) => each.sites), found.every((each) => each.known));
+		const held = found.flatMap((each) => each.held);
+		if (usesRow && held.length) usesRow.replaceWith(usesRow = packageSites(item.uses.map((use) => {
+			const why = held.find((site) => site.site === use.site && site.server === use.server);
+			return { ...use, note: use.version + (why ? ` · ${heldBack(why)}` : "") };
+		}), servers));
 		lacking(found.flatMap((each) => each.lacking), found.every((each) => each.lackingKnown));
 	});
 	return entry;

@@ -131,6 +131,22 @@ def version_for(name, umbraco="", framework="", major=None, online=True, folder=
 	return newest(name, umbraco, framework, major) if online else ""
 
 
+def held_back(name, current, umbraco="", framework=""):
+	"""Why a site that has the newest version that fits within its major version is not on nuget.org's newest:
+	{newest, why}, why being "major" (it fits, but a new major version is a choice), "umbraco" or "framework" (it is for a
+	newer one than the site's). None when it is on the newest"""
+	package = next(stable(name), None)
+	if not package or version_key(package["version"]) <= version_key(current):
+		return None
+	fitting = newest(name, umbraco, framework)
+	if fitting and version_key(fitting) > version_key(current):
+		return {"newest": fitting, "why": "major"}
+	needs = umbraco_needs(name, package)
+	if umbraco and any(not local.in_range(versions, umbraco) for versions in needs):
+		return {"newest": package["version"], "why": "umbraco"}
+	return {"newest": package["version"], "why": "framework"}
+
+
 def for_project(project, folder=local.FEED, settings=local.SETTINGS):
 	"""Every package in Settings, Packages that the project lacks, with the version it gets: [{name, version}], "" when none
 	fits and None when nuget.org could not be asked. Several are asked of at once"""

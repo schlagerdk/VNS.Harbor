@@ -32,6 +32,7 @@ NUGET = {
 	                     (("17.0.4", "net10.0"), ("18.3.5", "net10.0"), ("18.4.0", "net10.0"), ("19.0.1", "net11.0"))],
 	"usync.core": [entry(version, {framework: {"Umbraco.Cms.Web.Website": f"[{umbraco}, )"}}) for version, framework, umbraco in
 	               (("17.0.4", "net10.0", "17.0.0"), ("18.3.5", "net10.0", "18.3.0"), ("18.4.0", "net10.0", "18.4.0"), ("19.0.1", "net11.0", "19.0.0"))],
+	"shop.net": [entry("4.0.0", {"net8.0": {}}, name="Shop.Net"), entry("5.0.0", {"net10.0": {}}, name="Shop.Net")],
 	# Needs no Umbraco: for any site on its .NET
 	"shop.plain": [entry("4.0.0", {"net8.0": {"Serilog": "[4.0.0, )"}}, name="Shop.Plain")],
 	"vns.umbraco": [entry("18.3.3.1", {"net10.0": {"Umbraco.Cms.Web.Website": "[18.3.2, )"}}, name="VNS.Umbraco"), entry("18.4.0", {"net10.0": {"Umbraco.Cms.Web.Website": "[18.4.0, )"}}, name="VNS.Umbraco")],
@@ -224,6 +225,17 @@ class AutoUpdateTests(Case):
 		self.assertNotEqual(without.read_text(), before)
 		self.assertIn('Include="VNS.Harbor" Version="18.4.0.11"', without.read_text())
 		self.assertIn(("b.dk", "", "18.4.0.11"), [(item["site"], item["from"], item["to"]) for item in auto_packages.read_state(self.system)["waiting"]])
+
+	def test_why_a_site_stays_on_the_version_it_has(self):
+		# Umbraco too old for the newest, its .NET too old, a new major version that fits, the newest, and one that is behind
+		for site, packages, umbraco, framework in (("a.dk", {"uSync": "18.4.0"}, "18.4.0", "net10.0"), ("b.dk", {"Shop.Net": "4.0.0"}, "18.4.0", "net8.0"), ("c.dk", {"Shop.Net": "4.0.0"}, "18.4.0", "net10.0"),
+		                                           ("d.dk", {"Shop.Net": "5.0.0"}, "18.4.0", "net10.0"), ("e.dk", {"uSync": "18.3.5"}, "18.4.0", "net10.0")):
+			self.site(site, packages, umbraco, framework)
+		for name in ("uSync", "Shop.Net"):
+			local_packages.choose(name, self.settings, self.feed, online=True)
+		held = lambda name: [(item["site"], item["newest"], item["why"]) for item in auto_packages.held_back(self.system, name)]
+		self.assertEqual(held("uSync"), [("a.dk", "19.0.1", "umbraco")])
+		self.assertEqual(held("Shop.Net"), [("b.dk", "5.0.0", "framework"), ("c.dk", "5.0.0", "major")])
 
 	def test_listed_for_a_sites_add_package(self):
 		project = self.site("a.dk", {"VNS.Umbraco": "18.3.3"})

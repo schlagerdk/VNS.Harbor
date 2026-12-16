@@ -191,6 +191,24 @@ console.log(JSON.stringify(["vns", "auto", "blog", "!usync", "nothing", ""].map(
         self.assertEqual(found, [[1, True], [1, True], [1, True], [2, True], [0, False], [3, True]])
         self.assertIn('packages: "packages" }[tab]', SOURCE)
 
+    def test_after_a_members_settings_a_server_without_sites_is_still_one(self):
+        """What a member says of the members (none) replaced the master's own: its Packages offered Copy to a SQL server"""
+        code = SOURCE[SOURCE.index("async function api(url"):SOURCE.index("// A member's answer waited for a while at most")]
+        servers = SOURCE[SOURCE.index("const packageServers = "):SOURCE.index("const packagePath = ")]
+        script = """let currentUser = {}, serverContext = "web", pickedServer = "web";
+const joinedMembers = () => currentUser.members || [];
+const masterSettings = () => Boolean(currentUser.master) && !serverContext && !pickedServer;
+const apiCall = async (url) => url === "/api/me" ? { admin: true, master: true, members: ["web", "sql"], members_no_web: ["sql"], members_closed: ["web"] }
+	: { admin: true, members: [], members_no_web: [], members_closed: [] };
+""" + code + servers + """
+(async () => {
+	currentUser = await api("/api/me");
+	serverContext = pickedServer = "";
+	console.log(JSON.stringify([packageServers(), currentUser.members_closed]));
+})();"""
+        found = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(found, [["", "web"], ["web"]])
+
     def test_only_the_packages_own_line_is_clicked(self):
         """A version's line had the class of a site's own packages, which are clicked to copy: a hand and a hover on every one"""
         line = SOURCE[SOURCE.index("function packageLine("):SOURCE.index("// How Auto update's last run went")]

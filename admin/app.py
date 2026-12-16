@@ -7721,7 +7721,7 @@ def online_package(name):
 @app.route("/api/packages/<name>/behind")
 def api_package_behind(name):
     """The sites here that have the package in an older version than the newest that fits them, within the same major
-    version, and the sites without it that it fits: asked for by itself, as nuget.org may be slow to answer"""
+    version, those that stay on an older one and why, and the sites without it that it fits: asked for by itself, as nuget.org may be slow to answer"""
     require_admin()
     package_named(name)
     from harbor.core.system import System
@@ -7729,7 +7729,8 @@ def api_package_behind(name):
     found, failed = auto_packages.behind(System(), name)
     without, unknown = auto_packages.lacking(System(), name)
     return jsonify(behind=[{key: item[key] for key in ("site", "current", "latest", "locked")} for item in found], failed=failed,
-                   lacking=[{key: item[key] for key in ("site", "latest", "locked")} for item in without], lacking_failed=unknown)
+                   lacking=[{key: item[key] for key in ("site", "latest", "locked")} for item in without], lacking_failed=unknown,
+                   held=auto_packages.held_back(System(), name))
 
 
 @app.route("/api/packages/<name>/online")

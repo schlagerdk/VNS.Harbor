@@ -113,7 +113,7 @@ class NewestVersionTests(unittest.TestCase):
         self.assertTrue(fits("", "net11.0"))
 
     def test_the_add_names_the_version(self):
-        self.assertIn("version = version or newest_package_version(package, projects[0])", self.source)
+        self.assertIn("version or newest_package_version(item, projects[0])", self.source)
 
 
 class DefaultUmbracoTests(unittest.TestCase):

@@ -196,6 +196,30 @@ def behind(system, package=""):
 	return found, failed
 
 
+def held_back(system, package):
+	"""The sites up to date with one of nuget.org's packages though it has a newer version, and why they do not get it:
+	[{site, newest, why, umbraco, framework}] (lib/online_packages.py)"""
+	packages, online = helper("local_packages"), helper("online_packages")
+	entry = packages.chosen(system.path(packages.SETTINGS)).get(package.lower())
+	if not entry or not entry["online"] or packages.has(package, system.path(packages.FEED)):
+		return []
+	older, failed = behind(system, package)
+	left_out = {item["site"] for item in [*older, *failed]}
+	found = []
+	for path, project in _projects(system):
+		current = dict(packages.named_by(path)).get(package.lower(), "")
+		if path.name in left_out or not packages.VERSION.fullmatch(current) or "*" in current or not packages.references(project, package):
+			continue
+		umbraco, framework = packages.project_needs(project)
+		try:
+			held = online.held_back(entry["name"], current, umbraco, framework)
+		except online.ERRORS:
+			continue
+		if held:
+			found.append({"site": path.name, **held, "umbraco": umbraco, "framework": framework})
+	return found
+
+
 def run(system, dry_run=False, package=""):
 	"""Its nightly run; with a package that one alone, as Update … sites… on it does, also without Auto update"""
 	projects = helper("csproj_packages")
