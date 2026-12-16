@@ -3025,7 +3025,9 @@ const UMBRACO_PARTS = {
 };
 // Several users at once (Select): the same parts as one has, under the list, each set on all of those chosen as it is
 // clicked. Their lines say it at once, and it counts when the dialog is saved. What only some of them have is dashed, and
-// given to the rest by a click. The Backend button's login is one user's, so it is not here
+// given to the rest by a click. The Backend button's login is one user's, so it is not here. All of it is there from the
+// start, to look at until someone is chosen, and what there is to say stands in a line's own small text: the dialog grows
+// once, as Select is clicked
 function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
 	const { segment, segments, line } = UMBRACO_PARTS;
 	const picked = () => rows.filter((row) => row.picked());
@@ -3033,7 +3035,9 @@ function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
 	const offered = (right) => gives.includes(right) && (right.startsWith("sync.") ? syncs.includes(right) : changes !== "off" && changes !== "none");
 	const rights = new Map();
 	const lines = [];
-	const unseen = el("p", { className: "hint" });
+	// A line's small text: what it is, or what there is to say of those chosen (in full as it is pointed at)
+	const say = (shown, about, text = "", title = "") => Object.assign(shown.querySelector("small"), { textContent: text || about, title });
+	const lineOf = {};
 	for (const [label, icon, items, about] of UMBRACO_RIGHTS) {
 		const there = items.filter(([right]) => offered(right));
 		for (const [right, text, title] of there) {
@@ -3041,7 +3045,7 @@ function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
 			input.addEventListener("change", () => set((row) => row.give(right, input.checked)));
 			rights.set(right, { input, title, part: segment(input, text, title) });
 		}
-		if (there.length) lines.push(line(label, icon, about, segments(label, "group", ...there.map(([right]) => rights.get(right).part)), ...(label === "Changes" ? [unseen] : [])));
+		if (there.length) lines.push(lineOf[label] = line(label, icon, about, segments(label, "group", ...there.map(([right]) => rights.get(right).part))));
 	}
 	const radio = (name, value, choose) => {
 		const input = el("input", { type: "radio", name: `umbraco_several_${name}`, value });
@@ -3049,11 +3053,9 @@ function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
 		return input;
 	};
 	const lenders = ai.users.length ? [{ id: "", name: "Off" }, ...ai.users].map((each) => ({ ...each, input: radio("ai", each.id, (row) => row.lend(each.id)) })) : [];
-	const differs = el("p", { className: "hint", textContent: "They do not have the same now: one chosen here is for all of them." });
-	if (lenders.length) lines.push(line("AI", "sparkle", "Claude in the backoffice", segments("Harbor AI", "radiogroup", ...lenders.map(({ id, name, input }) => segment(input, id && lenders.length === 2 ? "On" : name))), differs));
+	if (lenders.length) lines.push(lineOf.AI = line("AI", "sparkle", "Claude in the backoffice", segments("Harbor AI", "radiogroup", ...lenders.map((each) => each.part = segment(each.input, each.id && lenders.length === 2 ? "On" : each.name)))));
 	const where = [["", "This environment"], ["all", "All environments"]].map(([value, text]) => ({ value, text, input: radio("where", value, (row) => row.countOn(Boolean(value))) }));
-	const some = el("p", { className: "hint", textContent: "Only those who are a user of another environment too." });
-	const saveFor = line("Save for", "server", "Where this counts", segments("Save for", "radiogroup", ...where.map(({ text, input }) => segment(input, text))), some);
+	const saveFor = line("Save for", "server", "Where this counts", segments("Save for", "radiogroup", ...where.map((each) => each.part = segment(each.input, each.text))));
 	const count = el("strong"), says = el("small"), all = toolButton("Select all", selectAll, "cancel-link sync-select-all");
 	const body = el("div", { className: "umbraco-access-body" }, ...lines, saveFor);
 	const part = el("section", { className: "umbraco-several", ariaLabel: "Access for the users chosen", hidden: true },
@@ -3062,8 +3064,18 @@ function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
 		const chosen = picked();
 		count.textContent = chosen.length ? `${chosen.length} ${chosen.length === 1 ? "user" : "users"} chosen` : "Choose the users";
 		all.textContent = allPicked ? "Select none" : "Select all";
-		body.hidden = !chosen.length;
+		body.inert = !chosen.length;
 		let dashed = false;
+		// One of several to choose between (AI, Save for): chosen when all have it, dashed when only some do. Off and This
+		// environment are to have nothing: not dashed
+		const one = ({ input, part: shown }, having, of, something) => {
+			input.checked = having > 0 && having === of;
+			const only = something && having > 0 && having < of;
+			shown.classList.toggle("some", only);
+			shown.title = only ? `${having} of ${of} have it` : "";
+			dashed ||= only;
+			return input.checked || only;
+		};
 		for (const [right, { input, title, part: shown }] of rights) {
 			const having = chosen.filter((row) => row.has(right)).length;
 			input.checked = having > 0 && having === chosen.length;
@@ -3073,16 +3085,19 @@ function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
 			// As with one user: a sync is started by someone who sees it
 			shown.hidden = ["sync.settings", "sync.data"].includes(right) && rights.has("sync.see") && !chosen.some((row) => row.has("sync.see"));
 		}
-		says.textContent = !chosen.length ? "Click them in the list, then choose what they may do" : dashed ? "Dashed: only some of them have it" : "What you choose is for all of them";
 		const without = chosen.filter((row) => row.has("changes.see") && !row.inSettings).length;
-		unseen.hidden = !without;
-		unseen.textContent = `The tab is in Umbraco's Settings, which ${without === chosen.length ? (without === 1 ? "this user does" : "they do") : `${without} of them ${without === 1 ? "does" : "do"}`} not have.`;
-		for (const each of lenders) each.input.checked = chosen.length > 0 && chosen.every((row) => row.lender() === each.id);
-		differs.hidden = lenders.some(({ input }) => input.checked);
+		if (lineOf.Changes) say(lineOf.Changes, UMBRACO_RIGHTS[1][3], without && `${without === chosen.length ? "They lack" : without === 1 ? "1 lacks" : `${without} lack`} Umbraco's Settings`,
+			without ? "The tab is in Umbraco's Settings: one without that section does not see it" : "");
+		// Nothing shown for what they have: it is by a Harbor user who is not here to choose
+		const known = lenders.map((each) => one(each, chosen.filter((row) => row.lender() === each.id).length, chosen.length, Boolean(each.id))).some(Boolean);
+		if (lineOf.AI) say(lineOf.AI, "Claude in the backoffice", chosen.length && !known && "By another Harbor user");
 		const also = chosen.filter((row) => row.elsewhere());
-		saveFor.hidden = !also.length;
-		for (const each of where) each.input.checked = also.length > 0 && also.every((row) => row.everywhere() === Boolean(each.value));
-		some.hidden = also.length === chosen.length;
+		saveFor.hidden = !rows.some((row) => row.elsewhere());
+		saveFor.inert = !also.length;
+		for (const each of where) one(each, also.filter((row) => row.everywhere() === Boolean(each.value)).length, also.length, Boolean(each.value));
+		say(saveFor, "Where this counts", also.length < chosen.length && (also.length ? `For ${also.length} of the ${chosen.length}` : "Not on other environments"),
+			also.length < chosen.length ? "All environments is for those who are a user of another environment too" : "");
+		says.textContent = !chosen.length ? "Click them in the list" : dashed ? "Dashed: only some of them have it" : chosen.length === 1 ? "Choose what they may do" : "What you choose is for all of them";
 	};
 	return { part, draw, any: lines.length > 0 };
 }
@@ -3135,7 +3150,7 @@ function umbracoAccessRow(user, { ai, gives, syncs, changes, signIn, noSync, noC
 	const says = el("span", { className: "umbraco-access-has" });
 	const [state, stateTone] = UMBRACO_STATES[user.state] || UMBRACO_STATES.active;
 	// Under their name, by when they last logged in: the Backend button's user, and whose access counts on every environment
-	const tag = (icon, text, title) => el("span", { className: "umbraco-user-tag", title }, svgIcon(icon), text);
+	const tag = (icon, text, title) => el("span", { className: "umbraco-user-tag", "data-part": icon, title }, svgIcon(icon), text);
 	const key = tag("key", "Backend login", "The Backend button logs in as this user");
 	const alikeTag = tag("server", "All environments", user.follows ? "Given with All environments on the main site" : "What they have here counts on the site's other environments too");
 	const saveFor = line("Save for", "server", "Where this counts", segments("Save for", "radiogroup", ...where.map(({ text, input }) => segment(input, text))), alike);

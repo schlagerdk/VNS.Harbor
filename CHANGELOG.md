@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.21] - 2026-12-16
+
+### Fixed
+- Umbraco access…: the Disabled button under the users has its whole border; its bottom was cut off at the list's edge.
+- Umbraco access…, Select: AI and Save for are dashed too where only some of the users chosen have them, as Sync and Changes are. Neither choice was marked.
+- Umbraco access…: Backend login has a colour of its own, so it is told from All environments beside it.
+- Umbraco access…, Select: what can be given is there at once, to look at until a user is chosen, so the dialog grows once and not again with the first user.
+
 ## [1.6.20] - 2026-12-16
 
 ### Added

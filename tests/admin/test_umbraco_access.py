@@ -290,22 +290,31 @@ class HarborDecidesTests(unittest.TestCase):
 		code = "const UMBRACO_RIGHTS" + text.split("const UMBRACO_RIGHTS")[1].split("\n];")[0] + "\n];\nfunction umbracoAccessSeveral(" + text.split("function umbracoAccessSeveral(")[1].split("\n}")[0] + "\n}"
 		harness = """
 const el = (tag, options = {}, ...children) => ({ ...options, children, on: {}, addEventListener(kind, act) { this.on[kind] = act; } }), toolButton = (text) => el("button", { textContent: text });
-const inputs = {}, UMBRACO_PARTS = { segment: (input, text, title) => { inputs[title || text] = input; return input.part = { input }; }, segments: () => ({}), line: () => ({}) };
+const inputs = {}, UMBRACO_PARTS = { segment: (input, text, title) => { inputs[title || text] = input; return input.part = { input, classList: { toggle(name, on) { input[name] = on; } } }; }, segments: () => ({}), line: () => ({ querySelector: () => ({}) }) };
 """ + code + """
 const row = (rights, chosen) => ({ rights: new Set(rights), ai: "", picked: () => chosen, has(right) { return this.rights.has(right); }, give(right, on) { this.rights[on ? "add" : "delete"](right); },
 	lend(id) { this.ai = id; }, lender() { return this.ai; }, elsewhere: () => false, everywhere: () => false, countOn() {}, inSettings: true });
 const rows = [row(["sync.see", "changes.see"], true), row([], true), row([], false)], gives = ["sync.see", "sync.settings", "changes.see"];
 const several = umbracoAccessSeveral({ ai: { users: [{ id: "root", name: "Martin" }] }, gives, syncs: ["sync.see", "sync.settings", "sync.data"], changes: "on" }, rows, () => {});
+rows[0].picked = rows[1].picked = () => false;
 several.draw();
+const body = several.part.children[1], locked = [body.inert];
+rows[0].picked = rows[1].picked = () => true;
+several.draw();
+locked.push(body.inert);
 const see = inputs["See what is synced and what differs"], before = [see.checked, see.indeterminate];
 see.checked = true; see.on.change();
+rows[0].lend("root");
+several.draw();
+const ai = [inputs.On.checked, inputs.On.some, inputs.Off.checked, inputs.Off.some];
 inputs.On.on.change();
+ai.push(inputs.On.checked, inputs.On.some);
 const none = umbracoAccessSeveral({ ai: { users: [] }, gives: ["changes.see"], syncs: [], changes: "off" }, rows, () => {});
-console.log(JSON.stringify([before, [see.checked, see.indeterminate], rows.map((each) => [[...each.rights].sort(), each.ai]), "Sync data" in inputs, inputs.On.checked, several.any, none.any]));
+console.log(JSON.stringify([before, [see.checked, see.indeterminate], rows.map((each) => [[...each.rights].sort(), each.ai]), "Sync data" in inputs, inputs.On.checked, several.any, none.any, ai, locked]));
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(json.loads(result.stdout), [[False, True], [True, False], [[["changes.see", "sync.see"], "root"], [["sync.see"], "root"], [[], ""]], False, True, True, False])
+		self.assertEqual(json.loads(result.stdout), [[False, True], [True, False], [[["changes.see", "sync.see"], "root"], [["sync.see"], "root"], [[], ""]], False, True, True, False, [False, True, False, False, True, False], [True, False]])
 
 	def test_users_are_found_by_what_they_have(self):
 		text = (ROOT / "admin/static/app.js").read_text()
