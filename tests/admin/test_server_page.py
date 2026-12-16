@@ -53,7 +53,7 @@ if __name__ == "__main__":
 
 class SiteToolsTests(unittest.TestCase):
     def test_convert_and_export_only_on_a_server_with_sites(self):
-        """Without sites there is nothing to convert or export: the Sites group is not shown. Export Site stays while
+        """Without sites there is nothing to convert or export; the Sites group stays, with Usage (1.6.22). Export Site stays while
         exports are kept here (one of a site deleted with its export is restored from there)"""
         from jinja2 import Environment, FileSystemLoader
         template = Environment(loader=FileSystemLoader(str(ROOT_DIR / "admin/templates"))).get_template("index.html")
@@ -62,11 +62,14 @@ class SiteToolsTests(unittest.TestCase):
         def shown(tools):
             page = template.render(**values, site_tools=tools)
             hidden = lambda ident: re.search(rf'id="{ident}"[^>]*\shidden[\s>]', page) is not None
-            group = re.search(r'<div class="server-nav-group" id="server-group-sites"( hidden)?>Sites</div>', page)
-            return not group[1], not hidden("server-tab-convert"), not hidden("server-tab-export")
+            group = re.search(r'<div class="server-nav-group" id="server-group-sites">Sites</div>\s*<button[^>]*id="server-tab-usage"', page)
+            return bool(group), not hidden("server-tab-convert"), not hidden("server-tab-export")
+        page = template.render(**values, site_tools={"umbraco": True})
+        self.assertNotRegex(page, r'id="server-tab-umbraco"[^>]*\shidden[\s>]')
+        self.assertRegex(template.render(**values, site_tools={}), r'id="server-tab-umbraco"[^>]*\shidden[\s>]')
         self.assertEqual(shown({"convert": True, "export": True}), (True, True, True))
         self.assertEqual(shown({"convert": False, "export": True}), (True, False, True))
-        self.assertEqual(shown({"convert": False, "export": False}), (False, False, False))
+        self.assertEqual(shown({"convert": False, "export": False}), (True, False, False))
         # An address to a tab that is not shown leads to General
         self.assertIn('SERVER_TABS.includes(arg) && !$("#server-tab-" + arg)?.hidden ? arg', SOURCE)
 

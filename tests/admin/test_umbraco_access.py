@@ -37,10 +37,10 @@ class HarborDecidesTests(unittest.TestCase):
 		self.addCleanup(patch.stop)
 		(Path(folder.name) / SITE).mkdir()
 		self.app, self.audits, self.env, self.started, self.me, self.signed_out = Flask(__name__), [], "main", [], None, []
-		self.app.testing = True
+		self.app.testing, self.locks = True, {}
 		self.app.logger.disabled = True
 		names = {"harbor_user_route", "umbraco_rights", "umbraco_refused", "umbraco_may", "harbor_api_access", "harbor_api_for", "harbor_api_site", "harbor_api_sync", "harbor_api_diff_args",
-				 "harbor_api_sync_diff", "harbor_api_sync_files", "harbor_api_changes", "harbor_api_task", "api_umbraco_access", "umbraco_access_save", "umbraco_syncs", "umbraco_changes", "umbraco_access_everywhere", "umbraco_users_on", "umbraco_same_user", "api_umbraco_access_elsewhere", "require_umbraco_access", "umbraco_ai_lenders", "umbraco_ai_user"}
+				 "harbor_api_sync_diff", "harbor_api_sync_files", "harbor_api_changes", "harbor_api_task", "api_umbraco_access", "api_umbraco_sites", "umbraco_access_save", "umbraco_syncs", "umbraco_changes", "umbraco_access_everywhere", "umbraco_users_on", "umbraco_same_user", "api_umbraco_access_elsewhere", "require_umbraco_access", "umbraco_ai_lenders", "umbraco_ai_user"}
 		tree = ast.parse((ROOT / "admin/app.py").read_text())
 		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
 				 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("HARBOR_CHANGES", "UMBRACO_EDITS")]
@@ -58,7 +58,8 @@ class HarborDecidesTests(unittest.TestCase):
 			"history_folders": lambda site: {"main": "x"}, "parse_prod": lambda root, target: {}, "harbor_changes_here": lambda site, key, folder, action, given, who: jsonify(did=action),
 			"site_history": mock.Mock(by=lambda kind, who: ":" + who), "access": access, "cfg": self.cfg, "site_arg": lambda data: data["site"], "SESSIONS": {},
 			"SESSIONS_LOCK": mock.MagicMock(), "backoffice_environment": lambda site: self.env, "managed_by": lambda site: None, "umbraco_ai_why": lambda site, env: "", "umbraco_ai_there": lambda site, env: "",
-			"umbraco_ai_folder": lambda site, env: "x", "ai_works_for": lambda user: user["id"] not in self.signed_out, "me": lambda: self.me or access.root_user(self.cfg), "is_admin": lambda: not self.me, "target_ids": lambda root: ["staging"], "audit": self.audits.append}
+			"umbraco_ai_folder": lambda site, env: "x", "ai_works_for": lambda user: user["id"] not in self.signed_out, "me": lambda: self.me or access.root_user(self.cfg), "is_admin": lambda: not self.me, "target_ids": lambda root: ["staging"], "env_lock": lambda site, env: self.locks.get(env),
+			"require_admin": lambda: self.me and abort(403), "site_dirs": lambda: [SITE, "admin.example.com", "elsewhere.example.com"], "adopted_sites": lambda names: {"elsewhere.example.com"}, "audit": self.audits.append}
 		exec(compile(ast.Module(body=nodes, type_ignores=[]), "app.py", "exec"), self.ns)
 
 		@self.app.before_request
@@ -224,6 +225,50 @@ class HarborDecidesTests(unittest.TestCase):
 		self.env = "staging"
 		self.assertEqual(save({"rights": []})[0], 400)
 		self.assertEqual(self.app.test_client().get(f"/api/sites/{SITE}/umbraco-access/elsewhere").get_json(), {"users": {}})
+
+	def test_an_environment_locked_alone_is_left_out_of_all(self):
+		self.locks["staging"] = {"by": "martin"}
+		with mock.patch.object(backoffice, "umbraco_users", lambda *args: self.users):
+			found = self.app.test_client().post(f"/api/sites/{SITE}/umbraco-access", json={"users": {ANNA: {"name": "Anna", "rights": ["sync.see"]}}, "everywhere": [ANNA]}).get_json()
+		self.assertEqual([(each["id"], each["given"], each["why"]) for each in found["elsewhere"]], [("staging", {}, "It is locked: unlock it first.")])
+		self.assertFalse(umbraco_access.chosen(self.system, SITE, "staging"))
+
+	def test_settings_lists_who_has_what_without_asking_a_site(self):
+		self.give("sync.see", "changes.see", name="Anna")
+		backoffice_json = self.system.path(f"/var/lib/harbor/sites/{SITE}/backoffice.json")
+		backoffice_json.write_text(json.dumps({"main": "anna@example.com"}))
+		# AI by any login, chosen before, is theirs until it is taken away
+		ai.set_mode(self.system, SITE, "staging", "any")
+		ai.open_session(self.system, SITE, "staging", ai.ticket(self.system, SITE, "staging", "u_1"), BO, "Bo")
+		with mock.patch.object(backoffice, "umbraco_users", side_effect=AssertionError("asked")), mock.patch.object(backoffice, "site_named", lambda system, name: type("Site", (), {"name": name})):
+			found = self.app.test_client().get("/api/umbraco-sites").get_json()
+			self.me = self.cfg["users"][0]
+			self.assertEqual(self.app.test_client().get("/api/umbraco-sites").status_code, 403)
+		self.assertEqual(found, {"sites": {SITE: {"main": {"login": "anna@example.com", "login_ai": False, "people": [{"name": "Anna", "has": ["sync", "changes"]}]},
+			"staging": {"login": "anna@example.com", "login_ai": False, "people": [{"name": "Bo", "has": ["ai"]}]}}}})
+
+	def test_ai_by_the_backend_button_is_not_one_user_more(self):
+		"""Chosen before 1.6.18 for the Backend button alone, and the same person given AI in the list: AI 2 for one
+		(2026-12-16)"""
+		self.give(env="staging", ai="root", name="Anna")
+		with mock.patch.object(backoffice, "site_named", lambda system, name: type("Site", (), {"name": name})), mock.patch.object(backoffice, "backoffice_user", lambda *args: "anna@example.com"):
+			ai.set_mode(self.system, SITE, "staging", "harbor")
+			found = self.app.test_client().get("/api/umbraco-sites").get_json()["sites"][SITE]["staging"]
+		self.assertEqual(found, {"login": "anna@example.com", "login_ai": True, "people": [{"name": "Anna", "has": ["ai"]}]})
+
+	def test_the_list_counts_only_what_there_is_a_use_for(self):
+		"""Given Settings on an environment that syncs to nowhere, or Changes where it is off: kept, but Umbraco access… says
+		No access, and the list said Sync 1 (2026-12-16)"""
+		self.give("sync.settings", "changes.see", env="staging", name="Anna")
+		self.ns["harbor_api_destinations"] = lambda *args: []
+		self.ns["history_folders"] = lambda site: {"main": "x", "staging": "y"}
+		people = lambda: self.app.test_client().get("/api/umbraco-sites").get_json()["sites"][SITE]["staging"]["people"]  # noqa: E731
+		with mock.patch.object(backoffice, "site_named", lambda system, name: type("Site", (), {"name": name})):
+			self.assertEqual(people(), [{"name": "Anna", "has": ["changes"]}])
+			self.ns["site_history"].tracked = lambda site, env: False
+			self.assertEqual(people(), [])
+			self.ns["harbor_api_destinations"] = self.ns["harbor_api_sources"]
+			self.assertEqual(people(), [{"name": "Anna", "has": ["sync"]}])
 
 	def test_on_which_environments_a_user_is_a_user_too(self):
 		there = {**self.users[0], "key": BO, "email": "ANNA@example.com"}
@@ -496,6 +541,39 @@ console.log(JSON.stringify([tried([], []), tried([], [], true), tried(["sync.see
 		self.assertIn('user.state === "disabled" && !isLogin(user)', dialog)
 		# The list does not change order with what they have
 		self.assertIn("[...found.users].sort((a, b) => called(a).localeCompare(called(b))", dialog)
+
+	@unittest.skipUnless(shutil.which("node"), "node is needed")
+	def test_the_list_is_drawn_again_once_it_is_saved(self):
+		"""Saved from Settings, its list is drawn again; from the site's page nothing more is run. The Backend button's user
+		was run in its place ("action is not a function"), after all was saved"""
+		source = (Path(__file__).resolve().parents[2] / "admin/static/app.js").read_text(encoding="utf-8")
+		dialog = source[source.index("async function umbracoAccessDialog("):]
+		dialog = dialog[:dialog.index("\n}\n") + 3]
+		script = """
+const ran = [], sent = [];
+const node = () => new Proxy(function () {}, { get: (t, k) => k in t ? t[k] : k === "value" ? "" : () => node(), set: (t, k, v) => { t[k] = v; return true; } });
+const formDialog = { dataset: {} };
+const el = (tag, props = {}) => Object.assign(node(), props);
+const svgIcon = node, tonedButton = node, toast = () => {};
+const isTarget = () => false, envKeyOf = () => "main", environmentLabel = () => "Live";
+const api = async (url, options) => { sent.push(options); return {}; };
+const run = (action) => { if (typeof action !== "function") throw new Error("run was given " + action); ran.push(action()); };
+const openLoadingDialog = async () => [{ user: "old@example.com", ai: {} }, { users: [], why: "An older package" }];
+let dialog;
+const openFormDialog = (given) => { dialog = given; };
+""" + dialog + """
+(async () => {
+	for (const after of [() => "drawn", null]) {
+		await umbracoAccessDialog({ name: "example.com", environments: [] }, {}, after);
+		dialog.fields[0].value = "";
+		await dialog.submit();
+	}
+	console.log(JSON.stringify({ ran, sent: sent.filter(Boolean).length }));
+})().catch((error) => { console.error(error.message); process.exit(1); });
+"""
+		done = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(done.returncode, 0, done.stderr)
+		self.assertEqual(json.loads(done.stdout)["ran"], ["drawn"])
 
 	def test_buttons_are_there_for_those_who_may(self):
 		changes = (PLUGIN / "changes.js").read_text()

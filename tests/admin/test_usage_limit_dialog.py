@@ -22,14 +22,11 @@ class UsageLimitDialogTests(unittest.TestCase):
 		self.assertIn(".usage-chip.high { --gauge: #f0883e; }", (APP.parent / "style.css").read_text(encoding="utf-8"))
 
 	def test_a_locked_site_keeps_its_usage(self):
-		"""A locked site's buttons are taken away: its Disk chip and its limit in its head (an administrator's buttons)
-		went with them; they stay, as chips that do nothing, dimmed as the rest"""
+		"""A locked site's buttons are taken away: its Disk chip and its limit in its head stay, and set its limits there as
+		Settings, Usage does (1.6.22): they are Harbor's own, and change nothing of the site"""
 		source = APP.read_text(encoding="utf-8")
 		keeps = re.search(r'const LOCKED_KEEPS = "([^"]+)"', source).group(1)
-		self.assertNotIn(".usage-chip", keeps, "not a button there: its limit is not changed while it is locked")
-		self.assertIn('if (button.matches(".usage-chip")) button.replaceWith(el("div"', source, "shown as a chip alone")
-		style = (APP.parent / "style.css").read_text(encoding="utf-8")
-		self.assertNotIn("site-limit-meter)", style.split(".detail-title.is-locked")[1].split("{")[0], "dimmed as the rest")
+		self.assertIn(".usage-chip", keeps)
 
 	def test_an_administrator_always_has_the_disk(self):
 		"""Not measured (a member on an older Harbor, or within the first hour): an administrator still sees the Disk chip

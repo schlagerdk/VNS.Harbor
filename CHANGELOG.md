@@ -2,6 +2,29 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.22] - 2026-12-16
+
+### Added
+- Settings, Umbraco access, under Sites: every Umbraco site with its environments in one list, on Harbor Master every server's. Each says how many of its users have Sync, Changes and AI (their names under the pointer) and who the Backend button logs in as, and Umbraco access… opens there and returns to the list. It can be searched by site, user and what they have, and filtered to those with access, nobody yet, no Backend login or locked.
+- A locked site's limits can be set on its own page too, from its Disk, as in Settings, Usage. They are Harbor's own and change nothing of the site.
+
+### Changed
+- Settings: Usage is under Sites, beside Convert DB, Export Site, Changes and Umbraco access. It was under Monitoring.
+- Settings, Convert DB, Export Site, Changes and Umbraco access lock and unlock in the same way: Lock site, or Locked with Unlock under the pointer, last by the site's name, and a padlock beside an environment's badge for that one alone. Some only said it, and some could only unlock. Everywhere else but on the site's own page, Locked is a badge that only says it, also on Usage, where a lock stops nothing.
+
+### Fixed
+- Locked: what can still be used is no longer faded, on a site's page and in Settings' lists: its addresses, its Disk with the limit, its name and what unfolds. Only what is merely shown is.
+- Settings, Usage, Convert DB, Export Site and Changes: an environment's line no longer lights up under the pointer, as it is not something to click.
+- Changes on a phone: its window is as wide as the screen, with a file's name and path in full width and when it was changed under them. In Settings, Changes, each environment's On and Off is there in full; it was cut off at the edge.
+- Settings, Changes: a locked site, or an environment locked alone, only shows whether Changes is on, how many files are changed and what its history takes. Its files could be rolled back and its history cleared or turned off from there. Harbor refuses it on the server as well; history is still kept while it is locked, and the users it is given to work on it as before.
+- Umbraco access…, Save for All environments: an environment locked alone is left out, and named. It was changed all the same.
+- A locked site's packages are only shown: their names are no longer copied with a click, nor do their rows light up.
+- A site's packages no longer hold the page's scroll: at the list's end the page scrolls on. It stopped there.
+- Settings' lists of sites: the lock button keeps its place when a site is locked or unlocked. It went away for a moment, so the button beside it stood there and a click meant for that hit the lock.
+- A button that cannot be used no longer changes under the pointer, as On and Off in a locked site's Changes did.
+- Export…: the environments that go all look alike: the same icon, what each is and the server it runs on, in that server's colour. One on another server had an icon, a colour and a line more than the rest.
+- Export…: Windows and Linux say what they are in one line each, so the two are equally tall.
+
 ## [1.6.21] - 2026-12-16
 
 ### Fixed

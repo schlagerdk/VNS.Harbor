@@ -69,9 +69,6 @@ console.log(JSON.stringify(sortedEnvironments(input).map((env) => env.binding)))
         self.assertIn('if (env.mode === "remote" && (env.remote_error || isMissingEnv(env))) return deleteSite(site, "prod", env, { onlyHere: true });', source)
         self.assertIn('kind: "release_site"', source)
 
-    def test_package_list_keeps_the_scroll_to_itself(self):
-        self.assertIn("overflow-y: auto; overscroll-behavior: contain;", (APP / "static/style.css").read_text())
-
     def test_move_under_main_site_is_in_the_title(self):
         source = (APP / "static/app.js").read_text()
         self.assertIn('textContent: "Move under main site", className: "small env-head-action"', source)

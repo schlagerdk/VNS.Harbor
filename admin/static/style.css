@@ -42,7 +42,7 @@ button:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover);
 button.primary { background: #238636; border-color: #2ea043; color: #fff; font-weight: 600; }
 button.primary:hover:not(:where(:disabled, .disabled, .off)) { background: #2ea043; }
 /* A button that cannot be used yet: grey and quiet, whatever colour it has when it can (as the confirmations' OK) */
-button:disabled, button:disabled:hover, button.primary:disabled, button.primary[data-tone]:disabled, button.primary.danger-primary:disabled,
+button:disabled, button.primary:disabled, button.primary[data-tone]:disabled, button.primary.danger-primary:disabled,
 button.danger:disabled { opacity: .45; cursor: not-allowed; background: var(--panel2); border-color: var(--line); color: var(--muted); box-shadow: none; }
 button.danger { color: var(--red); }
 button.danger:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(248, 81, 73, .15); border-color: var(--red); }
@@ -425,9 +425,9 @@ a.link:hover:not(:where(:disabled, .disabled, .off)) { text-decoration: underlin
 .package-list { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; }
 .package-list > p { margin: 12px 0; }
 .package-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 20px; width: 100%; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: transparent; text-align: left; white-space: normal; }
-.package-row:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+.package-row:not(.only-shown):hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
 .package-copy { min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; white-space: normal; }
-.package-row { cursor: pointer; }
+.package-row:not(.only-shown) { cursor: pointer; }
 .package-copy:hover:not(:where(:disabled, .disabled, .off)), .package-row:hover:not(:where(:disabled, .disabled, .off)) .package-copy { background: transparent; color: var(--blue); }
 .package-versions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .package-version.package-latest { color: var(--green); border-color: rgba(63, 185, 80, .4); background: rgba(63, 185, 80, .1); }
@@ -683,6 +683,8 @@ span.site-lock .ico { width: 13px; height: 13px; margin: 0; }
 button.lock-toggle { display: inline-grid; grid-template-columns: max-content; justify-content: center; justify-items: start; align-items: center; }
 button.lock-toggle > span { display: inline-flex; grid-area: 1 / 1; align-items: center; gap: 6px; }
 button.lock-toggle .lock-open { visibility: hidden; }
+/* In a list of sites Locked and Lock site are equally wide, so what stands beside them does not move when one becomes the other */
+button.lock-toggle.as-action, button.lock-site { min-width: 108px; justify-content: center; }
 button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)), button.lock-toggle:focus-visible { --tone: var(--green); }
 button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-shut, button.lock-toggle:focus-visible .lock-shut { visibility: hidden; }
 button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, button.lock-toggle:focus-visible .lock-open { visibility: visible; }
@@ -692,10 +694,12 @@ button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, but
 	border-radius: 999px; background: rgba(210, 153, 34, .14); color: #e3b341; font-size: 11px; font-weight: 600; line-height: 1.6;
 	letter-spacing: .01em; vertical-align: middle; white-space: nowrap; cursor: default; }
 .lock-info .ico { width: 10px; height: 10px; margin: 0; }
-/* An environment locked alone: faded, all but its Locked badge (also in the list's column it stands in) and the row
-   that unlocks it */
-.env.is-locked > :not(.actions, .env-head), .env.is-locked > .env-head > :not(.lock-info, :has(.lock-info)),
-.env.is-locked > .env-head > :has(.lock-info) > :not(.lock-info) { opacity: .55; filter: saturate(.25); }
+/* Locked, the same on a site's page (the whole site, or one environment alone) and in every list of sites: what is only
+   shown is faded, and what can still be used never is: an address, a name that opens, a limit, what unfolds, the lock
+   itself. So a part with something to use in it is not faded as a whole, only what stands beside it there (but for
+   the label of its line) */
+:is(:is(.env, .detail-title, #site-layout, #site-targets).is-locked, .convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row) > :not(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info), :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)), dt:has(+ dd :is(button:not(:disabled), a[href], input:not(:disabled), .lock-info))),
+:is(:is(.env, .detail-title, #site-layout, #site-targets).is-locked, .convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row) :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)) > :not(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info), :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)), dt:has(+ dd :is(button:not(:disabled), a[href], input:not(:disabled), .lock-info))) { opacity: .55; filter: saturate(.25); }
 /* A locked site's card: faded and grey as set aside, all but its padlocks (the one for its globe, and Locked by its
    name), which keep their colour; a little clearer under the pointer */
 .site.is-locked { border-color: var(--line); }
@@ -705,12 +709,6 @@ button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, but
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-head > .dot,
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-identity > :not(.site-title-row),
 .site.is-locked:hover:not(:where(:disabled, .disabled, .off)) .site-title-row > :not(.lock-info) { opacity: .8; }
-/* Convert's locked rows (and a locked site's head): faded as its card, all but Locked (in Convert…'s place, or by a
-   locked site's name) */
-.convert-group.is-locked > .convert-group-head > :not(.export-site-action), .convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end),
-.convert-entry.is-locked > .convert-row > .convert-end > :not(.lock-toggle) { opacity: .55; filter: saturate(.25); }
-/* A locked site's page: faded as its card, all but its padlock beside the title */
-.detail-title.is-locked > :not(.site-lock), #site-layout.is-locked, #site-targets.is-locked { opacity: .55; filter: saturate(.25); }
 .site.is-locked .site-emblem { border-color: rgba(210, 153, 34, .4); background: linear-gradient(135deg, rgba(210, 153, 34, .16), rgba(210, 153, 34, .06)); color: #e3b341; }
 .sql-heading { margin-bottom: 16px; }
 .sql-only-connection { margin-left: 8px; color: var(--muted); font-size: .7em; font-weight: 600; }
@@ -740,7 +738,8 @@ button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, but
 .site-layout.with-packages .envs { grid-template-columns: minmax(0, 1fr); }
 /* The main site sets the height: a long package list scrolls inside the panel instead of stretching the row */
 .site-layout.with-packages .package-panel { margin-top: 0; display: flex; flex-direction: column; contain: size; border-top: 3px solid var(--blue); }
-.site-layout.with-packages .package-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* At its top or bottom the page scrolls on, as it is a part of the page and not a window over it */
+.site-layout.with-packages .package-list { flex: 1; min-height: 0; overflow-y: auto; }
 .targets-empty { min-height: 0; padding: 48px 20px; border: 1px dashed var(--line); border-radius: 12px; }
 body[data-view="sql"] .page-header .search-box { display: none; }
 body[data-view="dns"] .page-header .search-box { display: none; }
@@ -2095,7 +2094,6 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-meter-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .usage-meter-head span { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Locked keeps its full amber among the muted parts of the head (its own rule is weaker than the one above) */
-.usage-meter-head .lock-info { color: #e3b341; }
 /* A line's name and its chips wrap where the room ends (a phone, a long name), never past the card's edge */
 .usage-overview .usage-meter-head strong { flex: 1 1 auto; flex-wrap: wrap; gap: 6px 8px; overflow: visible; white-space: normal; }
 .usage-overview .usage-meter-head strong > .badge, .usage-overview .usage-meter-head strong > .usage-owner,
@@ -2176,9 +2174,7 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 #server-notifications-list { grid-template-columns: minmax(0, 1fr); }
 #server-notifications-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
 .usage-total { margin-left: auto; color: var(--text); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-/* In the overview a line is lit under the pointer, so its name and its size are seen together; the size larger */
-.usage-overview .usage-meter { margin: 0 -10px; padding: 7px 10px; border-radius: 9px; transition: background .12s; }
-.usage-overview .usage-meter:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(88, 166, 255, .08); }
+.usage-overview .usage-meter { margin: 0 -10px; padding: 7px 10px; }
 /* The overview: a stripe of who takes what, then a line each with its size, its share and a stripe in its kind's colour */
 .usage-overview { --k: #8b949e; }
 .usage-overview .kind-umbraco, .usage-seg.kind-umbraco { --k: #1fa8d8; }
@@ -2221,7 +2217,8 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 	box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
 .usage-site-group::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--k); }
 .usage-overview .usage-site-group > .usage-meter { margin: 0 -6px; padding: 8px 6px; }
-.usage-overview .usage-site-group > .usage-meter:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; }
+.usage-meter-head .lock-info { color: #e3b341; }
+.usage-meter-head > button { flex: none; }
 .usage-overview .usage-site-line .usage-open { font-size: 15px; font-weight: 700; }
 .usage-site-icon, .usage-overview .usage-meter-head .usage-site-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 9px;
 	color: var(--k); background: color-mix(in srgb, var(--k) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 30%, transparent); }
@@ -3292,19 +3289,13 @@ dialog.newsite label.sync-option.action-option { flex-direction: row; align-item
 .export-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 /* What goes: the environments as option cards, two side by side where there is room */
 .export-envs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 0 0 16px; }
-.export-envs .sync-option { min-width: 0; margin: 0; padding-right: 36px; }
+#form-dialog .export-envs .sync-option { min-width: 0; margin: 0; padding-right: 36px; }
 .export-envs .sync-option-title { min-width: 0; }
 .export-env-name { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .export-lifetime { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .export-databases { margin-top: 10px; }
 .export-databases[hidden] { display: none; }
 .action-option.tone-teal { --option-tone: #39c5cf; }
-/* An environment on another server: in its own colour, with where it runs beside its name */
-.export-env-remote .sync-option-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.export-env-where { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--option-tone) 45%, transparent);
-	border-radius: 999px; background: color-mix(in srgb, var(--option-tone) 10%, transparent); color: var(--option-tone); font-size: 11.5px; font-weight: 600; }
-.export-env-where .os-logo { display: inline-flex; }
-.export-env-where .os-logo svg { width: 12px; height: 12px; }
 @media (max-width: 800px) { .export-line { flex-wrap: wrap; } .export-actions { width: 100%; justify-content: stretch; } .export-actions > * { flex: 1; justify-content: center; } }
 /* The query window while a table's rows are read: its spinner in the middle of the output */
 .sql-query-reading { display: grid; place-items: center; min-height: 160px; }
@@ -3851,10 +3842,20 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .preview-image:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; background: #000; cursor: zoom-out; }
 
 /* Settings, Convert: a site with its environments under it, each with its database, what it kept, and Convert… */
-#server-convert-list, #server-export-list, #server-changes-list { grid-template-columns: minmax(0, 1fr); }
-#server-convert-list > .tool-card, #server-export-list > .tool-card, #server-changes-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
+#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list { grid-template-columns: minmax(0, 1fr); }
+#server-convert-list > .tool-card, #server-export-list > .tool-card, #server-changes-list > .tool-card, #server-umbraco-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
 /* Export Site's rows have Convert DB's first columns: the folder, the environment, the database and what it is */
-#server-export-list .convert-entry { grid-template-columns: minmax(160px, 1fr) 140px 172px minmax(0, 1.6fr); }
+#server-export-list .convert-entry { grid-template-columns: minmax(160px, 1fr) 172px 172px minmax(0, 1.6fr); }
+/* Changes: its state and size are short, its name and its buttons are not */
+#server-changes-list .convert-entry { grid-template-columns: minmax(170px, 1.7fr) 172px 90px minmax(130px, .6fr) 200px 140px; }
+/* Umbraco access: the folder and the environment, what its users have, the Backend button's user, and its button */
+#server-umbraco-list .convert-entry { grid-template-columns: minmax(150px, 1fr) 172px minmax(230px, 1fr) minmax(0, 1fr) 160px; }
+#server-umbraco-list .convert-end { grid-column: 5; }
+.umbraco-has { display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0; }
+.umbraco-has > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.umbraco-has .ico { width: 13px; height: 13px; margin: 0; color: var(--blue); }
+.umbraco-has b { font-variant-numeric: tabular-nums; }
+.umbraco-has .nobody { color: var(--muted); }
 .convert-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 4px 0 0; padding: 0; list-style: none; }
 .convert-group { min-width: 0; }
 /* A site framed as on Usage: a stripe, its icon in its kind's colour, and its environments together in a well under it */
@@ -3872,24 +3873,22 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .convert-group-icon .ico { width: 16px; height: 16px; margin: 0; }
 .convert-group > .convert-rows { gap: 0; margin: 0 -6px 2px; padding: 4px 6px; border-radius: 10px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 1px 0 rgba(0, 0, 0, .25); }
 /* Each row lit under the pointer, as Usage's lines are */
-.convert-group > .convert-rows > .convert-entry { border-radius: 9px; background: transparent; transition: background .12s; }
-.convert-group > .convert-rows > .convert-entry:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(88, 166, 255, .08); }
+.convert-group > .convert-rows > .convert-entry { border-radius: 9px; background: transparent; }
 /* The site alone, without environments: no well and no columns, as Usage has it. Its line under its name (not said
    again: the head's opens it), its buttons at the right, and its size once, on the line */
 .convert-group:has(> .convert-rows > .convert-entry:only-child) > .convert-rows { margin: 0; padding: 0; background: none; box-shadow: none; }
 .convert-group:has(> .convert-rows > .convert-entry:only-child) .changes-total { display: none; }
 .convert-group > .convert-rows > .convert-entry:only-child { display: block; }
-.convert-group > .convert-rows > .convert-entry:only-child:hover:not(:where(:disabled, .disabled, .off)) { background: transparent; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 0 2px 40px; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > :is(.convert-unit:not(:has(.convert-where)), span:empty) { display: none; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > .convert-unit .convert-unit-name { display: none; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > .convert-detail { flex: 1 1 160px; min-width: 0; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > :is(.convert-end, .convert-note, .convert-kept-toggle, button:last-child) { margin-left: auto; }
 .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > .convert-kept-toggle ~ * { margin-left: 0; }
-.convert-group > .convert-rows > .convert-entry:only-child > .convert-kept { grid-template-columns: minmax(160px, 1fr) 140px 172px minmax(0, 1.6fr) 120px 132px; margin: 8px 0 4px 40px; }
+.convert-group > .convert-rows > .convert-entry:only-child > .convert-kept { grid-template-columns: minmax(160px, 1.4fr) 172px 172px minmax(0, 1.2fr) 120px 132px; margin: 8px 0 4px 40px; }
 .convert-rows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 /* An environment's row and what it kept share one set of columns (subgrid): every database badge stands in one line */
-.convert-entry, .convert-card > .convert-kept { display: grid; grid-template-columns: minmax(160px, 1fr) 140px 172px minmax(0, 1.6fr) 120px 132px; column-gap: 14px; }
+.convert-entry, .convert-card > .convert-kept { display: grid; grid-template-columns: minmax(160px, 1.4fr) 172px 172px minmax(0, 1.2fr) 120px 132px; column-gap: 14px; }
 .convert-entry { border-radius: 8px; background: rgba(0, 0, 0, .18); }
 .convert-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-width: 0; padding: 8px 12px; font-size: 12.5px; }
 .convert-unit { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); }
@@ -3928,6 +3927,13 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .convert-engine { display: flex; justify-content: flex-start; min-width: 0; }
 /* Light: an environment's badge as small as its word; the engine a dot in its colour and its name as text */
 .convert-env .badge { white-space: nowrap; }
+/* An environment's own padlock, at the right of its badge, which stays in line with the others: open, or shut in amber */
+.convert-env { position: relative; }
+button.env-padlock { position: absolute; right: 2px; display: grid; place-items: center; width: 26px; height: 26px; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+button.env-padlock .ico { width: 14px; height: 14px; margin: 0; }
+button.env-padlock.shut { border-color: rgba(210, 153, 34, .5); color: #e3b341; }
+button.env-padlock:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(210, 153, 34, .5); background: rgba(210, 153, 34, .12); color: #e3b341; }
+button.env-padlock.shut:hover:not(:where(:disabled, .disabled, .off)) { border-color: color-mix(in srgb, var(--green) 50%, transparent); background: color-mix(in srgb, var(--green) 12%, transparent); color: var(--green); }
 .convert-engine .badge { display: inline-flex; align-items: center; gap: 7px; padding: 0; background: none; box-shadow: none; color: var(--text);
 	font-size: 12.5px; font-weight: 500; letter-spacing: 0; text-transform: none; white-space: nowrap; }
 .convert-engine .badge::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -4023,12 +4029,27 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .server-card-icon.engine-postgres { background: rgba(51, 103, 145, .28); color: #79b8ff; }
 @media (max-width: 860px) {
 	.convert-entry, .convert-card > .convert-kept { grid-template-columns: minmax(0, 1fr) auto auto; }
-	#server-export-list .convert-entry { grid-template-columns: minmax(0, 1fr) auto; }
+	#server-export-list .convert-entry, #server-umbraco-list .convert-entry { grid-template-columns: minmax(0, 1fr) auto; }
+	#server-changes-list .convert-entry { grid-template-columns: minmax(0, 1fr) auto auto; }
+	.umbraco-has, #server-umbraco-list .convert-end { grid-column: 1 / -1; }
+	#server-umbraco-list .convert-end > button { flex: 1; justify-content: center; }
 	.convert-detail, .convert-note, .convert-row > .convert-note.wide { grid-column: 1 / -1; justify-self: start; max-width: none; white-space: normal; text-align: left; }
 	.convert-end { grid-column: 1 / -1; justify-content: stretch; }
 	.convert-end > .convert-add { flex: 1; justify-content: center; }
 	.convert-row > button:last-child, .convert-kept-toggle { grid-column: 1 / -1; justify-self: stretch; justify-content: center; }
 	.convert-row > span:empty { display: none; }
+	.convert-row { row-gap: 6px; }
+	button.env-padlock { position: static; }
+	/* Changes and Umbraco access: an environment's address on a line of its own, in full, then its kind with its state */
+	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px; }
+	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-unit { flex: 1 1 100%; }
+	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-env { flex: 1 1 auto; justify-content: flex-start; text-align: left; }
+	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) .convert-unit-name { overflow-wrap: anywhere; white-space: normal; }
+	/* Then what its history takes with its On | Off at the right (it went past the edge, cut off), and its buttons sharing a line */
+	#server-changes-list .convert-end { display: contents; }
+	#server-changes-list .convert-entry:not(:only-child) > .convert-row > .convert-detail { flex: 1 1 60%; }
+	#server-changes-list .convert-end > button { flex: 1 1 40%; order: 1; justify-content: center; }
+	#server-umbraco-list .convert-entry:not(:only-child) > .convert-row > :is(.umbraco-has, .convert-detail, .convert-end) { flex: 1 1 100%; }
 	.convert-kept-line > .convert-kept-name { grid-column: 1; }
 	.convert-kept-line > .convert-env { grid-column: 2; }
 	.convert-kept-line > .convert-engine { grid-column: 3; }
@@ -4041,6 +4062,9 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.convert-group-head .convert-site-link { flex: 0 1 auto; }
 	.convert-group-head .export-site-action { flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; }
 	.convert-group-head .export-site-action > button { flex: 1 1 0; justify-content: center; }
+	/* A site with environments: what they take together and its On | Off first, its buttons under them */
+	.convert-group:has(.convert-entry:nth-child(2)) .export-site-action > .changes-total { order: -2; flex: 1 1 60%; }
+	.convert-group:has(.convert-entry:nth-child(2)) .export-site-action > .changes-toggle { order: -1; margin-left: auto; }
 	.convert-card .tool-title small { white-space: normal; }
 }
 /* Health: the server now (a tile per measure), its charts over the last day or week, and its OS updates */
@@ -4959,7 +4983,7 @@ body.on-member #server-group-users,
 /* Nor what the master shows of every member at once (Health, Usage, Convert DB, Export Site): a member's Settings have
    only what is its own, and what it may override (Notifications) */
 body.on-member #server-tab-network,
-body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export, body.on-member #server-tab-changes,
+body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export, body.on-member #server-tab-changes, body.on-member #server-tab-umbraco,
 body.on-member #server-group-sites,
 body.on-member #server-tab-servers { display: none; }
 /* The heading too, unless Windows (a member's imports) stands under it */
@@ -6364,6 +6388,12 @@ dialog.changes-dialog menu { margin-top: 12px; }
 .changes-toggle button.is-on[aria-pressed="true"] { color: var(--green); background: color-mix(in srgb, var(--green) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 45%, transparent), 0 1px 6px color-mix(in srgb, var(--green) 18%, transparent); }
 .changes-toggle button.is-off[aria-pressed="true"] { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent), 0 1px 6px color-mix(in srgb, var(--red) 16%, transparent); }
 .convert-row > .convert-end > .changes-button { flex: none; }
+/* Locked: how many are changed and whether it is on are only said, with nothing to press */
+.changes-held { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 0 10px; color: var(--blue); font-size: 12.5px; white-space: nowrap; }
+.changes-held .ico { width: 13px; height: 13px; margin: 0; }
+.changes-held .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgba(88, 166, 255, .2); color: var(--text); font-size: 11px; font-weight: 700; text-align: center; }
+.changes-toggle:has(button:disabled) { opacity: .55; }
+.changes-toggle button:disabled { opacity: 1; cursor: default; }
 .convert-row > .convert-end > .changes-button[hidden] { display: none; }
 .changes-total { font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .changes-group-off .convert-rows, .convert-entry.changes-off > .convert-row > :not(.convert-end) { opacity: .55; }
@@ -6422,7 +6452,22 @@ button.changes-version:disabled { opacity: 1; cursor: default; }
 .changes-compare .changes-diff { min-height: 0; }
 button.changes-button .changes-count { margin-left: 2px; background: rgba(88, 166, 255, .2); color: var(--text); }
 @media (max-width: 640px) {
-	.changes-row { flex-wrap: wrap; }
+	/* Its parts reach the screen's edges by the form's 14px there. Here, after the desktop's 24px, which won and made the
+	   window wider than the screen */
+	dialog.changes-dialog .changes-body { margin: 0 -14px; padding: 12px 14px; overflow-x: hidden; }
+	dialog.newsite.changes-dialog > form > menu { margin: 0 -14px -14px; padding: 12px 14px; }
+	/* The icon beside the title, not on a line of its own over it; buttons in the head under them */
+	#dlg-changes .ns-icon { width: 38px; height: 38px; }
+	#dlg-changes .ns-head > div:not(.changes-head-actions) { flex: 1 1 0; min-width: 0; }
+	#dlg-changes #changes-title { overflow-wrap: anywhere; font-size: 17px; }
+	#dlg-changes .changes-head-actions { flex: 1 1 100%; }
+	/* A file: its name and path as wide as they can be, when it was changed under them, its state at the right */
+	button.changes-file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; }
+	button.changes-file > .ico { grid-row: 1; }
+	button.changes-file > .changes-path { grid-column: 2; }
+	button.changes-file > .changes-when { grid-area: 2 / 2; font-size: 11.5px; }
+	button.changes-file > .changes-state { grid-area: 1 / 3; }
+	.changes-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 	.changes-compare { flex-direction: column; }
 	/* The versions and the file share the screen, the file the most of it, so the window itself does not scroll */
 	.changes-versions { width: auto; max-height: 130px; }

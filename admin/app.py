@@ -5154,9 +5154,16 @@ def site_tools():
     """Settings' Sites group: Convert DB with sites here, Export Site with sites or exports kept here (one of a site deleted
     with its export is restored from there). A master's are its members': it has them while it has members"""
     if has_members():
-        return {"convert": True, "export": True, "changes": True}
+        return {"convert": True, "export": True, "changes": True, "umbraco": True}
     sites = has_sites()
-    return {"convert": sites, "export": sites or bool(glob.glob(os.path.join(EXPORTS_DIR, "*", "meta.json"))), "changes": sites}
+    return {"convert": sites, "export": sites or bool(glob.glob(os.path.join(EXPORTS_DIR, "*", "meta.json"))), "changes": sites,
+            "umbraco": sites and has_umbraco()}
+
+
+def has_umbraco():
+    """Whether a site here is an Umbraco site: by its project, or by its build where it has none"""
+    return any("Umbraco.Cms" in read_text(path) for path in glob.iglob(os.path.join(WEB_ROOT, "*", "*.csproj"))) \
+        or any(next(glob.iglob(os.path.join(WEB_ROOT, "*", *folder, "Umbraco.Core.dll")), None) for folder in ((), ("_publish",)))
 
 
 @app.route("/api/site-tools")
@@ -5662,7 +5669,9 @@ LOCK_FILE = "locked.json"
 # An environment locked alone: locked.<main or its id>.json beside the site's
 ENV_LOCK_RE = re.compile(r"main|[a-z0-9][a-z0-9-]{0,62}")
 # What a locked site may still have done: only looking at it
-LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+)|publish/([^/]+))$")
+LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+|changes/(?:rollback|accept))|publish/([^/]+))$")
+# Settings, Changes: turned on or off, cleared or its exclusions set, the site in what is sent
+LOCKED_HISTORY = re.compile(r"/api/history-sites(?:/(?:clear|clear-files|excludes))?")
 
 
 def site_lock(name):
@@ -5785,20 +5794,46 @@ def env_name(env):
 @app.before_request
 def refuse_changing_locked_site():
     """A change to a locked site through its own routes (Blocking, its service, a publish from a machine, its Umbraco
-    login, custom scripts, data sync, its configs): refused. Reading them is not"""
+    login, custom scripts, data sync, its configs, its Changes): refused. Reading them is not, nor are its limits, which are
+    Harbor's own and change nothing of the site"""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
+    if LOCKED_HISTORY.fullmatch(request.path):
+        return refuse_locked_history()
     found = LOCKED_PATHS.fullmatch(request.path)
     if found and not is_admin() and not (request.path.endswith(("/backoffice-user", "/umbraco-access"))
                                          and access.umbraco_access(me(), found.group(1), request.args.get("target") or "main")):
         return None
     name = found and (found.group(1) or found.group(2))
-    if name and site_lock(name):
+    if not name:
+        return None
+    # Accept or Roll back by a user in its Umbraco, sent on by the Harbor that manages it: the lock is the administrators'
+    if "/changes/" in request.path and changes_who(request.get_json(silent=True) or {}):
+        return None
+    return locked_answer(name, route_env(name, request.path))
+
+
+def locked_answer(name, env):
+    """Why an environment of a site (or the site, env None) is not changed now: locked, all of it or alone. None: it is not"""
+    if site_lock(name):
         return error(f"{name} is locked: Harbor changes nothing of it until it is unlocked on its page.", 423)
-    env = name and route_env(name, request.path)
     if env and env_lock(name, env):
         return error(f"{env_name(env)} of {name} is locked: Harbor changes nothing of it until it is unlocked on its card.", 423)
     return None
+
+
+def refuse_locked_history():
+    """Settings, Changes on a locked site: refused. The whole site's at once also while one of its environments here is
+    locked alone, as it would be that one's too"""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    name = data.get("site")
+    if not is_admin() or not isinstance(name, str) or not SITE_NAME_RE.fullmatch(name):
+        return None
+    env = data.get("env") or ("main" if request.path.endswith("/clear-files") else None)
+    if env:
+        return locked_answer(name, env)
+    return next((answer for answer in (locked_answer(name, key) for key in (None, *history_folders(name))) if answer), None)
 
 
 def route_env(site, path):
@@ -5813,6 +5848,8 @@ def route_env(site, path):
         return unit_env(site, unit) if isinstance(unit, str) else "main"
     if path.endswith("/data-sync"):
         return data.get("id") or "main"
+    if "/changes/" in path:
+        return data.get("env") or "main"
     if "/config/" in path:
         if request.args.get("scope") == "remote":
             return target or "prod"
@@ -9133,6 +9170,11 @@ def env_via(ref, rest):
     sent = request.args if request.method == "GET" else request.get_json(silent=True)
     if not env_via_allows(folder, request.method, path, sent if hasattr(sent, "get") else {}):
         abort(403, "Only the environment's Changes and AI are opened on its server.")
+    # Locked here, its Changes there are neither rolled back, cleared nor turned on or off
+    if request.method != "GET" and not path.startswith("/api/ai/"):
+        refused = locked_answer(name, target or "prod")
+        if refused:
+            return refused
     raw = None if request.method == "GET" else {"type": request.content_type or "", "data": base64.b64encode(request.get_data()).decode()}
     try:
         answer = remote.ask(System(), name, target or "prod", request.method, path, raw=raw, client=client_ip())
@@ -11476,6 +11518,8 @@ def umbraco_access_everywhere(system, site, environment, people):
     for target, there, why in umbraco_users_on(system, site, others):
         result = {"id": target, "given": {}, "missing": [], "refused": [], "without_ai": [], "why": why}
         results.append(result)
+        if not why and env_lock(site, target):
+            why = result["why"] = "It is locked: unlock it first."
         if why:
             continue
         lenders = {user["id"] for user in umbraco_ai_lenders(site, target)} if any(item["ai"] for item in people.values()) and not umbraco_ai_why(site, target) else set()
@@ -11516,9 +11560,10 @@ def umbraco_syncs(site, environment):
     return found
 
 
-def umbraco_changes(site, environment):
+def umbraco_changes(site, environment, ask=True):
     """Whether there is a Changes to give on an environment: "on", "off" (Settings, Changes) or "none" (Windows: no history
-    is kept there). On the main site also "elsewhere": off there, but not on all the environments it can be given on"""
+    is kept there). On the main site also "elsewhere": off there, but not on all the environments it can be given on.
+    Without ask, one on another server is taken to be on"""
     root, folders = os.path.join(WEB_ROOT, site), history_folders(site)
     if environment in folders:
         if site_history.tracked(site, environment):
@@ -11531,7 +11576,7 @@ def umbraco_changes(site, environment):
     prod = parse_prod(root, environment) or {}
     if prod.get("PROD_TARGET") == "windows":
         return "none"
-    if not prod.get("PROD_FOLDER"):
+    if not ask or not prod.get("PROD_FOLDER"):
         return "on"
     # On another server: that Harbor's own choice. One that does not answer is not said to be off
     from harbor.core.system import Stop, System
@@ -11541,6 +11586,43 @@ def umbraco_changes(site, environment):
         return "off" if (via_response(answer).get_json(silent=True) or {}).get("off") else "on"
     except (Stop, OSError, ValueError):
         return "on"
+
+
+@app.route("/api/umbraco-sites")
+def api_umbraco_sites():
+    """Settings, Umbraco access: who has something in each environment of the sites here, and who the Backend button logs
+    in as: {site: {environment: {login, login_ai, people: [{name, has}]}}}. As Harbor keeps it, so no site is asked.
+    What there is no use for there now (kept for when there is: a sync Sync setup does not have, Changes turned off) is
+    left out, as Umbraco access… leaves it out"""
+    require_admin()
+    from harbor.core.system import System
+    from harbor.umbraco import access as umbraco_access, ai, backoffice
+    system, names = System(), site_dirs()
+    adopted, found = adopted_sites(names), {}
+    for site in names:
+        if site == ADMIN_SITE or site in adopted or managed_by(site):
+            continue
+        found[site] = {}
+        for environment in ("main", *target_ids(os.path.join(WEB_ROOT, site))):
+            login = backoffice.backoffice_user(system, site, environment)
+            people, given = {}, umbraco_access.users(system, site, environment)
+            usable = set(umbraco_syncs(site, environment)) if given else set()
+            if given and umbraco_changes(site, environment, ask=False) not in ("off", "none"):
+                usable |= {right for right in umbraco_access.RIGHTS if right.startswith("changes.")}
+            for key, item in given.items():
+                rights = usable & set(item.get("rights") or [])
+                has = [part for part in ("sync", "changes") if any(right.startswith(part + ".") for right in rights)] + (["ai"] if item.get("ai") else [])
+                if has:
+                    people[key] = {"name": item.get("name") or key, "has": has}
+            # AI by a login, chosen before 1.6.18, until the access is saved: each user linked. By the Backend button alone it is
+            # the button's (login_ai), not one user more: whose login it is, only the site knows, and they were counted twice
+            mode = ai.mode(system, site, environment)
+            for item in ai.links(system, site, environment) if mode == "any" else []:
+                person = people.setdefault(item["key"], {"name": item.get("name") or item["key"], "has": []})
+                if "ai" not in person["has"]:
+                    person["has"].append("ai")
+            found[site][environment] = {"login": login, "login_ai": bool(login) and mode == "harbor", "people": sorted(people.values(), key=lambda person: person["name"].casefold())}
+    return jsonify(sites=found)
 
 
 @app.route("/api/sites/<name>/umbraco-access", methods=["GET", "POST"])

@@ -4,6 +4,7 @@ a button, Locked with Unlock under the pointer: by the site's title, on an envir
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import unittest
 
@@ -76,21 +77,18 @@ console.log(JSON.stringify(found));
 
 	def test_every_list_of_sites_says_it(self):
 		text = APP_JS.read_text()
-		lists = ("function siteCard(", "function renderSiteAttention(", "async function openExportSettings(", "function siteGrantRow(",
+		lists = ("function siteCard(", "function renderSiteAttention(", "function siteGrantRow(",
 			"function toolUsage(", "function askRemoveServer(", "function renderMemberSites(", "function openAdoptDialog(")
 		for start in lists:
 			with self.subTest(start):
 				self.assertIn("listedLockMarks(", body(text, start))
-		usage = body(text, "async function openUsageSettings(")
-		self.assertIn("lockBadge(siteOf(item.name))", usage)
-		self.assertIn("envLockedMark(siteOf(item.site), env)", usage)
 
 	def test_only_a_button_unlocks_it(self):
 		"""A badge never unlocks (1.0.194): only Locked by the site's title, on an environment's card and in Convert"""
 		text = APP_JS.read_text()
 		callers = [text[:at].count("\n") + 1 for at in (match.start() for match in re.finditer(r"lockToggle\(", text))]
 		places = sorted({re.findall(r"\n(?:async )?function (\w+)\(", text[:text.index("\n", sum(len(line) + 1 for line in text.split("\n")[:line - 1]))])[-1] for line in callers})
-		self.assertEqual(places, ["envPanel", "lockToggle", "openConvertSettings", "siteLockControl"])
+		self.assertEqual(places, ["envPanel", "listedSiteLock", "lockToggle", "siteLockControl"])
 		self.assertIn("const toggle = lockToggle(site, env);", body(text, "function envPanel("))
 		# Clicked, it opens no card it stands in
 		toggle = body(text, "function lockToggle(")
@@ -110,36 +108,61 @@ console.log(JSON.stringify(found));
 		# A button looks as Harbor's other toned buttons, never as a badge (a badge only says it, a button does it)
 		self.assertNotRegex(css, r"button\.lock-toggle[^{]*\{[^}]*border-radius")
 
+	def test_settings_lists_lock_and_unlock_alike(self):
+		"""Some only said Locked, some could only unlock, and the lines lit up with nothing to click (2026-12-16)"""
+		text = APP_JS.read_text()
+		for start in ("openConvertSettings", "openExportSettings", "openChangesSettings", "openUmbracoSettings"):
+			with self.subTest(start):
+				panel = body(text, f"async function {start}(")
+				self.assertIn("...listedSiteLock(", panel)
+				self.assertIn("...listedEnvLock(", panel)
+				self.assertNotRegex(panel, r"listedLockMarks\(|lockBadge\(|envLockedMark\(")
+		self.assertNotRegex(STYLE.read_text(), r"\.(convert-entry|usage-meter)[^ {]*:hover")
+		harness = """
+const el = (tag, props, ...children) => ({ tag, ...props, children, dataset: {} });
+const svgIcon = (name) => name, tonedButton = (text) => ({ text, classList: { add() {} } }), lockToggle = () => ({ text: "Locked" }), lockedText = () => "";
+const envKeyOf = (env) => env.key, isTarget = (env) => env.key !== "main";
+let currentUser = { admin: true };
+%s
+const main = { key: "main" }, test = { key: "test" };
+const open = { env_locks: {} }, locked = { locked: {}, env_locks: { test: {} } }, alone = { env_locks: { test: {} } };
+const site = (which) => listedSiteLock(which).map((button) => button.text), env = (which, one) => listedEnvLock(which, one).map((button) => button.children[0]);
+const found = [site(open), site(locked), site({ admin: true }), site(null), env(open, main), env(open, test), env(alone, test), env(locked, test), env(open, null)];
+currentUser = { admin: false };
+console.log(JSON.stringify([...found, site(open), env(alone, test)]));
+""" % (body(text, "function listedSiteLock(") + body(text, "function listedEnvLock("))
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["Lock site"], ["Locked"], [], [], [], ["unlock"], ["lock"], [], [], [], []])
+
+	def test_changes_is_only_seen_on_a_locked_site(self):
+		changes = body(APP_JS.read_text(), "async function openChangesSettings(")
+		self.assertIn("...(held ? [...heldCount(", changes)
+		self.assertIn("end.prepend(...heldCount(changedThere));", changes)
+		self.assertIn("...(heldAny(listed) ? [total, onOff(siteOn, `Changes of ${item.site}`, null)] : [", changes)
+
 	def test_a_locked_site_is_exported_without_being_deleted(self):
 		"""A customer moving away is given theirs while it is locked: Export… stays, its deletion waits until it is unlocked"""
 		text = APP_JS.read_text()
 		export = body(text, "async function openExportSettings(")
-		self.assertIn('[tonedButton("Export…", "download", "purple", () => askExport(site, locked))]', export)
-		# Locked is only said there, never undone: a badge
-		self.assertIn("listedLockMarks(listedSite(site.site, server))", export)
-		self.assertIn("listedLockMarks(listedSite(site.site, server), shown(site, env))", export)
+		self.assertIn('[tonedButton("Export…", "download", "purple", () => askExport(site, locked, server))]', export)
 		dialog = body(text, "function askExport(")
 		self.assertIn("...(locked ? [el(\"p\"", dialog)
 		self.assertIn(": [remove, warning, databases]), ...notes]", dialog)
 
 	def test_convert_says_it_once_in_convert_s_place(self):
 		"""Harbor changes nothing of it until it is unlocked: no Convert… or Roll back…. An environment locked alone has
-		Locked, a button as large as Convert…, in its place; a whole site locked has it once, by its name, not on each row. Clicked, it unlocks it on its own server and the list is
+		a shut padlock by its badge; a whole site locked has it once, by its name, not on each row. Clicked, it unlocks it on its own server and the list is
 		drawn again"""
 		text = APP_JS.read_text()
 		convert = body(text, "async function openConvertSettings(")
-		# An environment locked alone: Locked on its row; the whole site: once, by its name, not on every row
-		self.assertIn("const lockButton = siteLocked ? null : lockToggle(siteHere, listedEnv(item), redraw, { action: true });", convert)
-		self.assertIn("const locked = siteLocked || Boolean(lockButton);", convert)
-		self.assertIn("...[lockToggle(listedSite(site, server), null, redraw, { action: true })].filter(Boolean)", convert)
+		self.assertIn("const locked = siteLocked || Boolean(envHere && currentUser?.admin && siteHere?.env_locks?.[envKeyOf(envHere)]);", convert)
 		self.assertIn("...(locked ? [] : item.can_rollback ?", convert)
-		# Faded as a locked site's card, all but Locked
+		# Faded as a locked site's card, all but what can still be used
 		self.assertIn('className: "convert-entry" + (locked ? " is-locked" : "")', convert)
 		self.assertIn('+ (listedSite(site, server)?.locked ? " is-locked" : "") },', convert)
-		self.assertIn(".convert-entry.is-locked > .convert-row > :not(.lock-toggle, .convert-end)", STYLE.read_text())
 		# Faded, not lighter under the pointer
 		self.assertNotIn(".convert-entry.is-locked:hover", STYLE.read_text())
-		self.assertIn(".convert-group.is-locked > .convert-group-head > :not(.export-site-action)", STYLE.read_text())
 		toggle = body(text, "function lockToggle(")
 		self.assertIn("env ? toggleEnvLock(site, env, true, server) : toggleSiteLock(site, true, server)", toggle)
 		self.assertIn("!currentUser?.admin) return null", toggle)
@@ -147,13 +170,88 @@ console.log(JSON.stringify(found));
 			with self.subTest(start):
 				self.assertIn("api(viaPath(server, `/api/sites/", body(text, start))
 
+	def test_what_can_be_used_is_never_faded(self):
+		"""Locked: only what is merely shown is faded. An address, a name that opens, a limit and the lock itself are not, nor
+		is the part they stand in as a whole (its Disk was faded on a locked site's page, though it set the limit): one
+		rule for the site's page and every list"""
+		style = STYLE.read_text()
+		rules = [rule for rule in re.findall(r"([^{}]+)\{ opacity: \.55; filter: saturate\(\.25\); \}", style) if "is-locked" in rule]
+		self.assertEqual(len(rules), 1, "one rule (a site's card has its own, with a transition)")
+		usable = ":is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)"
+		self.assertEqual(rules[0].count(f":not({usable}, :has({usable}), dt:has(+ dd {usable}))"), 2)
+		for part in (".env", ".detail-title", "#site-layout", "#site-targets", ".convert-group-head", ".convert-row"):
+			with self.subTest(part):
+				self.assertEqual(len(re.findall(re.escape(part) + r"(?![\w-])", rules[0])), 2)
+
+	def test_what_goes_in_an_export_looks_alike(self):
+		"""Each environment has the same icon and the same line, what it is and its server, in that server's colour"""
+		dialog = body(APP_JS.read_text(), "function askExport(")
+		self.assertIn('const where = env.where || server || currentUser.server_me || "";', dialog)
+		self.assertIn('[env.label, where].filter(Boolean).join(" · "), true, "globe");', dialog)
+		self.assertIn('setProperty("--option-tone", serverTone(where))', dialog)
+
+	def test_a_locked_site_s_packages_are_only_shown(self):
+		"""Their names are not copied, and their rows do not light up, on a locked site"""
+		text = APP_JS.read_text()
+		self.assertNotIn("package-copy", re.search(r'const LOCKED_KEEPS = "([^"]+)"', text).group(1))
+		self.assertIn('const nameButton = site.locked ? shown : el("button", {', text)
+		self.assertIn("...(site.locked ? {} : { title: `Copy ${item.name}`", text)
+		self.assertIn(".package-row:not(.only-shown):hover", STYLE.read_text())
+
+	def test_the_packages_do_not_hold_the_page_s_scroll(self):
+		"""The page scrolls on from the list's end, on a locked site too"""
+		rules = re.findall(r"^\.site-layout\.with-packages[^{\n]*\.package-list \{([^}]*)\}", STYLE.read_text(), re.M)
+		self.assertEqual(len(rules), 1)
+		self.assertIn("overflow-y: auto", rules[0])
+		self.assertNotIn("overscroll-behavior", rules[0])
+
+	@unittest.skipUnless(shutil.which("node"), "node is needed")
+	def test_the_lock_keeps_its_place_until_the_list_is_drawn(self):
+		"""Unlocked, the button was taken away before the list was drawn again: Export… stood in its place for a moment, and
+		the click meant for it hit Lock site"""
+		text = APP_JS.read_text()
+		source = "\n".join(text[text.index(start):text.index("\n}\n", text.index(start)) + 3]
+			for start in ("function lockToggle(", "async function redrawnAfterLock(", "function listedSiteLock(", "function listedEnvLock("))
+		script = """
+const currentUser = { admin: true }, svgIcon = () => null, lockedText = () => "", envKeyOf = (env) => env.key, isTarget = () => true;
+const el = (tag, props) => ({ dataset: {}, classList: { add() {} }, disabled: false, removed: false, remove() { this.removed = true; }, ...props });
+const tonedButton = (text, icon, tone, onclick) => el("button", { onclick });
+const toggleSiteLock = async () => true, toggleEnvLock = async () => true;
+let done; const run = (action) => { done = action(); };
+""" + source + """
+(async () => {
+	const seen = [];
+	for (const make of [(after) => listedSiteLock({ locked: {} }, after), (after) => listedSiteLock({}, after), (after) => listedEnvLock({}, { key: "test" }, after)]) {
+		let during; const [button] = make(async () => { during = [button.removed, button.disabled]; });
+		button.onclick({ preventDefault() {}, stopPropagation() {} });
+		await done;
+		seen.push([...during, button.disabled]);
+	}
+	console.log(JSON.stringify(seen));
+})();
+"""
+		ran = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(ran.returncode, 0, ran.stderr)
+		self.assertEqual(json.loads(ran.stdout), [[False, True, False]] * 3)
+
+	def test_nothing_disabled_looks_different_under_the_pointer(self):
+		"""A disabled button had its own look again under the pointer, heavier than its part's: On | Off of a locked site's
+		Changes lit up"""
+		self.assertNotIn(":disabled:hover", STYLE.read_text())
+
+	def test_usage_only_says_it(self):
+		"""A lock stops nothing on Usage (its limits are Harbor's own, set all the same), so there it is a badge: no button,
+		no padlock and nothing faded"""
+		usage = body(APP_JS.read_text(), "async function openUsageSettings(")
+		self.assertIn("lockBadge(siteOf(item.name))", usage)
+		self.assertIn("envLockedMark(siteOf(item.site), env)", usage)
+		self.assertNotRegex(usage, r"listedSiteLock\(|listedEnvLock\(|is-locked")
+
 	def test_a_lock_is_said_once(self):
 		"""A locked site's environments say nothing of their own locks on its card and page: the site's says it"""
 		text = APP_JS.read_text()
 		self.assertEqual(len(re.findall(r"site\.locked \? null : envLockedMark\(site, env\)", text)), 2)
 		self.assertIn("if (envLocked && !site.locked) heading.append(envLockedMark(site, env));", text)
-		# In the list of environments its badge stands in the column for its status line, not faded with the row around it
-		self.assertIn(".env.is-locked > .env-head > :has(.lock-info) > :not(.lock-info)", STYLE.read_text())
 		# By the site's title: Lock site, the whole site (an environment has its own Lock); Check below it is not amber
 		self.assertIn('tonedButton("Lock site", "lock", "amber", () => toggleSiteLock(site, false))', body(text, "function siteLockControl("))
 		# Not on the admin site, Harbor itself

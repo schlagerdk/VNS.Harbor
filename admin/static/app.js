@@ -81,17 +81,15 @@ function allowedButton(label, site, envKey) {
 	return canAnywhere(site, need);
 }
 // A locked site (1.0.189): Harbor changes nothing of it until it is unlocked, and it is not opened from its page either
-// (no logs, files, shell or service status). What is left: its addresses, the Umbraco login, and what folds and copies
+// (no logs, files, shell or service status). What is left: its addresses, the Umbraco login, its limits (Harbor's own, nothing of the site), and what folds and copies
 const LOCKED_LABELS = new Set(["Backend"]);
-const LOCKED_KEEPS = ".site-lock, .lock-toggle, .env-row-toggle, .package-toggle, .package-copy, .dns-copy";
+const LOCKED_KEEPS = ".site-lock, .lock-toggle, .env-row-toggle, .package-toggle, .dns-copy, .usage-chip";
 function lockedButtons(root, keep = "") {
 	if (!root) return;
 	root.querySelectorAll(".script-menu").forEach((menu) => menu.remove());
 	for (const button of root.querySelectorAll("button")) {
 		if (button.matches(keep ? `${LOCKED_KEEPS}, ${keep}` : LOCKED_KEEPS) || LOCKED_LABELS.has(button.textContent.trim())) continue;
-		// What it uses, and its limit, still shown: a chip only, its limit not changed from there while it is locked
-		if (button.matches(".usage-chip")) button.replaceWith(el("div", { className: button.className, title: button.title, innerHTML: button.innerHTML }));
-		else button.remove();
+		button.remove();
 	}
 	for (const row of root.querySelectorAll(".actions")) if (!row.querySelector("button, a")) row.remove();
 }
@@ -100,7 +98,7 @@ function lockedButtons(root, keep = "") {
 function lockedText(site) {
 	const by = site.locked?.why ? ` as it was ${site.locked.why}` : site.locked?.by ? ` by ${site.locked.by}` : "";
 	const at = site.locked?.at ? ` ${formatDate(site.locked.at * 1000)}` : "";
-	return `Locked for administrators${by}${at}: nothing of it is changed from here until it is unlocked, and its logs, files, shell and service are closed. Those it is given to work on it as before.`;
+	return `Locked for administrators${by}${at}: nothing of it is changed from here until it is unlocked, and its logs, files, shell and service are closed. Its limits can still be set, and those it is given to work on it as before.`;
 }
 // One environment locked alone (the main site, or one of its environments): its binding typed to lock or unlock it.
 // On the server the site is on ("" is this one), as Convert lists a member's sites. True when it was changed
@@ -218,7 +216,7 @@ function showServerPicker() {
 			$("#server-tab-convert").hidden = !tools.convert;
 			$("#server-tab-export").hidden = !tools.export;
 			$("#server-tab-changes").hidden = !tools.changes;
-			$("#server-group-sites").hidden = !(tools.convert || tools.export || tools.changes);
+			$("#server-tab-umbraco").hidden = !tools.umbraco;
 		}).catch(() => {});
 	}
 }
@@ -943,7 +941,7 @@ function apiPath(url, options = {}) {
 // again there: its sites, SQL connections, addresses, version and menu
 const PAGE_AS_LOADED = { title: document.title, hostname: document.querySelector("meta[name=server-hostname]")?.content || "",
 	heading: document.querySelector(".server-page-title h2")?.textContent || "",
-	tools: ["#server-tab-convert", "#server-tab-export", "#server-tab-changes", "#server-group-sites"].map((selector) => [selector, document.querySelector(selector)?.hidden]) };
+	tools: ["#server-tab-convert", "#server-tab-export", "#server-tab-changes", "#server-tab-umbraco"].map((selector) => [selector, document.querySelector(selector)?.hidden]) };
 async function chooseServer(name, hash = "#sites", after = null) {
 	pickedServer = name || "";
 	// While the other server is read, only that it is opened: none of the pages' empty states on the way
@@ -2852,7 +2850,8 @@ const UMBRACO_RIGHTS = [
 	["Sync", "sync", [["sync.see", "See", "See what is synced and what differs"], ["sync.history", "History", "See the syncs there were"], ["sync.settings", "Settings", "Sync settings"], ["sync.data", "Data", "Sync data"]], "Between environments"],
 	["Changes", "history", [["changes.see", "See", "See changes"], ["changes.accept", "Accept and roll back", "Accept a change, or roll a file back"]], "Views, css and scripts"],
 ];
-async function umbracoAccessDialog(site, env) {
+// after: opened from Settings, Umbraco access, whose list is drawn again once it is saved
+async function umbracoAccessDialog(site, env, after = null) {
 	const target = isTarget(env) ? env.target : "main";
 	const url = (what) => `/api/sites/${encodeURIComponent(site.name)}/${what}?target=${encodeURIComponent(target)}`;
 	const title = `Umbraco access · ${environmentLabel(site, env)}`;
@@ -2871,14 +2870,16 @@ async function umbracoAccessDialog(site, env) {
 	const signIn = async () => {
 		formDialog.close();
 		const t = await openTask({ kind: "ai_login" }, { server: userServerOf(site.name) || site.harbor_server || serverContext || "", fixed: true });
-		if (t) t.afterTask = () => run(() => umbracoAccessDialog(site, env));
+		if (t) t.afterTask = () => run(() => umbracoAccessDialog(site, env, after));
 	};
 	// A site with nothing to sync says what it takes, with the way there for one who may
 	const open = (text, show) => el("a", { href: "#", textContent: text, onclick: (event) => { event.preventDefault(); formDialog.close(); run(show); } });
 	const mayAdd = site.has_project && !site.locked && !site.env_locks?.main && canAnywhere(site, "create_env");
+	// From Settings: on the site's own page, where they are
+	const onPage = (show) => after ? () => { siteEnvFocus = { site: site.name, env: envKeyOf(env) }; go(siteLink(site.name)); } : show;
 	const noSync = () => hasProd(site)
-		? (allowedButton("Sync setup…", site, envKeyOf(env)) ? ["Not set up here. Choose what to sync in ", open("Sync setup", () => openDataSyncDialog(site, env)), "."] : ["Not set up here."])
-		: mayAdd ? [open("Add an environment", () => openCreateProdDialog(site)), " to sync settings and data with it."] : ["Possible when the site has one or more environments."];
+		? (allowedButton("Sync setup…", site, envKeyOf(env)) ? ["Not set up here. Choose what to sync in ", open("Sync setup", onPage(() => openDataSyncDialog(site, env))), "."] : ["Not set up here."])
+		: mayAdd ? [open("Add an environment", onPage(() => openCreateProdDialog(site))), " to sync settings and data with it."] : ["Possible when the site has one or more environments."];
 	const noChanges = () => found.changes === "none" ? ["Not kept on a Windows server."]
 		: currentUser.admin ? ["Turned off here. Turn it on in ", open("Settings, Changes", () => showInChangesSettings(site, target)), "."] : ["Turned off here."];
 	// By name, whatever each has: a user stays where they were when their access or the Backend button's user changes
@@ -2953,10 +2954,10 @@ async function umbracoAccessDialog(site, env) {
 		submit: async () => {
 			const everywhere = rows.filter((row) => row.everywhere());
 			const saved = found.why ? {} : await api(url("umbraco-access"), { json: { users: Object.fromEntries(rows.map((row) => [row.key, row.chosen()])), everywhere: everywhere.map((row) => row.key) } });
-			const after = found.why ? field.value.trim() : loginOf(rows.find((row) => row.isLogin())?.user || {});
+			const chosen = found.why ? field.value.trim() : loginOf(rows.find((row) => row.isLogin())?.user || {});
 			// AI as it was turned on for the whole environment before is each user's own in the list, once that is saved
 			const ends = !found.why && Boolean(login.ai.mode);
-			if (after !== before || ends) await api(url("backoffice-user"), { json: { user: after === before ? login.user || "" : after, ...(ends ? { ai: "" } : {}) } });
+			if (chosen !== before || ends) await api(url("backoffice-user"), { json: { user: chosen === before ? login.user || "" : chosen, ...(ends ? { ai: "" } : {}) } });
 			const elsewhere = saved.elsewhere || [];
 			// The Backend button there too, when theirs is the one used here
 			const byLogin = everywhere.find((row) => row.isLogin());
@@ -2971,6 +2972,7 @@ async function umbracoAccessDialog(site, env) {
 			}
 			toast(`Umbraco access is saved for ${[environmentLabel(site, env), ...elsewhere.filter((each) => Object.keys(each.given).length).map((each) => name(each.id))].join(", ")}`, "ok");
 			if (not.length) toast(`Not everywhere. ${not.join(" ")}`, "error");
+			if (after) run(after);
 		} });
 }
 // Esc in a search field in a dialog: Safari keeps the key for the field, also when it is empty, and the dialog stayed open.
@@ -3374,8 +3376,8 @@ function lockBadge(site, env = null) {
 }
 // Locked, a button where a lock is undone: a site's page (by its title), and Convert in Convert…'s place ({ action: true },
 // as large as that one). Amber Locked, green Unlock under the pointer; clicked, it unlocks the site, or the environment
-// locked alone, its name typed as on its page, on the server the site is on; then it goes, and after() draws again what
-// needs more than the sites read again (Convert its Convert…)
+// locked alone, its name typed as on its page, on the server the site is on; then after() draws again what
+// needs more than the sites read again (Convert its Convert…), and without it the button goes
 function lockToggle(site, env = null, after = null, { action = false } = {}) {
 	const lock = env ? site?.env_locks?.[envKeyOf(env)] : site?.locked;
 	if (!lock || !currentUser?.admin) return null;
@@ -3388,11 +3390,38 @@ function lockToggle(site, env = null, after = null, { action = false } = {}) {
 		run(async () => {
 			const server = site.harbor_server || "";
 			if (!(await (env ? toggleEnvLock(site, env, true, server) : toggleSiteLock(site, true, server)))) return;
-			button.remove();
-			await after?.();
+			if (after) await redrawnAfterLock(button, after);
+			else button.remove();
 		});
 	};
 	return button;
+}
+// The list drawn again once a lock is set or undone: the button keeps its place until then, only not to be clicked. Taken
+// away at once, the one beside it (Export…) stood in its place for a moment, and the click meant for it hit the lock
+async function redrawnAfterLock(button, after) {
+	button.disabled = true;
+	try { await after(); } finally { button.disabled = false; }
+}
+// In Settings' lists of sites (Convert DB, Export Site, Changes, Umbraco access) a lock is set and undone in one place, the
+// same in all four: the whole site's last in its head, Lock site or Locked (Unlock under the pointer), and an
+// environment's own a padlock beside its badge, open or shut. Everywhere else it is only said (lockBadge), but for the
+// site's own page
+function listedSiteLock(site, after) {
+	if (!site || !currentUser?.admin || (site.admin && !site.locked)) return [];
+	if (site.locked) return [lockToggle(site, null, after, { action: true })];
+	const button = tonedButton("Lock site", "lock", "amber", () => run(async () => { if (await toggleSiteLock(site, false, site.harbor_server || "")) await redrawnAfterLock(button, after); }));
+	button.classList.add("lock-site");
+	button.title = "Lock the whole site: Harbor changes nothing of it until it is unlocked";
+	return [button];
+}
+// None while the whole site is locked, nor for the main site, which is locked with it (one locked alone before is opened)
+function listedEnvLock(site, env, after) {
+	const locked = Boolean(env && site?.env_locks?.[envKeyOf(env)]);
+	if (!site || !env || !currentUser?.admin || site.admin || site.locked || !(locked || isTarget(env))) return [];
+	const says = locked ? `${lockedText({ locked: site.env_locks[envKeyOf(env)] })} Click to unlock it.` : "Lock this environment alone";
+	const button = el("button", { type: "button", className: "env-padlock" + (locked ? " shut" : ""), title: says, ariaLabel: locked ? "Unlock this environment" : "Lock this environment",
+		onclick: () => run(async () => { if (await toggleEnvLock(site, env, locked, site.harbor_server || "")) await redrawnAfterLock(button, after); }) }, svgIcon(locked ? "lock" : "unlock"));
+	return [button];
 }
 // An environment locked alone: Locked beside its badge, wherever it is shown
 const envLockedMark = (site, env) => lockBadge(site, env);
@@ -4083,14 +4112,16 @@ function renderSite(name) {
 		const packageList = el("div", { className: "package-list" });
 		for (const item of packages) {
 			const update = updates.get(item.name.toLowerCase());
-			const nameButton = el("button", {
+			const shown = el("span", { className: "package-name" }, svgIcon("package"), el("span", { textContent: item.name }));
+			// Locked: only shown, nothing to copy
+			const nameButton = site.locked ? shown : el("button", {
 				type: "button", className: "package-copy", title: `Copy ${item.name}`,
 				onclick: () => run(async () => {
 					if (!navigator.clipboard) throw new Error("Clipboard access requires HTTPS or localhost.");
 					await navigator.clipboard.writeText(item.name);
 					toast(`Copied ${item.name}`, "ok");
 				}),
-			}, el("span", { className: "package-name" }, svgIcon("package"), el("span", { textContent: item.name })));
+			}, shown);
 			const versions = el("div", { className: "package-versions" },
 				el("span", { className: "package-version", textContent: update ? update.current : item.version || "Managed separately" }));
 			if (update) versions.append(
@@ -4099,9 +4130,9 @@ function renderSite(name) {
 				el("button", { className: "small primary", textContent: "Update", title: `Update ${item.name} to ${update.latest}`,
 					onclick: () => run(() => updatePackages(site, update)) }));
 			// The whole row copies the name, except its own buttons
-			packageList.append(el("div", { className: "package-row" + (update ? " has-update" : ""), title: `Copy ${item.name}`, onclick: (event) => {
+			packageList.append(el("div", { className: "package-row" + (update ? " has-update" : "") + (site.locked ? " only-shown" : ""), ...(site.locked ? {} : { title: `Copy ${item.name}`, onclick: (event) => {
 				if (!event.target.closest("button")) nameButton.click();
-			} }, nameButton, versions));
+			} }) }, nameButton, versions));
 		}
 		if (!packageList.children.length && !(site.package_errors || []).length) {
 			packageList.append(el("p", { className: "muted", textContent: "No packages to display." }));
@@ -12936,12 +12967,12 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		const row = (item) => {
 			const targets = convertTargets(item, data.connections);
 			// Locked (the site, or this environment alone): Harbor changes nothing of it until it is unlocked, so no Convert…
-			// or Roll back…. The whole site locked: said once, by its name (group, below); an environment locked alone: in
-			// Convert…'s place on its row, a button as large as it: Locked, Unlock under the pointer
+			// or Roll back…. The whole site locked: said once, by its name (group, below); an environment locked alone: by the
+			// padlock beside its badge
 			const siteHere = listedSite(item.site, server);
 			const siteLocked = Boolean(siteHere?.locked && currentUser?.admin);
-			const lockButton = siteLocked ? null : lockToggle(siteHere, listedEnv(item), redraw, { action: true });
-			const locked = siteLocked || Boolean(lockButton);
+			const envHere = listedEnv(item);
+			const locked = siteLocked || Boolean(envHere && currentUser?.admin && siteHere?.env_locks?.[envKeyOf(envHere)]);
 			const detail = item.engine === "sqlite" ? `${item.file} · ${bytesText(item.size)}` : item.database ? `${item.database} on ${databaseServer(item, data.connections)}` : "";
 			// Why it cannot be converted, in full; without a connection to convert with, a button to the SQL Server page
 			// where one is added, in Convert…'s place
@@ -12977,13 +13008,13 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 							listedEnv(item) ? envOpenLink(item.unit, item.site, envKeyOf(listedEnv(item))) : el("span", { className: "convert-unit-name", textContent: item.unit }),
 							...(item.where ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${item.where}: converted there by its Harbor` }, svgIcon("server"), `On ${item.where}`), item.where)]
 								: item.managed ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${item.managed}` }, svgIcon("link"), `From ${item.managed}`)] : []))),
-					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + item.label.toLowerCase(), textContent: item.label })),
+					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + item.label.toLowerCase(), textContent: item.label }), ...listedEnvLock(siteHere, envHere, redraw)),
 					el("span", { className: "convert-engine" }, item.unreached ? el("span", { className: "badge engine-badge engine-none", textContent: "Unknown" }) : engineBadge(item.engine)),
 					el("span", { className: "convert-detail", textContent: detail, title: item.server && !detail.includes(item.server) ? `${detail} (${item.server} in its connection string)` : detail }),
 					// Without a Kept chip the reason takes its column too
 					...(kept.length && !needs || !note && !needs ? [toggle] : []),
 					note ? el("span", { className: "convert-note" + (kept.length ? "" : " wide"), textContent: note, title: note })
-						: locked ? (needs ? el("span", { className: "convert-end" }, ...(kept.length ? [toggle] : []), ...(lockButton ? [lockButton] : [])) : lockButton || el("span"))
+						: locked ? (needs ? el("span", { className: "convert-end" }, ...(kept.length ? [toggle] : [])) : el("span"))
 						// Add connection… is wider than Convert…: it and the Kept chip share both columns, side by side
 						: needs ? el("span", { className: "convert-end" }, ...(kept.length ? [toggle] : []),
 							Object.assign(tonedButton("Add connection…", "plus", "amber", () => addConvertConnection(item, needsKind,
@@ -13012,9 +13043,9 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site, title: `Open ${site}`, onclick: () => go(siteLink(site)) }),
 					...(items.some((item) => item.umbraco) ? [el("span", { className: "badge umbraco", textContent: "Umbraco" })] : []),
 					// The whole site locked: one Locked for all of it, at the right of its name, not one on each row
-					...[lockToggle(listedSite(site, server), null, redraw, { action: true })].filter(Boolean).map((button) => el("span", { className: "export-site-action" }, button))),
+					el("span", { className: "export-site-action" }, ...listedSiteLock(listedSite(site, server), redraw))),
 				el("ul", { className: "convert-rows" }, ...items.map(row)));
-			node.dataset.search = searchOf(site, items) + (node.querySelector(".lock-toggle, .lock-info") ? " locked" : "");
+			node.dataset.search = searchOf(site, items) + (node.querySelector(".lock-toggle, .env-padlock.shut") ? " locked" : "");
 			// What its environments run on, for the chips over the list (one on two engines counts in both)
 			node.dataset.engines = [...new Set(items.map((item) => item.unreached ? "" : item.engine).filter(Boolean))].join(" ");
 			return node;
@@ -13303,15 +13334,15 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 			return [el("span", { className: "convert-engine" }, el("span", { className: "badge engine-badge engine-" + (engine || "none"), textContent: engine ? DATABASE_ENGINES[engine] : "No database" })),
 				el("span", { className: "convert-detail", textContent: detail, title: detail })];
 		};
-		const environmentRow = (site, env) => el("li", { className: "convert-entry" }, el("div", { className: "convert-row" },
+		const redraw = () => serverTabOpen("export") ? keepingScroll($("#server-export-list"), () => openExportSettings()) : null;
+		const environmentRow = (site, env) => el("li", { className: "convert-entry" + (listedSite(site.site, server)?.locked || listedSite(site.site, server)?.env_locks?.[env.target] ? " is-locked" : "") }, el("div", { className: "convert-row" },
 			el("span", { className: "convert-unit", title: env.unit }, ...(env.target === "main" ? [] : [svgIcon("corner")]),
 				el("span", { className: "convert-unit-text" }, envOpenLink(env.unit, site.site, env.target),
 					...(env.mode === "remote" ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${env.where}: copied from there` }, svgIcon("server"), `On ${env.where}`), env.where)]
 						: env.mode === "windows" ? [el("span", { className: "convert-where", title: "On Windows: export it from its IIS server" }, svgIcon("windows"), "Windows: left out")]
 						: site.managed && env.target === "main" ? [el("span", { className: "convert-where managed", title: `An environment of a site on ${site.managed}` }, svgIcon("link"), `From ${site.managed}`)] : []))),
-			// Locked alone: said beside its badge, as on its card (the whole site's is said by its name)
 			el("span", { className: "convert-env" }, el("span", { className: "badge env-" + String(envLabel(site, env)).toLowerCase(), textContent: envLabel(site, env) }),
-				...(listedSite(site.site, server)?.locked ? [] : listedLockMarks(listedSite(site.site, server), shown(site, env)))),
+				...listedEnvLock(listedSite(site.site, server), shown(site, env), redraw)),
 			...databaseOf(site, env)));
 		// Each site's exports under it, folded as Convert DB's Kept is: a chip in its head unfolds them
 		const exportsOf = new Map();
@@ -13331,28 +13362,26 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 					toggle.setAttribute("aria-expanded", String(open));
 					if (open) exportUnfolded.add(site.site); else exportUnfolded.delete(site.site);
 				} }, svgIcon("archive"), `Exports ${made.length}`, svgIcon("chevron")) : null;
-			// Locked: said by its name. It is exported all the same (a customer moving away is given theirs), only not
+			// Locked: it is exported all the same (a customer moving away is given theirs), only not
 			// deleted with it until it is unlocked
 			const locked = Boolean(listedSite(site.site, server)?.locked);
-			// Only said: it is exported all the same, and unlocked on its page or in Convert
-			const locks = listedLockMarks(listedSite(site.site, server));
-			const node = el("li", { className: "convert-group kind-" + (site.kind || "other") },
+			const node = el("li", { className: "convert-group kind-" + (site.kind || "other") + (locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.site, title: `Open ${site.site}`, onclick: () => go(siteLink(site.site)) }),
 					// What it is, in the colour its card has it: Umbraco, C# / .NET, Python or HTML
-					el("span", { className: "badge " + site.kind, textContent: kindLabel[site.kind] || site.kind }), ...locks,
+					el("span", { className: "badge " + site.kind, textContent: kindLabel[site.kind] || site.kind }),
 					el("span", { className: "export-site-action" }, ...(toggle ? [toggle] : []),
 						// Managed from another server: exported by the Harbor there, which has its project. Without that server
 						// in Servers it cannot be reached: said, with the way to add it
 						...(site.managed && !site.manager
 							? [Object.assign(tonedButton(`Add ${site.managed} under Servers`, "server", "amber", () => go("#server/servers")),
 								{ title: `${site.site} is managed from ${site.managed}, which has its project: add that server under Servers to export it from here` })]
-							: [tonedButton("Export…", "download", "purple", () => askExport(site, locked))]))),
+							: [tonedButton("Export…", "download", "purple", () => askExport(site, locked, server))]), ...listedSiteLock(listedSite(site.site, server), redraw))),
 				// Its exports first, under the chip that unfolds them, then its environments
 				...(fold ? [fold] : []), el("ul", { className: "convert-rows" }, ...site.environments.map((env) => environmentRow(site, env))));
 			// What the filter finds it by: its name and kind, its environments and where they run, and its exports
 			node.dataset.search = [site.site, kindLabel[site.kind], ...site.environments.flatMap((env) => [env.unit, env.label, env.where]),
-				...made.map((item) => [item.os, item.file]).flat(), node.querySelector(".lock-info") ? "locked" : ""].filter(Boolean).join(" ").toLowerCase();
+				...made.map((item) => [item.os, item.file]).flat(), node.querySelector(".lock-toggle, .env-padlock.shut") ? "locked" : ""].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
 		const sites = el("section", { className: "tool-card tool-card-wide tone-purple convert-card" },
@@ -13486,7 +13515,13 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			const there = remoteHistorySaid.get(via + "|" + env.folder);
 			return there && !(there.on && there.folders.every((folder) => folder.on));
 		});
-		const siteOff = (item) => api(viaPath(server, "/api/history-sites"), { method: "PUT", json: { site: item.site, on: false } });
+		// Locked, the whole site or one environment alone: only what is kept is said, nothing turned on or off, cleared or
+		// opened (Roll back changes its files). What is the whole site's waits also while one of its environments is locked
+		const heldEnv = (listed, key) => Boolean(listed?.locked || listed?.env_locks?.[key]);
+		// How many files are changed there, only said: its Changes opens once it is unlocked
+		const heldCount = (count) => count > 0 ? [el("span", { className: "changes-held", title: `${count} ${count === 1 ? "file" : "files"} changed: unlock it to open its Changes` }, svgIcon("history"), "Changes", el("span", { className: "count changes-count", textContent: String(count) }))] : [];
+		const heldAny = (listed) => Boolean(listed?.locked || Object.keys(listed?.env_locks || {}).length);
+		const siteOff = async (item) => heldAny(listedSite(item.site, server)) ? null : api(viaPath(server, "/api/history-sites"), { method: "PUT", json: { site: item.site, on: false } });
 		const setOn = async (item, on, folder = null) => {
 			const what = folder ? `${item.site} · ${folder.name}` : item.site;
 			const put = async () => {
@@ -13547,9 +13582,10 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			return button;
 		};
 		// One control, as Grid | List is: the one it is lit, green on and red off
+		// No change given (locked): it only shows which it is
 		const onOff = (on, label, change, small = false) => el("div", { className: "layout-toggle changes-toggle" + (small ? " small" : ""), role: "group", ariaLabel: label },
 			...[[true, "On"], [false, "Off"]].map(([value, text]) => el("button", { type: "button", textContent: text,
-				className: value ? "is-on" : "is-off", ariaPressed: String(value === on), title: value === on ? `Changes is ${text.toLowerCase()}` : `Turn Changes ${text.toLowerCase()}`,
+				className: value ? "is-on" : "is-off", ariaPressed: String(value === on), disabled: !change, title: !change ? `Changes is ${on ? "on" : "off"}: unlock it to change it` : value === on ? `Changes is ${text.toLowerCase()}` : `Turn Changes ${text.toLowerCase()}`,
 				onclick: () => value !== on && run(() => change(value)) })));
 		const group = (item) => {
 			const listed = listedSite(item.site, server);
@@ -13585,10 +13621,11 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				// Its start alone (just started or cleared) is no history yet: said so, nothing to clear
 				const sizeCell = el("span", { className: "convert-detail", textContent: folder ? historySize(folder) : "",
 					title: folder?.size ? `It takes ${sizeText(folder.size)} on the disk: every snapshot, the first one with all its files as they were. What changed is under Changes` : "" });
-				const end = el("span", { className: "convert-end" }, ...[changesOpen(entry, on, remote)].filter(Boolean),
+				const held = heldEnv(listed, env ? keyOf(env) : folder.env);
+				const end = el("span", { className: "convert-end" }, ...(held ? [...heldCount(remote ? env.changes : on ? folder?.changed : 0), ...(each && folder ? [onOff(on, `Changes of ${named.name}`, null, true)] : [])] : [...[changesOpen(entry, on, remote)].filter(Boolean),
 					...(hasHistory(folder) ? [clearButton(named.name, historyCall(server, item.site, folder.env))] : []),
-					...(each && folder ? [onOff(on, `Changes of ${named.name}`, (value) => setOn(item, value, named), true)] : []));
-				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : ""), "data-env": env ? keyOf(env) : folder.env });
+					...(each && folder ? [onOff(on, `Changes of ${named.name}`, (value) => setOn(item, value, named), true)] : [])]));
+				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : "") + (held ? " is-locked" : ""), "data-env": env ? keyOf(env) : folder.env });
 				// On another server where Harbor runs (this server's own sites, reached through them): asked there, and turned
 				// on or off there, as its own site is in that server's Settings, Changes
 				if (remote && env.harbor && env.folder) remoteChanges(env, where, li, stateText, sizeCell, end);
@@ -13598,7 +13635,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 							...(remote ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${where}` }, svgIcon("server"), `On ${where}`), where)]
 								: windows ? [el("span", { className: "convert-where", title: "On Windows" }, svgIcon("windows"), "Windows")] : []))),
 					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + envLabel(env).toLowerCase(), textContent: envLabel(env) }),
-						...(listed?.locked || !env ? [] : listedLockMarks(listed, env))),
+						...listedEnvLock(listed, env, redraw)),
 					// Said in words in its colour, as the detail beside it: not a badge
 					el("span", { className: "convert-engine" }, stateText), sizeCell, end));
 				return li;
@@ -13646,6 +13683,16 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					// Or History there: files with earlier versions, as its server counts them (an older Harbor does not say)
 					const keptThere = on ? there.folders.reduce((all, folder) => all + (folder.on !== false && folder.kept > 0 ? folder.kept : 0), 0) : 0;
 					end.querySelector(".changes-button")?.remove();
+					if (heldEnv(listed, keyOf(env))) {
+						end.querySelector(".changes-held")?.remove();
+						end.prepend(...heldCount(changedThere));
+						if (siteOn) {
+							const shown = onOff(on, `Changes of ${env.binding} on ${where}`, null, true);
+							shown.dataset.remote = "";
+							end.append(shown);
+						}
+						return;
+					}
 					const open = (changedThere || keptThere) && env.changes !== undefined ? changesOpen({ env: { ...env, changes: changedThere, kept: keptThere }, folder: null }, on, true) : null;
 					if (open) end.prepend(open);
 					const added = [];
@@ -13737,12 +13784,12 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 					: "What its histories here take on the disk together (not what changed)";
 			};
 			showTotal();
-			const node = el("li", { className: "convert-group kind-" + (kind || "other") + (siteOn ? "" : " changes-group-off") },
+			const node = el("li", { className: "convert-group kind-" + (kind || "other") + (siteOn ? "" : " changes-group-off") + (listed?.locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
-					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []), ...listedLockMarks(listed),
+					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []),
 					// What its histories take together, beside the site's own On | Off
-					el("span", { className: "export-site-action" }, ...(siteOn ? [settingsExclude(item)] : []), clearAll, total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))),
+					el("span", { className: "export-site-action" }, ...(heldAny(listed) ? [total, onOff(siteOn, `Changes of ${item.site}`, null)] : [...(siteOn ? [settingsExclude(item)] : []), clearAll, total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value))]), ...listedSiteLock(listed, redraw))),
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
 			// "changes" finds those with something changed, here or in an environment on another server
 			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));
@@ -13752,7 +13799,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			const off = !siteOn || anyOff(item);
 			node.dataset.site = item.site;
 			Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "", off: off ? "1" : "" });
-			node.dataset.search = [item.site, kindLabel[kind], ...(siteOn ? ["on"] : []), ...(off ? ["off"] : []), ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
+			node.dataset.search = [item.site, kindLabel[kind], ...(siteOn ? ["on"] : []), ...(off ? ["off"] : []), ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...(heldAny(listed) ? ["locked"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
 				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
@@ -13863,6 +13910,101 @@ $("#changes-filter").addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyChangesFilter(); }
 });
 $("#changes-filter-clear").onclick = () => { $("#changes-filter").value = ""; applyChangesFilter(); $("#changes-filter").focus(); };
+// ---- Settings, Umbraco access: each Umbraco site here and its environments, who has something of Harbor in its Umbraco and
+// who the Backend button logs in as, each opened in the site's own Umbraco access… and back here when it is saved. From what
+// Harbor keeps: no site is asked until its dialog is opened. A master's: every member's, a section each
+let umbracoChip = keptFilter("umbraco-access", "all");
+const UMBRACO_CHIPS = [
+	{ key: "given", label: "With access", test: (group) => group.dataset.given === "1", title: "Sites where an Umbraco user has something in one of the environments" },
+	{ key: "none", label: "Nobody yet", test: (group) => group.dataset.none === "1", title: "Sites with an environment where no Umbraco user has anything" },
+	{ key: "nologin", label: "No Backend login", test: (group) => group.dataset.nologin === "1", title: "Sites with an environment where the Backend button opens Umbraco's own login" },
+	{ key: "locked", label: "Locked", test: (group) => group.dataset.locked === "1", title: "Sites locked, or with an environment that is" },
+];
+const UMBRACO_HAS = [["sync", "sync", "Sync"], ["changes", "history", "Changes"], ["ai", "sparkle", "AI"]];
+function applyUmbracoFilter() {
+	sitesChips($("#server-umbraco-list"), $("#umbraco-filter"), $("#umbraco-chips"), "umbraco-filter-none", UMBRACO_CHIPS, umbracoChip,
+		(key) => { umbracoChip = key; keepFilter("umbraco-access", key, "all"); applyUmbracoFilter(); });
+}
+// The list of sites read, also that server's on a master: the panel is made from it (Settings opened first of all)
+async function sitesRead(server) {
+	for (let waited = 0; waited < 60000 && (!sitesLoaded || (server && memberSitesRead[server]?.state === "loading" && memberSitesRead[server].answered !== true)); waited += 200) {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
+}
+async function openUmbracoSettings(server = "", list = $("#server-umbraco-list"), section = false) {
+	if (!server && !section && masterSettings()) {
+		const parts = await openOnMembers(list, "#umbraco-count", (name, into) => openUmbracoSettings(name, into, true), true);
+		const many = parts.reduce((all, part) => all + (Number(part.dataset.count) || 0), 0) > 2;
+		$("#umbraco-filter-box").hidden = !many;
+		if (!many) $("#umbraco-filter").value = "";
+		applyUmbracoFilter();
+		return;
+	}
+	list.setAttribute("aria-busy", "true");
+	if (!list.childElementCount && !section) list.replaceChildren(loadingState("Reading the sites…"));
+	try {
+		const [data] = await Promise.all([api(viaPath(server, "/api/umbraco-sites")), sitesRead(server)]);
+		// Those Umbraco access… is there for on their page: not one managed from another server, where it is set
+		const sites = allSites.filter((site) => (site.harbor_server || "") === server && data.sites[site.name] && !site.admin && !site.managed_by && site.kind === "umbraco" && backofficeLoginFits(site))
+			.sort((a, b) => a.name.localeCompare(b.name));
+		list.dataset.count = String(sites.length);
+		list.dataset.sites = JSON.stringify(sites.map((site) => site.name));
+		if (!server && !section) $("#umbraco-count").textContent = sites.length ? String(sites.length) : "";
+		const redraw = () => serverTabOpen("umbraco") ? keepingScroll($("#server-umbraco-list"), () => openUmbracoSettings()) : null;
+		const group = (site) => {
+			const given = (env) => data.sites[site.name][envKeyOf(env)] || { login: "", people: [] };
+			const envs = sortedEnvironments(site.environments);
+			const row = (env) => {
+				const { login, login_ai: loginAi, people } = given(env);
+				const address = env.binding || env.target || site.name;
+				const where = env.mode === "remote" ? serverNameOf(env.host) || env.host : "";
+				// How many have each part, their names under the pointer
+				const parts = UMBRACO_HAS.map(([part, icon, label]) => [icon, label, people.filter((person) => person.has.includes(part)).map((person) => person.name)]).filter(([, , names]) => names.length);
+				const locked = Boolean(site.locked || site.env_locks?.[envKeyOf(env)]);
+				return el("li", { className: "convert-entry" + (locked ? " is-locked" : "") }, el("div", { className: "convert-row" },
+					el("span", { className: "convert-unit", title: address }, ...(isTarget(env) ? [svgIcon("corner")] : []),
+						el("span", { className: "convert-unit-text" }, envOpenLink(address, site.name, envKeyOf(env)),
+							...(where ? [toneServer(el("span", { className: "convert-where", title: `Runs on ${where}` }, svgIcon("server"), `On ${where}`), where)] : []))),
+					el("span", { className: "convert-env" }, el("span", { className: "badge env-" + environmentLabel(site, env).toLowerCase(), textContent: environmentLabel(site, env) }), ...listedEnvLock(site, env, redraw)),
+					el("span", { className: "umbraco-has" }, ...(parts.length ? parts.map(([icon, label, names]) => el("span", { title: `${label}: ${names.join(", ")}` }, svgIcon(icon), label, el("b", { textContent: String(names.length) })))
+						: [el("span", { className: "nobody", textContent: "Nobody yet" })])),
+					el("span", { className: "convert-detail", textContent: login ? `Backend: ${login}${loginAi ? ", with AI" : ""}` : "Backend: Umbraco's own login",
+						title: login ? `The Backend button logs in as ${login}${loginAi ? ", with AI by that button alone, as it was chosen before. It ends when Umbraco access… is saved" : ""}` : "The Backend button opens Umbraco's own login: no user is chosen for it" }),
+					el("span", { className: "convert-end" }, ...(locked ? [] : [tonedButton("Umbraco access…", "users", "gray", () => run(() => umbracoAccessDialog(site, env, redraw)))]))));
+			};
+			const node = el("li", { className: "convert-group kind-umbraco" + (site.locked ? " is-locked" : "") },
+				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
+					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.name, title: `Open ${site.name}`, onclick: () => go(siteLink(site.name)) }),
+					el("span", { className: "export-site-action" }, ...listedSiteLock(site, redraw))),
+				el("ul", { className: "convert-rows" }, ...envs.map(row)));
+			const all = envs.map(given);
+			const locked = Boolean(site.locked || Object.keys(site.env_locks || {}).length);
+			Object.assign(node.dataset, { site: site.name, given: all.some((env) => env.people.length) ? "1" : "", none: all.some((env) => !env.people.length) ? "1" : "",
+				nologin: all.some((env) => !env.login) ? "1" : "", locked: locked ? "1" : "" });
+			// Found by its name, its environments and their servers, its users, what they have, and the Backend button's user
+			node.dataset.search = [site.name, locked ? "locked" : "", ...envs.flatMap((env) => [env.binding, environmentLabel(site, env), env.mode === "remote" ? serverNameOf(env.host) || env.host : ""]),
+				...all.flatMap((env) => [env.login, ...env.people.flatMap((person) => [person.name, ...person.has])])].filter(Boolean).join(" ").toLowerCase();
+			return node;
+		};
+		list.replaceChildren(el("section", { className: "tool-card tool-card-wide tone-blue convert-card" },
+			el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("users")),
+				el("div", { className: "tool-title" }, el("strong", { textContent: "Sites" }),
+					el("small", { textContent: "How many Umbraco users have Sync, Changes and AI in each environment, and who the Backend button logs in as" }))),
+			sites.length ? el("ul", { className: "convert-groups" }, ...sites.map(group)) : el("p", { className: "tool-text", textContent: "No Umbraco site here that Harbor can give access on." })));
+		if (section) applyUmbracoFilter();
+		if (server || section) return;
+		$("#umbraco-filter-box").hidden = sites.length <= 2;
+		if (sites.length <= 2) $("#umbraco-filter").value = "";
+		applyUmbracoFilter();
+	} finally {
+		list.removeAttribute("aria-busy");
+	}
+}
+$("#umbraco-filter").addEventListener("input", applyUmbracoFilter);
+$("#umbraco-filter").addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyUmbracoFilter(); }
+});
+$("#umbraco-filter-clear").onclick = () => { $("#umbraco-filter").value = ""; applyUmbracoFilter(); $("#umbraco-filter").focus(); };
 // As Convert DB's filter: every word typed is in the site's name, kind, environments or exports
 function applyExportFilter() {
 	applySitesFilter($("#server-export-list"), $("#export-filter").value, "export-filter-none");
@@ -13917,27 +14059,22 @@ async function restoreExport(item) {
 }
 // Export…: for Windows or Linux, the environments that go (all at first), and whether the site is deleted from Harbor
 // once it is exported (a snapshot kept for Restore)
-function askExport(site, locked = false) {
+function askExport(site, locked = false, server = "") {
 	const exportable = site.environments.filter((env) => env.mode !== "windows");
 	// Only a .NET site is built for an OS; HTML and Python run on either, as they are
 	const built = site.kind === "csharp" || site.kind === "umbraco";
 	const oses = el("div", { className: "connect-kinds convert-modes", role: "radiogroup", ariaLabel: "For" },
-		...[["windows", "Windows", "IIS: a build for Windows, web.config with it"], ["linux", "Linux", "A build for Linux, run by dotnet"]].map(([value, title, line], index) =>
+		...[["windows", "Windows", "A build for IIS, with web.config"], ["linux", "Linux", "A build for Linux, run by dotnet"]].map(([value, title, line], index) =>
 			el("label", { className: "connect-kind convert-mode" }, el("span", { className: "convert-mode-icon export-os-icon", ariaHidden: "true", innerHTML: osLogos[value] }),
 				el("input", { type: "radio", name: "export_os", value, checked: index === 0 }), el("strong", { textContent: title }), el("small", { textContent: line }))));
-	// One on another server stands out: its own colour and icon, and where it is beside its name
+	// All alike: its name, what it is and the server it runs on, in that server's colour as everywhere else
 	const envs = el("div", { className: "export-envs" }, ...exportable.map((env) => {
-		const remote = env.mode === "remote";
-		const card = checkOption("env_" + env.target, env.unit, remote ? `${env.label} · copied from ${env.where}` : `${env.label} · here`, true,
-			remote ? "server" : env.target === "main" ? "globe" : "corner", remote ? "teal" : "purple");
+		const where = env.where || server || currentUser.server_me || "";
+		const card = checkOption("env_" + env.target, env.unit, [env.label, where].filter(Boolean).join(" · "), true, "globe");
+		card.style.setProperty("--option-tone", serverTone(where));
+		if (env.mode === "remote") card.title = `Runs on ${where}: copied from there`;
 		// Its name on one line, cut with … when it is longer than the card (all of it on hover), clear of the check
-		const title = card.querySelector(".sync-option-title");
-		title.replaceChildren(el("span", { className: "export-env-name", textContent: env.unit, title: env.unit }));
-		if (remote) {
-			card.classList.add("export-env-remote");
-			card.querySelector(".sync-option-title").append(el("span", { className: "export-env-where", title: `Runs on ${env.where}: copied from there over SSH` },
-				el("span", { className: "os-logo", innerHTML: osLogos.linux }), `On ${env.where}`));
-		}
+		card.querySelector(".sync-option-title").replaceChildren(el("span", { className: "export-env-name", textContent: env.unit, title: env.unit }));
 		return card;
 	}));
 	// How long the zip and its link live once the link was first used
@@ -13957,7 +14094,7 @@ function askExport(site, locked = false) {
 		databases.replaceChildren(...found.map((item) => item.shared.length ? note(`${item.database} is kept`, `${item.shared.join(", ")} uses it too · ${where(item)}`)
 			: !item.reachable ? note(`${item.database} is kept`, `On ${item.host}'s own SQL Server: delete it there`)
 			: !item.connection ? note(`${item.database} is kept`, `No connection to ${where(item)} here`,
-				[tonedButton("Add connection…", "plus", "amber", () => addConvertConnection({}, item.engine, { host: item.host, port: item.port }, () => askExport(site)))])
+				[tonedButton("Add connection…", "plus", "amber", () => addConvertConnection({}, item.engine, { host: item.host, port: item.port }, () => askExport(site, locked, server)))])
 			: checkOption("drop_" + item.database, `Delete the database ${item.database}`, `${where(item)}: backed up first, Restore puts it back`, false, "database", "red")));
 		if (!found.length) databases.replaceChildren(el("p", { className: "hint", textContent: "No databases on servers: its SQLite files are in its folders, kept with them." }));
 	}).catch((failure) => { databases.replaceChildren(el("p", { className: "error", textContent: failure.message })); }));
@@ -16198,9 +16335,6 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 					const kind = kindOfItem(item);
 					line.classList.add("kind-" + kind);
 					if (icon === "globe" && kindOf[item.name]) line.querySelector(".usage-open")?.after(el("span", { className: "badge usage-kind " + kind, textContent: kindLabel[kind] || kind }));
-					// Locked: said after its kind, as its card says it
-					const locked = icon === "globe" ? lockBadge(siteOf(item.name)) : null;
-					if (locked) (line.querySelector(".usage-kind") || line.querySelector(".usage-open"))?.after(locked);
 					// The size, its share of the part under it; without a limit, a stripe of that share in its colour
 					const size = line.querySelector(".usage-meter-head > span");
 					// Said of what it is a share of: its limit when it has one (as its bar), else everything of its kind here
@@ -16232,6 +16366,9 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 					// The site's head: its icon in its kind's colour before its name, as its card on Web Server has it
 					line.classList.add("usage-site-line");
 					line.querySelector(".usage-meter-head strong")?.prepend(el("span", { className: "usage-site-icon", ariaHidden: "true" }, svgIcon("globe")));
+					// Locked is only said here, after its kind: a lock stops nothing on Usage, its limits are Harbor's own
+					const locked = icon === "globe" ? lockBadge(siteOf(item.name)) : null;
+					if (locked) (line.querySelector(".usage-kind") || line.querySelector(".usage-open"))?.after(locked);
 					const envs = environmentLines(item, limitOf(item), item.server_limit_mb ?? null);
 					showSiteParts(line, item, limitOf(item), sum);
 					return [el("div", { className: "usage-site-group kind-" + kind + (envs.length ? " has-envs" : "") }, line,
@@ -23836,7 +23973,7 @@ $("#audit-clear").onclick = () => run(async () => {
 // Each tool is a part of its own in the side menu; they share one pane, drawn from one look at the server
 // SSH and Samba are one part, Access: how the server itself is reached
 const TOOL_TABS = ["sql", "dotnet", "node", "access"];
-const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"];
+const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"];
 const TOOL_OF_CARD = { "Microsoft SQL Server": "sql", "Microsoft SQL Server tools": "sql", "sa password": "sql", PostgreSQL: "sql", "PostgreSQL tools": "sql", "postgres password": "sql", Backups: "sql", "Node.js": "node", SSH: "access", Samba: "access" };
 // Settings opens on General: what most often is looked for
 let serverTab = "settings";
@@ -23847,7 +23984,7 @@ let toolsDrawn = false;
 // templates): not a member's tab, so a member chosen there opens on General
 // The network too: the master's is its members'. Servers too: each member's card there has what a member's own Servers
 // had (Roll back…), and servers are added on the master
-const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "dns", "mail", "menu", "users", "templates", "network", "servers"];
+const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "umbraco", "dns", "mail", "menu", "users", "templates", "network", "servers"];
 // On a master: the software still installed from before it became one (.NET, Node.js, SQL Server), each a part of
 // Software until it is removed; null until read
 let masterLeftovers = null;
@@ -23888,7 +24025,7 @@ async function showServerTab(tab) {
 		$("#server-tab-" + name).setAttribute("aria-selected", String(name === tab));
 		$("#server-tab-" + name).classList.toggle("active", name === tab);
 	}
-	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
+	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
 	// The admin site's page, when it was open here, is not
 	$("#server-pane-admin").hidden = true;
 	$("#server-tab-admin").classList.remove("active");
@@ -23902,10 +24039,10 @@ async function showServerTab(tab) {
 		// Another tool is shown from what was read already; Refresh, or coming from another part, reads again
 		if (toolsDrawn && before === "tools") return;
 	}
-	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
-	// Users, Templates, Convert, Export, Changes, Usage and Health: the filter has the focus, where there is enough for one
+	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, umbraco: openUmbracoSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings }[paneOf(tab)]);
+	// Users, Templates, Convert, Export, Changes, Umbraco access, Usage and Health: the filter has the focus, where there is enough for one
 	// (opened from the menu only, never when a list is drawn again after a task)
-	const filterOf = { users: "people", templates: "templates", convert: "convert", export: "export", changes: "changes", usage: "usage", health: "health" }[tab];
+	const filterOf = { users: "people", templates: "templates", convert: "convert", export: "export", changes: "changes", umbraco: "umbraco", usage: "usage", health: "health" }[tab];
 	// Usage shows its filter when its list has changed (a frame later): told now, so it is there to be given the focus
 	if (tab === "usage") applyUsageFilter();
 	if (filterOf && !$(`#${filterOf}-filter-box`).hidden && !document.querySelector("dialog[open]")) $(`#${filterOf}-filter`).focus({ preventScroll: true });
