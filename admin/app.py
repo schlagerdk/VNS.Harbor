@@ -8156,8 +8156,6 @@ def api_site_lock(name):
     else:
         if not isinstance(env, str) or not ENV_LOCK_RE.fullmatch(env):
             abort(400, "Unknown environment")
-        if locked and env == "main":
-            abort(400, "The main site is not locked alone: lock the whole site with Lock site.")
         found = next((item for item in site_info(site, {}).get("environments", [])
                       if (item.get("key") == "main" and env == "main") or (item.get("key") != "main" and (item.get("target") or "prod") == env)), None)
         if found is None:

@@ -190,13 +190,18 @@ class EnvironmentLockTests(SiteLockTests):
         self.assertEqual(self.ns["env_locks"]("shop.dk"), {})
         self.assertEqual(self.audited, ["Locked shop.dk · test", "Unlocked shop.dk · test"])
 
-    def test_the_main_site_is_never_locked_alone(self):
-        """The whole site is locked, never its main site alone; one locked so before can still be unlocked (1.0.194)"""
-        answer = self.lock(True, "shop.dk", "main")
-        self.assertEqual(answer.status_code, 400)
-        self.assertIn("Lock site", answer.json["error"])
-        self.assertFalse((self.sites / "shop.dk/locked.main.json").exists())
-        (self.sites / "shop.dk/locked.main.json").write_text(json.dumps({"by": "martin", "at": 1}))
+    def test_the_main_site_locked_alone_leaves_its_environments_open(self):
+        """It was refused from 1.0.194 to 1.6.24: only the whole site was locked"""
+        self.assertEqual(self.lock(True, "shop.dk", "main").json["locked"]["by"], "martin")
+        self.assertIsNone(self.ns["site_lock"]("shop.dk"))
+        self.assertEqual(set(self.ns["env_locks"]("shop.dk")), {"main"})
+        refuse = self.ns["refuse_locked"]
+        for refused in ({"kind": "dotnet_package", "site": "shop.dk"}, {"kind": "publish_both", "site": "shop.dk"}, {"kind": "prod_action", "site": "shop.dk", "scope": "test"}):
+            with self.assertRaises(HTTPException, msg=refused) as raised:
+                refuse(refused)
+            self.assertEqual(raised.exception.code, 423)
+        for open_still in ({"kind": "prod_action", "site": "shop.dk", "scope": "prod", "target": "test"}, {"kind": "change_binding", "site": "shop.dk", "scope": "prod", "target": "test"}):
+            refuse(open_still)
         self.assertIsNone(self.lock(False, "shop.dk", "main").json["locked"])
         self.assertFalse((self.sites / "shop.dk/locked.main.json").exists())
 

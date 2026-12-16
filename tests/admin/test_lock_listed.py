@@ -126,14 +126,17 @@ let currentUser = { admin: true };
 %s
 const main = { key: "main" }, test = { key: "test" };
 const open = { env_locks: {} }, locked = { locked: {}, env_locks: { test: {} } }, alone = { env_locks: { test: {} } };
+const both = { env_locks: {}, environments: [main, test] }, mainAlone = { env_locks: { main: {} }, environments: [main, test] };
 const site = (which) => listedSiteLock(which).map((button) => button.text), env = (which, one) => listedEnvLock(which, one).map((button) => button.children[0]);
-const found = [site(open), site(locked), site({ admin: true }), site(null), env(open, main), env(open, test), env(alone, test), env(locked, test), env(open, null)];
+const found = [site(open), site(locked), site({ admin: true }), site(null), env(open, main), env(open, test), env(alone, test), env(locked, test), env(open, null), env(both, main), env(mainAlone, main), env(mainAlone, test)];
 currentUser = { admin: false };
 console.log(JSON.stringify([...found, site(open), env(alone, test)]));
 """ % (body(text, "function listedSiteLock(") + body(text, "function listedEnvLock("))
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(json.loads(result.stdout), [["Lock site"], ["Locked"], [], [], [], ["unlock"], ["lock"], [], [], [], []])
+		self.assertEqual(json.loads(result.stdout), [["Lock site"], ["Locked"], [], [], [], ["unlock"], ["lock"], [], [],
+			# The main site alone, its environments open: where it has any
+			["unlock"], ["lock"], ["unlock"], [], []])
 
 	def test_changes_is_only_seen_on_a_locked_site(self):
 		changes = body(APP_JS.read_text(), "async function openChangesSettings(")

@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.25] - Unreleased
+
+### Added
+- Settings, Convert DB, Export Site, Changes and Umbraco access: the main site has a padlock beside its badge too, where the site has environments. It locks the main site alone, and the environments stay open. Lock site still locks them all.
+
 ## [1.6.24] - 2026-12-16
 
 ### Changed

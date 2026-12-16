@@ -3417,12 +3417,14 @@ function listedSiteLock(site, after) {
 	button.title = "Lock the whole site: Harbor changes nothing of it until it is unlocked";
 	return [button];
 }
-// None while the whole site is locked, nor for the main site, which is locked with it (one locked alone before is opened)
+// None while the whole site is locked. The main site has one too where it has environments, which stay open: alone, Lock
+// site is the same
 function listedEnvLock(site, env, after) {
 	const locked = Boolean(env && site?.env_locks?.[envKeyOf(env)]);
-	if (!site || !env || !currentUser?.admin || site.admin || site.locked || !(locked || isTarget(env))) return [];
-	const says = locked ? `${lockedText({ locked: site.env_locks[envKeyOf(env)] })} Click to unlock it.` : "Lock this environment alone";
-	const button = el("button", { type: "button", className: "env-padlock" + (locked ? " shut" : ""), title: says, ariaLabel: locked ? "Unlock this environment" : "Lock this environment",
+	if (!site || !env || !currentUser?.admin || site.admin || site.locked || !(locked || isTarget(env) || site.environments?.some(isTarget))) return [];
+	const what = isTarget(env) ? "environment" : "main site";
+	const says = locked ? `${lockedText({ locked: site.env_locks[envKeyOf(env)] })} Click to unlock it.` : isTarget(env) ? "Lock this environment alone" : "Lock the main site alone: its environments stay open";
+	const button = el("button", { type: "button", className: "env-padlock" + (locked ? " shut" : ""), title: says, ariaLabel: `${locked ? "Unlock" : "Lock"} this ${what}`,
 		onclick: () => run(async () => { if (await toggleEnvLock(site, env, locked, site.harbor_server || "")) await redrawnAfterLock(button, after); }) }, svgIcon(locked ? "lock" : "unlock"));
 	return [button];
 }
@@ -4853,9 +4855,8 @@ function envPanel(site, env) {
 		addManage(back ? "Convert to main site…" : "Convert to environment…", () => askToEnvironment(site, back));
 	}
 	// Lock one environment alone (an administrator's): not while the whole site is locked, which Lock site by its title
-	// undoes, and not on the main site, which Lock site locks. Locked, a button that says so and unlocks it: Locked,
+	// undoes, and not on the main site, which Lock site locks (alone, in Settings' lists). Locked, a button that says so and unlocks it: Locked,
 	// Unlock under the pointer, as by the site's title (its head's Locked is only said); also a main site locked alone
-	// before, so it can be undone
 	if (currentUser.admin && !site.admin && !site.locked && (envLocked || isTarget(env))) {
 		// At the right of the row, before Delete site (placed there once the row is whole, below)
 		if (envLocked) {
