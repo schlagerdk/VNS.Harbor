@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.23] - Unreleased
+## [1.6.23] - 2026-12-16
 
 ### Added
 - VNS.Harbor, the package for Umbraco, comes with Harbor: each release brings the version that belongs to it, and every server keeps it as a NuGet source of its own (`/var/lib/harbor/nuget`). A new Umbraco site gets it from there, without nuget.org.
