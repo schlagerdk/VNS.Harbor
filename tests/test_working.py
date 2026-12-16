@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -41,6 +42,14 @@ class WorkingTests(unittest.TestCase):
 		for name in ("shop.dk", "shop.dk/prod"):
 			self.assertFalse(working.busy(name, now=time.time() + working.GRACE + 10))
 		self.assertEqual(list(self.marks.iterdir()), [], "what is over is cleared away")
+
+	def test_a_new_release_marks_by_its_own_lib(self):
+		"""Taken into use on a server with an older one, /opt/harbor/current is still that: its lib has no working.py, and
+		1.6.18 could not be given to any server"""
+		code = ("import pathlib; from harbor.core import paths; paths.LIB = paths.CURRENT = paths.INSTALL = pathlib.Path('/an/older/release/lib')\n"
+				"from harbor import cli; print(cli.marked_as_working(cli.parser().parse_args(['self', 'use', '1.2.3'])) and cli.sys.modules['working'].__file__)")
+		ran = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+		self.assertEqual((ran.stdout.strip(), ran.stderr), (str(ROOT / "lib/working.py"), ""))
 
 	def test_killed_work_is_not_work(self):
 		ended = subprocess.Popen(["true"])

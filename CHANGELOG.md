@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.19] - 2026-12-16
+
+### Fixed
+- A server on 1.6.17 or older can be given the new Harbor from another one again (Copy Harbor, Use Harbor). 1.6.18 stopped with No module named 'working', and the server stayed on the version it had.
+- SQL Server: the Logins tab has its icon, as Databases and Backups beside it. It was empty, and an error in the browser's console at every load.
+
 ## [1.6.18] - 2026-12-16
 
 ### Added
