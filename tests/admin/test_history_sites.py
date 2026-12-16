@@ -304,6 +304,33 @@ console.log(JSON.stringify([chips(on, on, mixed), chips(on, off), chips(on, on),
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(json.loads(result.stdout), [[["3 All", "3 On", "1 Off"], 1], [["2 All", "1 On", "1 Off"], 1], [["2 All"], 2], [["2 All"], 2]])
 
+	def test_umbraco_access_leads_to_the_site_it_is_about(self):
+		import json
+		import subprocess
+		text = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn("showInChangesSettings(site, target)", text.split("async function umbracoAccessDialog(")[1].split("\n}")[0])
+		self.assertIn('if (changesFocus && tab === "changes") focusChangesSite();', text)
+		code = "let changesFocus" + text.split("let changesFocus")[1].split("function applyChangesFilter()")[0]
+		harness = """
+const rung = [], filter = { value: "other" }; let changesChip = "kept", went = "", unfolded = 0;
+const pane = (server, folded) => ({ dataset: { harborServer: server }, folded, querySelector: () => ({ click: () => unfolded++ }) });
+const group = (site, on, server, folded) => ({ dataset: { site, on }, name: site + "@" + server, pane: pane(server, folded),
+	closest(what) { return what.endsWith(".folded") && !folded ? null : this.pane; }, querySelectorAll: () => ["main", "staging"].map((env) => ({ dataset: { env }, name: site + "@" + server + "/" + env })) });
+const groups = [group("a.example.com", "1", "web-1"), group("a.example.com", "1", "web-2", true), group("b.example.com", "", "web-1")];
+const $ = (what) => what === "#changes-filter" ? filter : { querySelectorAll: () => groups };
+const userServerOf = () => "", go = (hash) => { went = hash; }, applyChangesFilter = () => {}, ringTargets = ([item]) => rung.push(item.name);
+""" + code + """
+for (const [name, env, server] of [["a.example.com", "staging", "web-2"], ["b.example.com", "staging", "web-1"], ["gone.example.com", "main", ""]]) {
+	showInChangesSettings({ name, harbor_server: server }, env);
+	focusChangesSite();
+}
+console.log(JSON.stringify([rung, filter.value, changesChip, went, unfolded, changesFocus]));
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		# An environment's own line on its own server, or the whole site where that is off; one not listed rings nothing
+		self.assertEqual(json.loads(result.stdout), [["a.example.com@web-2/staging", "b.example.com@web-1"], "", "all", "#server/changes", 1, None])
+
 	def test_a_history_cleared_on_another_server_leaves_no_changes_button(self):
 		"""Clear history… on an environment on another server left its Changes button with the count it had: the button
 		follows what that server answers now, and its status is read anew after Clear or On | Off there"""

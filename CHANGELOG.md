@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.20] - 2026-12-16
+
+### Added
+- Umbraco access…: Select chooses several users, or all in sight, and gives them Sync, Changes, AI and Save for at once. What only some of them have is dashed, and a click gives it to the rest. It counts when the dialog is saved, as for one user.
+- Umbraco access…: a user with All environments says so under their name, and the Backend button's user says Backend login there, in place of the key alone.
+- Umbraco access…: the search finds users by what they have: ai, sync, history, settings, data, changes, accept, login (the Backend button's user) or access (anything at all). With ! before it, those who do not have it.
+
+### Fixed
+- Umbraco access…: Changes can only be given where it is turned on. Where it is off in Settings, Changes, its row says so, with a link for administrators to that site there, and what a user had of it is kept for when it is turned on again. On a main site where it is off but on for an environment, it can still be given for All environments.
+- Umbraco access…: the line of what a user has says all of it: See sync history, which was left out beside Sync settings & data, and See & accept changes, where it said Accept changes.
+
 ## [1.6.19] - 2026-12-16
 
 ### Fixed

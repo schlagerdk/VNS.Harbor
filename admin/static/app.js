@@ -2879,12 +2879,14 @@ async function umbracoAccessDialog(site, env) {
 	const noSync = () => hasProd(site)
 		? (allowedButton("Sync setup…", site, envKeyOf(env)) ? ["Not set up here. Choose what to sync in ", open("Sync setup", () => openDataSyncDialog(site, env)), "."] : ["Not set up here."])
 		: mayAdd ? [open("Add an environment", () => openCreateProdDialog(site)), " to sync settings and data with it."] : ["Possible when the site has one or more environments."];
+	const noChanges = () => found.changes === "none" ? ["Not kept on a Windows server."]
+		: currentUser.admin ? ["Turned off here. Turn it on in ", open("Settings, Changes", () => showInChangesSettings(site, target)), "."] : ["Turned off here."];
 	// By name, whatever each has: a user stays where they were when their access or the Backend button's user changes
 	const called = (user) => user.name || user.email;
-	const rows = [...found.users].sort((a, b) => called(a).localeCompare(called(b)) || a.key.localeCompare(b.key)).map((user) => umbracoAccessRow(user, { ...found, signIn, noSync }, isLogin(user), () => {
+	const rows = [...found.users].sort((a, b) => called(a).localeCompare(called(b)) || a.key.localeCompare(b.key)).map((user) => umbracoAccessRow(user, { ...found, signIn, noSync, noChanges }, isLogin(user), () => {
 		// One user at a time
 		for (const other of rows) if (other.key !== user.key) other.leaveLogin();
-	}));
+	}, () => drawSeveral()));
 	// Disabled in Umbraco: folded away under the others, as they cannot log in. Not the Backend button's user, where another
 	// is to be chosen
 	const away = rows.filter(({ user }) => user.state === "disabled" && !isLogin(user));
@@ -2901,16 +2903,42 @@ async function umbracoAccessDialog(site, env) {
 	const name = (id) => { const there = others.find((each) => envKeyOf(each) === id); return there ? environmentLabel(site, there) : id; };
 	// Where else each is a user: asked beside the dialog, as every environment is. Save for comes with the answer
 	if (!found.why && others.length) api(`/api/sites/${encodeURIComponent(site.name)}/umbraco-access/elsewhere?target=${encodeURIComponent(target)}`)
-		.then(({ users }) => { for (const row of rows) row.alsoOn((users[row.key] || []).map(name)); }, () => {});
-	const filter = el("input", { type: "search", placeholder: "Find a user, group or status", ariaLabel: "Find a user", spellcheck: false });
+		.then(({ users }) => { for (const row of rows) row.alsoOn((users[row.key] || []).map(name)); drawSeveral(); }, () => {});
+	const filter = el("input", { type: "search", placeholder: "Find a user, sync, AI…", ariaLabel: "Find a user", spellcheck: false });
 	const none = el("p", { className: "hint", textContent: "No user matches.", hidden: true });
-	filter.addEventListener("input", () => {
-		for (const row of rows) row.part.hidden = !row.matches(filter.value);
+	const search = () => {
+		// One chosen stays, so several searches can choose together and none is changed out of sight
+		for (const row of rows) row.part.hidden = !row.matches(filter.value) && !row.picked();
 		none.hidden = rows.some((row) => !row.part.hidden);
 		// Open while what is searched for is in it
 		disabled.hidden = away.every((row) => row.part.hidden);
-		disabled.open = !here.length || Boolean(filter.value.trim()) && !disabled.hidden;
+		disabled.open = !here.length || away.some((row) => row.picked()) || Boolean(filter.value.trim()) && !disabled.hidden;
+		drawSeveral();
+	};
+	filter.addEventListener("input", search);
+	// Several at once: those in sight, the disabled ones only where they are unfolded
+	const inSight = () => rows.filter((row) => !row.part.hidden && (disabled.open || !away.includes(row)));
+	const allPicked = () => inSight().length > 0 && inSight().every((row) => row.picked());
+	const several = found.why ? null : umbracoAccessSeveral(found, rows, () => {
+		const value = !allPicked();
+		for (const row of value ? inSight() : rows) row.pick(value);
+		drawSeveral();
 	});
+	const drawSeveral = () => several?.draw(allPicked());
+	const list = el("div", { className: "umbraco-users" }, ...here.map((row) => row.part), ...(away.length ? [disabled] : []));
+	const choose = (value) => {
+		list.classList.toggle("choosing", value);
+		several.part.hidden = !value;
+		select.hidden = value;
+		done.hidden = !value;
+		for (const row of rows) row.choose(value);
+		search();
+		(value ? done : select).focus({ preventScroll: true });
+	};
+	const select = tonedButton("Select", "check", "blue", () => choose(true)), done = tonedButton("Done", "check", "blue", () => choose(false));
+	select.title = "Choose several users, and what they may do at once";
+	done.title = "Back to one user at a time. What you chose counts when you save";
+	done.hidden = true;
 	const hint = (text) => el("p", { className: "hint", textContent: text });
 	// A site that cannot list its users (an older package): the Backend button's user is typed
 	const field = el("input", { name: "user", value: login.user || "", placeholder: "name@example.com", spellcheck: false });
@@ -2918,7 +2946,7 @@ async function umbracoAccessDialog(site, env) {
 	openFormDialog({ icon: "users", title, ok: "Save", text: `Who the Backend button logs in as, and what each user may do with Harbor.${others.length ? " For this environment, unless you choose all for a user." : ""}`,
 		fields: found.why ? [el("label", {}, "The Backend button logs in as", field), hint("Leave it empty to open Umbraco's own login."),
 			el("div", { className: "umbraco-ai-why" }, svgIcon("users"), el("span", {}, el("strong", { textContent: "Its users cannot be listed" }), el("small", { textContent: found.why })))]
-			: [...(rows.length > 1 ? [filter] : []), el("div", { className: "umbraco-users" }, ...here.map((row) => row.part), ...(away.length ? [disabled] : [])), none,
+			: [...(rows.length > 1 ? [el("div", { className: "umbraco-find" }, filter, ...(several.any ? [select, done] : []))] : []), list, none, several.part,
 				hint("Nobody has anything until it is given here, Umbraco administrators neither."),
 				...(login.user && !before ? [hint(`The Backend button is set to ${login.user}, who is not a user here: choose another.`)] : []),
 				...(login.ai.mode === "harbor" ? [hint("AI with the Backend button alone, as it was chosen before, ends when you save: give the user AI here instead.")] : [])],
@@ -2962,28 +2990,113 @@ document.addEventListener("keydown", (event) => {
 });
 // Whether a user can log in to Umbraco, as its own Users says it
 const UMBRACO_STATES = { active: ["Active", "state-active"], inactive: ["Inactive", "umbraco-locked"], disabled: ["Disabled", "env-missing"], locked: ["Locked out", "umbraco-locked"], invited: ["Invited", ""] };
-// What a user has, said as what they can do: which of settings and data they sync, and whether they only see
+// What a user has, said as what they can do: which of settings and data they sync, or that they only see. The history is a line
+// of its own: it is seen, never synced
 function umbracoAccessSays(rights, ai) {
 	const has = (right) => rights.includes(right);
 	const sync = ["settings", "data"].filter((what) => has(`sync.${what}`));
-	const sees = [["see", "sync"], ["history", "history"]].filter(([right]) => has(`sync.${right}`)).map(([, what]) => what);
 	return [
-		...(sync.length ? [`Sync ${sync.join(" and ")}`] : sees.length ? [sees[0] === "history" ? "See sync history" : `See ${sees.join(" and ")}`] : []),
-		...(has("changes.accept") ? ["Accept changes"] : has("changes.see") ? ["See changes"] : []),
+		...(sync.length ? [`Sync ${sync.join(" & ")}`] : has("sync.see") ? ["See sync"] : []),
+		...(has("sync.history") ? ["See sync history"] : []),
+		...(has("changes.accept") ? ["See & accept changes"] : has("changes.see") ? ["See changes"] : []),
 		...(ai ? ["AI"] : []),
 	];
 }
+// What a user has, as the words it is searched by: ai, sync, changes … find those who have it, !ai those who have not
+function umbracoAccessWords(rights, ai, login) {
+	const has = (start) => rights.some((right) => right.startsWith(start));
+	return { access: rights.length > 0 || ai, login, sync: has("sync."), history: has("sync.history"), settings: has("sync.settings"), data: has("sync.data"),
+		changes: has("changes."), accept: has("changes.accept"), ai };
+}
+// Whether a word searched for finds a user. One of the words above is what they have and nothing else: ai is not the
+// letters in a mail address. Half typed (chan) it finds them too, beside names
+function umbracoAccessFinds(word, words, text, state) {
+	if (word === "active") return state === "Active";
+	if (Object.hasOwn(words, word)) return words[word];
+	return `${text} ${state}`.toLowerCase().includes(word) || word.length > 1 && Object.keys(words).some((each) => words[each] && each.startsWith(word));
+}
+// What a user's access is chosen with, for one and for several: segments, and a part of it in a line: its icon, name and
+// what it is, its control where the others' begin, and what there is to say of it under
+const UMBRACO_PARTS = {
+	segment: (input, text, title = "") => el("label", { className: "cf-segment", title }, input, el("span", { textContent: text })),
+	segments: (label, role, ...parts) => el("div", { className: "cf-segments umbraco-segments", role, ariaLabel: label }, ...parts),
+	line: (label, icon, about, control, ...notes) => el("div", { className: "umbraco-access-line", "data-part": icon }, el("span", { className: "umbraco-access-icon" }, svgIcon(icon)),
+		el("span", { className: "umbraco-access-part" }, el("strong", { textContent: label }), el("small", { textContent: about })), el("div", { className: "umbraco-access-control" }, control), ...notes),
+};
+// Several users at once (Select): the same parts as one has, under the list, each set on all of those chosen as it is
+// clicked. Their lines say it at once, and it counts when the dialog is saved. What only some of them have is dashed, and
+// given to the rest by a click. The Backend button's login is one user's, so it is not here
+function umbracoAccessSeveral({ ai, gives, syncs, changes }, rows, selectAll) {
+	const { segment, segments, line } = UMBRACO_PARTS;
+	const picked = () => rows.filter((row) => row.picked());
+	const set = (change) => { picked().forEach(change); draw(); };
+	const offered = (right) => gives.includes(right) && (right.startsWith("sync.") ? syncs.includes(right) : changes !== "off" && changes !== "none");
+	const rights = new Map();
+	const lines = [];
+	const unseen = el("p", { className: "hint" });
+	for (const [label, icon, items, about] of UMBRACO_RIGHTS) {
+		const there = items.filter(([right]) => offered(right));
+		for (const [right, text, title] of there) {
+			const input = el("input", { type: "checkbox", ariaLabel: `${label}: ${title}` });
+			input.addEventListener("change", () => set((row) => row.give(right, input.checked)));
+			rights.set(right, { input, title, part: segment(input, text, title) });
+		}
+		if (there.length) lines.push(line(label, icon, about, segments(label, "group", ...there.map(([right]) => rights.get(right).part)), ...(label === "Changes" ? [unseen] : [])));
+	}
+	const radio = (name, value, choose) => {
+		const input = el("input", { type: "radio", name: `umbraco_several_${name}`, value });
+		input.addEventListener("change", () => set(choose));
+		return input;
+	};
+	const lenders = ai.users.length ? [{ id: "", name: "Off" }, ...ai.users].map((each) => ({ ...each, input: radio("ai", each.id, (row) => row.lend(each.id)) })) : [];
+	const differs = el("p", { className: "hint", textContent: "They do not have the same now: one chosen here is for all of them." });
+	if (lenders.length) lines.push(line("AI", "sparkle", "Claude in the backoffice", segments("Harbor AI", "radiogroup", ...lenders.map(({ id, name, input }) => segment(input, id && lenders.length === 2 ? "On" : name))), differs));
+	const where = [["", "This environment"], ["all", "All environments"]].map(([value, text]) => ({ value, text, input: radio("where", value, (row) => row.countOn(Boolean(value))) }));
+	const some = el("p", { className: "hint", textContent: "Only those who are a user of another environment too." });
+	const saveFor = line("Save for", "server", "Where this counts", segments("Save for", "radiogroup", ...where.map(({ text, input }) => segment(input, text))), some);
+	const count = el("strong"), says = el("small"), all = toolButton("Select all", selectAll, "cancel-link sync-select-all");
+	const body = el("div", { className: "umbraco-access-body" }, ...lines, saveFor);
+	const part = el("section", { className: "umbraco-several", ariaLabel: "Access for the users chosen", hidden: true },
+		el("div", { className: "umbraco-several-head" }, el("span", { className: "umbraco-access-part", role: "status" }, count, says), all), body);
+	const draw = (allPicked = false) => {
+		const chosen = picked();
+		count.textContent = chosen.length ? `${chosen.length} ${chosen.length === 1 ? "user" : "users"} chosen` : "Choose the users";
+		all.textContent = allPicked ? "Select none" : "Select all";
+		body.hidden = !chosen.length;
+		let dashed = false;
+		for (const [right, { input, title, part: shown }] of rights) {
+			const having = chosen.filter((row) => row.has(right)).length;
+			input.checked = having > 0 && having === chosen.length;
+			input.indeterminate = having > 0 && having < chosen.length;
+			dashed ||= input.indeterminate;
+			shown.title = input.indeterminate ? `${title}: ${having} of ${chosen.length} have it` : title;
+			// As with one user: a sync is started by someone who sees it
+			shown.hidden = ["sync.settings", "sync.data"].includes(right) && rights.has("sync.see") && !chosen.some((row) => row.has("sync.see"));
+		}
+		says.textContent = !chosen.length ? "Click them in the list, then choose what they may do" : dashed ? "Dashed: only some of them have it" : "What you choose is for all of them";
+		const without = chosen.filter((row) => row.has("changes.see") && !row.inSettings).length;
+		unseen.hidden = !without;
+		unseen.textContent = `The tab is in Umbraco's Settings, which ${without === chosen.length ? (without === 1 ? "this user does" : "they do") : `${without} of them ${without === 1 ? "does" : "do"}`} not have.`;
+		for (const each of lenders) each.input.checked = chosen.length > 0 && chosen.every((row) => row.lender() === each.id);
+		differs.hidden = lenders.some(({ input }) => input.checked);
+		const also = chosen.filter((row) => row.elsewhere());
+		saveFor.hidden = !also.length;
+		for (const each of where) each.input.checked = also.length > 0 && also.every((row) => row.everywhere() === Boolean(each.value));
+		some.hidden = also.length === chosen.length;
+	};
+	return { part, draw, any: lines.length > 0 };
+}
 // One user: who they are and what they have in a line, opened to the chips it is chosen with
-function umbracoAccessRow(user, { ai, gives, syncs, signIn, noSync }, isLogin, onLogin) {
-	const segment = (input, text, title = "") => el("label", { className: "cf-segment", title }, input, el("span", { textContent: text }));
-	const segments = (label, role, ...parts) => el("div", { className: "cf-segments umbraco-segments", role, ariaLabel: label }, ...parts);
+function umbracoAccessRow(user, { ai, gives, syncs, changes, signIn, noSync, noChanges }, isLogin, onLogin, onPick) {
+	const { segment, segments, line } = UMBRACO_PARTS;
 	const rights = new Map(UMBRACO_RIGHTS.flatMap(([label, , items]) => items.map(([right, text, title]) => {
 		const input = el("input", { type: "checkbox", checked: user.rights.includes(right), ariaLabel: `${label}: ${title}` });
 		return [right, { input, part: segment(input, text, title) }];
 	})));
 	// What you may not give is not offered; what they have already can be taken away
-	// A sync the site is not set up for is not to choose: what they had of it is kept as it was
-	const unused = (right) => right.startsWith("sync.") && !syncs.includes(right);
+	// A sync the site is not set up for is not to choose, nor Changes where it is off: what they had of it is kept as it was
+	const changesOff = changes === "off" || changes === "none";
+	const unused = (right) => right.startsWith("sync.") ? !syncs.includes(right) : changesOff;
 	for (const [right, { part }] of rights) part.hidden = unused(right) || (!gives.includes(right) && !user.rights.includes(right));
 	const on = (right) => rights.get(right).input.checked;
 	// A change is accepted by someone who sees it
@@ -3013,43 +3126,61 @@ function umbracoAccessRow(user, { ai, gives, syncs, signIn, noSync }, isLogin, o
 	const lenders = [...ai.users, ...(user.ai && !ai.users.some((each) => each.id === user.ai) ? [{ id: user.ai, name: user.ai === "other" ? "Another Harbor user" : "A user without AI here" }] : [])];
 	const radios = lenders.map((each) => radio("ai", each.id, each.id === user.ai));
 	const lender = () => radios.find((each) => each.checked)?.value || "";
-	const whose = segments("Harbor AI", "radiogroup", segment(radio("ai", "", !user.ai), "Off"), ...lenders.map((each, index) => segment(radios[index], lenders.length > 1 ? each.name : "On")));
+	const noLender = radio("ai", "", !user.ai);
+	const whose = segments("Harbor AI", "radiogroup", segment(noLender, "Off"), ...lenders.map((each, index) => segment(radios[index], lenders.length > 1 ? each.name : "On")));
 	const uses = el("p", { className: "hint" });
 	const where = [["", "This environment"], ["all", "All environments"]].map(([value, text]) => ({ value, text, input: el("input", { type: "radio", name: `umbraco_where_${user.key}`, value, checked: Boolean(value) === Boolean(user.everywhere) }) }));
 	const everywhere = () => where[1].input.checked;
 	const alike = el("p", { className: "hint" });
-	// A part of it: its icon, name and what it is, its control where the others' begin, and what there is to say of it under
-	const line = (label, icon, about, control, ...notes) => el("div", { className: "umbraco-access-line", "data-part": icon }, el("span", { className: "umbraco-access-icon" }, svgIcon(icon)),
-		el("span", { className: "umbraco-access-part" }, el("strong", { textContent: label }), el("small", { textContent: about })), el("div", { className: "umbraco-access-control" }, control), ...notes);
 	const says = el("span", { className: "umbraco-access-has" });
 	const [state, stateTone] = UMBRACO_STATES[user.state] || UMBRACO_STATES.active;
-	const key = el("span", { className: "umbraco-access-login", title: "The Backend button logs in as this user" }, svgIcon("key"));
+	// Under their name, by when they last logged in: the Backend button's user, and whose access counts on every environment
+	const tag = (icon, text, title) => el("span", { className: "umbraco-user-tag", title }, svgIcon(icon), text);
+	const key = tag("key", "Backend login", "The Backend button logs in as this user");
+	const alikeTag = tag("server", "All environments", user.follows ? "Given with All environments on the main site" : "What they have here counts on the site's other environments too");
 	const saveFor = line("Save for", "server", "Where this counts", segments("Save for", "radiogroup", ...where.map(({ text, input }) => segment(input, text))), alike);
 	saveFor.hidden = true;
 	let also = [];
 	const settings = el("p", { className: "hint", textContent: "The tab is in Umbraco's Settings, which this user does not have." });
+	const inSettings = user.sections.some((section) => section.toLowerCase().replace("umb.section.", "") === "settings");
+	// Chosen with others (Select): its line is then a mark that is on or off, and does not open
+	let choosing = false, picked = false;
+	const summary = el("summary", { onclick: (event) => {
+		if (!choosing) return;
+		event.preventDefault();
+		pick(!picked);
+		onPick();
+	} });
+	const pick = (value) => {
+		picked = choosing && value;
+		part.classList.toggle("picked", picked);
+		if (choosing) summary.setAttribute("aria-checked", String(picked));
+	};
 	const part = el("details", { className: "changes-earlier umbraco-user" },
-		el("summary", {}, svgIcon("user"), el("span", { className: "changes-earlier-text" }, el("span", { className: "umbraco-user-name" }, el("strong", { textContent: user.name || user.email }), el("span", { className: `badge ${stateTone}`, textContent: state })),
+		(summary.append(svgIcon("user"), el("span", { className: "umbraco-user-pick" }, svgIcon("check")), el("span", { className: "changes-earlier-text" }, el("span", { className: "umbraco-user-name" }, el("strong", { textContent: user.name || user.email }), el("span", { className: `badge ${stateTone}`, textContent: state })),
 			el("small", { textContent: [user.email, user.groups.join(", ")].filter(Boolean).join(" · ") }),
-			...(user.last_login === null ? [] : [el("small", { textContent: user.last_login ? `Last login ${syncAgo(user.last_login)}` : "Has never logged in", title: user.last_login ? formatDate(user.last_login) : "" })])), key, says),
+			el("span", { className: "umbraco-user-tags" }, ...(user.last_login === null ? [] : [el("small", { textContent: user.last_login ? `Last login ${syncAgo(user.last_login)}` : "Has never logged in", title: user.last_login ? formatDate(user.last_login) : "" })]), key, alikeTag)), says), summary),
 		el("div", { className: "umbraco-access-body" },
 			// Not a user who cannot log in, but for the one chosen already, to leave it
 			...(user.follows ? [el("p", { className: "hint umbraco-follows", textContent: "Given with All environments on the main site. Change something here, and the main site goes back to This environment for them." })] : []),
 			...(user.active || isLogin ? [line("Login", "key", "With the Backend button", segments("Used by the Backend button", "radiogroup", segment(login.off, "Off"), segment(login.input, "On", "The Backend button in Harbor logs in as this user, with a link that works once")))] : []),
 			// Nothing to sync yet: that it can be is said to those who could give it
 			...(!syncs.length && gives.some((right) => right.startsWith("sync.")) ? [line("Sync", "sync", "Between environments", el("p", { className: "hint umbraco-access-missing" }, ...noSync()))] : []),
-			...UMBRACO_RIGHTS.filter(([, , items]) => items.some(([right]) => !rights.get(right).part.hidden)).map(([label, icon, items, about]) => line(label, icon, about, segments(label, "group", ...items.map(([right]) => rights.get(right).part)), ...(label === "Changes" ? [settings] : []))),
+			...UMBRACO_RIGHTS.filter(([, , items]) => items.some(([right]) => !rights.get(right).part.hidden)).map(([label, icon, items, about]) => line(label, icon, about, segments(label, "group", ...items.map(([right]) => rights.get(right).part)), ...(label === "Changes" ? [settings, ...(changes === "elsewhere" ? [el("p", { className: "hint", textContent: "Turned off on this environment: it counts on the others, with All environments." })] : [])] : []))),
+			...(changesOff && gives.includes("changes.see") ? [line("Changes", "history", "Views, css and scripts", el("p", { className: "hint umbraco-access-missing" }, ...noChanges()))] : []),
 			// A user without AI on the site has none to give: not shown. With it but no Claude, why says what is missing
 			...(!lenders.length && !ai.why && !currentUser.admin ? [] : [line("AI", "sparkle", "Claude in the backoffice", ...(lenders.length ? [whose, uses] : [el("p", { className: "hint umbraco-access-missing" }, ...(ai.sign_in
 				? [el("a", { href: "#", textContent: "Sign in to Claude", onclick: (event) => { event.preventDefault(); run(signIn); } }), " to give your AI here."]
 				: [ai.why || "No Harbor user has AI on this site."]))]))]),
 			saveFor));
+	const had = () => [...rights.keys()].filter((right) => on(right) && !unused(right));
 	const draw = () => {
-		const parts = umbracoAccessSays([...rights.keys()].filter((right) => on(right) && !unused(right)), Boolean(lender()));
+		const parts = umbracoAccessSays(had(), Boolean(lender()));
 		says.replaceChildren(...(parts.length ? parts : ["No access"]).map((text) => el("span", { textContent: text })));
 		says.classList.toggle("none", !parts.length);
 		key.hidden = !login.input.checked;
-		settings.hidden = !on("changes.see") || user.sections.some((section) => section.toLowerCase().replace("umb.section.", "") === "settings");
+		alikeTag.hidden = !everywhere() && !user.follows;
+		settings.hidden = !on("changes.see") || inSettings;
 		uses.hidden = !lender();
 		alike.hidden = !everywhere();
 		alike.textContent = `They get exactly this on ${also.length > 1 ? `${also.slice(0, -1).join(", ")} and ${also.at(-1)}` : also[0]} too${login.input.checked ? ", and the Backend button logs in as them there" : ""}.`;
@@ -3067,8 +3198,31 @@ function umbracoAccessRow(user, { ai, gives, syncs, signIn, noSync }, isLogin, o
 	part.addEventListener("change", draw);
 	draw();
 	return { part, user, key: user.key, everywhere, alsoOn: (names) => { also = names; saveFor.hidden = !names.length; draw(); }, isLogin: () => login.input.checked, leaveLogin: () => { login.off.checked = true; draw(); },
+		// Chosen with others, and what is set on them all: as if it was clicked here
+		picked: () => picked, pick, inSettings, lender, elsewhere: () => also.length > 0, has: (right) => on(right) && !unused(right),
+		choose: (value) => {
+			choosing = value;
+			pick(false);
+			if (value) part.open = false;
+			if (value) summary.setAttribute("role", "checkbox"); else for (const name of ["role", "aria-checked"]) summary.removeAttribute(name);
+		},
+		give: (right, value) => {
+			const turn = (which) => {
+				const { input } = rights.get(which);
+				if (input.checked === value) return;
+				input.checked = value;
+				input.dispatchEvent(new Event("change", { bubbles: true }));
+			};
+			if (value && ["sync.settings", "sync.data"].includes(right) && !seesSync.part.hidden) turn("sync.see");
+			turn(right);
+		},
+		lend: (id) => { (radios.find((each) => each.value === id) || noLender).checked = true; draw(); },
+		countOn: (all) => { if (also.length) where[all ? 1 : 0].input.checked = true; draw(); },
 		// "active" is the state, not a part of Inactive
-		matches: (value) => matchesWords(searchWords(value), (word) => word === "active" ? state === "Active" : [user.name, user.email, ...user.groups, state].join(" ").toLowerCase().includes(word)),
+		matches: (value) => {
+			const words = umbracoAccessWords(had(), Boolean(lender()), login.input.checked);
+			return matchesWords(searchWords(value), (word) => umbracoAccessFinds(word, words, [user.name, user.email, ...user.groups].join(" "), state));
+		},
 		chosen: () => ({ name: user.name || user.email, email: user.email, rights: [...rights.keys()].filter(on), ai: lender() }) };
 }
 const backofficeLink = (binding, asButton) => openLink(binding + "/umbraco", "https://" + binding + "/umbraco", "Umbraco backoffice", asButton);
@@ -13419,7 +13573,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				const end = el("span", { className: "convert-end" }, ...[changesOpen(entry, on, remote)].filter(Boolean),
 					...(hasHistory(folder) ? [clearButton(named.name, historyCall(server, item.site, folder.env))] : []),
 					...(each && folder ? [onOff(on, `Changes of ${named.name}`, (value) => setOn(item, value, named), true)] : []));
-				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : "") });
+				const li = el("li", { className: "convert-entry" + (folder && !on ? " changes-off" : ""), "data-env": env ? keyOf(env) : folder.env });
 				// On another server where Harbor runs (this server's own sites, reached through them): asked there, and turned
 				// on or off there, as its own site is in that server's Settings, Changes
 				if (remote && env.harbor && env.folder) remoteChanges(env, where, li, stateText, sizeCell, end);
@@ -13581,6 +13735,7 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 			const kept = item.folders.some(hasHistory) || remoteKept.has(item.site);
 			// For the chips over the list: changed, a history kept, on or off (both, where its environments differ)
 			const off = !siteOn || anyOff(item);
+			node.dataset.site = item.site;
 			Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "", off: off ? "1" : "" });
 			node.dataset.search = [item.site, kindLabel[kind], ...(siteOn ? ["on"] : []), ...(off ? ["off"] : []), ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
 				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
@@ -13645,6 +13800,27 @@ const CHANGES_CHIPS = [
 	{ key: "on", label: "On", test: (group) => group.dataset.on === "1", pair: "off", title: "Sites with Changes on, for the site or one of its environments" },
 	{ key: "off", label: "Off", test: (group) => group.dataset.off === "1", pair: "on", title: "Sites with Changes turned off, for the site or one of its environments" },
 ];
+// Settings, Changes opened on one site, where it is turned on (Umbraco access…): shown once the list is drawn
+let changesFocus = null;
+function showInChangesSettings(site, env) {
+	changesFocus = { site: site.name, env, server: userServerOf(site.name) || site.harbor_server || "" };
+	go("#server/changes");
+}
+// Scrolled to with the blue ring: its environment's line, or the whole site where that is off. A filter kept from before,
+// or its server folded away, does not hide it
+function focusChangesSite() {
+	const { site, env, server } = changesFocus;
+	changesFocus = null;
+	const groups = [...$("#server-changes-list").querySelectorAll(".convert-group")].filter((group) => group.dataset.site === site);
+	const group = groups.find((each) => (each.closest(".member-pane")?.dataset.harborServer || "") === server) || groups[0];
+	if (!group) return;
+	$("#changes-filter").value = "";
+	changesChip = "all";
+	applyChangesFilter();
+	group.closest(".member-pane.folded")?.querySelector(".site-server-fold").click();
+	const line = [...group.querySelectorAll("[data-env]")].find((each) => each.dataset.env === env);
+	ringTargets([group.dataset.on === "1" && line || group]);
+}
 function applyChangesFilter() {
 	sitesChips($("#server-changes-list"), $("#changes-filter"), $("#changes-chips"), "changes-filter-none", CHANGES_CHIPS, changesChip,
 		(key) => { changesChip = key; keepFilter("changes", key, "all"); applyChangesFilter(); });
@@ -23721,6 +23897,7 @@ async function showServerTab(tab) {
 	// Health and Usage just read on every member: their badges read anew with them
 	if (MEMBER_PARTS.includes(tab)) membersAttentionAt = 0;
 	refreshAttention();
+	if (changesFocus && tab === "changes") focusChangesSite();
 	if (attentionFocusTab === tab) {
 		attentionFocusTab = null;
 		focusAttention(tab);

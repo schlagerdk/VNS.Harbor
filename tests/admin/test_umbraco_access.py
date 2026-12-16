@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -39,7 +40,7 @@ class HarborDecidesTests(unittest.TestCase):
 		self.app.testing = True
 		self.app.logger.disabled = True
 		names = {"harbor_user_route", "umbraco_rights", "umbraco_refused", "umbraco_may", "harbor_api_access", "harbor_api_for", "harbor_api_site", "harbor_api_sync", "harbor_api_diff_args",
-				 "harbor_api_sync_diff", "harbor_api_sync_files", "harbor_api_changes", "harbor_api_task", "api_umbraco_access", "umbraco_access_save", "umbraco_syncs", "umbraco_access_everywhere", "umbraco_users_on", "umbraco_same_user", "api_umbraco_access_elsewhere", "require_umbraco_access", "umbraco_ai_lenders", "umbraco_ai_user"}
+				 "harbor_api_sync_diff", "harbor_api_sync_files", "harbor_api_changes", "harbor_api_task", "api_umbraco_access", "umbraco_access_save", "umbraco_syncs", "umbraco_changes", "umbraco_access_everywhere", "umbraco_users_on", "umbraco_same_user", "api_umbraco_access_elsewhere", "require_umbraco_access", "umbraco_ai_lenders", "umbraco_ai_user"}
 		tree = ast.parse((ROOT / "admin/app.py").read_text())
 		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
 				 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("HARBOR_CHANGES", "UMBRACO_EDITS")]
@@ -54,7 +55,7 @@ class HarborDecidesTests(unittest.TestCase):
 		self.ns = {"app": self.app, "HARBOR_API": API, "g": g, "request": request, "jsonify": jsonify, "abort": abort, "os": os, "re": re, "json": json, "WEB_ROOT": folder.name, "ADMIN_SITE": "admin.example.com",
 			"error": lambda message, status=400: (jsonify(error=message), status), "main_environment": lambda site: "Development", "harbor_api_destinations": reach, "harbor_api_sources": reach,
 			"harbor_api_setup": lambda *args: {}, "add_sync_history": lambda *args: None, "recent_syncs": lambda *args, **options: ["a sync"], "build_command": build,
-			"history_folders": lambda site: {"main": "x"}, "harbor_changes_here": lambda site, key, folder, action, given, who: jsonify(did=action),
+			"history_folders": lambda site: {"main": "x"}, "parse_prod": lambda root, target: {}, "harbor_changes_here": lambda site, key, folder, action, given, who: jsonify(did=action),
 			"site_history": mock.Mock(by=lambda kind, who: ":" + who), "access": access, "cfg": self.cfg, "site_arg": lambda data: data["site"], "SESSIONS": {},
 			"SESSIONS_LOCK": mock.MagicMock(), "backoffice_environment": lambda site: self.env, "managed_by": lambda site: None, "umbraco_ai_why": lambda site, env: "", "umbraco_ai_there": lambda site, env: "",
 			"umbraco_ai_folder": lambda site, env: "x", "ai_works_for": lambda user: user["id"] not in self.signed_out, "me": lambda: self.me or access.root_user(self.cfg), "is_admin": lambda: not self.me, "target_ids": lambda root: ["staging"], "audit": self.audits.append}
@@ -274,6 +275,72 @@ class HarborDecidesTests(unittest.TestCase):
 		# What it takes is said in its place, to those who could give it
 		self.assertIn('!syncs.length && gives.some((right) => right.startsWith("sync."))', row)
 
+	def test_the_line_says_all_a_user_has(self):
+		text = (ROOT / "admin/static/app.js").read_text()
+		says = "function umbracoAccessSays(" + text.split("function umbracoAccessSays(")[1].split("\n}")[0] + "\n}"
+		for rights, line in ((["sync.see", "sync.history", "sync.settings", "sync.data", "changes.see", "changes.accept"], ["Sync settings & data", "See sync history", "See & accept changes", "AI"]),
+				(["sync.see", "sync.settings", "sync.history"], ["Sync settings", "See sync history", "AI"]), (["sync.see", "sync.settings", "sync.data"], ["Sync settings & data", "AI"]),
+				(["sync.see", "sync.history", "changes.see"], ["See sync", "See sync history", "See changes", "AI"]), (["sync.see"], ["See sync", "AI"]), (["sync.history"], ["See sync history", "AI"]), ([], ["AI"])):
+			result = subprocess.run(["node", "-e", f"{says}\nconsole.log(JSON.stringify(umbracoAccessSays({json.dumps(rights)}, true)))"], capture_output=True, text=True)
+			self.assertEqual((result.returncode, json.loads(result.stdout or "null")), (0, line), result.stderr)
+
+	def test_several_users_are_given_the_same_at_once(self):
+		"""Select: each choice is set on those chosen as if clicked on each, and what you may not give is not there"""
+		text = (ROOT / "admin/static/app.js").read_text()
+		code = "const UMBRACO_RIGHTS" + text.split("const UMBRACO_RIGHTS")[1].split("\n];")[0] + "\n];\nfunction umbracoAccessSeveral(" + text.split("function umbracoAccessSeveral(")[1].split("\n}")[0] + "\n}"
+		harness = """
+const el = (tag, options = {}, ...children) => ({ ...options, children, on: {}, addEventListener(kind, act) { this.on[kind] = act; } }), toolButton = (text) => el("button", { textContent: text });
+const inputs = {}, UMBRACO_PARTS = { segment: (input, text, title) => { inputs[title || text] = input; return input.part = { input }; }, segments: () => ({}), line: () => ({}) };
+""" + code + """
+const row = (rights, chosen) => ({ rights: new Set(rights), ai: "", picked: () => chosen, has(right) { return this.rights.has(right); }, give(right, on) { this.rights[on ? "add" : "delete"](right); },
+	lend(id) { this.ai = id; }, lender() { return this.ai; }, elsewhere: () => false, everywhere: () => false, countOn() {}, inSettings: true });
+const rows = [row(["sync.see", "changes.see"], true), row([], true), row([], false)], gives = ["sync.see", "sync.settings", "changes.see"];
+const several = umbracoAccessSeveral({ ai: { users: [{ id: "root", name: "Martin" }] }, gives, syncs: ["sync.see", "sync.settings", "sync.data"], changes: "on" }, rows, () => {});
+several.draw();
+const see = inputs["See what is synced and what differs"], before = [see.checked, see.indeterminate];
+see.checked = true; see.on.change();
+inputs.On.on.change();
+const none = umbracoAccessSeveral({ ai: { users: [] }, gives: ["changes.see"], syncs: [], changes: "off" }, rows, () => {});
+console.log(JSON.stringify([before, [see.checked, see.indeterminate], rows.map((each) => [[...each.rights].sort(), each.ai]), "Sync data" in inputs, inputs.On.checked, several.any, none.any]));
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [[False, True], [True, False], [[["changes.see", "sync.see"], "root"], [["sync.see"], "root"], [[], ""]], False, True, True, False])
+
+	def test_users_are_found_by_what_they_have(self):
+		text = (ROOT / "admin/static/app.js").read_text()
+		code = "\n".join(f"function {name}(" + text.split(f"function {name}(")[1].split("\n}")[0] + "\n}" for name in ("searchWords", "matchesWords", "umbracoAccessWords", "umbracoAccessFinds"))
+		harness = code + """
+const users = { anna: [["sync.see", "sync.data"], true, false, "Anna anna@gmail.com Editors", "Active"], bo: [["changes.see"], false, true, "Bo bo@mail.example.com Sensitive data", "Active"], cy: [[], false, false, "Cy cy@gmail.com Editors", "Inactive"] };
+const find = (value) => Object.keys(users).filter((name) => { const [rights, ai, login, text, state] = users[name], words = umbracoAccessWords(rights, ai, login);
+	return matchesWords(searchWords(value), (word) => umbracoAccessFinds(word, words, text, state)); }).join(" ");
+console.log(JSON.stringify(Object.fromEntries(["ai", "AI", "!ai", "sync", "data", "settings", "changes", "chan", "accept", "login", "access", "!access", "gmail", "sync editors", "active", "inactive", "sensitive"].map((value) => [value, find(value)]))));
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), {"ai": "anna", "AI": "anna", "!ai": "bo cy", "sync": "anna", "data": "anna", "settings": "", "changes": "bo", "chan": "bo", "accept": "", "login": "bo", "access": "anna bo",
+			"!access": "cy", "gmail": "anna cy", "sync editors": "anna", "active": "anna bo", "inactive": "cy", "sensitive": "bo"})
+
+	def test_changes_is_not_offered_where_it_is_off(self):
+		from harbor.environments import remote
+		off, prods, changes = set(), {"production": {"PROD_FOLDER": "www.example.com"}, "old": {"PROD_TARGET": "windows"}}, lambda env: self.ns["umbraco_changes"](SITE, env)  # noqa: E731
+		self.ns.update(history_folders=lambda site: {"main": "x", "staging": "y"}, target_ids=lambda root: ["staging", "old"], parse_prod=lambda root, target: prods.get(target), urllib=urllib,
+			via_response=lambda answer: self.ns["jsonify"](answer["body"]), site_history=mock.Mock(tracked=lambda site, env: env not in off))
+		with self.app.app_context():
+			self.assertEqual((changes("main"), changes("staging"), changes("old")), ("on", "on", "none"))
+			off.add("main")
+			self.assertEqual((changes("main"), changes("staging")), ("elsewhere", "on"))
+			off.add("staging")
+			self.assertEqual((changes("main"), changes("staging")), ("off", "off"))
+			# On another server its own Harbor says it, and one that does not answer is not said to be off
+			for answer, says in (({"body": {"count": 0, "off": True}}, "off"), ({"body": {"count": 2}}, "on"), (Stop("no answer"), "on")):
+				with mock.patch.object(remote, "ask", side_effect=[answer]) as ask:
+					self.assertEqual(changes("production"), says)
+				self.assertEqual(ask.call_args.args[2:], ("production", "GET", "/api/sites/www.example.com/changes/count?env=main"))
+		self.assertEqual(self.admin()[1]["changes"], "off")
+		row = (ROOT / "admin/static/app.js").read_text().split("function umbracoAccessRow(")[1].split("\n}")[0]
+		self.assertIn('right.startsWith("sync.") ? !syncs.includes(right) : changesOff', row)
+
 	def test_a_user_gives_their_own_ai_and_is_not_told_whose_another_is(self):
 		anna = self.cfg["users"][0]
 		self.give("changes.accept", ai="root", name="Anna")
@@ -414,7 +481,7 @@ console.log(JSON.stringify([tried([], []), tried([], [], true), tried(["sync.see
 		self.assertIn('input: radio("login", "on", isLogin)', dialog)
 		self.assertIn("leaveLogin: () => { login.off.checked = true;", dialog)
 		self.assertNotIn("With your own AI", dialog)
-		self.assertIn('word === "active" ? state === "Active"', dialog)
+		self.assertIn('if (word === "active") return state === "Active"', dialog)
 		self.assertIn('part.scrollIntoView({ block: fits ? "nearest" : "start"', dialog)
 		# Who cannot log in is folded away, but not the one the Backend button uses
 		self.assertIn('user.state === "disabled" && !isLogin(user)', dialog)

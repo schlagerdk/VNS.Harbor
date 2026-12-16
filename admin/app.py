@@ -11516,6 +11516,33 @@ def umbraco_syncs(site, environment):
     return found
 
 
+def umbraco_changes(site, environment):
+    """Whether there is a Changes to give on an environment: "on", "off" (Settings, Changes) or "none" (Windows: no history
+    is kept there). On the main site also "elsewhere": off there, but not on all the environments it can be given on"""
+    root, folders = os.path.join(WEB_ROOT, site), history_folders(site)
+    if environment in folders:
+        if site_history.tracked(site, environment):
+            return "on"
+        # One on another server counts as on without asking it: the dialog of the main site does not wait for them all
+        if environment == "main" and any(site_history.tracked(site, target) if target in folders else (parse_prod(root, target) or {}).get("PROD_TARGET") != "windows"
+                                         for target in target_ids(root)):
+            return "elsewhere"
+        return "off"
+    prod = parse_prod(root, environment) or {}
+    if prod.get("PROD_TARGET") == "windows":
+        return "none"
+    if not prod.get("PROD_FOLDER"):
+        return "on"
+    # On another server: that Harbor's own choice. One that does not answer is not said to be off
+    from harbor.core.system import Stop, System
+    from harbor.environments import remote
+    try:
+        answer = remote.ask(System(), site, environment, "GET", f"/api/sites/{urllib.parse.quote(prod['PROD_FOLDER'], safe='')}/changes/count?env=main")
+        return "off" if (via_response(answer).get_json(silent=True) or {}).get("off") else "on"
+    except (Stop, OSError, ValueError):
+        return "on"
+
+
 @app.route("/api/sites/<name>/umbraco-access", methods=["GET", "POST"])
 def api_umbraco_access(name):
     """What each user of an environment's Umbraco may do with Harbor there (harbor/umbraco/access.py): the users as the site
@@ -11551,7 +11578,7 @@ def api_umbraco_access(name):
             users = backoffice.umbraco_users(system, site, environment)
         except (Stop, OSError, RuntimeError) as exc:
             return jsonify(users=[], why=str(exc) or "The site's users could not be listed.")
-        return jsonify(why="", gives=sorted(gives), syncs=sorted(umbraco_syncs(site, environment)), chosen=umbraco_access.chosen(system, site, environment),
+        return jsonify(why="", gives=sorted(gives), syncs=sorted(umbraco_syncs(site, environment)), changes=umbraco_changes(site, environment), chosen=umbraco_access.chosen(system, site, environment),
                        users=[{**user, "rights": (given.get(user["key"]) or {}).get("rights", []),
                                "ai": shown_ai((given.get(user["key"]) or {}).get("ai") or linked.get(user["key"], "")),
                                "everywhere": environment == "main" and (given.get(user["key"]) or {}).get("everywhere") is True,

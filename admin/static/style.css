@@ -3415,9 +3415,6 @@ dialog label.samba-chip:has(input:checked) .ico { display: block; color: var(--b
 .umbraco-ai-why small { color: var(--muted); font-size: 12px; line-height: 1.45; }
 /* Umbraco access…: a user a row, opened to what they may do, part by part */
 #form-dialog-fields .umbraco-users ~ p.hint { margin: 10px 0 0; font-size: 12px; }
-.umbraco-access-login { display: grid; flex: none; place-items: center; }
-.umbraco-access-login[hidden] { display: none; }
-.umbraco-user summary .umbraco-access-login .ico { color: var(--blue); }
 .umbraco-users { display: grid; gap: 8px; max-height: min(50vh, 520px); margin-top: 4px; overflow-y: auto; }
 .umbraco-user { margin: 0; min-width: 0; }
 .umbraco-user[hidden] { display: none; }
@@ -3429,6 +3426,10 @@ dialog label.samba-chip:has(input:checked) .ico { display: block; color: var(--b
 .umbraco-user .changes-earlier-text :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .umbraco-user-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .umbraco-user-name .badge { flex: none; padding: 1px 6px; font-size: 10px; }
+.umbraco-user-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 12px; min-width: 0; }
+.umbraco-user-tag { display: inline-flex; align-items: center; gap: 5px; color: #79b8ff; font-size: 12px; white-space: nowrap; }
+.umbraco-user-tag[hidden] { display: none; }
+.umbraco-user summary .umbraco-user-tag .ico { width: 12px; height: 12px; color: inherit; }
 .badge.umbraco-locked { background: rgba(210, 153, 34, .18); color: #d29922; }
 .umbraco-access-has { display: grid; flex: none; justify-items: end; gap: 2px; color: var(--green); font-size: 12px; }
 .umbraco-access-has.none { color: var(--muted); }
@@ -3437,8 +3438,28 @@ dialog label.samba-chip:has(input:checked) .ico { display: block; color: var(--b
 	.umbraco-users { max-height: none; }
 	.umbraco-user summary { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; gap: 6px 12px; }
 	.umbraco-user summary::after { grid-area: 1 / 3; }
-	.umbraco-user summary .umbraco-access-login { grid-area: 2 / 1; }
 	.umbraco-user summary .umbraco-access-has { display: flex; flex-wrap: wrap; grid-area: 2 / 2; gap: 2px 12px; }
+}
+/* Several at once (Select): a line is a mark, on or off, and what those chosen may do stands under the list */
+.umbraco-find { display: flex; gap: 8px; }
+.umbraco-find input { flex: 1; min-width: 0; margin: 0; }
+.umbraco-find button { flex: none; min-width: 92px; }
+.umbraco-user-pick { display: none; flex: none; place-items: center; width: 18px; height: 18px; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 6px; transition: background .12s, border-color .12s; }
+.umbraco-users .umbraco-user-pick .ico { width: 12px; height: 12px; color: transparent; stroke-width: 3; }
+.umbraco-users.choosing { max-height: min(34vh, 340px); }
+.choosing .umbraco-user > summary > .ico, .choosing .umbraco-user > summary::after { display: none; }
+.choosing .umbraco-user-pick { display: grid; }
+.umbraco-user.picked { border-color: color-mix(in srgb, var(--blue) 60%, transparent); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.umbraco-user.picked .umbraco-user-pick { border-color: var(--blue); background: var(--blue); }
+.umbraco-user.picked .umbraco-user-pick .ico { color: #0d1117; }
+.umbraco-several { margin-top: 12px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line)); border-radius: 10px; background: rgba(0, 0, 0, .22); }
+.umbraco-several[hidden], .umbraco-several [hidden] { display: none; }
+.umbraco-several-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.umbraco-several-head button { flex: none; }
+dialog .umbraco-segments label.cf-segment:has(input[type=checkbox]:indeterminate) { outline: 1px dashed rgba(88, 166, 255, .7); outline-offset: -1px; color: #cfe3ff; }
+@media (max-width: 560px) {
+	.umbraco-users.choosing { max-height: none; }
+	.choosing .umbraco-user summary { grid-template-columns: 18px minmax(0, 1fr); }
 }
 .umbraco-access-body { border-top: 1px solid var(--line); }
 /* A part a row, as a user's access has them: what it is at the left, and the controls under each other from one edge */
@@ -3460,7 +3481,7 @@ dialog .umbraco-segments label.cf-segment { position: relative; display: block; 
 dialog .umbraco-segments label.cf-segment:hover:not(:where(:disabled, .disabled, .off)) { color: var(--text); }
 dialog .umbraco-segments label.cf-segment:has(input:checked) { background: rgba(88, 166, 255, .18); color: #cfe3ff; box-shadow: inset 0 0 0 1px rgba(88, 166, 255, .55); }
 .umbraco-segments .cf-segment:has(input:focus-visible) { outline: 2px solid rgba(88, 166, 255, .55); outline-offset: 1px; }
-.umbraco-users .umbraco-access-line > p.hint { grid-column: 2 / -1; margin: 7px 0 1px; font-size: 12px; }
+:is(.umbraco-users, .umbraco-several) .umbraco-access-line > p.hint { grid-column: 2 / -1; margin: 7px 0 1px; font-size: 12px; }
 .umbraco-users .umbraco-access-body > p.umbraco-follows { margin: 0; padding: 11px 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); font-size: 12px; }
 .umbraco-users p.umbraco-access-missing { margin: 0; font-size: 12.5px; }
 .umbraco-access-missing a { color: var(--blue); text-decoration: none; }
@@ -3468,7 +3489,7 @@ dialog .umbraco-segments label.cf-segment:has(input:checked) { background: rgba(
 @media (max-width: 560px) {
 	.umbraco-access-line { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 0 10px; }
 	.umbraco-access-control:has(> p), .umbraco-access-line:is([data-part=sync], [data-part=history], [data-part=server], :has(.umbraco-segments > :nth-child(3))) .umbraco-access-control { grid-column: 1 / -1; margin-top: 8px; }
-	.umbraco-users .umbraco-access-line > p.hint { grid-column: 1 / -1; }
+	:is(.umbraco-users, .umbraco-several) .umbraco-access-line > p.hint { grid-column: 1 / -1; }
 	.umbraco-segments { width: 100%; }
 	dialog .umbraco-segments label.cf-segment { flex: auto; padding: 8px 6px; text-align: center; }
 }
