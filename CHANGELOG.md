@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.30] - Unreleased
+## [1.6.30] - 2026-12-17
 
 ### Changed
 - Profile, AI: Claude on the other servers is a line each in one list, not a card each. The mail server, which has the login for its terminal, is in the list too.
