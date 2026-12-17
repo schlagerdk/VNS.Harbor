@@ -8577,6 +8577,8 @@ def history_nightly():
             site_history.cleanup()
         except Exception:  # noqa: BLE001 - tried again the next night
             app.logger.exception("Nightly history")
+        # Chats of sites deleted outside the admin (harbor site delete), and images never sent
+        threading.Thread(target=ai_clean, daemon=True).start()
 
 
 # Harbor's tasks as Solution AI finds them (GET /api/tasks): what each button starts, the form /api/term takes it in.
@@ -12603,6 +12605,8 @@ def sync_linux_users():
 
 def linux_users_changed():
     threading.Thread(target=sync_linux_users, daemon=True).start()
+    # A user, a site or an environment may be gone: its AI chats go too
+    threading.Thread(target=ai_clean, daemon=True).start()
 
 
 # What a user's shell sees of /etc: only what a shell, editors, git and dotnet need. Never Apache, SSH, systemd,
@@ -14704,7 +14708,217 @@ def ai_forget_session(uid, session):
             os.remove(found)
         except OSError:
             pass
-    shutil.rmtree(os.path.join(AI_DIR, uid, "file-history", session), ignore_errors=True)
+    # What its sub-agents said, beside its transcript
+    folders = [*glob.glob(os.path.join(AI_DIR, uid, "projects", "*", session)), *(os.path.join(AI_DIR, uid, kept, session) for kept in AI_SESSION_FOLDERS)]
+    for found in folders:
+        # The folders around it are the user's own: a link in their place is never followed
+        if os.path.realpath(found) == os.path.join(os.path.realpath(AI_DIR), os.path.relpath(found, AI_DIR)):
+            shutil.rmtree(found, ignore_errors=True)
+
+
+# What Claude Code keeps of a conversation beside its transcript, a folder each: the files to undo with, its shell's own
+AI_SESSION_FOLDERS = ("file-history", "session-env")
+# A folder in /var/www that is gone is looked at again after this long before its chats go: a task that switches two
+# folders (a conversion, a move) has it away for a moment
+AI_GONE_WAIT = 60
+AI_CLEAN_LOCK = threading.Lock()
+
+
+def ai_project_name(folder):
+    """What Claude Code calls a folder's conversations (projects/<name>)"""
+    return re.sub(r"[^A-Za-z0-9]", "-", folder)
+
+
+def ai_kept_chats(uid):
+    """The sites' chats a user has kept here, the one shown and the earlier ones: {(site, folder)}. Solution AI's, of no
+    site, is not among them"""
+    found = set()
+    chats = os.path.join(AI_DIR, uid, "harbor-chats")
+    for path in [*glob.glob(os.path.join(chats, "*.json")), *glob.glob(os.path.join(chats, "*", "*.json"))]:
+        try:
+            with open(path, encoding="utf-8") as stream:
+                kept = json.load(stream)
+            if kept.get("site") and kept.get("folder"):
+                found.add((str(kept["site"]), str(kept["folder"])))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return found
+
+
+def ai_end_chats(chosen):
+    """The chats open now that chosen(chat) picks: stopped, and not written back by what they still say"""
+    with AI_CHATS_LOCK:
+        ended = [AI_CHATS.pop(key) for key, chat in list(AI_CHATS.items()) if chosen(chat)]
+    for chat in ended:
+        chat.gone = True
+        chat.stop()
+
+
+def ai_clean_users():
+    """The AI of users who are no longer here (deleted, or no longer sent by the master): their chats, images and login.
+    Only a folder named as a user's id: root's is never one. A login another server sent (.harbor-from) is that server's
+    to take back, so it stays, alone. The ids of those that went"""
+    here = {str(user.get("id")) for user in list(cfg.get("users", [])) if isinstance(user, dict)}
+    ids = set()
+    for folder in (AI_DIR, AI_IMAGES):
+        try:
+            ids |= {name for name in os.listdir(folder) if re.fullmatch(r"u_[0-9a-f]{6,32}", name)}
+        except OSError:
+            pass
+    gone = sorted(ids - here)
+    for uid in gone:
+        ai_end_chats(lambda chat: chat.uid == uid)
+        shutil.rmtree(os.path.join(AI_IMAGES, uid), ignore_errors=True)
+        folder = os.path.join(AI_DIR, uid)
+        if not os.path.isfile(os.path.join(folder, ".harbor-from")):
+            shutil.rmtree(folder, ignore_errors=True)
+            continue
+        for entry in list(os.scandir(folder)):
+            if entry.name in (".harbor-from", ".credentials.json"):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+            else:
+                os.remove(entry.path)
+    return gone
+
+
+def ai_gone_folders():
+    """The sites' folders with a chat or Claude's conversations here that are not there any longer (a site or an
+    environment deleted): {(uid, site, folder)}, and {(uid, name)} of Claude's own. Nothing while /var/www holds no site at
+    all: that is a disk that is not there, not sites deleted"""
+    names = [ai_project_name(os.path.join(WEB_ROOT, name)) for name in site_dirs()]
+    if not names:
+        return set(), set()
+    chats, projects = set(), set()
+    for uid in ai_users_kept():
+        chats |= {(uid, site, folder) for site, folder in ai_kept_chats(uid) if not os.path.isdir(folder)}
+        own = os.path.join(AI_DIR, uid, "projects")
+        if os.path.islink(own) or not os.path.isdir(own):
+            continue
+        # Its name says not which of its dashes were dots or slashes: kept when it can be a site's here, or a folder in one
+        projects |= {(uid, name) for name in os.listdir(own) if name.startswith(ai_project_name(WEB_ROOT) + "-")
+                     and not any(name == site or name.startswith(site + "-") for site in names)}
+    return chats, projects
+
+
+def ai_users_kept():
+    """Whose AI is kept here: each folder in AI_DIR but the images'"""
+    try:
+        return sorted(entry.name for entry in os.scandir(AI_DIR) if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False))
+    except OSError:
+        return []
+
+
+def ai_clean_sites(chats, projects):
+    """The chats of folders that are gone (ai_gone_folders): shown and earlier, Claude's copies and the images"""
+    for uid, site, folder in chats:
+        ai_end_chats(lambda chat: (chat.uid, chat.site, chat.cwd) == (uid, site, folder))
+        ai_forget_earlier(uid, site, folder)
+        shutil.rmtree(ai_earlier_dir(uid, site, folder), ignore_errors=True)
+        path = ai_chat_file(uid, site, folder)
+        images = ai_chat_file_images(path)
+        try:
+            with open(path, encoding="utf-8") as stream:
+                ai_forget_session(uid, json.load(stream).get("session"))
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        ai_images_prune(uid, images)
+    for uid, name in projects:
+        shutil.rmtree(os.path.join(AI_DIR, uid, "projects", name), ignore_errors=True)
+
+
+def ai_clean_left():
+    """What chats left that did not end by themselves (the admin restarted while they ran): the files with their keys,
+    which open nothing any more, and Claude's folders of conversations that are gone"""
+    with AI_CHATS_LOCK:
+        used = {getattr(chat, "mcp_file", "") for chat in AI_CHATS.values()}
+    for uid in ai_users_kept():
+        folder = os.path.join(AI_DIR, uid)
+        for path in glob.glob(os.path.join(folder, ".harbor-mcp-*.json")):
+            try:
+                # One just written is a chat's that starts now
+                if path not in used and time.time() - os.lstat(path).st_mtime > 60:
+                    os.remove(path)
+            except OSError:
+                pass
+        for path in glob.glob(os.path.join(folder, "harbor-chats", "*", "")):
+            try:
+                # A site's earlier chats, all deleted: rmdir takes only an empty folder
+                os.rmdir(path)
+            except OSError:
+                pass
+        sessions = {os.path.basename(path)[:-len(".jsonl")] for path in glob.glob(os.path.join(folder, "projects", "*", "*.jsonl"))}
+        for kept in AI_SESSION_FOLDERS:
+            inside = os.path.join(folder, kept)
+            # The folder is the user's own: a link in its place is never followed
+            if os.path.islink(inside) or not os.path.isdir(inside):
+                continue
+            for entry in list(os.scandir(inside)):
+                if (re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", entry.name) and entry.name not in sessions
+                        and entry.is_dir(follow_symlinks=False) and time.time() - entry.stat(follow_symlinks=False).st_mtime > 86400):
+                    shutil.rmtree(entry.path, ignore_errors=True)
+        ai_images_prune(uid)
+
+
+def ai_clean():
+    """AI's folder kept to what is here: users, sites and environments that are gone take their chats, images and
+    conversations with them. After each change to the users and each task, as the admin starts, and every night"""
+    if os.geteuid() != 0:
+        return
+    try:
+        with AI_CLEAN_LOCK:
+            ai_clean_users()
+            ai_clean_left()
+        chats, projects = ai_gone_folders()
+        if not chats and not projects:
+            return
+        time.sleep(AI_GONE_WAIT)
+        with AI_CLEAN_LOCK:
+            still = ai_gone_folders()
+            ai_clean_sites(chats & still[0], projects & still[1])
+            ai_clean_left()
+    except Exception:  # noqa: BLE001 - tried again at the next change, and every night
+        app.logger.exception("Could not clean up AI's folder")
+
+
+def ai_follow_folder(old, new, site, new_site):
+    """A site or an environment renamed: its chats go on under its new name, with Claude's conversations of its folder.
+    old and new: its folder before and now (a folder in it follows); the chats of the same folder are the same ones"""
+    def follows(folder):
+        return new + folder[len(old):] if folder == old or folder.startswith(old + os.sep) else folder
+    with AI_CLEAN_LOCK:
+        ai_end_chats(lambda chat: chat.site == site)
+        for uid in ai_users_kept():
+            for kept_site, folder in ai_kept_chats(uid):
+                if kept_site != site or (site == new_site and follows(folder) == folder):
+                    continue
+                before, after = ai_chat_file(uid, site, folder), ai_chat_file(uid, new_site, follows(folder))
+                if os.path.exists(after) or os.path.exists(after[:-len(".json")]):
+                    continue
+                for path in [before, *glob.glob(os.path.join(glob.escape(before[:-len(".json")]), "*.json"))]:
+                    try:
+                        at = os.path.getmtime(path)
+                        with open(path, encoding="utf-8") as stream:
+                            kept = {**json.load(stream), "site": new_site, "folder": follows(folder)}
+                        with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+                            json.dump(kept, out)
+                        # An earlier chat is dated by its file
+                        os.utime(path + ".tmp", (at, at))
+                        os.replace(path + ".tmp", path)
+                    except (OSError, ValueError, TypeError):
+                        continue
+                for source, target in ((before, after), (before[:-len(".json")], after[:-len(".json")])):
+                    if os.path.exists(source):
+                        os.replace(source, target)
+                own = os.path.join(AI_DIR, uid, "projects")
+                source, target = (os.path.join(own, ai_project_name(place)) for place in (folder, follows(folder)))
+                if source != target and not os.path.islink(own) and os.path.isdir(source) and not os.path.exists(target):
+                    os.replace(source, target)
 
 
 def ai_images_dir(uid):
@@ -16491,7 +16705,16 @@ def api_term():
     # A site renamed: who it is given to and who made it follow its new name
     if payload.get("kind") == "rename_site":
         old, new = payload.get("site", ""), str(payload.get("new_name") or "").strip().lower()
-        moved = lambda status: status == 0 and new != old and os.path.isdir(os.path.join(WEB_ROOT, new)) and rename_site_records(old, new)
+        moved = lambda status: status == 0 and new != old and os.path.isdir(os.path.join(WEB_ROOT, new)) and (
+            rename_site_records(old, new), ai_follow_folder(os.path.join(WEB_ROOT, old), os.path.join(WEB_ROOT, new), old, new))
+    # An environment renamed: its folder may have moved, and its chats with it
+    if payload.get("kind") == "rename_env" and payload.get("site") in site_dirs():
+        site, target = payload["site"], str(payload.get("target") or "prod")
+        was = history_folders(site).get(target)
+        def moved(status):
+            now = history_folders(site).get(target)
+            if status == 0 and was and now and now != was:
+                ai_follow_folder(was, now, site, site)
     after = (lambda status: [callback(status) for callback in (given, noted, moved) if callback]) if (given or noted or moved) else None
     title, argv, cwd = build_command(payload)
     extra_env = production_setup_env(payload, payload.get("site", "")) if payload.get("kind") == "create_prod" else None
@@ -19064,7 +19287,7 @@ threading.Thread(target=configure_sql_startup_on_admin_start, daemon=True).start
 # Each site's history: a snapshot every night where something changed (phase 19)
 if os.geteuid() == 0:
     threading.Thread(target=history_nightly, daemon=True).start()
-threading.Thread(target=sync_linux_users, daemon=True).start()
+linux_users_changed()
 
 
 if __name__ == "__main__":

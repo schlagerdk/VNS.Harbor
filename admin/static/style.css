@@ -6347,7 +6347,20 @@ button.ai-button:hover:not(:where(:disabled, .disabled, .off)) { border-color: t
 .header-tools button.header-ai { background: linear-gradient(135deg, #6c7bff, #8b5cf6 55%, #c084fc); color: #fff; font-weight: 600; }
 .header-tools button.header-ai:hover:not(:where(:disabled, .disabled, .off)) { background: linear-gradient(135deg, #7d8aff, #9b6cff 55%, #cf9bff); color: #fff; }
 /* Its button at the card's right, under its state */
-.two-factor-actions.ai-account-actions { justify-content: flex-end; }
+.two-factor-actions.ai-account-actions { align-items: center; justify-content: flex-end; }
+.ai-account-actions > .ai-spread-state { flex: 1 1 180px; min-width: 0; margin: 0; }
+#profile-ai .ai-usage, #profile-ai .ai-spread-state { margin-top: 0; }
+/* Claude on the other servers: a line each, its name and whose login, a dot lit where it is signed in */
+.ai-account-list li { min-height: 46px; padding: 6px 10px; }
+.ai-account-list .two-factor-item > .site-server-icon { flex: none; }
+.ai-account-list .two-factor-item > span:last-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.ai-account-list small { font-size: 12.5px; }
+.ai-account-list button { flex: none; padding: 4px 10px; font-size: 12px; }
+/* This server's while it is asked: about the size it gets, so the list under it stays where it is */
+.ai-account-asked { place-items: center; min-height: 190px; }
+.ai-account-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--hover); }
+.ai-account-dot.on { background: var(--green); }
+.ai-account-dot.bad { background: var(--red); }
 .ai-account-loading .loading-state { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; min-height: 0; padding: 0; font-size: 13px; }
 .ai-account-loading .loading-ring { width: 16px; height: 16px; filter: none; }
 /* The chat's top: Earlier chats and Terminal, small and at the right, out of the way */

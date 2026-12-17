@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.30] - Unreleased
+
+### Changed
+- Profile, AI: Claude on the other servers is a line each in one list, not a card each. The mail server, which has the login for its terminal, is in the list too.
+
+### Fixed
+- AI: what is deleted takes its chats with it. A deleted user's chats, images and login go from every server they were on, and a deleted site's or environment's chats go for every user. Those left from before go when this version starts.
+- AI: the chats of a site or environment that is renamed follow it to its new name.
+- AI: the key files left by chats that were running when Harbor restarted are removed. The keys opened nothing any more.
+
 ## [1.6.29] - 2026-12-17
 
 ### Changed

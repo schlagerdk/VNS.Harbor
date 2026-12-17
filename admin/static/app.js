@@ -26914,22 +26914,67 @@ function aiSpreadState(sent) {
 	if (sent.running) return el("p", { className: "ai-spread-state" }, el("span", { className: "activity-spinner", ariaHidden: "true" }), "Sending the token to every server…");
 	if (sent.error) return el("p", { className: "ai-spread-state bad" }, svgIcon("alert"), sent.error);
 	const done = sent.servers.filter((item) => item.ok), failed = sent.servers.filter((item) => !item.ok);
-	// A server without Harbor (a mail server) has it for its terminal, but no card below: said apart, so the two agree
-	const members = joinedMembers(), listed = done.filter((item) => members.includes(item.server)), bare = done.filter((item) => !members.includes(item.server));
-	const names = (items) => items.map((item) => item.server).join(", ");
-	const on = [listed.length ? `On ${names(listed)}` : "", bare.length ? `${listed.length ? "also on" : "On"} ${names(bare)}, for its terminal (no Harbor there, so no card below)` : ""];
-	const said = [on.filter(Boolean).join("; "), ...failed.map((item) => `not on ${item.server || "the servers"}: ${item.error}`)]
-		.filter(Boolean).join("; ");
+	// Where it is stands in the list under it: here how many, and by name only where it failed
+	const said = [done.length ? `Sent to ${done.length} server${done.length === 1 ? "" : "s"}` : "", ...failed.map((item) => `not on ${item.server || "the servers"}: ${item.error}`)].filter(Boolean).join("; ");
 	return el("p", { className: "ai-spread-state" + (failed.length || !said ? " bad" : "") }, svgIcon(failed.length || !said ? "alert" : "check"),
 		(said || "There is no Linux server in Servers to send it to") + ` · ${formatDate(sent.at * 1000)}`);
 }
-// Profile's AI: Claude on each server an administrator may use it on, signed in or not, each its own login
+// Profile's AI: Claude on each server an administrator may use it on, each its own login. This server's as a card, with
+// what its plan has used; the others a line each in one list under it
 async function loadAiAccounts() {
 	const box = $("#profile-ai-providers");
-	const servers = aiServers();
-	box.replaceChildren(...servers.map((server) => el("div", { className: "ai-account-loading" }, loadingState(`Asking ${server || "this server"}…`, "span"))));
-	servers.forEach((server, index) => api("/api/ai/account", { server }).then((data) => data.providers[0], (error) => ({ name: "Claude", error: error.message }))
-		.then((found) => box.children[index]?.replaceWith(aiAccountCard(server, found))));
+	const [first, ...others] = aiServers();
+	const asking = (server) => el("span", { className: "ai-account-loading" }, loadingState(`Asking ${server || "this server"}…`, "span"));
+	const read = (server) => api("/api/ai/account", { server }).then((data) => data.providers[0], (error) => ({ name: "Claude", error: error.message }));
+	const main = el("div", { className: "two-factor-method ai-account-asked" }, asking(first));
+	const list = el("ul", { className: "two-factor-list ai-account-list", ariaLabel: "Claude on the other servers" },
+		...others.map((server) => aiAccountRow(server, server, "Asking…")));
+	box.replaceChildren(main, ...(others.length ? [list] : []));
+	others.forEach((server, index) => {
+		const row = list.children[index];
+		read(server).then((found) => row.replaceWith(aiAccountRow(server, server, aiAccountText(found, true), found, aiSignButton(server, found))));
+	});
+	const found = await read(first);
+	main.replaceWith(aiAccountCard(first, found));
+	// A server without Harbor (a mail server) has the token for its terminal: in the list too, with nothing to do there
+	const bare = first ? [] : (found.sent?.servers || []).filter((item) => item.ok && !others.includes(item.server));
+	list.append(...bare.map((item) => aiAccountRow(item.server, item.server, `${aiHome()}'s login, for its terminal only`, { signed_in: true })));
+	if (bare.length && !others.length) box.append(list);
+}
+const aiHome = () => currentUser.server_home || currentUser.server_me || "this server";
+function aiAccountRow(server, name, text, found = null, ...buttons) {
+	const state = !found ? "" : found.error ? " bad" : found.signed_in ? " on" : "";
+	const said = found?.signed_in ? "Signed in" : "Signed out";
+	return el("li", {}, el("span", { className: "ai-account-dot" + state, ...(found ? { role: "img", ariaLabel: said, title: said } : {}) }),
+		el("span", { className: "two-factor-item" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
+		el("span", {}, el("strong", { textContent: name }), el("small", { textContent: text, title: text }))),
+		...buttons.filter(Boolean));
+}
+// Whose login it is; short in the list, where what a login of its own has used stands with it
+function aiAccountText(found, short = false) {
+	const plan = found.plan ? ` · Claude ${found.plan[0].toUpperCase() + found.plan.slice(1)}` : "";
+	if (found.error) return found.error;
+	if (found.harbor) return found.signed_in ? "Harbor's Claude" : "Harbor's Claude is not on this server yet";
+	if (!found.signed_in) return short ? "Not signed in" : found.installed ? "Not signed in: AI on a site asks you to, once." : "Claude Code is installed the first time you sign in.";
+	if (found.from) return short ? `${found.from}'s login` : `Signed in from ${found.from}, with its token${plan}`;
+	if (short) return [found.email || "Its own login", ...(found.usage || []).map((limit) => `${limit.label} ${limit.percent}%`)].join(" · ");
+	return `Signed in as ${found.email || "you"}${plan}` + (found.expires ? ` · until ${formatDate(found.expires)}` : "");
+}
+function aiSignButton(server, found) {
+	if (found.harbor) return null;
+	const where = server || aiHome();
+	return found.signed_in
+		? tonedButton("Sign out", "x", "red", () => run(async () => {
+			if (!await ask({ title: `Sign out of Claude on ${where}?`, message: "AI on its sites asks you to sign in again. Your chats are kept."
+				+ (found.spread ? " The token sent to the other servers is taken off them too." : ""), input: false, ok: "Sign out", danger: true })) return;
+			await api("/api/ai/account", { method: "DELETE", server });
+			loadAiAccounts();
+		}))
+		: tonedButton("Sign in…", "key", "green", () => run(async () => {
+			profileDialog.close();
+			const t = await openTask({ kind: "ai_login" }, { server, fixed: true });
+			if (t) t.afterTask = () => { $("#menu-profile").click(); showProfileTab("ai"); };
+		}));
 }
 function aiAccountCard(server, found) {
 	const where = server || currentUser.server_home || currentUser.server_me || "this server";
@@ -26941,10 +26986,6 @@ function aiAccountCard(server, found) {
 		card.querySelector(".two-factor-state").textContent = found.signed_in ? "Harbor's" : "Not set up";
 		return card;
 	}
-	const plan = found.plan ? ` · Claude ${found.plan[0].toUpperCase() + found.plan.slice(1)}` : "";
-	const text = found.error ? found.error : found.signed_in && found.from ? `Signed in from ${found.from}, with its token${plan}`
-		: found.signed_in ? `Signed in as ${found.email || "you"}${plan}` + (found.expires ? ` · until ${formatDate(found.expires)}` : "")
-		: found.installed ? "Not signed in: AI on a site asks you to, once." : "Claude Code is installed the first time you sign in.";
 	// How much of the plan's limits is used, as Claude Code's /usage says it: the session's and the week's side by side
 	const usage = (found.usage || []).length ? [el("div", { className: "ai-usage" }, ...found.usage.map((limit) => {
 		const meter = usageMeter(limit.label, limit.percent, 100, `${limit.percent}%`);
@@ -26958,22 +26999,12 @@ function aiAccountCard(server, found) {
 			: `Its use is the account's: seen in Profile on ${found.from}, where the login is`));
 	// Read again while it is being sent, as long as Profile shows it
 	if (found.sent?.running) setTimeout(() => { if (profileDialog.open) loadAiAccounts(); }, 5000);
-	const card = twoFactorCard("sparkle", "purple", `Claude on ${where}`, Boolean(found.signed_in), text, ...usage, ...(spread ? [spread] : []),
-		el("div", { className: "two-factor-actions ai-account-actions" },
+	// What was sent and its buttons on one line
+	const card = twoFactorCard("sparkle", "purple", `Claude on ${where}`, Boolean(found.signed_in), aiAccountText(found), ...usage,
+		el("div", { className: "two-factor-actions ai-account-actions" }, ...(spread ? [spread] : []),
 			// This server's own login: its token sent to every Linux server in Servers, so AI there needs no sign-in
 			...(found.signed_in && !server && !found.from && currentUser.admin ? [tonedButton(found.spread ? "Send to every server" : "Use on every server…", "send", "purple", () => run(() => aiSpread(found)))] : []),
-			found.signed_in
-			? tonedButton("Sign out", "x", "red", () => run(async () => {
-				if (!await ask({ title: `Sign out of Claude on ${where}?`, message: "AI on its sites asks you to sign in again. Your chats are kept."
-					+ (found.spread ? " The token sent to the other servers is taken off them too." : ""), input: false, ok: "Sign out", danger: true })) return;
-				await api("/api/ai/account", { method: "DELETE", server });
-				loadAiAccounts();
-			}))
-			: tonedButton("Sign in…", "key", "green", () => run(async () => {
-				profileDialog.close();
-				const t = await openTask({ kind: "ai_login" }, { server, fixed: true });
-				if (t) t.afterTask = () => { $("#menu-profile").click(); showProfileTab("ai"); };
-			}))));
+			aiSignButton(server, found)));
 	card.querySelector(".two-factor-state").textContent = found.signed_in ? "Signed in" : "Signed out";
 	return card;
 }

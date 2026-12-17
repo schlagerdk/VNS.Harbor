@@ -297,7 +297,7 @@ function openTerminal(id) {
 		import time
 		with tempfile.TemporaryDirectory() as folder:
 			names = lifted("AiChat", "ai_chat_file", "AI_CHAT_KEPT", "ai_earlier_dir", "ai_earlier", "ai_chat_title", "AI_EARLIER_KEPT",
-						   "ai_forget_earlier", "ai_forget_session", "ai_images_prune", "ai_chat_images", "ai_chat_file_images", "AI_IMAGE_RE",
+						   "ai_forget_earlier", "ai_forget_session", "AI_SESSION_FOLDERS", "ai_images_prune", "ai_chat_images", "ai_chat_file_images", "AI_IMAGE_RE",
 						   "AI_IMAGE_UNSENT_KEPT", AI_DIR=folder, AI_IMAGES=os.path.join(folder, ".images"), os=os, json=json, hashlib=hashlib,
 						   threading=threading, time=time, re=re, glob=glob, shutil=shutil, AI_CHATS={}, AI_CHATS_LOCK=threading.Lock())
 			chat = names["AiChat"]("u1", "shop.example.com", "/var/www/shop.example.com")
@@ -323,7 +323,7 @@ function openTerminal(id) {
 		import time
 		with tempfile.TemporaryDirectory() as folder:
 			names = lifted("AiChat", "ai_chat_file", "AI_CHAT_KEPT", "ai_earlier_dir", "ai_earlier", "ai_chat_title", "AI_EARLIER_KEPT",
-						   "ai_forget_earlier", "ai_forget_session", "ai_images_prune", "ai_chat_images", "ai_chat_file_images", "AI_IMAGE_RE",
+						   "ai_forget_earlier", "ai_forget_session", "AI_SESSION_FOLDERS", "ai_images_prune", "ai_chat_images", "ai_chat_file_images", "AI_IMAGE_RE",
 						   "AI_IMAGE_UNSENT_KEPT", AI_DIR=folder, AI_IMAGES=os.path.join(folder, ".images"), os=os, json=json, hashlib=hashlib,
 						   threading=threading, time=time, re=re, glob=glob, shutil=shutil, AI_CHATS={}, AI_CHATS_LOCK=threading.Lock())
 			where = ("u1", "shop.example.com", "/var/www/shop.example.com")
@@ -417,7 +417,7 @@ console.log(JSON.stringify([added, aiImageInput.clicks]));"""
 		import time
 		with tempfile.TemporaryDirectory() as folder:
 			names = lifted("AiChat", "ai_chat_file", "AI_CHAT_KEPT", "ai_earlier_dir", "ai_earlier", "ai_chat_title", "AI_EARLIER_KEPT",
-						   "ai_forget_earlier", "ai_forget_session", "ai_images_dir", "ai_image_kind", "ai_image_save", "AI_IMAGE_MAX",
+						   "ai_forget_earlier", "ai_forget_session", "AI_SESSION_FOLDERS", "ai_images_dir", "ai_image_kind", "ai_image_save", "AI_IMAGE_MAX",
 						   "AI_IMAGE_UNSENT_KEPT", "AI_IMAGE_RE", "ai_images_prune", "ai_chat_images", "ai_chat_file_images",
 						   AI_DIR=folder, AI_IMAGES=os.path.join(folder, ".images"), os=os, json=json, hashlib=hashlib, threading=threading,
 						   time=time, re=re, glob=glob, shutil=shutil, secrets=secrets, AI_CHATS={}, AI_CHATS_LOCK=threading.Lock())
@@ -920,17 +920,16 @@ class AiSpreadTests(unittest.TestCase):
 	@unittest.skipUnless(shutil.which("node"), "Needs node")
 	def test_profile_names_the_master_and_tells_servers_without_harbor_apart(self):
 		"""The bugs: on a site of prod-01 the master's card was called prod-01 (the member's own name, as /me there says it),
-		and the token's line named the mail server, which has no card in Profile (no Harbor there to ask)"""
+		and the token's line repeated every server that stands in the list under it"""
 		source = (APP.parent / "static/app.js").read_text()
 		start = source.index("function aiSpreadState(sent) {")
 		harness = r"""
 const el = (tag, props, ...children) => ({ className: props.className, text: children.filter((child) => typeof child === "string").join("") });
 const svgIcon = () => ({});
 const formatDate = () => "now";
-const joinedMembers = () => ["prod-01", "test-01"];
 """ + source[start:source.index("\n}\n", start) + 3] + r"""
 const said = aiSpreadState({ at: 1, servers: [{ server: "mail", ok: true }, { server: "prod-01", ok: true }, { server: "test-01", ok: true }] }).text;
-if (said !== "On prod-01, test-01; also on mail, for its terminal (no Harbor there, so no card below) · now") throw new Error(said);
+if (said !== "Sent to 3 servers · now") throw new Error(said);
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
