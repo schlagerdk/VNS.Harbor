@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.28] - Unreleased
+## [1.6.28] - 2026-12-17
 
 ### Fixed
 - Servers: nothing on a card moves while its server is asked. The dot of its badge turns as a small ring, in place of Asking… beside it.
