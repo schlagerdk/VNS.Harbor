@@ -27028,20 +27028,18 @@ function serverBehind(item, release) {
 	const harbor = item.harbor && item.harbor.name;
 	return Boolean(item.reachable && item.compatible && harbor && release && compareVersions(releaseVersion(release), releaseVersion(harbor)) > 0);
 }
-// A server being asked now: its card as it was last read with a small ring by its name, or, never read, its name and a
-// ring alone
+// A server being asked now: its card as it was last read, the dot of its state a small ring meanwhile, so nothing on it
+// moves when the answer comes; or, never read, its name and Asking… where its state will be
 function askingServerCard(item, release) {
-	const asking = el("span", { className: "server-asking", title: `Asking ${item.name} now…`, role: "status" }, el("span", { className: "loading-ring small" }), "Asking…");
-	if (item.unread) {
-		const card = toolCard({ icon: "server", tone: "blue", title: item.name,
-			detail: item.kind === "windows" ? item.share : `${item.user}@${item.host}${item.port && item.port !== 22 ? ":" + item.port : ""}`, rows: [] });
-		card.querySelector(".tool-head").append(asking);
-		return card;
-	}
-	const card = serverCard(item, release);
+	const card = item.unread ? toolCard({ icon: "server", tone: "blue", title: item.name, state: "Asking…",
+		detail: item.kind === "windows" ? item.share : `${item.user}@${item.host}${item.port && item.port !== 22 ? ":" + item.port : ""}`, rows: [] })
+		: serverCard(item, release);
 	const state = card.querySelector(".tool-head > .tool-state");
-	if (state) state.before(asking);
-	else card.querySelector(".tool-head")?.append(asking);
+	if (state) {
+		state.classList.add("asking");
+		state.title = `Asking ${item.name} now…`;
+		state.setAttribute("role", "status");
+	}
 	return card;
 }
 function serverCard(item, release) {
