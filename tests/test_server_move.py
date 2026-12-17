@@ -585,5 +585,112 @@ class TimeZoneTests(unittest.TestCase):
 		self.assertIn("/etc/timezone", server_move.FILES)
 
 
+MAIL = {**EMPTY, "mailcow": "2026-11a", "fqdn": "mail.example.com"}
+MAIL_INVENTORY = {**INVENTORY, "mailcow": True, "has_harbor": False, "packages": {"docker-ce": "5:29"}, "units": {"cron.service": "enabled"},
+	"unit_files": [], "data": [], "mounts": [], "admin": "", "running": ["docker.service", "cron.service"],
+	"paths": ["/opt/mailcow-dockerized", "/opt/containerd", "/etc/cron.d/nightly"], "size": 2**30}
+VOLUME = "/var/lib/docker/volumes/mailcowdockerized_vmail-vol-1/_data"
+MAILCOW_FACTS = {"volumes": [{"name": "mailcowdockerized_vmail-vol-1", "path": VOLUME, "driver": "local", "options": {},
+	"labels": {"com.docker.compose.project": "mailcowdockerized"}}], "size": 2**30, "outside": [], "others": [],
+	"running": ["dovecot-mailcow", "mysql-mailcow"]}
+
+
+class MailcowMoveTests(MoveCase):
+	"""A mail server (mailcow, no Harbor) moved: its volumes go along, and it never runs in two places"""
+
+	def setUp(self):
+		super().setUp()
+		self.status["10.0.0.19"] = MAIL
+		self.facts["10.0.0.19"] = MAIL_INVENTORY
+		self.mailcow = MAILCOW_FACTS
+
+	def ssh(self, argv, given):
+		host, command = argv[-2].split("@")[1], argv[-1]
+		answer = super().ssh(argv, given)
+		if command.startswith("python3 - ") and '"folder"' in command:
+			return json.dumps(self.mailcow)
+		if "ssh-keygen -q" in command:
+			return "ssh-ed25519 AAAAmove harbor-move"
+		if "SSH_CONNECTION" in command:
+			return "10.0.0.5 40000 10.0.0.19 22"
+		if "docker" in command and command.startswith("python3 -c"):
+			return json.dumps({"error": ""})
+		return answer
+
+	def copies(self):
+		return [command for command in self.on("10.0.0.19") if command.startswith("rsync ")]
+
+	def start(self):
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "start", "--from", "old"], system), 0, system.said)
+		return system
+
+	def test_its_volumes_are_copied_with_the_owners_numbers(self):
+		self.start()
+		mailcow = [command for command in self.copies() if VOLUME in command]
+		self.assertEqual(len(mailcow), 1)
+		self.assertIn("--numeric-ids", mailcow[0])
+		self.assertIn("/opt/mailcow-dockerized", mailcow[0])
+		others = [command for command in self.copies() if VOLUME not in command]
+		self.assertTrue(any("/etc/cron.d/nightly" in command for command in others))
+		self.assertFalse(any("/opt/mailcow-dockerized" in command or "--numeric-ids" in command for command in others))
+		self.assertTrue(self.moves()["new"]["mailcow"])
+
+	def test_nothing_of_it_is_started_or_stopped_before_finish(self):
+		self.start()
+		self.assertFalse(any("compose up" in command or "compose create" in command for command in self.on("10.0.0.15")))
+		self.assertFalse(any("compose stop" in command for command in self.on("10.0.0.19")))
+
+	def test_it_copies_with_a_key_of_the_moves_own(self):
+		self.start()
+		self.assertTrue(self.copies())
+		self.assertTrue(all("/var/lib/harbor-move/ssh/id_ed25519" in command for command in self.copies()))
+		self.assertTrue(any("AAAAmove harbor-move" in command for command in self.on("10.0.0.15")))
+
+	def test_finish_stops_it_before_the_last_copy_and_starts_it_at_the_old_address_only(self):
+		self.start()
+		self.remote.clear()
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "finish"], system), 0, system.said)
+		commands = self.on("10.0.0.19")
+		stop = next(index for index, command in enumerate(commands) if "compose stop" in command)
+		self.assertTrue(any(VOLUME in command for command in commands[:stop]))
+		self.assertTrue(any(VOLUME in command for command in commands[stop:]))
+		script = next(given for _, command, given in self.remote if command.endswith("mailcow-start.sh"))
+		self.assertLess(script.index("10.0.0.19"), script.index("docker compose up"))
+		self.assertEqual(self.moves()["new"]["containers"], ["dovecot-mailcow", "mysql-mailcow"])
+
+	def test_cancel_after_finish_starts_it_again_and_keeps_the_new_one_still(self):
+		self.start()
+		self.assertEqual(main(["servers", "move", "new", "finish"], self.system()), 0)
+		self.remote.clear()
+		system = self.system()
+		self.assertEqual(main(["servers", "move", "new", "cancel"], system), 0, system.said)
+		self.assertTrue(any("compose start" in command for command in self.on("10.0.0.19")))
+		self.assertTrue(any("disable harbor-mailcow-start.service" in command for command in self.on("10.0.0.15")))
+		self.assertTrue(any("disable --now cron.service" in command for command in self.on("10.0.0.15")))
+		self.assertEqual(self.moves(), {})
+
+	def test_a_volume_on_a_share_of_its_own_is_refused(self):
+		self.mailcow = {**MAILCOW_FACTS, "volumes": [{**MAILCOW_FACTS["volumes"][0], "options": {"type": "nfs"}}]}
+		system = self.system()
+		self.assertNotEqual(main(["servers", "move", "new", "start", "--from", "old"], system), 0)
+		self.assertEqual(self.copies(), [])
+
+	def test_a_server_with_neither_harbor_nor_mailcow_is_refused(self):
+		self.status["10.0.0.19"] = EMPTY
+		system = self.system()
+		self.assertNotEqual(main(["servers", "move", "new", "start", "--from", "old"], system), 0)
+		self.assertEqual(self.copies(), [])
+
+
+class FinishAgainTests(MoveCase):
+	def test_what_an_earlier_finish_stopped_stays_noted(self):
+		self.assertEqual(main(["servers", "move", "new", "start", "--from", "old"], self.system()), 0)
+		self.assertEqual(main(["servers", "move", "new", "finish"], self.system()), 0)
+		stop = next(command for command in self.on("10.0.0.19") if "harbor-move/stopped" in command)
+		self.assertNotIn(": > /var/lib/harbor-move/stopped", stop)
+
+
 if __name__ == "__main__":
 	unittest.main()

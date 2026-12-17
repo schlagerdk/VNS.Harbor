@@ -2563,6 +2563,8 @@ dialog .switch.small:checked::after { transform: translateX(14px); }
 /* DNS help under a binding: the record to make, and whether the name points here */
 .dns-card { display: grid; gap: 8px; margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(135deg, rgba(88, 166, 255, .06), transparent 60%), var(--panel2); }
 .dns-card[hidden] { display: none; }
+/* An empty part takes no row: its gap would push the head up from the middle */
+.dns-card > :empty { display: none; }
 .dns-head { display: flex; align-items: center; gap: 10px; }
 .dns-head strong { flex: 1; font-size: 13px; }
 .dns-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: #b9d8ff; background: rgba(88, 166, 255, .14); }

@@ -506,7 +506,7 @@ function dnsCard(input, { expect: expected = "", name: targetName = "", aliases 
 		const list = names();
 		if (list.length > 1) return showAll(list);
 		title.textContent = "DNS for this name";
-		card.classList.remove("several");
+		card.classList.remove("several", "checking");
 		const name = list[0] || "";
 		card.hidden = !name;
 		if (!name) { onState("empty"); return; }
@@ -530,7 +530,15 @@ function dnsCard(input, { expect: expected = "", name: targetName = "", aliases 
 			onState("unknown");
 			return;
 		}
+		// Said at once, also while this server's own address is looked up: the head never stands alone without a status
+		asked = name;
+		card.classList.remove("here");
+		card.classList.add("checking");
+		status.className = "dns-status checking";
+		status.textContent = "Checking…";
+		status.title = "";
 		const server = expect ? null : await loadServerAddress().catch(() => null);
+		if (asked !== name) return;
 		const address = expect || server?.address || "";
 		// Only an A record to the public address: the server's own host name is rarely public DNS
 		const host = targetName;
@@ -546,18 +554,13 @@ function dnsCard(input, { expect: expected = "", name: targetName = "", aliases 
 				: `Make one of these where the domain's DNS is kept. An HTTPS certificate is issued only when the name points ${expect ? "to " + expect : "here"}: until then the site runs on HTTP, and Issue certificate gives it one later.`;
 		note.classList.toggle("warn", Boolean(!expect && server?.behind_nat));
 		if (!name.includes(".")) {
+			card.classList.remove("checking");
 			status.className = "dns-status muted";
 			status.textContent = "A local name: no public DNS";
 			onState("local");
 			return;
 		}
-		asked = name;
 		// The records wait for the answer: a name that points here already needs none
-		card.classList.remove("here");
-		card.classList.add("checking");
-		status.className = "dns-status checking";
-		status.textContent = "Checking…";
-		status.title = "";
 		let answer;
 		try { answer = await api(`/api/dns?name=${encodeURIComponent(name)}${expect ? "&expect=" + encodeURIComponent(expect) : ""}`); }
 		catch (error) { card.classList.remove("checking"); status.className = "dns-status muted"; status.textContent = "Could not check"; onState("unknown"); return; }
@@ -28325,7 +28328,7 @@ function movingServerCard(item) {
 	const halfway = copied && Boolean(move.halfway);
 	const rows = [toolRow("Taking over", from, { on: true }),
 		toolRow("Copy", copied ? `In standby · last copied ${when(move.synced)}` : "Not complete: Migrate again", { on: copied }),
-		...(halfway ? [toolRow("Finish", `Stopped halfway ${when(move.finished)}: ${from}'s sites may be stopped. Finish again, or Cancel move to start them.`, { on: false, full: true })] : []),
+		...(halfway ? [toolRow("Finish", `Stopped halfway ${when(move.finished)}: ${move.mailcow ? "mailcow on " + from : from + "'s sites"} may be stopped. Finish again, or Cancel move to start ${move.mailcow ? "it" : "them"}.`, { on: false, full: true })] : []),
 		...(item.reachable ? [] : [toolRow("Error", (item.error || []).join(" ") || "No answer", { full: true })])];
 	const actions = hostKeyChanged(item) ? [trustKeyButton(item)] : [];
 	actions.push(...(copied ? [
@@ -28345,7 +28348,7 @@ function movingServerCard(item) {
 async function askSwitchOver(item, from) {
 	if (!(await ask({ title: `Switch over from ${from} to ${item.name}?`, danger: true, ok: "Switch over", match: from,
 		message: `${from} is shut down in Proxmox and kept from starting with its node. ${item.name} gets its address and name, and is restarted: `
-			+ `its sites, SQL Server and jobs start there, and it is ${from} from then on. ${from} stays in Proxmox, shut down, as the way back. Type ${from} to confirm.` }))) return;
+			+ `${item.move.mailcow ? "mailcow starts" : "its sites, SQL Server and jobs start"} there, and it is ${from} from then on. ${from} stays in Proxmox, shut down, as the way back. Type ${from} to confirm.` }))) return;
 	// The server this page is on: the new one shuts it down and takes its place, so the page waits for it to answer there
 	const own = item.move.from === "this";
 	const { boot } = own ? await api("/api/health/reboot", { server: "" }) : {};
@@ -28372,8 +28375,9 @@ async function askSwitchOver(item, from) {
 
 async function askFinishMove(item, from) {
 	if (!(await ask({ title: `Finish moving ${from} to ${item.name}?`, danger: true, ok: "Finish", match: from,
-		message: `${from}'s sites, SQL Server and jobs stop now, and its visitors see the page that says it is updating until ${item.name} takes over. `
-			+ `The last copy is made, the databases too, and ${item.name} gets ${from}'s host keys. Then shut ${from} down, give ${item.name} its address and name, and restart it. Type ${from} to confirm.` }))) return;
+		message: (item.move.mailcow ? `What changed is copied, and then mailcow on ${from} stops: no mail is sent, received or read until ${item.name} takes over. Other mail servers try again meanwhile. `
+			: `${from}'s sites, SQL Server and jobs stop now, and its visitors see the page that says it is updating until ${item.name} takes over. `)
+			+ `The last copy is made, ${item.move.mailcow ? "the mailboxes and the database" : "the databases"} too, and ${item.name} gets ${from}'s host keys. Then shut ${from} down, give ${item.name} its address and name, and restart it. Type ${from} to confirm.` }))) return;
 	await runServers({ action: "move_finish", name: item.name });
 }
 
@@ -28452,8 +28456,8 @@ function askSetupServer(item) {
 			: "With HTTPS, the address must reach this server from outside (DNS, and the firewall's ports 80 and 443) before it is set up.";
 		httpsAllows();
 	};
-	// The servers one can be moved from: with Harbor, answering, not being moved already; this server too
-	const sources = serversListed.filter((other) => other.kind !== "windows" && other.name !== item.name && other.reachable && other.harbor && !other.move && !other.moving_to);
+	// The servers one can be moved from: with Harbor or mailcow, answering, not being moved already; this server too
+	const sources = serversListed.filter((other) => other.kind !== "windows" && other.name !== item.name && other.reachable && (other.harbor || other.mailcow) && !other.move && !other.moving_to);
 	const from = el("input", { type: "hidden", name: "from" });
 	const cards = el("div", { className: "server-cards", role: "radiogroup", ariaLabel: "The server moved there" });
 	// What each one is: its sites, or its SQL Server where it has none. Chosen by its name: no address (Servers has some
@@ -28461,22 +28465,28 @@ function askSetupServer(item) {
 	const what = (other) => {
 		// All it runs goes along: its own sites and the environments it runs for other servers
 		const sites = (other.own_sites || []).length + (other.environments || []).length;
-		const kind = sites ? `${sites} site${sites === 1 ? "" : "s"}` : other.sql_server ? "SQL Server" : "No sites";
+		const kind = sites ? `${sites} site${sites === 1 ? "" : "s"}` : other.mailcow ? "Mail server" : other.sql_server ? "SQL Server" : "No sites";
 		return [other.this ? "This server" : "", kind].filter(Boolean).join(" · ");
 	};
-	const drawSources = () => cards.replaceChildren(...sources.map((other) => {
-		const value = other.this ? "this" : other.name;
-		return el("button", { type: "button", className: "server-card" + (from.value === value ? " chosen" : ""), role: "radio", ariaChecked: String(from.value === value),
-			onclick: () => { from.value = value; drawSources(); } },
-		toneServer(el("span", { className: "server-card-icon" }, svgIcon("server")), other.name),
-		el("span", { className: "server-card-text" }, el("strong", { textContent: other.name }),
-			el("small", { textContent: what(other) })),
-		el("span", { className: "server-card-check" }, svgIcon("check")));
-	}));
+	const moveHint = el("p", { className: "hint" });
+	const drawSources = () => {
+		const mail = sources.some((other) => other.mailcow && other.name === from.value);
+		moveHint.textContent = !sources.length ? "No server with Harbor or mailcow answers to be moved here."
+			: mail ? `mailcow with its mailboxes, database, queue and keys is copied while it runs on. ${item.name} stays in standby: no mail goes through it until Finish.`
+			: `Its sites, databases, users, jobs, Harbor and what else was put on it (in /opt, /srv, /usr/local and /root, with its services) are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`;
+		cards.replaceChildren(...sources.map((other) => {
+			const value = other.this ? "this" : other.name;
+			return el("button", { type: "button", className: "server-card" + (from.value === value ? " chosen" : ""), role: "radio", ariaChecked: String(from.value === value),
+				onclick: () => { from.value = value; drawSources(); } },
+			toneServer(el("span", { className: "server-card-icon" }, svgIcon("server")), other.name),
+			el("span", { className: "server-card-text" }, el("strong", { textContent: other.name }),
+				el("small", { textContent: what(other) })),
+			el("span", { className: "server-card-check" }, svgIcon("check")));
+		}));
+	};
 	drawSources();
 	const migrate = el("div", { className: "server-kind-fields server-setup-fields" }, el("div", { className: "ns-section", textContent: `Choose the server to move to ${item.name}` }), cards, from,
-		el("p", { className: "hint", textContent: sources.length ? `Its sites, databases, users, jobs, Harbor and what else was put on it (in /opt, /srv, /usr/local and /root, with its services) are copied while it runs on. ${item.name} stays in standby: nothing runs there until Finish.`
-			: "No server with Harbor answers to be moved here." }));
+		moveHint);
 	// A mail server: mailcow there, who may send through it without a login (Harbor's servers, by their addresses), and
 	// Mail set to use it
 	const isAddress = (value) => /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(value || "");

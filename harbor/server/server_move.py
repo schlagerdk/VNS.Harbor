@@ -25,6 +25,8 @@ on SOURCE (a disk mounted, a package's service Harbor does not know) is said, an
 would lack what it names on NAME. The packages SOURCE has are installed on NAME first, the database engines at the same
 version, so their data is read as it was written.
 
+A mail server (mailcow, no Harbor) is moved the same way: harbor/server/mail_move.py has what is mailcow's own.
+
   /var/lib/harbor/moves.json        (here) {target: {from, state, started, synced, finished}}; state is copying,
                                     copied (standby), finishing, finished
   /var/lib/harbor-move/             (on both, outside what is copied) standby on NAME; what was stopped on SOURCE
@@ -110,6 +112,8 @@ except OSError:
 stat = os.statvfs("/")
 found["free"] = stat.f_bavail * stat.f_frsize
 found["cloud_init"] = os.path.isdir("/etc/cloud")
+found["mailcow"] = os.path.isfile("/opt/mailcow-dockerized/mailcow.conf")
+found["has_harbor"] = os.path.exists("/opt/harbor/current")
 try:
 	running = subprocess.run(["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"], capture_output=True, text=True, timeout=60).stdout
 	found["running"] = [line.split()[0] for line in running.splitlines() if line.split()]
@@ -407,11 +411,21 @@ class Side:
 	"""A server of the move: one in Servers (over SSH with Harbor's key), or this server itself"""
 
 	def __init__(self, system, name):
-		from harbor.server.servers import server
+		from harbor.server.servers import KEY, KNOWN_HOSTS, server
 		self.system = system
+		# What it logs in to the target with for the copy: Harbor's key there, or the move's own (use_own_key)
+		self.key, self.known_hosts = KEY, KNOWN_HOSTS
 		self.name = name
 		self.entry = None if name == THIS else server(system, name)
 		self.label = (system.output("hostname", check=False) or "this server") if self.entry is None else name
+
+	def use_own_key(self, found):
+		"""A server without Harbor copies with a key made for the move"""
+		from harbor.server.mail_move import SSH_KEY, SSH_KNOWN
+		if found.get("mailcow") and not found.get("has_harbor"):
+			self.key, self.known_hosts = SSH_KEY, SSH_KNOWN
+			return True
+		return False
 
 	def stream(self, command, on_line):
 		"""A command there whose output is read as it comes (a copy's progress)"""
@@ -494,11 +508,10 @@ def progress(system):
 def rsync(source, target_entry, paths, *, mirror=True, excludes=(), extra=(), dest="/", progress_shown=False):
 	"""Run on the source: the paths copied to the same place on the target (or into dest), as root, owners by name. With
 	progress_shown, how far it has come is told as it copies (the whole list read first, so the percent is of all)"""
-	from harbor.server.servers import KEY, KNOWN_HOSTS
 	if not paths:
 		return
-	shell = (f"ssh -p {int(target_entry['port'])} -i {KEY} -o BatchMode=yes -o IdentitiesOnly=yes "
-		f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={KNOWN_HOSTS} -o ConnectTimeout=10 "
+	shell = (f"ssh -p {int(target_entry['port'])} -i {source.key} -o BatchMode=yes -o IdentitiesOnly=yes "
+		f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={source.known_hosts} -o ConnectTimeout=10 "
 		"-o ServerAliveInterval=15 -o ServerAliveCountMax=4")
 	argv = ["rsync", "-aHAX", *(["-R"] if dest == "/" else []), "--ignore-missing-args", *(["--delete"] if mirror else []),
 		*(["--info=progress2", "--no-inc-recursive"] if progress_shown else []), *extra, *[f"--exclude={item}" for item in excludes], "-e", shell, *paths, f"root@{target_entry['host']}:{dest}"]
@@ -514,7 +527,17 @@ def inventory(source, admin=""):
 		"admin": admin, "system_units": SYSTEM_UNITS, "excludes": list(EXCLUDES)})
 	found["packages"] = {name: version for name, version in (found.get("packages") or {}).items()
 		if ENGINES.fullmatch(name) or not SYSTEM_PACKAGES.fullmatch(name)}
+	if found.get("mailcow"):
+		# mailcow's folder is copied by mail_move, with its volumes and their owners' numbers
+		from harbor.server import mail_move
+		found["paths"] = [path for path in found["paths"] if path not in mail_move.OWN]
+		found["mail"] = mail_move.facts(source)
 	return found
+
+
+def stops(mail):
+	"""What finish stops on the source, as its steps say it"""
+	return "mailcow and the jobs" if mail else "the sites, SQL and jobs"
 
 
 def standby(target_side, units):
@@ -567,6 +590,8 @@ def tell_left_behind(system, label, target_side, found, found_target):
 		system.warn(f"Not copied, as they are disks of their own: {', '.join(found['disks'])}")
 	moved = {name.split("@")[0].removesuffix(".service") for name in [*found.get("units", {}), *found_target.get("running", [])]}
 	names = {name.split("@")[0].removesuffix(".service") for name in found.get("running", []) if not re.match(SYSTEM_UNITS, name)}
+	if found.get("mailcow"):
+		names.discard("docker")
 	others = sorted(name for name in names - moved if not KNOWN_SERVICES.fullmatch(name))
 	if others:
 		system.warn(f"Running on {label}, from packages Harbor does not know: {', '.join(others)}. Their settings and data are not copied: "
@@ -575,6 +600,7 @@ def tell_left_behind(system, label, target_side, found, found_target):
 
 def start(system, target, source_name):
 	"""harbor servers move TARGET start --from SOURCE: the target set up and given a copy of the source, in standby"""
+	from harbor.server import mail_move
 	from harbor.server.servers import status
 	if target == source_name:
 		raise Stop("A server is not moved to itself.")
@@ -590,11 +616,13 @@ def start(system, target, source_name):
 	there = status(system, source_name) if source.entry is not None else {"reachable": True, "harbor": True}
 	if not there.get("reachable"):
 		raise Stop(f"{source.label} does not answer.")
-	if not there.get("harbor"):
-		raise Stop(f"{source.label} runs no Harbor: only a Harbor server is moved this way.")
+	mail = bool(there.get("mailcow"))
+	if not there.get("harbor") and not mail:
+		raise Stop(f"{source.label} runs neither Harbor nor mailcow: only such a server is moved this way.")
 	target_side = Side(system, target)
 	system.plan([f"Check {source.label} and {target}", f"Let {source.label} reach {target}", f"Install {source.label}'s packages on {target}",
-		f"Make {source.label}'s users on {target}", f"Copy Harbor, the sites and the rest to {target}", f"Keep {target} in standby"])
+		f"Make {source.label}'s users on {target}", f"Copy Harbor, the sites and the rest to {target}" if there.get("harbor") else f"Copy what is on {source.label} to {target}",
+		*([f"Copy mailcow and its mailboxes to {target}"] if mail else []), f"Keep {target} in standby"])
 	system.step(f"Check {source.label} and {target}")
 	found_source = inventory(source, admin_of(system, source, there))
 	found_target = target_side.python(FACTS, {})
@@ -604,13 +632,15 @@ def start(system, target, source_name):
 		problems.append(f"{target} runs {found_target.get('os_id')} {found_target.get('version_id')}, {source.label} "
 			f"{found_source.get('os_id')} {found_source.get('version_id')}: the same release is needed")
 	need = int(found_source.get("size", 0) * 1.1)
+	if found_source.get("mail"):
+		need += int(found_source["mail"]["size"] * 1.1) + mail_move.IMAGES
 	if found_target.get("free", 0) < need:
 		problems.append(f"{target} has {found_target.get('free', 0) // 2**30} GB free, {need // 2**30 + 1} GB is needed")
 	if problems:
 		raise Stop("; ".join(problems) + ".")
-	remember(system, target, **{"from": source_name, "state": "copying", "started": known.get("started") if known else now()})
+	remember(system, target, **{"from": source_name, "state": "copying", "started": known.get("started") if known else now(), **({"mailcow": True} if mail else {})})
 	system.step(f"Let {source.label} reach {target}")
-	public = source_key(source)
+	public = mail_move.move_key(source) if source.use_own_key(found_source) else source_key(source)
 	put = ("umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && "
 		f"(grep -qxF {shlex.quote(public)} ~/.ssh/authorized_keys || echo {shlex.quote(public)} >> ~/.ssh/authorized_keys); "
 		"command -v rsync >/dev/null || env DEBIAN_FRONTEND=noninteractive apt-get install -y -q rsync; " + KEEP_HOST_KEYS)
@@ -623,11 +653,16 @@ def start(system, target, source_name):
 		raise Stop(f"{target}: {installed['error']}")
 	system.step(f"Make {source.label}'s users on {target}")
 	target_side.script(USERS, {key: found_source.get(key) for key in ("users", "groups", "shadow")})
-	system.step(f"Copy Harbor, the sites and the rest to {target}")
+	system.step(f"Copy Harbor, the sites and the rest to {target}" if there.get("harbor") else f"Copy what is on {source.label} to {target}")
 	copy(system, source, entry, found_source)
+	if found_source.get("mail"):
+		system.step(f"Copy mailcow and its mailboxes to {target}")
+		mail_move.copy_ready(source, target_side, entry, found_source["mail"])
 	system.step(f"Keep {target} in standby")
 	standby(target_side, list(found_source.get("units", {})))
 	tell_left_behind(system, source.label, target_side, found_source, found_target)
+	if found_source.get("mail"):
+		mail_move.tell(system, source, found_source["mail"])
 	remember(system, target, state="copied", synced=now())
 	system.say(f"{target} has a copy of {source.label}, in standby: nothing runs there yet. Sync copies what changed; "
 		f"Finish stops {source.label} and makes the last copy.")
@@ -670,8 +705,12 @@ def sync(system, target):
 	found = inventory(source, admin_of(system, source))
 	not_itself(source, found, target, target_side.python(FACTS, {}))
 	system.step(f"Copy what changed to {target}")
+	source.use_own_key(found)
 	target_side.script(USERS, {key: found.get(key) for key in ("users", "groups", "shadow")})
 	copy(system, source, entry, found)
+	if found.get("mail"):
+		from harbor.server import mail_move
+		mail_move.copy_ready(source, target_side, entry, found["mail"])
 	system.step(f"Keep {target} in standby")
 	standby(target_side, list(found.get("units", {})))
 	remember(system, target, state="copied", synced=now())
@@ -750,7 +789,9 @@ def finish(system, target):
 	entry, _ = target_of(system, target)
 	source = Side(system, move["from"])
 	target_side = Side(system, target)
-	system.plan([f"Read {source.label}", f"Stop the sites, SQL and jobs on {source.label}", f"Make the last copy to {target}",
+	from harbor.server import mail_move
+	mail = bool(move.get("mailcow"))
+	system.plan([f"Read {source.label}", *([f"Copy what changed in mailcow to {target}"] if mail else []), f"Stop {stops(mail)} on {source.label}", f"Make the last copy to {target}",
 		f"Turn on {source.label}'s services on {target}", f"Give {target} {source.label}'s host keys"])
 	system.step(f"Read {source.label}")
 	found = inventory(source, admin_of(system, source))
@@ -761,10 +802,20 @@ def finish(system, target):
 		raise Stop(f"Nothing is stopped: {target} lacks what runs on {source.label}: "
 			+ "; ".join(f"{name} needs {', '.join(paths)}" for name, paths in missing.items())
 			+ f". Put it on {target}, or disable the service on {source.label} if it is not used, and Finish again.")
-	system.step(f"Stop the sites, SQL and jobs on {source.label}")
+	source.use_own_key(found)
+	if found.get("mail"):
+		if mail:
+			system.step(f"Copy what changed in mailcow to {target}")
+		# While it still runs, so that little is left for when it is stopped. Found stopped by a Finish that did not end: as it ran
+		ran = found["mail"]["running"] or move.get("containers") or []
+		address = mail_move.address_of(system, source)
+		mail_move.copy_ready(source, target_side, entry, found["mail"])
+		remember(system, target, containers=ran)
+	system.step(f"Stop {stops(mail)} on {source.label}")
 	names = [*site_units(found), *(f"{name}.service" for name in STOPPED if f"{name}.service" in found.get("units", {}))]
-	stop = (f"mkdir -p {WORK}; : > {WORK}/stopped; "
-		+ "".join(f"if systemctl is-active --quiet {shlex.quote(name)}; then echo {shlex.quote(name)} >> {WORK}/stopped; "
+	# What an earlier Finish that did not end stopped stays noted: it is not running now, and Cancel starts it too
+	stop = (f"mkdir -p {WORK}; touch {WORK}/stopped; "
+		+ "".join(f"if systemctl is-active --quiet {shlex.quote(name)}; then grep -qxF {shlex.quote(name)} {WORK}/stopped || echo {shlex.quote(name)} >> {WORK}/stopped; "
 			f"systemctl stop {shlex.quote(name)}; fi; " for name in names) + f"cat {WORK}/stopped")
 	stopped = (source.run(stop).stdout or "").split()
 	# What ran there and must run on the target: what was stopped here, and the admin, which runs on
@@ -772,8 +823,12 @@ def finish(system, target):
 	# Here it is finished before the last copy, so a master moved this way knows on the target that it is done
 	remember(system, target, state="finished", finished=now(), running=running)
 	try:
+		if found.get("mail"):
+			mail_move.stop(source)
 		system.step(f"Make the last copy to {target}")
 		copy(system, source, entry, found, data=True)
+		if found.get("mail"):
+			mail_move.copy(source, entry, found["mail"])
 		# Root's keys and known hosts beside the target's own, merged there next
 		target_side.run(f"rm -rf {WORK}/root-ssh && mkdir -p -m 700 {WORK}/root-ssh")
 		rsync(source, entry, ["/root/.ssh/"], mirror=False, dest=f"{WORK}/root-ssh/")
@@ -786,6 +841,8 @@ def finish(system, target):
 	# there. Its history is kept, as the server's
 	target_side.run("rm -f /var/lib/harbor/health/alerts.json", check=False)
 	target_side.script(TAKE_OVER, {"units": found.get("units", {}), "work": WORK, "hosts": found.get("hosts", [])})
+	if found.get("mail"):
+		mail_move.start_at_boot(target_side, address)
 	# The last thing done there: after it the target is known by the source's host keys, not its own
 	system.step(f"Give {target} {source.label}'s host keys")
 	rsync(source, entry, found.get("host_keys", []), mirror=False)
@@ -813,7 +870,8 @@ def switch(system, target):
 		hand_over(system, target, entry, label, settings)
 		return
 	system.plan([f"Find {label} and {target} in Proxmox", f"Shut {label} down", f"Give {target} {label}'s address and name",
-		f"Wait for {target} to answer as {label}", f"Check the services on {label}", f"Take {target} out of Servers"])
+		f"Wait for {target} to answer as {label}", f"Check the services on {label}",
+		*([f"Wait for mailcow on {label}"] if move.get("mailcow") else []), f"Take {target} out of Servers"])
 	system.step(f"Find {label} and {target} in Proxmox")
 	try:
 		old = proxmox.find_guest(settings, source.entry["host"])
@@ -858,6 +916,10 @@ def switch(system, target):
 		system.warn(f"Failed on {label}: {', '.join(failed)}")
 	if down:
 		system.warn(f"Not running on {label}, though they ran on the old server: {', '.join(down)}")
+	if move.get("mailcow"):
+		from harbor.server import mail_move
+		system.step(f"Wait for mailcow on {label}")
+		mail_move.wait(system, lambda command: remote(system, source.entry, command, check=False), label, move.get("containers") or [])
 	system.step(f"Take {target} out of Servers")
 	found = servers(system)
 	found.pop(target, None)
@@ -1040,10 +1102,22 @@ def cancel(system, target):
 	"""harbor servers move TARGET cancel: the source's services started again, the target back in standby"""
 	move = known_move(system, target)
 	source = Side(system, move["from"])
-	steps = [f"Start the sites, SQL and jobs on {source.label} again"]
+	steps = [f"Start {stops(move.get('mailcow'))} on {source.label} again"]
 	system.plan(steps)
 	system.step(steps[0])
 	source.run(f"if [ -f {WORK}/stopped ]; then while read -r name; do systemctl start \"$name\"; done < {WORK}/stopped; rm -f {WORK}/stopped; fi")
+	target_side = Side(system, target)
+	if move.get("finished"):
+		# Finish turned its services on for the next boot: off again, or its jobs would run on both
+		try:
+			standby(target_side, move.get("running") or [])
+		except (Stop, CommandFailed):
+			system.warn(f"{target} does not answer: its services start at its next boot, so do not start it again before it is removed or given another copy")
+	if move.get("mailcow"):
+		from harbor.server import mail_move
+		mail_move.stay_stopped(target_side)
+		mail_move.start_again(source)
+		mail_move.drop_key(source, target_side)
 	forget(system, target)
 	system.say(f"{source.label} runs as before. {target} keeps what was copied, in standby; remove it here, or Migrate again.")
 

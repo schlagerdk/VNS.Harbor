@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.26] - Unreleased
+
+### Added
+- Set up, Migrate: a mail server can be moved too, also one without Harbor. mailcow with its mailboxes, database, queue and keys is copied while it runs on, Sync copies what changed, and Finish stops it and makes the last copy. It starts on the new server once that has the old one's address. The new server's disk can be smaller than the old one's.
+
+### Fixed
+- Migrate: Cancel after a Finish that was run twice starts all it stopped again, and the new server's services no longer start at its next boot.
+- The DNS card in a dialog: its heading stands in the middle of the box while the name is checked, and it says Checking… from the start.
+
 ## [1.6.25] - 2026-12-16
 
 ### Added

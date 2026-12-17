@@ -809,7 +809,7 @@ def trust_key(system, name):
     system.plan([*([f"Forget its old key on {source}"] if source else []), f"Trust the key {name} shows now"])
     if source:
         system.step(f"Forget its old key on {source}")
-        Side(system, source).run(f"for f in {KNOWN_HOSTS} /root/.ssh/known_hosts; do [ -f \"$f\" ] && ssh-keygen -f \"$f\" -R {shlex.quote(entry['host'])} "
+        Side(system, source).run(f"for f in {KNOWN_HOSTS} /root/.ssh/known_hosts /var/lib/harbor-move/ssh/known_hosts; do [ -f \"$f\" ] && ssh-keygen -f \"$f\" -R {shlex.quote(entry['host'])} "
                                  f">/dev/null 2>&1; true; done")
     system.step(f"Trust the key {name} shows now")
     forget_host_key(system, entry["host"], entry["port"])
