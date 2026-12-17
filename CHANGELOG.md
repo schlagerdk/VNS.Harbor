@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.26] - Unreleased
+## [1.6.26] - 2026-12-17
 
 ### Added
 - Set up, Migrate: a mail server can be moved too, also one without Harbor. mailcow with its mailboxes, database, queue and keys is copied while it runs on, Sync copies what changed, and Finish stops it and makes the last copy. It starts on the new server once that has the old one's address. The new server's disk can be smaller than the old one's.
