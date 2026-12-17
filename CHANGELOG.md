@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.29] - Unreleased
+## [1.6.29] - 2026-12-17
 
 ### Changed
 - Health: while it is read, every server's measures, its VM's row, the charts and the sites stand in their places at their own size, and the values come into them. Nothing moves up or down as each server answers. The sites come at once, not a server at a time.
