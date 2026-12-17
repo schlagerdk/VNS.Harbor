@@ -14933,12 +14933,47 @@ async function readMailHealth() {
 		clearTimeout(timer);
 	}
 }
+// What each server's Health had last time: its measures, its VM's row and how many sites. While it is read, the same parts
+// stand there with nothing in them, at the size they get, and what it answers comes into them. Kept in the browser,
+// without a number of its health
+const healthShapes = (() => { try { return JSON.parse(localStorage.getItem("vns-health-shapes")) || {}; } catch (error) { return {}; } })();
+function rememberHealthShape(server, change) {
+	const before = JSON.stringify(healthShapes[server]);
+	healthShapes[server] = { ...healthShapes[server], ...change };
+	if (JSON.stringify(healthShapes[server]) === before) return;
+	try { localStorage.setItem("vns-health-shapes", JSON.stringify(healthShapes)); } catch (error) { /* none */ }
+}
+function rememberHealth(server, data) {
+	if (!data?.now) return;
+	rememberHealthShape(server, { cpus: data.now.cpus, disks: Object.keys(data.now.disks || {}), swap: data.now.swap !== null && data.now.swap !== undefined,
+		...(Array.isArray(data.sites) ? { sites: data.sites.length } : {}) });
+}
+// A server's health before it has answered: drawn as any other, its values hidden (healthWaiting)
+function healthPlaceholder(server) {
+	const { cpus = 1, disks = ["/"], swap = false, sites = 0 } = healthShapes[server] || {};
+	const now = { load: 0, cpus, memory: 0, memory_mb: 1024, swap: swap ? 0 : null, swap_mb: 1024,
+		disks: Object.fromEntries(disks.map((mount) => [mount, { used: 0, free_gb: 10, size_gb: 10 }])) };
+	const at = Date.now() / 1000;
+	return { now, settings: {}, open: {}, installed: true, samples: [{ ...now, at: at - 3600 }, { ...now, at }],
+		sites: Array.from({ length: sites }, () => ({ unit: "site.example.com", ram_mb: 100, ram_peak_day: 100, cpu: 0, cpu_peak_day: 0, cpu_avg_day: 0, cache_mb: 100, hours: [] })) };
+}
+// Its values as quiet bars that breathe; in step, as Health is drawn again each time a server answers
+function healthWaiting(node) {
+	node.classList.add("health-waiting");
+	node.setAttribute("aria-busy", "true");
+	node.style.setProperty("--wait-at", `-${Math.round(performance.now() % 1600)}ms`);
+	return node;
+}
+// Every server's sites are one list, sorted: drawn once all have answered, or after a few seconds with those that have
+const HEALTH_SITES_WAIT = 4000;
+let healthSitesWait = false;
 async function openHealth() {
-	// Its hardware read anew: Health opened again, or after a change there (Change…, hotplug, a reboot)
+	// Its hardware read anew: Health opened again, or after a change there (Change…, hotplug, a reboot). What it was is
+	// shown until then
+	for (const [server, asked] of healthHardwareRead) if (asked.done) healthHardwareLast.set(server, asked);
 	healthHardwareRead.clear();
 	const list = $("#server-health-list");
 	list.setAttribute("aria-busy", "true");
-	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the server's health…"));
 	const read = async (server) => {
 		const [data, alerts] = await Promise.all([api(viaPath(server, "/api/health")), api(viaPath(server, "/api/health/alerts")).catch(() => null)]);
 		return { ...data, alerts };
@@ -14952,6 +14987,10 @@ async function openHealth() {
 			healthOf = Object.fromEntries(servers.map((server) => [server, before[server] && !before[server].error && !before[server].loading ? before[server] : { loading: true }]));
 			if (!(healthServer in healthOf)) healthServer = "";
 			healthData = healthOf[healthServer];
+			healthSitesWait = !servers.some(healthReady);
+			if (healthSitesWait) setTimeout(() => { if (healthSitesWait) { healthSitesWait = false; if (healthOf) drawHealth(); } }, HEALTH_SITES_WAIT);
+			// Mail's server in its place from the start, where there was one last time
+			if (currentUser?.mail_server && !healthMail && healthShapes["@mail"]?.name) healthMail = { name: healthShapes["@mail"].name, data: { loading: true } };
 			drawHealth();
 			const label = (server) => server || "This server";
 			const reads = servers.map(async (server) => {
@@ -14960,15 +14999,22 @@ async function openHealth() {
 				const answer = await Promise.race([read(server), late]).catch((error) => ({ error: error.message })).finally(() => clearTimeout(timer));
 				if (!healthOf || !(server in healthOf)) return;
 				healthOf[server] = answer;
+				rememberHealth(server, answer);
+				if (!servers.some((other) => healthOf[other]?.loading)) healthSitesWait = false;
 				// The charts of one that answers, if the one shown cannot
-				if (!healthReady(healthServer)) healthServer = servers.find(healthReady) ?? healthServer;
+				if (healthOf[healthServer]?.error) healthServer = servers.find(healthReady) ?? healthServer;
 				healthData = healthOf[healthServer];
 				drawHealth();
 			});
 			// Mail's server, read beside them (over SSH it takes longer), shown under them once it answers
 			if (currentUser?.mail_server) {
 				if (healthMail) healthMail = { ...healthMail, data: healthMail.data.error ? { loading: true } : healthMail.data };
-				reads.push(readMailHealth().then((found) => { healthMail = found; if (healthOf) drawHealth(); }));
+				reads.push(readMailHealth().then((found) => {
+					healthMail = found;
+					if (!found?.data.error) rememberHealthShape("@mail", { name: found?.name || "" });
+					if (found) rememberHealth(found.name, found.data);
+					if (healthOf) drawHealth();
+				}));
 			} else {
 				healthMail = null;
 			}
@@ -14978,7 +15024,18 @@ async function openHealth() {
 			healthOf = null;
 			healthServer = "";
 		}
-		healthData = healthOf ? healthOf[healthServer] : await read("");
+		const picked = pickedServer || "";
+		if (!list.childElementCount) {
+			healthData = { loading: true };
+			drawHealth();
+		}
+		try {
+			healthData = await read("");
+		} catch (error) {
+			if (healthData?.loading) list.replaceChildren(el("p", { className: "muted", textContent: "The server's health could not be read." }));
+			throw error;
+		}
+		rememberHealth(picked, healthData);
 		drawHealth();
 	} finally {
 		list.removeAttribute("aria-busy");
@@ -15016,19 +15073,19 @@ function drawHealth() {
 	const nows = names.map((server) => {
 		const data = healthOf[server];
 		if (healthLayout === "list") return el("section", { className: "member-pane health-line-pane", "data-harbor-server": server }, healthLine(data, server, label(server)));
-		const body = data.loading ? el("section", { className: "tool-card tool-card-wide health-now" }, loadingState("Reading its health…"))
-			: data.error ? el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }))
+		const body = data.error ? el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }))
 			: healthCards(data, server)[0];
 		return el("section", { className: "member-pane", "data-harbor-server": server },
 			el("div", { className: "site-server-head" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server), el("strong", { textContent: label(server) })), body);
 	});
 	const chosen = healthOf[healthServer];
-	const [, charts] = healthReady(healthServer) ? healthCards(chosen, healthServer) : [];
+	const [, charts] = chosen && !chosen.error ? healthCards(chosen, healthServer) : [];
 	// Every server's sites in one list, whichever server's charts are shown
-	const sitesCard = healthSites(names.filter(healthReady).map((server) => ({ data: healthOf[server], server: label(server) })), true);
+	const sitesCard = healthSitesWait ? healthWaiting(healthSites(names.map((server) => ({ data: healthPlaceholder(server), server: label(server) })), true))
+		: healthSites(names.filter(healthReady).map((server) => ({ data: healthOf[server], server: label(server) })), true);
 	// Which server's charts: chosen beside the time shown
 	const pick = el("div", { className: "crontab-output health-range health-server", role: "group", ariaLabel: "Server shown" },
-		...names.filter(healthReady).map((server) => el("button", { type: "button", className: "crontab-seg", textContent: label(server),
+		...names.filter((server) => !healthOf[server].error).map((server) => el("button", { type: "button", className: "crontab-seg", textContent: label(server), disabled: !healthReady(server),
 			ariaPressed: String(server === healthServer), onclick: () => { healthServer = server; healthData = healthOf[server]; drawHealth(); } })));
 	charts?.querySelector(".tool-head .tool-actions")?.prepend(pick);
 	// The servers two by two, each its tiles two by two; with an odd number, this server the whole row above them, its
@@ -15048,9 +15105,10 @@ function mailHealthPane({ name, data }) {
 		return el("section", { className: "tool-card tool-card-wide health-lines health-servers" },
 			el("section", { className: "member-pane health-line-pane", "data-harbor-server": name }, healthLine(data, name, name)));
 	}
+	if (data.loading) return healthWaiting(mailHealthPane({ name, data: healthPlaceholder(name) }));
 	let body;
-	if (data.loading || data.error) {
-		body = el("section", { className: "tool-card tool-card-wide health-now" }, data.loading ? loadingState("Reading its health…") : el("p", { className: "muted", textContent: data.error }));
+	if (data.error) {
+		body = el("section", { className: "tool-card tool-card-wide health-now" }, el("p", { className: "muted", textContent: data.error }));
 	} else {
 		const open = Object.entries(data.open);
 		body = el("section", { className: "tool-card tool-card-wide tone-blue health-now" },
@@ -15201,11 +15259,12 @@ function showOsUpdates(node) {
 // Health as a list: a server a line, its name and how it is, then each measure small beside it (its value and a thin bar,
 // the rest on hover), as far as the line goes. What is past its limit, and its VM's hardware rows, under it
 function healthLine(data, server, label) {
+	if (data.loading) return healthWaiting(healthLine(healthPlaceholder(server || pickedServer || ""), server, label));
 	const head = el("span", { className: "health-line-name" }, toneServer(el("span", { className: "site-server-icon" }, svgIcon("server")), server),
 		el("strong", { textContent: label }));
-	if (data.loading || data.error) {
+	if (data.error) {
 		return el("div", { className: "health-line" }, el("div", { className: "health-line-row" }, el("span", { className: "health-line-who" }, head),
-			data.loading ? loadingState("Reading its health…", "span") : el("span", { className: "muted health-line-note", textContent: data.error })));
+			el("span", { className: "muted health-line-note", textContent: data.error })));
 	}
 	const limits = data.alerts || data.settings || {};
 	const open = Object.entries(data.open || {});
@@ -15264,14 +15323,21 @@ function healthAgainSoon() {
 // What each server's hardware rows were read as, kept while Health is open: it is drawn again as each server answers,
 // and read anew each time its rows came in a moment after the rest, out of nowhere. Read anew when Health is opened
 const healthHardwareRead = new Map();
+// As it was read before that: shown while it is read again
+const healthHardwareLast = new Map();
 function healthHardwareOf(server) {
 	if (!healthHardwareRead.has(server)) {
 		const asked = {
-			found: api("/api/health/hardware", { server }).catch(() => null),
+			// The mail server has no Harbor to ask: this one asks it over SSH
+			found: (healthMail?.name === server ? api("/api/health/hardware?on=" + encodeURIComponent(server), { server: "" }) : api("/api/health/hardware", { server })).catch(() => null),
 			// Proxmox is the master's: asked of it, about this server or the member
 			vm: currentUser?.member_of ? Promise.resolve(null) : api("/api/proxmox/hardware?server=" + encodeURIComponent(server), { server: "" }).catch(() => null),
 		};
-		asked.both = Promise.all([asked.found, asked.vm]).then(([found, vm]) => Object.assign(asked, { done: true, found, vm }));
+		asked.both = Promise.all([asked.found, asked.vm]).then(([found, vm]) => {
+			// Its row's place is kept next time, where it has a VM in Proxmox
+			rememberHealthShape(server, { vm: Boolean(vm?.kind) });
+			return Object.assign(asked, { done: true, found, vm });
+		});
 		healthHardwareRead.set(server, asked);
 	}
 	return healthHardwareRead.get(server);
@@ -15289,7 +15355,8 @@ function healthHardware(server) {
 		list.replaceChildren();
 		list.hidden = true;
 		if (found?.any) show(row("plus", "New hardware", hardwareText(found), tonedButton("Take in use", "play", "green", () => run(async () => {
-			const t = await openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true });
+			const t = healthMail?.name === server ? await openTask({ kind: "server_tool", tool: "hardware", on: server }, { server: "", fixed: true })
+				: await openTask({ kind: "server_tool", tool: "hardware" }, { server, fixed: true });
 			// Its disk grown, its CPUs and memory in use: Health read again when it is done, not left as it was until a reload
 			if (t) t.afterTask = () => { if (serverTabOpen("health")) run(openHealth); };
 		}))));
@@ -15312,13 +15379,18 @@ function healthHardware(server) {
 		else if (vm.waiting?.hotplug || vm.waiting?.numa || vm.waiting?.cores || vm.waiting?.vcpus) show(row("restart", "Waits for a reboot",
 			"Hotplug of CPUs and memory goes off in Proxmox at its reboot", reboot()));
 	};
-	// Read already: drawn at once. Else a row saying it is asked, in their place until they come
+	// Read already: drawn at once. Else as it was before, or an empty row in its place, until it comes
 	const asked = healthHardwareOf(server);
-	if (asked.done) draw(asked);
-	else {
-		list.append(el("li", { className: "health-hardware-loading" }, loadingState("Asking about its hardware…", "span")));
-		asked.both.then(() => draw(asked));
-	}
+	const before = asked.done ? asked : healthHardwareLast.get(server);
+	if (before) draw(before);
+	else if (healthShapes[server]?.vm) {
+		const waits = row("server", "VM 100 in Proxmox", "4 CPUs · 8 GB memory · disk 20 GB", tonedButton("Change…", "pencil", "gray", () => {}));
+		waits.classList.add("health-hardware-size", "health-hardware-waiting");
+		waits.setAttribute("aria-hidden", "true");
+		waits.inert = true;
+		show(waits);
+	} else list.hidden = true;
+	if (!asked.done) asked.both.then(() => draw(asked));
 	return list;
 }
 // Its CPUs as Proxmox gives them: a VM's in use; a container's it sees, else its CPU limit (0: all its node's, unlimited)
@@ -15444,6 +15516,7 @@ async function askResize(server, vm) {
 }
 // One server's health: its Now and its charts (server: the member's, on the master's own Health)
 function healthCards(data, server = "") {
+	if (data.loading) return healthCards(healthPlaceholder(server || pickedServer || ""), server).map(healthWaiting);
 	const now = data.now, limits = data.alerts || data.settings || {};
 	const since = Date.now() / 1000 - healthDays * 86400;
 	const open = Object.entries(data.open || {});

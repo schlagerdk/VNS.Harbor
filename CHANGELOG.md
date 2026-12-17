@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.29] - Unreleased
+
+### Changed
+- Health: while it is read, every server's measures, its VM's row, the charts and the sites stand in their places at their own size, and the values come into them. Nothing moves up or down as each server answers. The sites come at once, not a server at a time.
+
+### Fixed
+- Health, Change…: a bigger disk on the mail server is taken in use too. It failed with "/usr/local/bin/harbor: No such file or directory", as a mail server has no Harbor. New hardware and Take in use show on its line as well.
+
 ## [1.6.28] - 2026-12-17
 
 ### Fixed

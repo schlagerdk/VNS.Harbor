@@ -120,6 +120,7 @@ check(shellTabOf("", found).id, 1);
         start = source.index("function healthHardware(")
         hardware = source[start:source.index("\n}\n", start) + 3]
         harness = """
+const healthMail = null;
 const el = (tag, props = {}, ...children) => ({ tag, ...props, children, append(...more) { children.push(...more); }, replaceChildren() { children.length = 0; },
 	get childElementCount() { return children.length; }, classList: { add() {} } });
 const svgIcon = () => null, hardwareText = () => "/ 48.9 → 53.9 GB", loadingState = () => null;

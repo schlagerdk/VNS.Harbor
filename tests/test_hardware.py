@@ -1,14 +1,16 @@
 """Hardware given to a server while it runs, taken in use (harbor/server/hardware.py): a disk Proxmox made bigger read
 again and grown into, CPUs and memory added with hotplug set online"""
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harbor.core.system import RecordingSystem, Result  # noqa: E402
+from harbor.core.system import RecordingSystem, Result, Stop  # noqa: E402
 from harbor.server import hardware  # noqa: E402
 
 GiB = 1024 ** 3
@@ -109,6 +111,49 @@ class HardwareTests(unittest.TestCase):
 		order = [line for line in system.commands if line.startswith(("growpart /dev", "pvresize", "lvextend", "resize2fs"))]
 		self.assertEqual(order, ["growpart /dev/sda 3", "pvresize /dev/sda3", "lvextend -l +100%FREE /dev/mapper/ubuntu--vg-ubuntu--lv",
 			"resize2fs /dev/mapper/ubuntu--vg-ubuntu--lv"])
+
+
+class WithoutHarborTests(unittest.TestCase):
+	"""A mail server has no harbor command: the module is sent there and run with its python3 (1.6.29)"""
+
+	def setUp(self):
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		self.root = Path(folder.name)
+		(self.root / "var/lib/harbor").mkdir(parents=True)
+		(self.root / "var/lib/harbor/servers.json").write_text(json.dumps({"mail": {"host": "192.0.2.25", "user": "root", "port": 22}}))
+		programs = self.root / "bin"
+		programs.mkdir()
+		# A disk of 15 GB whose root partition is 10 GB, until growpart has run
+		tree = {"blockdevices": [{"name": "hbtest", "path": "/dev/hbtest", "type": "disk", "size": 15 * GiB, "children": [
+			{"name": "hbtest1", "path": "/dev/hbtest1", "type": "part", "size": 15 * GiB, "fstype": "ext4", "mountpoints": ["/"]}]}]}
+		for name, code in (("lsblk", f"echo '{json.dumps(tree)}'"), ("dumpe2fs", f"printf 'Block count: {10 * GiB // 4096}\\nBlock size: 4096\\n'"),
+				("resize2fs", f'echo "$@" > {self.root}/grown')):
+			(programs / name).write_text(f"#!/bin/sh\n{code}\n")
+			(programs / name).chmod(0o755)
+		self.commands = []
+
+	def ssh(self, argv, given):
+		self.commands.append(argv[-1])
+		result = subprocess.run([sys.executable, *argv[-1].split()[1:]], input=given, capture_output=True, text=True,
+			env={**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}"})
+		return Result(result.returncode, result.stdout, result.stderr)
+
+	def system(self):
+		return RecordingSystem(root=self.root, answers={"ssh": self.ssh})
+
+	def test_what_there_is_and_it_taken_in_use(self):
+		found = hardware.on(self.system(), "mail")
+		self.assertEqual([(item["mount"], item["now_gb"], item["new_gb"]) for item in found["disks"]], [("/", 10.0, 15.0)])
+		self.assertFalse((self.root / "grown").exists())
+		hardware.on(self.system(), "mail", True)
+		self.assertEqual((self.root / "grown").read_text().strip(), "/dev/hbtest1")
+		self.assertFalse(any("harbor" in command for command in self.commands), self.commands)
+
+	def test_why_it_failed_is_said(self):
+		(self.root / "bin/resize2fs").write_text("#!/bin/sh\necho 'no room' >&2\nexit 1\n")
+		with self.assertRaisesRegex(Stop, "resize2fs: no room"):
+			hardware.on(self.system(), "mail", True)
 
 
 if __name__ == "__main__":

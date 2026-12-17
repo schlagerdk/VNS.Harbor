@@ -37,10 +37,8 @@ class ResizeDiskTests(unittest.TestCase):
 
 	def test_on_a_server_in_servers_over_ssh(self):
 		self.answers = [answer(out=GROWN), answer()]
-		with mock.patch("harbor.server.servers.server", return_value={"host": "192.0.2.15"}), \
-				mock.patch("harbor.server.servers.remote", side_effect=lambda system, entry, command, check: self.told((entry["host"], command))):
-			self.assertEqual(self.ns["take_disks_in_use"]("web-03"), "")
-		self.assertEqual(self.ran[-1], ("192.0.2.15", "/usr/local/bin/harbor server hardware --apply"))
+		self.assertEqual(self.ns["take_disks_in_use"]("web-03"), "")
+		self.assertEqual(self.ran[-1], ["/usr/bin/python3", "/opt/harbor", "server", "hardware", "--on", "web-03", "--apply"])
 
 	def test_why_it_is_not_in_use_is_said(self):
 		self.answers = [answer(out=GROWN), answer(1, err="growpart failed")]

@@ -9023,15 +9023,10 @@ def api_proxmox_hardware():
 def take_disks_in_use(server):
     """A VM's disk just made bigger in Proxmox taken in use on it (harbor server hardware --apply), here or on the server
     in Servers: "" when it is, else why not"""
-    from harbor.core.system import Stop, System
-    from harbor.server import servers
-
     def hardware(*more):
-        if server:
-            system = System()
-            result = servers.remote(system, servers.server(system, server), " ".join(["/usr/local/bin/harbor", "server", "hardware", *more]), check=False)
-        else:
-            result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "hardware", *more], capture_output=True, text=True, timeout=300)
+        # --on: also on a server without Harbor (a mail server)
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "hardware", *(["--on", server] if server else []), *more],
+                                capture_output=True, text=True, timeout=300)
         if result.returncode:
             raise ValueError(((result.stderr or result.stdout or "").strip().splitlines() or ["no answer"])[-1])
         return result.stdout
@@ -9043,7 +9038,7 @@ def take_disks_in_use(server):
                 return ""
             time.sleep(1)
         return "the server sees no new space on a disk it uses"
-    except (Stop, OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError) as exc:
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError) as exc:
         app.logger.warning("disk taken in use on %s: %s", server or "this server", exc)
         return str(exc)
 
@@ -9739,10 +9734,14 @@ def api_health():
 
 @app.route("/api/health/hardware")
 def api_health_hardware():
-    """A bigger disk, more CPUs or memory given while it runs and not in use yet (harbor server hardware)"""
+    """A bigger disk, more CPUs or memory given while it runs and not in use yet (harbor server hardware); on: a server in
+    Servers without Harbor (a mail server), asked from here"""
     require_admin()
+    on = request.args.get("on", "")
+    if on and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", on):
+        abort(400, "Choose the server")
     try:
-        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "hardware"], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "server", "hardware", *(["--on", on] if on else [])], capture_output=True, text=True, timeout=60)
         return jsonify(json.loads(result.stdout.strip().splitlines()[-1]))
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         app.logger.exception("health hardware")
@@ -10278,7 +10277,10 @@ def server_tool_command(data):
     if tool == "sql_update":
         return "Update Microsoft SQL Server", harbor + ["sql", "update-server", "--yes"], env
     if tool == "hardware":
-        return "Take new hardware in use", harbor + ["server", "hardware", "--apply"], env
+        on = data.get("on") or ""
+        if not isinstance(on, str) or on and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", on):
+            abort(400, "Choose the server")
+        return "Take new hardware in use" + (f" on {on}" if on else ""), harbor + ["server", "hardware", "--apply", *(["--on", on] if on else [])], env
     if tool == "sql_uninstall":
         delete = data.get("delete_data") is True
         if delete and data.get("confirmation") != "DELETE":

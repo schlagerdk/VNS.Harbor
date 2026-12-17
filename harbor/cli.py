@@ -962,7 +962,11 @@ def _hardware(args, system):
     """Hardware given to the server while it runs, taken in use (harbor/server/hardware.py)"""
     import json
     from harbor.server import hardware
-    if args.apply:
+    if args.on:
+        found = hardware.on(system, args.on, args.apply)
+        if not args.apply:
+            print(json.dumps(found))
+    elif args.apply:
         hardware.apply(system)
     else:
         print(json.dumps(hardware.check(system)))
@@ -1060,6 +1064,7 @@ def parser():
     command.set_defaults(handler=_geoip)
     command = server.add_parser("hardware", help="a bigger disk, more CPUs or memory given while it runs: what there is (JSON), or with --apply taken in use without a restart")
     command.add_argument("--apply", action="store_true")
+    command.add_argument("--on", default="", metavar="NAME", help="on a server in Servers, with Harbor there or not")
     command.set_defaults(handler=_hardware)
     command = server.add_parser("restart-apache", help="restart Apache (was a site's restart_apache.sh)")
     command.set_defaults(handler=_site_tool)

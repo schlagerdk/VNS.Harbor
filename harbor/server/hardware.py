@@ -8,8 +8,12 @@ A disk made bigger is read again first (virtio-scsi waits to be asked). A partit
 volume with pvresize and lvextend, then its file system (ext4 or xfs) while mounted. CPUs and memory added to a VM with
 hotplug come in offline unless the system brings them online itself: they are set online. A container (LXC) gets all of
 it from Proxmox at once and never has anything to take in.
+
+  harbor server hardware --on NAME [--apply]   the same on a server in Servers, also one without Harbor (a mail server):
+                                               this module is run there as it is, and nothing is installed or kept
 """
 import json
+import pathlib
 import re
 
 FILESYSTEMS = ("ext4", "xfs")
@@ -181,3 +185,64 @@ def apply(system):
 		for block in offline_memory(system)[0]:
 			system.path(f"/sys/devices/system/memory/{block}/state").write_text("online")
 	return found
+
+
+# What this module asks of Harbor's System, on a server that has no Harbor: it is sent before this file's own code
+BARE_SYSTEM = r'''
+import os, pathlib, shutil, subprocess, sys
+class Failed(Exception):
+	pass
+class System:
+	def path(self, absolute):
+		return pathlib.Path(absolute)
+	def which(self, program):
+		return shutil.which(program)
+	def run(self, *argv, check=True, capture=False, env=None):
+		try:
+			result = subprocess.run(argv, capture_output=True, text=True, env={**os.environ, **(env or {})})
+		except OSError as error:
+			result = subprocess.CompletedProcess(argv, 127, "", str(error))
+		result.ok = not result.returncode
+		if check and not result.ok:
+			raise Failed(f"{argv[0]}: " + ((result.stderr or result.stdout).strip().splitlines() or ["failed"])[-1])
+		return result
+	def plan(self, steps):
+		pass
+	def step(self, text):
+		print(text, flush=True)
+	say = step
+'''
+BARE_RUN = r'''
+try:
+	if "--apply" in sys.argv:
+		apply(System())
+	else:
+		print(json.dumps(check(System())))
+except (Failed, OSError) as error:
+	print(error, file=sys.stderr)
+	sys.exit(1)
+'''
+
+
+def on(system, name, applied=False):
+	"""check (its answer), or with applied apply, on a server in Servers over SSH, whether Harbor is there or not"""
+	from harbor.core.system import Stop
+	from harbor.server.servers import remote, server
+	entry = server(system, name)
+	if applied:
+		step = f"Take new hardware in use on {name}"
+		system.plan([step])
+		system.step(step)
+	code = BARE_SYSTEM + pathlib.Path(__file__).read_text(encoding="utf-8") + BARE_RUN
+	result = remote(system, entry, "python3 -" + (" --apply" if applied else ""), input=code, check=False)
+	lines = (result.stdout or "").strip().splitlines()
+	if not result.ok:
+		raise Stop(((result.stderr or "").strip().splitlines() or lines or [f"{name} gave no answer"])[-1])
+	if applied:
+		for line in lines:
+			system.say(line)
+		return None
+	try:
+		return json.loads(lines[-1])
+	except (ValueError, IndexError):
+		raise Stop(f"{name} answered something Harbor does not understand.") from None

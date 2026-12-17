@@ -4208,10 +4208,6 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-line-label .ico { flex: none; width: 13px; height: 13px; margin: 0; color: #79c0ff; }
 .health-line-measure strong { font-size: 15px; font-variant-numeric: tabular-nums; }
 .health-line-measure .health-bar { grid-column: 1 / -1; height: 5px; }
-.health-line .loading-state { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; min-height: 0; padding: 0; font-size: 13px; }
-.health-line .loading-ring { width: 16px; height: 16px; filter: none; }
-/* Its ring on the line of the measures' icons and the hardware's ring: inside their 1px border and 12px padding */
-.health-line-row > .loading-state { padding-left: 13px; }
 /* A server Servers asks now: the dot of its state is a ring that turns, in the dot's own place, so nothing moves */
 .tool-state.asking::before { box-sizing: border-box; width: 11px; height: 11px; margin: -2px; border: 1.5px solid currentColor; border-right-color: transparent; background: none; animation: loading-turn .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .tool-state.asking::before { animation-duration: 3s; } }
@@ -4380,14 +4376,26 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 /* Hardware given in Proxmox and not in use yet, or waiting for a restart: as what is past its limit, in blue */
 .health-hardware { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .health-hardware[hidden] { display: none; }
-/* While it is asked: a quiet row with a small spinner, not the blue of a row that says something */
-.health-hardware li.health-hardware-loading { border-style: dashed; border-color: var(--line); background: transparent; color: var(--muted); }
-.health-hardware-loading .loading-state { display: flex; align-items: center; gap: 10px; padding: 0; font-size: 13px; }
-.health-hardware-loading .loading-ring { width: 16px; height: 16px; filter: none; }
 .health-hardware li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 12px; border: 1px solid rgba(88, 166, 255, .35); border-radius: 9px; background: rgba(88, 166, 255, .07); font-size: 13px; }
 /* The row's own icon only: a button's keeps its own size and its space before the label */
 .health-hardware li > .ico { flex: none; width: 15px; height: 15px; margin: 0; color: #79c0ff; }
 .health-hardware li > span:not(.health-hardware-actions) { color: var(--text); opacity: .85; }
+/* Health while it is read: its parts in their places and sizes, each value a quiet bar until it comes */
+.health-waiting :is(.health-line-measure strong, .health-line-detail, .tool-state, .health-tile-value, .health-tile > small, .health-chart-now, .health-site-name strong,
+	.health-site-name small, .health-site-cell strong, .health-site-cell small), .health-waiting.health-now .tool-title small, .health-waiting .health-now .tool-title small,
+	.health-hardware-waiting > :is(strong, span:not(.health-hardware-actions)) { color: transparent !important; border-radius: 6px; background: rgba(255, 255, 255, .07) !important;
+	clip-path: inset(2px 0 round 5px); user-select: none; animation: health-wait 1.6s ease-in-out var(--wait-at, 0s) infinite; }
+.health-waiting .tool-state { border-radius: 999px !important; clip-path: none !important; }
+.health-waiting .health-site-name > * { width: 60%; }
+.health-waiting .health-site-name > small { width: 45%; }
+.health-waiting :is(.health-line-detail, .health-tile > small, .health-site-cell strong, .health-site-cell small, .health-tile-value) { justify-self: start; max-width: 100%; }
+.health-waiting :is(.health-bar > *, .health-area, .health-plot .health-line, .health-limit, .health-limit-label, .health-site-server, .health-axis),
+	.health-hardware-waiting .health-hardware-actions { visibility: hidden; }
+.health-waiting .tool-state::before { visibility: hidden; }
+.health-waiting .health-dot { background: var(--hover) !important; }
+.health-waiting :is(.health-chart-grid, .health-site-rows) { pointer-events: none; }
+@keyframes health-wait { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .health-waiting *, .health-hardware-waiting > * { animation: none !important; } }
 /* Air above them where they go under the text */
 .health-hardware-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 6px 0 0 auto; }
 .health-hardware-actions > button { padding: 3px 10px; font-size: 12px; }

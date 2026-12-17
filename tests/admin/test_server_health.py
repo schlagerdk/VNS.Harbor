@@ -282,5 +282,39 @@ console.log(JSON.stringify([said({ updates }, "mail", true), said({ reboot }, ""
 			["span: Disk almost full"], ["span: Fine"], ["#mail/status", "#server/updates", "web-01#server/updates"]])
 
 
+class HealthWaitingTests(unittest.TestCase):
+	"""Health jumped up and down as each server answered: while one is read, its line has the parts it had last time (1.6.29)"""
+
+	def test_a_line_being_read_has_the_parts_of_the_one_read(self):
+		import json
+		import subprocess
+		source = (Path(__file__).resolve().parents[2] / "admin/static/app.js").read_text()
+
+		def lift(start, end="\n}\n"):
+			at = source.index(start)
+			return source[at:source.index(end, at) + len(end)]
+		harness = """
+const kept = {};
+const localStorage = { getItem: (key) => kept[key] || null, setItem: (key, value) => { kept[key] = value; } };
+const el = (tag, props, ...children) => ({ tag, ...props, children: children.filter(Boolean), style: { setProperty() {} }, setAttribute() {}, classList: { add() {} } });
+const toneServer = (node) => node, svgIcon = () => null, healthHardware = () => null, pickedServer = "";
+%s
+const shape = (node) => [node.tag, node.className, ...(node.children || []).map(shape)];
+const read = { now: { load: 1, cpus: 4, memory: 30, memory_mb: 8000, swap: 2, swap_mb: 2000, disks: { "/": { used: 5, free_gb: 1, size_gb: 2 }, "/boot": { used: 5, free_gb: 1, size_gb: 2 } } },
+	settings: {}, open: {}, sites: [{}, {}] };
+rememberHealth("web-01", read);
+console.log(JSON.stringify([shape(healthLine({ loading: true }, "web-01", "web-01")), shape(healthLine(read, "web-01", "web-01")), healthPlaceholder("web-01").sites.length,
+	/30|8000/.test(kept["vns-health-shapes"])]));
+""" % "\n".join([lift("const HEALTH_NAMES = ", ";\n"), lift("const HEALTH_LEVELS = ", ";\n"), lift("function healthLevel("), lift("const loadLevel = ", ";\n"),
+			lift("const healthShapes = ", "})();\n"), lift("function rememberHealthShape("), lift("function rememberHealth("), lift("function healthPlaceholder("), lift("function healthWaiting("),
+			lift("function healthDiskOrder("), lift("function cpuDetail("), lift("function cpuPercent("), lift("function healthMeasures("), lift("function healthBar("), lift("function healthLine(")])
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		waiting, read, sites, numbers = json.loads(result.stdout)
+		self.assertEqual(waiting, read)
+		self.assertEqual(sites, 2)
+		self.assertFalse(numbers)
+
+
 if __name__ == "__main__":
 	unittest.main()
