@@ -28316,7 +28316,7 @@ function movingServerCard(item) {
 	if (move.state === "finished") {
 		// Through Proxmox, Harbor switches over itself; without it, by hand in Proxmox, then Remove
 		const switchable = proxmoxReached();
-		return toolCard({ icon: "server", tone: "green", title: item.name, detail, state: `Is ${from} now`, stateClass: "ok",
+		return toolCard({ icon: "server", tone: "green", title: item.name, detail, state: "Took over", stateClass: "ok",
 			rows: steps([toolRow("Took over", `From ${from} · ${when(move.finished)}`, { on: true }),
 				toolRow("Next", switchable ? `Switch over: Harbor shuts ${from} down in Proxmox, gives ${item.name} its address and name, restarts it and checks it.`
 					: `In Proxmox: shut ${from} down, give ${item.name} its address and name under Cloud-Init, and restart it. Then remove ${item.name} here: it is ${from} now.`, { full: true })]),
@@ -28342,7 +28342,8 @@ function movingServerCard(item) {
 		await runServers({ action: "move_cancel", name: item.name });
 	})));
 	return toolCard({ icon: "server", tone: copied && !halfway ? "blue" : "amber", title: item.name, detail,
-		state: halfway ? "Finish stopped halfway" : copied ? `Standby: a copy of ${from}` : `Copying ${from}`, stateClass: halfway ? "bad" : copied ? "ok" : "warn", rows: steps(rows), actions });
+		// Short, as its place in the list is narrow: which server it is a copy of stands in its rows
+		state: halfway ? "Stopped halfway" : copied ? "Standby" : "Copying", stateClass: halfway ? "bad" : copied ? "ok" : "warn", rows: steps(rows), actions });
 }
 
 async function askSwitchOver(item, from) {

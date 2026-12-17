@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.27] - Unreleased
+
+### Fixed
+- Servers: the badge of a server another is moved to is short (Standby, Copying, Stopped halfway, Took over) and no longer cut off in the list. Which server it is a copy of stands beside it.
+
 ## [1.6.26] - 2026-12-17
 
 ### Added
