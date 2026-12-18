@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.33] - Unreleased
+## [1.6.33] - 2026-12-18
 
 ### Fixed
 - Needs attention no longer moves the page as you aim at a button. It is read after the page is drawn, on Web Server and above every part of Settings (Update, Servers …), and coming in a moment later it pushed down what was under the pointer, so the click hit something else. It now waits while the pointer moves; when it lands above what is in view, the page keeps still; and a click in the first moment after it came is not taken.
