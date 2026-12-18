@@ -132,10 +132,15 @@ class ModuleTests(unittest.TestCase):
 		self.assertRegex(blocked[0]["since"], r"^\d{4}-\d{2}-\d{2}$")
 		text = self.server.files[mail_server.VISITOR_BLOCKED_MAP]
 		self.assertEqual(text.count("192.0.2.44"), 1, "blocked once")
-		self.assertEqual([item["ip"] for item in mail_server.visitor_ip(self.system, "mail-01")["blocked"]], ["192.0.2.44", "2001:db8::1"])
+		self.assertEqual([item["ip"] for item in mail_server.visitor_ip(self.system, "mail-01")["blocked"]], ["192.0.2.44", "2001:db8::/64"])
 		self.assertEqual(self.server.restarts, 1)
 		mail_server.block_visitor(self.system, "mail-01", "192.0.2.44", block=False)
-		self.assertEqual([item["ip"] for item in mail_server.visitor_ip(self.system, "mail-01")["blocked"]], ["2001:db8::1"])
+		self.assertEqual([item["ip"] for item in mail_server.visitor_ip(self.system, "mail-01")["blocked"]], ["2001:db8::/64"])
+		# An IPv6 visitor is its /64: its own addresses change by themselves within the line
+		self.assertEqual(mail_server.clean_visitor("2a01:799:1098:be00:1a2b:3c4d:5e6f:7788"), "2a01:799:1098:be00::/64")
+		self.assertEqual(mail_server.clean_visitor("2a01:799:1098:be00::/64"), "2a01:799:1098:be00::/64")
+		with self.assertRaises(ValueError):
+			mail_server.clean_visitor("2a01:799::/48")
 		for wrong in ("", "mail.example.com", "192.0.2.0/24", "127.0.0.1", "0.0.0.0"):
 			with self.assertRaises(ValueError):
 				mail_server.block_visitor(self.system, "mail-01", wrong)
@@ -188,16 +193,34 @@ class ModuleTests(unittest.TestCase):
 		for part in ('task:get_from("mime")', 'task:get_recipients("any")', "table.sort(to)", "task:get_subject()", "task:get_digest()"):
 			self.assertIn(part, fingerprint)
 		self.assertIn("kind == 'message' and fingerprint or ip", lua)
+		self.assertIn('ip:apply_mask(64):to_string() .. "/64"', lua, "an IPv6 visitor counted by its /64")
 		self.assertNotIn("@@", lua)
 
 	def test_who_a_rule_blocked_from_redis_and_let_in_at_once(self):
 		self.server.files[mail_server.VISITOR_IP_FILE] = mail_server.VISITOR_IP_LUA
-		self.server.redis_answer = "vns:blocked:192.0.2.61 3586 6b95c981\nvns:blocked:not-an-ip 10 x\nvns:blocked:2001:db8::5 -2 a1\n"
+		self.server.redis_answer = "vns:blocked:192.0.2.61 3586 6b95c981\nvns:blocked:not-an-ip 10 x\nvns:blocked:2001:db8::/64 -2 a1\n"
 		self.assertEqual(mail_server.visitor_ip(self.system, "mail-01")["auto"],
-		                 [{"ip": "192.0.2.61", "rule": "6b95c981", "seconds": 3586}, {"ip": "2001:db8::5", "rule": "a1", "seconds": 0}])
+		                 [{"ip": "192.0.2.61", "rule": "6b95c981", "seconds": 3586}, {"ip": "2001:db8::/64", "rule": "a1", "seconds": 0}])
 		self.server.redis = []
 		mail_server.block_visitor(self.system, "mail-01", "192.0.2.61", block=False)
 		self.assertTrue(any("DEL vns:blocked:192.0.2.61" in command for command in self.server.redis))
+
+	def test_a_newer_module_is_never_written_over(self):
+		"""harbor.vns.dk on 1.6.35 said Module out of date of the newer one linux-01 had installed, and Install would have
+		put the older back (1.6.36): a newer one is current, and is not written over"""
+		newer = mail_server.VISITOR_IP_LUA.replace(f"module version {mail_server.VISITOR_IP_VERSION}", f"module version {mail_server.VISITOR_IP_VERSION + 1}")
+		self.server.files[mail_server.VISITOR_IP_FILE] = newer
+		self.server.files[mail_server.VISITOR_IP_CONF] = mail_server.with_visitor_section("")
+		state = mail_server.visitor_ip(self.system, "mail-01")
+		self.assertTrue(state["current"] and state["newer"])
+		self.assertEqual(state["version"], mail_server.VISITOR_IP_VERSION + 1)
+		with self.assertRaises(Stop):
+			mail_server.set_visitor_ip(self.system, "mail-01")
+		self.assertEqual(self.server.files[mail_server.VISITOR_IP_FILE], newer)
+		self.assertEqual(self.server.restarts, 0)
+		# An older one (no version: from before versions) is out of date
+		self.server.files[mail_server.VISITOR_IP_FILE] = "-- an older module\n"
+		self.assertFalse(mail_server.visitor_ip(self.system, "mail-01")["current"])
 
 	def test_a_server_without_mailcow_is_left_alone(self):
 		del self.server.files[f"{mail_server.MAILCOW}/mailcow.conf"]
@@ -221,12 +244,33 @@ class HistoryTests(unittest.TestCase):
 		self.assertEqual(message["visitor_ip"], "192.0.2.44")
 		self.assertEqual([symbol["name"] for symbol in message["symbols"]], ["MIME_GOOD"], "it weighs nothing, so it is no symbol shown")
 		self.assertEqual(self.history({"VNS_VISITOR_IP": {"score": 0, "options": ["2001:DB8::1"]}})["visitor_ip"], "2001:db8::1")
+		self.assertEqual(self.history({"VNS_VISITOR_IP": {"score": 0, "options": ["2001:DB8::1"]}})["visitor_key"], "2001:db8::/64")
+		self.assertEqual(message["visitor_key"], "192.0.2.44")
 		self.assertFalse(message["visitor_blocked"])
 		refused = self.history({"VNS_VISITOR_IP": {"score": 0, "options": ["192.0.2.44"]}, "VNS_VISITOR_BLOCKED": {"score": 50, "options": ["192.0.2.44"]}})
 		self.assertTrue(refused["visitor_blocked"])
 		ruled = self.history({"VNS_RULE_WATCH": {"score": 0, "options": ["a1"]}, "VNS_RULE_BLOCKED": {"score": 50, "options": ["spam-1", "<x>"]}})
 		self.assertEqual(ruled["rules"], [{"id": "spam-1", "action": "block"}, {"id": "a1", "action": "watch"}])
 		self.assertTrue(ruled["visitor_blocked"])
+
+	def test_what_a_rule_counted_is_kept(self):
+		counted = self.history({"VNS_RULE_COUNT": {"score": 0, "options": ["a1:2/3", "spam-1:5/3:0a1b2c3d", "<x>:1/2", "b2:1/2:XYZ"]}, "VNS_RULE_WATCH": {"score": 0, "options": ["spam-1"]}})
+		self.assertEqual(counted["rule_counts"], [{"id": "a1", "n": 2, "count": 3, "series": ""}, {"id": "spam-1", "n": 5, "count": 3, "series": "0a1b2c3d"}])
+		self.assertEqual(counted["rules"], [{"id": "spam-1", "action": "watch"}])
+		# Refused later as the rule had blocked the visitor: that rule's block
+		later = self.history({"VNS_VISITOR_BLOCKED": {"score": 50, "options": ["192.0.2.44", "rule spam-1"]}})
+		self.assertEqual(later["rules"], [{"id": "spam-1", "action": "block"}])
+		self.assertEqual(self.history({})["rule_counts"], [])
+
+	def test_a_newsletter_is_told(self):
+		self.assertTrue(self.history({"VNS_NEWSLETTER": {"score": 0}, "VNS_VISITOR_IP": {"score": 0, "options": ["192.0.2.44"]}})["newsletter"])
+		self.assertFalse(self.history({})["newsletter"])
+		self.assertIn('task:get_header("List-Unsubscribe")', mail_server.VISITOR_IP_LUA)
+
+	def test_the_module_counts_and_says_so(self):
+		self.assertIn("VNS_RULE_COUNT", mail_server.VISITOR_IP_LUA)
+		self.assertIn("VNS Harbor module version 6", mail_server.VISITOR_IP_LUA)
+		self.assertNotIn("@@", mail_server.VISITOR_IP_LUA)
 
 	def test_none_or_no_address_is_none(self):
 		for symbols in ({}, {"VNS_VISITOR_IP": {"score": 0}}, {"VNS_VISITOR_IP": {"options": ["<script>"]}}):

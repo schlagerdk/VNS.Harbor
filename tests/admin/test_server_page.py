@@ -209,6 +209,17 @@ const apiCall = async (url) => url === "/api/me" ? { admin: true, master: true, 
         found = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(found, [["", "web"], ["web"]])
 
+    def test_a_site_waiting_for_a_publish_is_listed_once(self):
+        """Every site was under To publish and again under Installed (or its version), with two versions that seemed to
+        say different things (1.6.36): one waiting is only under To publish, and Installed says how many wait"""
+        line = SOURCE[SOURCE.index("function packageLine("):SOURCE.index("// How Auto update's last run went")]
+        self.assertIn("const settled = (sites) => sites.filter((site) => !waits.has(", line)
+        self.assertIn("const shown = settled(version.sites)", line)
+        self.assertIn("packageSites(shown, servers)", line)
+        self.assertIn("settled(item.uses).map((use) => ({ ...use, note: use.version }))", line)
+        self.assertIn("usesRow = packageSites(settled(item.uses).map((use) => {", line)
+        self.assertIn("of them to publish, above", line)
+
     def test_only_the_packages_own_line_is_clicked(self):
         """A version's line had the class of a site's own packages, which are clicked to copy: a hand and a hover on every one"""
         line = SOURCE[SOURCE.index("function packageLine("):SOURCE.index("// How Auto update's last run went")]

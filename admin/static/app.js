@@ -2228,7 +2228,7 @@ const iconPaths = {
 // gray secondary and changes settings, red removes or stops, orange interrupts what runs, amber locks, teal checks and
 // tests, purple moves or copies data, green creates or starts, blue opens something to look at or work in
 const ACTION_TONES = [
-	["gray", /^(Back|Cancel|Copy link)$/],
+	["gray", /^(Back|Cancel|Copy link|Show all)$/],
 	["red", /^(Delete|Remove|Stop|Clear|Reset|Turn off|Blocking|Block|Purge|Drop|Cancel move)(?!\w)/],
 	["orange", /^(Restart|Reboot(?! needed)|Reload|Switch over|Take over)(?!\w)/],
 	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
@@ -2239,7 +2239,7 @@ const ACTION_TONES = [
 	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
 	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup|Use on every server|Send to every server)/],
 	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Unblock|Turn on|Release|Send|Create|Update|Take in use)(?!\w)/],
-	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed|Changes)(?!\w)/],
+	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed|Changes|Show)(?!\w)/],
 ];
 function toneFor(label, fallback = "") {
 	const text = String(label || "").trim();
@@ -8293,14 +8293,9 @@ multiForm.onsubmit = (event) => {
 			// On a master's list (every server's sites), each site is worked on where it is: one task a server, with
 			// that server's sites. Sent all to the master, a member's sites were an "Unknown site" there
 			const groups = [...multiSitesByServer()];
-			for (const [server, sites] of groups) {
-				const t = await openTask({ ...payload, sites }, { server });
-				// Same title on every server: which one it is, in the window and under Processes
-				if (t && groups.length > 1) {
-					t.where = server || $("meta[name=server-hostname]")?.content || "This server";
-					renderTask(t);
-				}
-			}
+			// Several servers: one window for them all, each server's steps under its name
+			const group = groups.length > 1 ? { tasks: [], where: (server) => server || $("meta[name=server-hostname]")?.content || "This server" } : null;
+			for (const [server, sites] of groups) await openTask({ ...payload, sites }, { server, group });
 			multiDialog.close();
 			multiSelecting = false;
 			multiSites.clear();
@@ -10769,26 +10764,8 @@ function followTaskStep() {
 	if (below > list.scrollTop + list.clientHeight) list.scrollTop = below - list.clientHeight;
 	else if (current.offsetTop < list.scrollTop) list.scrollTop = current.offsetTop;
 }
-function renderTask(t) {
-	if (taskShown !== t) return;
-	const state = t.taskState || "running";
-	taskDialog.dataset.state = state;
-	$("#task-state").replaceChildren(taskStateIcon(state));
-	$("#task-title").textContent = t.taskTitle;
-	const elapsed = Math.max(0, Math.round((Date.now() - t.started) / 1000));
-	const closing = state === "done" && t.closing;
-	taskDialog.classList.toggle("closing", closing);
-	// The others started with it (Multi action, a task a server), whose windows come after this one
-	const others = waitingTasks().filter((other) => other !== t && !other.exited).length;
-	$("#task-status").textContent = (t.where ? `${t.where} · ` : "") + (state === "running" ? `Working… ${elapsed < 60 ? elapsed + " s" : Math.floor(elapsed / 60) + " min " + (elapsed % 60) + " s"}`
-		: closing ? "Done – closing" : state === "done" ? "Done" : state === "warning" ? "Finished with warnings: see the output" : `Failed${t.exitCode ? ` (exit ${t.exitCode})` : ""}: see the output`)
-		+ (others ? ` · ${others} more running` : "");
-	// The newest step is always in view: at the bottom when the window opens and with each new step, also when the
-	// list was scrolled up
-	const reached = t.steps.filter(reachedStep).length;
-	const follow = t.followSteps || reached !== t.stepsShown;
-	t.followSteps = false;
-	t.stepsShown = reached;
+// A task's steps as the window lists them
+function taskStepItems(t, state) {
 	// Several sites at once (Multi action): each site's newest step is active while that site runs, failed if it failed
 	const lastOfSite = {};
 	let lastIndex = -1;
@@ -10798,7 +10775,7 @@ function renderTask(t) {
 		else lastIndex = index;
 	});
 	const stopped = stoppedStep(t.steps, state);
-	$("#task-steps").replaceChildren(...t.steps.map((step, index) => {
+	return t.steps.map((step, index) => {
 		if (stopped?.said === index) return null;
 		const last = stopped ? index === stopped.at : index === lastIndex;
 		const siteState = step.site && t.siteStates ? t.siteStates[step.site] : "";
@@ -10820,8 +10797,39 @@ function renderTask(t) {
 				...(step.percent != null && kind === "active" ? [el("span", { className: "task-step-bar", role: "progressbar", ariaValueNow: String(step.percent),
 					ariaValueMin: "0", ariaValueMax: "100" }, el("span", { style: `width: ${Math.max(0, Math.min(100, step.percent))}%` }))] : []),
 				...problems.map((problem) => el("span", { className: "task-step-problem", textContent: problem }))));
-	}).filter(Boolean));
-	$("#task-steps").hidden = !t.steps.length;
+	}).filter(Boolean);
+}
+function renderTask(t) {
+	// One of a group shown in its window: the window draws them all
+	if (taskShown !== t && t.group && taskShown?.group === t.group) t = taskShown;
+	if (taskShown !== t) return;
+	const tasks = t.group ? t.group.tasks : [t];
+	const state = t.group ? groupState(tasks) : t.taskState || "running";
+	taskDialog.dataset.state = state;
+	$("#task-state").replaceChildren(taskStateIcon(state));
+	$("#task-title").textContent = t.taskTitle;
+	const elapsed = Math.max(0, Math.round((Date.now() - Math.min(...tasks.map((each) => each.started))) / 1000));
+	const closing = state === "done" && t.closing;
+	taskDialog.classList.toggle("closing", closing);
+	// The others started with it, whose windows come after this one; a group's are in this one
+	const others = waitingTasks().filter((other) => !tasks.includes(other) && !other.exited).length;
+	const where = t.group ? `${tasks.length} servers` : t.where;
+	$("#task-status").textContent = (where ? `${where} · ` : "") + (state === "running" ? `Working… ${elapsed < 60 ? elapsed + " s" : Math.floor(elapsed / 60) + " min " + (elapsed % 60) + " s"}`
+		: closing ? "Done – closing" : state === "done" ? "Done" : state === "warning" ? "Finished with warnings: see the output" : `Failed${!t.group && t.exitCode ? ` (exit ${t.exitCode})` : ""}: see the output`)
+		+ (others ? ` · ${others} more running` : "");
+	// The newest step is always in view: at the bottom when the window opens and with each new step, also when the
+	// list was scrolled up
+	const reached = tasks.reduce((sum, each) => sum + each.steps.filter(reachedStep).length, 0);
+	const follow = t.followSteps || reached !== t.stepsShown;
+	t.followSteps = false;
+	t.stepsShown = reached;
+	// A group: each server under its name with its own state, its steps under it
+	$("#task-steps").replaceChildren(...(t.group ? tasks.flatMap((each) => {
+		const own = each.taskState || "running";
+		return [el("li", { className: "task-step-server" }, el("span", { className: "task-step-server-state " + own }, taskStateIcon(own)), el("strong", { textContent: each.where }),
+			el("small", { textContent: own === "running" ? "Working…" : own === "done" ? "Done" : own === "warning" ? "With warnings" : "Failed" })), ...taskStepItems(each, own)];
+	}) : taskStepItems(t, state)));
+	$("#task-steps").hidden = !tasks.some((each) => each.steps.length);
 	if (follow) followTaskStep();
 	// A script without steps shows what it is doing now
 	$("#task-current").textContent = state === "running" && !reached ? t.lastLine || "Starting…" : "";
@@ -10835,7 +10843,8 @@ function setTaskOutput(t, open) {
 	$("#task-details").hidden = !open;
 	$("#task-toggle").textContent = open ? "Hide output" : "Show output";
 	// Again once the window has its size (the terminal also follows its own size from then on)
-	if (open) requestAnimationFrame(() => { try { t.fit.fit(); } catch (_) { /* not measured yet */ } requestAnimationFrame(() => { try { t.fit.fit(); } catch (_) { /* not measured yet */ } }); });
+	const shown = t.group?.output || t;
+	if (open) requestAnimationFrame(() => { try { shown.fit.fit(); } catch (_) { /* not measured yet */ } requestAnimationFrame(() => { try { shown.fit.fit(); } catch (_) { /* not measured yet */ } }); });
 }
 // There is one window, and several tasks may run (Multi action starts one a server). A task whose window another took
 // waits for it: shown when that one closes, those to be read first. Without it the window was gone as the one shown went
@@ -10847,15 +10856,44 @@ function closeTaskWindow() {
 	const next = waiting.find((t) => t.taskState && t.taskState !== "running") || waiting[0];
 	if (next) showTaskWindow(next);
 }
+// Several tasks in one window (Multi action on a master: one a server): the state of them all, running while any runs
+function groupState(tasks) {
+	const states = tasks.map((each) => each.taskState || "running");
+	return states.includes("running") ? "running" : states.includes("failed") ? "failed" : states.includes("warning") ? "warning" : "done";
+}
+// The output in the window: a group's of the server chosen above it, one server's at a time
+function drawTaskOutput(t) {
+	const tasks = t.group ? t.group.tasks : [t];
+	const shown = t.group?.output && tasks.includes(t.group.output) ? t.group.output : t;
+	for (const each of tasks) {
+		if (each === shown || !terminals[each.id]) continue;
+		each.pane.hidden = true;
+		$("#panes").append(each.pane);
+	}
+	shown.pane.hidden = false;
+	const chooser = t.group ? el("div", { className: "cf-segments task-output-servers", role: "radiogroup", ariaLabel: "The output of" },
+		...tasks.map((each) => el("button", { type: "button", role: "radio", ariaChecked: String(each === shown), className: "cf-segment" + (each === shown ? " active" : ""),
+			textContent: each.where, onclick: () => {
+				t.group.output = each;
+				drawTaskOutput(t);
+				setTaskOutput(t, true);
+			} }))) : null;
+	$("#task-details").replaceChildren(...(chooser ? [chooser] : []), shown.pane);
+}
 function showTaskWindow(t) {
+	// One of the group already in the window: it is drawn there with the others
+	if (taskShown && taskShown !== t && t.group && taskShown.group === t.group) {
+		t.windowWaits = false;
+		renderTask(taskShown);
+		return;
+	}
 	if (taskShown && taskShown !== t) {
 		taskShown.windowWaits = true;
 		hideTaskWindow();
 	}
 	t.windowWaits = false;
 	taskShown = t;
-	t.pane.hidden = false;
-	$("#task-details").replaceChildren(t.pane);
+	drawTaskOutput(t);
 	setTaskOutput(t, !!t.outputOpen);
 	t.followSteps = true;
 	renderTask(t);
@@ -10870,15 +10908,20 @@ function hideTaskWindow() {
 	const t = taskShown;
 	taskShown = null;
 	if (taskDialog.open) taskDialog.close();
-	// A window the task was started from opens again when its window is closed after it ended
-	if (t && t.taskState && t.taskState !== "running" && t.afterTask) {
-		const after = t.afterTask;
-		t.afterTask = null;
-		setTimeout(after, 0);
+	// A window the task was started from opens again when its window is closed after it ended (each of a group's)
+	for (const each of t ? (t.group ? t.group.tasks : [t]) : []) {
+		if (each.taskState && each.taskState !== "running" && each.afterTask) {
+			const after = each.afterTask;
+			each.afterTask = null;
+			setTimeout(after, 0);
+		}
 	}
-	if (!t || !terminals[t.id]) return;
-	t.pane.hidden = true;
-	$("#panes").append(t.pane);
+	if (!t) return;
+	for (const each of t.group ? t.group.tasks : [t]) {
+		if (!terminals[each.id]) continue;
+		each.pane.hidden = true;
+		$("#panes").append(each.pane);
+	}
 	updateProcesses();
 }
 // A custom script that ends with this went well and has output to read: done, and its window stays open with it.
@@ -10898,6 +10941,7 @@ function finishTask(t, code, problem) {
 	// What waits in Settings read again: an update, a restart or a job may have put it right (the members' too)
 	membersAttentionAt = 0;
 	refreshAttention();
+	if (t.group) return finishGroupTask(t);
 	// Not done, or output a custom script asked to be read: shown, and closed by the one reading it
 	if (t.taskState !== "done" || keepOpen) {
 		// One that has ended and is being read keeps the window; this one comes after it
@@ -10931,6 +10975,45 @@ function finishTask(t, code, problem) {
 	// The one shown says how many others still run
 	if (taskShown && taskShown !== t) renderTask(taskShown);
 }
+// One of a group has ended: the window stays until they all have. One that did not go well is shown with its output;
+// all gone well, the window closes by itself as one task's does
+function finishGroupTask(t) {
+	const group = t.group;
+	const lead = taskShown?.group === group ? taskShown : null;
+	if (t.taskState !== "done") {
+		group.output = t;
+		if (lead) {
+			drawTaskOutput(lead);
+			setTaskOutput(lead, true);
+		} else {
+			showTaskWindow(t);
+			setTaskOutput(t, true);
+		}
+	}
+	const shown = taskShown?.group === group ? taskShown : null;
+	if (shown) renderTask(shown);
+	if (!group.tasks.every((each) => each.taskState && each.taskState !== "running")) return;
+	// All ended, in the background: what each does after at once, as there is no window to close
+	if (!shown) {
+		for (const each of group.tasks) {
+			if (each.taskState === "done" && each.afterTask) {
+				const after = each.afterTask;
+				each.afterTask = null;
+				setTimeout(after, 0);
+			}
+		}
+	}
+	if (groupState(group.tasks) === "done" && group.tasks.every((each) => each.autoClose) && !(shown && shown.outputOpen)) {
+		const lead2 = shown || t;
+		lead2.closing = true;
+		renderTask(lead2);
+		lead2.closeTimer = setTimeout(() => {
+			if (!lead2.closing) return;
+			if (taskShown?.group === group) closeTaskWindow();
+			for (const each of group.tasks) if (terminals[each.id]) each.remove();
+		}, 1000);
+	}
+}
 $("#task-toggle").onclick = () => {
 	const t = taskShown;
 	if (!t) return;
@@ -10950,7 +11033,7 @@ $("#task-background").onclick = () => {
 $("#task-close").onclick = () => {
 	const t = taskShown;
 	closeTaskWindow();
-	if (t && t.exited && terminals[t.id]) t.remove();
+	for (const each of t ? (t.group ? t.group.tasks : [t]) : []) if (each.exited && terminals[each.id]) each.remove();
 };
 taskDialog.addEventListener("cancel", (event) => {
 	// Escape closes a finished task. One that runs stays: only Run in background hides it, as an Escape meant for something
@@ -11117,7 +11200,7 @@ function openTerminal(id, title, autoClose, sites = [], running = true, scope = 
 	activate(id);
 }
 
-async function openTask(payload, { server: given = "", fixed = false } = {}) {
+async function openTask(payload, { server: given = "", fixed = false, group = null } = {}) {
 	// A user's task on a site of a member's runs there, its window bridged from there
 	const before = serverContext;
 	// On a site of a member's (a user's list, every server's), done in a member's section of the master's Settings, or
@@ -11137,6 +11220,12 @@ async function openTask(payload, { server: given = "", fixed = false } = {}) {
 	if (terminals[data.id] && data.process) {
 		const t = terminals[data.id];
 		markProcess(t);
+		// One of several started together (Multi action, a task a server): in one window with the others
+		if (group) {
+			t.group = group;
+			t.where = group.where(given);
+			group.tasks.push(t);
+		}
 		showTaskWindow(t);
 		return t;
 	}
@@ -19706,11 +19795,68 @@ function ruleText(rule) {
 // server keeps it (VNS_VISITOR_IP). Shown only: anyone's mail can say it
 function rspamdVisitor(item, blocked = false) {
 	if (!item.visitor_ip) return [];
-	const title = `The visitor who filled in the form: ${item.visitor_ip} (X-Visitor-IP, as the sender says it)`;
-	// Red only while the visitor is blocked now: a message refused before says so in what Rspamd did
-	return [el("span", { className: "rspamd-visitor" + (blocked ? " blocked" : ""), "data-visitor": item.visitor_ip,
-		title: blocked ? `${title}. Blocked now` : title },
-		svgIcon(blocked ? "ban" : "user"), el("span", { textContent: item.visitor_ip }))];
+	const v6 = item.visitor_key && item.visitor_key !== item.visitor_ip;
+	const title = `The visitor who filled in the form: ${item.visitor_ip} (X-Visitor-IP, as the sender says it)` + (v6 ? `. Blocked and counted by its line, ${item.visitor_key}` : "");
+	// Red only while the visitor is blocked now: a message refused before says so in what Rspamd did. A click copies the
+	// whole address (an IPv6 one is shortened here), as the server's addresses in the top bar do: inside the message's
+	// line, so it is a role and not a button of its own, and the click goes no further than it
+	const text = el("span", { textContent: shortAddress(item.visitor_ip) });
+	const chip = el("span", { className: "rspamd-visitor" + (blocked ? " blocked" : ""), "data-visitor": item.visitor_ip, role: "button", tabIndex: 0,
+		ariaLabel: `Copy ${item.visitor_ip}`, title: `${title}${blocked ? ". Blocked now" : ""}. Click to copy` },
+		svgIcon(blocked ? "ban" : "user"), text);
+	let timer = null;
+	const copy = (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		run(async () => {
+			await copyText(item.visitor_ip, document.body);
+			chip.classList.add("copied");
+			text.textContent = "Copied";
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				chip.classList.remove("copied");
+				text.textContent = shortAddress(item.visitor_ip);
+			}, 1400);
+		});
+	};
+	chip.addEventListener("click", copy);
+	chip.addEventListener("keydown", (event) => {
+		if (event.key === "Enter" || event.key === " ") copy(event);
+	});
+	return [chip];
+}
+// How far each of Harbor's rules had counted a message (2/3), in its bar's colour: red where one refused it, amber
+// where one watching only would have, grey where one counted it but not to its count yet
+function rspamdRuleCounts(item) {
+	const hits = item.rules || [];
+	const counts = item.rule_counts || [];
+	const ids = [...new Set([...hits.map((hit) => hit.id), ...counts.map((count) => count.id)])];
+	// A newsletter (List-Unsubscribe): its visitor is the editor who sent it, so no rule counts it and no block refuses it
+	const newsletter = item.newsletter ? [el("span", { className: "rspamd-rule-count counted", title: "A newsletter (it has List-Unsubscribe): Harbor's rules do not count it and its visitor is never refused" },
+		svgIcon("mail"), el("span", { textContent: "Newsletter" }))] : [];
+	// The first of a series has no chip: its bar and what it says when opened tell it
+	return [...newsletter, ...ids.filter((id) => hits.some((hit) => hit.id === id) || counts.some((count) => count.id === id && count.n >= 2)).map((id) => {
+		const hit = hits.find((each) => each.id === id);
+		const count = counts.find((each) => each.id === id);
+		const tone = hit ? hit.action : "counted";
+		const said = count ? `the ${ordinal(count.n)} time, the rule refusing from the ${ordinal(count.count)}` : "";
+		const title = hit?.action === "block" ? `Refused by one of Harbor's rules${said ? `: ${said}` : ""}`
+			: hit ? `Would have been refused by one of Harbor's rules, watching only${said ? `: ${said}` : ""}`
+			: `Counted by one of Harbor's rules: ${said}, not refused`;
+		return el("span", { className: "rspamd-rule-count " + tone, title }, svgIcon(hit?.action === "block" ? "ban" : hit ? "eye" : "list"),
+			el("span", { textContent: count ? ordinal(count.n) : "Rule" }));
+	})];
+}
+// 1st, 2nd, 3rd, 4th, 11th, 21st: the time a rule saw the same message or visitor
+function ordinal(n) {
+	const end = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" })[n % 10] || "th";
+	return `${n}${end}`;
+}
+// An IPv6 address short enough for its column: its start and its end, as they tell addresses apart (all of it in the
+// chip's title, and copied whole)
+function shortAddress(ip) {
+	if (!ip.includes(":") || ip.length <= 22) return ip;
+	return `${ip.slice(0, 14)}…${ip.slice(-6)}`;
 }
 
 function rspamdSender(item) {
@@ -19727,6 +19873,12 @@ function rspamdSender(item) {
 	}
 	if (item.server) return el("span", { className: "rspamd-sender other", title: `${item.server}, ${item.ip}` }, svgIcon("globe"), el("span", { textContent: hostDomain(item.server) }));
 	return el("span", { className: "rspamd-sender unknown", title: item.ip }, svgIcon("server"), el("span", { textContent: item.ip }));
+}
+// The sender's column as wide as the longest sender among the messages shown, so the size stands right after it
+function fitSenders(list, rows) {
+	const longest = Math.max(0, ...rows.map((row) => row.querySelector(".rspamd-sender > span:last-child")?.textContent.length || 0));
+	if (longest) list.style.setProperty("--rspamd-sender", `min(130px, calc(${longest}ch + 34px))`);
+	else list.style.removeProperty("--rspamd-sender");
 }
 // A host's domain: its last two names (google.com), three under a country's own second level (example.co.uk)
 function hostDomain(host) {
@@ -20055,19 +20207,35 @@ async function showRspamd(action = "") {
 					el("i", { className: "rspamd-part " + RSPAMD_TONES[action] }), label);
 			}))));
 	let shownAction = "";
+	// One rule chosen with Show: only the messages it met
+	let shownRule = "";
 	const filter = el("input", { type: "search", className: "sql-filter", placeholder: "Find a sender, recipient or subject…", autocomplete: "off", spellcheck: false });
-	const makeRow = (item) => {
+	// The series a rule counted again in a list of messages: a rule counts every message once, so only the same message
+	// (or visitor) seen a second time makes one, and then its first is part of it too
+	const repeatedIn = new WeakMap();
+	const repeated = (all) => {
+		if (!repeatedIn.has(all)) repeatedIn.set(all, new Set(all.flatMap((each) => (each.rule_counts || []).filter((count) => count.n >= 2 && count.series).map((count) => `${count.id}:${count.series}`))));
+		return repeatedIn.get(all);
+	};
+	const makeRow = (item, index, all = []) => {
+		// A rule's count from the second time, and the first where the same came again
+		const again = repeated(all);
+		// Only the rules there are now: one deleted since (a test, a rule tried and taken away) marks nothing
+		const known = visitorState ? new Set((visitorState.rules || []).map((rule) => rule.id)) : null;
+		const kept = (id) => !known || known.has(id);
+		item.rules = (item.rules || []).filter((hit) => kept(hit.id));
+		item.rule_counts = (item.rule_counts || []).filter((count) => kept(count.id) && (count.n >= 2 || again.has(`${count.id}:${count.series}`)));
 		// Opened: what Harbor's rules did with it (in words, once the rules are read), then what weighed most
-		const symbols = el("div", { className: "rspamd-symbols", hidden: true }, el("div", { className: "rspamd-rule-hits", hidden: !(item.rules || []).length }),
+		const symbols = el("div", { className: "rspamd-symbols", hidden: true }, el("div", { className: "rspamd-rule-hits", hidden: !(item.rules || []).length && !(item.rule_counts || []).length }),
 			...(item.symbols.length ? item.symbols.map((symbol) =>
 			el("span", { className: "dns-chip" + (symbol.score > 0 ? " full" : " relay"), textContent: `${symbol.name} ${symbol.score > 0 ? "+" : ""}${symbol.score}` }))
 			: [el("span", { className: "muted", textContent: "No symbol weighed." })]));
 		// Opened only where a rule weighed against it, or one of Harbor's met it: one that only counted for it (MIME_GOOD
 		// -0.1 alone) has nothing to show
-		const worth = item.symbols.some((symbol) => symbol.score > 0) || Boolean((item.rules || []).length);
+		const worth = item.symbols.some((symbol) => symbol.score > 0) || Boolean((item.rules || []).length || (item.rule_counts || []).length);
 		// Found by what it shows: its addresses, subject, action, and the server it came from by name and address (and who
 		// logged in to send it)
-		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip, item.server, item.user, item.visitor_ip].filter(Boolean).join(" ").toLowerCase() },
+		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip, item.server, item.user, item.visitor_ip, item.visitor_key].filter(Boolean).join(" ").toLowerCase() },
 			el(worth ? "button" : "div", worth ? { type: "button", className: "rspamd-line", ariaExpanded: "false", onclick: (event) => {
 				symbols.hidden = !symbols.hidden;
 				event.currentTarget.setAttribute("aria-expanded", String(!symbols.hidden));
@@ -20082,13 +20250,21 @@ async function showRspamd(action = "") {
 						el("span", { className: "rspamd-from" }, ...(item.ip ? [rspamdSender(item)] : [])),
 						el("span", { className: "rspamd-fact", textContent: item.size ? bytesText(item.size) : "" }),
 						// Who filled in the form, in a column of its own (none: an empty one, the addresses in line)
-						el("span", { className: "rspamd-visitor-cell" }, ...rspamdVisitor(item, visitors?.has(item.visitor_ip))),
+						el("span", { className: "rspamd-visitor-cell" }, ...rspamdVisitor(item, visitors?.has(item.visitor_key))),
+						el("span", { className: "rspamd-rule-cell" }, ...rspamdRuleCounts(item)),
 						el("span", { className: "rspamd-addresses" },
 							el("span", { textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}` + (item.user && item.user !== "unknown" ? ` · by ${item.user}` : "") })))),
 				worth ? svgIcon("chevron") : el("span")),
 			// Block (or Unblock) the visitor who filled in the form: beside the line, not in it (a button in a button)
-			el("span", { className: "rspamd-block", "data-visitor": item.visitor_ip || "" }), ...(worth ? [symbols] : []));
+			el("span", { className: "rspamd-block", "data-visitor": item.visitor_key || "" }), ...(worth ? [symbols] : []));
 		row.item = item;
+		// Marked where one of Harbor's rules met it: red where one blocked, amber where one only watched, grey where one
+		// counted it but has not come to its count
+		const hit = (item.rules || [])[0];
+		// Every refused message red too, by a rule or by what Rspamd weighed, so it is told from the ones let through
+		if (hit) row.classList.add("rule-hit", hit.action === "block" ? "block" : "watch");
+		else if (item.action === "reject") row.classList.add("rule-hit", "block");
+		else if ((item.rule_counts || []).length) row.classList.add("rule-hit", "counted");
 		drawVisitorBlock(row);
 		return row;
 	};
@@ -20100,24 +20276,36 @@ async function showRspamd(action = "") {
 		const cell = row.querySelector(":scope > .rspamd-block");
 		const ip = cell.dataset.visitor;
 		const blocked = Boolean(visitors?.has(ip));
-		cell.replaceChildren(...(ip && visitors ? [blocked
-			? tonedButton("Unblock", "undo", "green", () => setVisitorBlocked(ip, false))
-			: tonedButton("Block", "ban", "red", () => setVisitorBlocked(ip, true))] : []));
+		// What it blocks, said on it: the address, or an IPv6 one's /64 (the line whose own addresses change within it)
+		const what = ip.includes("/") ? "/64" : "IP";
+		const act = blocked ? tonedButton(`Unblock ${what}`, "undo", "green", () => setVisitorBlocked(ip, false))
+			: tonedButton(`Block ${what}`, "ban", "red", () => setVisitorBlocked(ip, true));
+		act.title = `${blocked ? "Let in" : "Refuse the form mail of"} ${ip}${ip.includes("/") ? ": every address of this IPv6 line" : ""}`;
+		cell.replaceChildren(...(ip && visitors ? [act] : []));
 		const chip = row.querySelector(".rspamd-visitor");
 		const hits = row.item?.rules || [];
+		const counts = row.item?.rule_counts || [];
 		if (chip && visitors) {
 			chip.classList.toggle("blocked", blocked);
 			chip.querySelector(".ico")?.replaceWith(svgIcon(blocked ? "ban" : "user"));
 		}
 		const said = row.querySelector(".rspamd-rule-hits");
-		if (said && hits.length) {
+		if (said && (hits.length || counts.length)) {
 			const rules = visitorState?.rules || [];
-			said.replaceChildren(...hits.map((hit) => {
-				const rule = rules.find((each) => each.id === hit.id);
-				const what = rule ? ruleText(rule) : visitorState ? "a rule since deleted" : "one of Harbor's rules";
-				return el("span", { className: "rspamd-rule-hit " + hit.action }, svgIcon(hit.action === "block" ? "ban" : "eye"),
-					el("span", { textContent: hit.action === "block" ? `Refused, and the visitor blocked, by ${what}` : `Would have been refused by ${what} (watching only)` }));
-			}));
+			const named = (id) => {
+				const rule = rules.find((each) => each.id === id);
+				return rule ? ruleText(rule) : visitorState ? "a rule since deleted" : "one of Harbor's rules";
+			};
+			// Each rule once: what it did, and how many times it had counted it then (the module from version 4)
+			const times = (id) => {
+				const count = counts.find((each) => each.id === id);
+				return count ? ` (the ${ordinal(count.n)} time)` : "";
+			};
+			said.replaceChildren(...hits.map((hit) => el("span", { className: "rspamd-rule-hit " + hit.action }, svgIcon(hit.action === "block" ? "ban" : "eye"),
+				el("span", { textContent: (hit.action === "block" ? `Refused by ${named(hit.id)}` : `Would have been refused by ${named(hit.id)} (watching only)`) + times(hit.id) }))),
+				...counts.filter((count) => !hits.some((hit) => hit.id === count.id)).map((count) => el("span", { className: "rspamd-rule-hit counted" }, svgIcon("list"),
+					el("span", { textContent: count.n === 1 ? `The first that ${named(count.id)} counted; the same came again below it (newer)`
+						: `Counted by ${named(count.id)}: the ${ordinal(count.n)} time, not refused (it refuses from the ${ordinal(count.count)})` }))));
 		}
 	}
 	// The mail server's state as last read: the module, the rules, and who is blocked by hand and by a rule
@@ -20141,6 +20329,17 @@ async function showRspamd(action = "") {
 		drawRules();
 	}
 	async function setVisitorBlocked(ip, block) {
+		// Blocking is asked first, as it refuses the visitor's form mail on every site; letting it in again is not
+		if (block) {
+			const line = ip.includes("/");
+			const confirmed = await ask({ title: line ? "Block this IPv6 line?" : "Block this visitor?", input: false, ok: line ? "Block /64" : "Block IP", danger: true,
+				message: `${ip}: the form mail it sends through the mail server is refused, on every site, within a minute${line ? ". Every address of the line, as its own change within it" : ""}. Unblock lets it in again.` });
+			if (!confirmed) return;
+		} else {
+			const confirmed = await ask({ title: ip.includes("/") ? "Unblock this IPv6 line?" : "Unblock this visitor?", input: false, ok: ip.includes("/") ? "Unblock /64" : "Unblock IP",
+				message: `${ip}: the form mail it sends is let through again within a minute, and judged as any other.` });
+			if (!confirmed) return;
+		}
 		const buttons = [...$("#mail-panel").querySelectorAll(`.rspamd-block[data-visitor="${CSS.escape(ip)}"] button, .rspamd-blocked-row button`)];
 		buttons.forEach((button) => { button.disabled = true; });
 		try {
@@ -20148,7 +20347,7 @@ async function showRspamd(action = "") {
 		} finally {
 			buttons.forEach((button) => { button.disabled = false; });
 		}
-		toast(block ? `${ip} is blocked: the form mail it sends is refused within a minute.` : `${ip} is no longer blocked.`, "ok");
+		toast(block ? `${ip} is blocked${ip.includes("/") ? " (the IPv6 line, whose own addresses change within it)" : ""}: the form mail it sends is refused within a minute.` : `${ip} is no longer blocked.`, "ok");
 	}
 	// Harbor's module on the mail server, and its rules: each as it is, Edit… and Delete; Add rule, Install where the
 	// module is not as Harbor writes it, and Open to read it
@@ -20162,8 +20361,11 @@ async function showRspamd(action = "") {
 	function drawRules() {
 		const found = visitorState;
 		rulesBox.hidden = false;
+		// A newer module than this Harbor's (another Harbor, updated first, wrote it): installed, never written over from here
 		rulesState.className = "dns-chip mail-state " + (found.current ? "ok" : found.on ? "warn" : "missing");
-		rulesState.textContent = found.current ? "Module installed" : found.on ? "Module out of date" : "Module not installed";
+		rulesState.textContent = found.newer ? "Module installed (newer)" : found.current ? "Module installed" : found.on ? "Module out of date" : "Module not installed";
+		rulesState.title = found.newer ? `The mail server has version ${found.version} of Harbor's module, this Harbor has ${found.ours}: another Harbor, updated first, installed it. Update this Harbor to have the same.`
+			: found.on && !found.current ? `The mail server has version ${found.version || "1"}, this Harbor has ${found.ours}: Install puts this one there.` : "";
 		rulesActions.replaceChildren(
 			...(found.current ? [] : [tonedButton("Install", "download", "green", installVisitorModule)]),
 			...(found.on ? [tonedButton("Open", "file", "blue", () => openFormDialog({ icon: "file", title: "Harbor's Rspamd module", text: "plugins.d/vns_visitor_ip.lua on the mail server",
@@ -20177,14 +20379,31 @@ async function showRspamd(action = "") {
 					+ ruleMet(rule) })),
 			el("span", { className: "dns-chip mail-state " + (!rule.on ? "unknown" : rule.action === "block" ? "missing" : "warn"), textContent: !rule.on ? "Off" : rule.action === "block" ? "Blocking" : "Watching" }),
 			el("span", { className: "rspamd-rule-actions" },
+				...ruleShow(rule),
 				tonedButton("Edit…", "pencil", "gray", () => editRule(rule)),
 				tonedButton("Delete", "trash", "red", () => deleteRule(rule)))))
 			: [el("p", { className: "muted mail-none", textContent: "No rules yet. A new rule watches only, until you see it marks the right messages." })]));
 	}
-	// How many of the latest messages a rule met, said under it: what a rule watching only would have refused
+	// What a rule did with the messages in the list, said under it: how many it counted, and of them how many it refused
+	// (or would have, watching only)
+	const ruleTouched = (item, id) => (item.rules || []).some((hit) => hit.id === id) || (item.rule_counts || []).some((count) => count.id === id);
+	const ruleMetCount = (rule) => rows.filter((row) => ruleTouched(row.item, rule.id)).length;
 	function ruleMet(rule) {
-		const met = found.history.filter((item) => (item.rules || []).some((hit) => hit.id === rule.id)).length;
-		return met ? ` · ${rule.action === "block" && rule.on ? "refused" : "would have refused"} ${met} of the latest messages (open one to see)` : " · none of the latest messages met it";
+		const counted = ruleMetCount(rule);
+		const met = rows.filter((row) => (row.item.rules || []).some((hit) => hit.id === rule.id)).length;
+		if (!counted) return " · it has counted none of the messages below";
+		return ` · counted ${counted} of the messages below, ${met ? `${rule.action === "block" && rule.on ? "refused" : "would have refused"} ${met}` : "refused none yet"}`;
+	}
+	// Show: the list down to the messages the rule met, and Show all back; only where it met any
+	function ruleShow(rule) {
+		if (shownRule === rule.id) return [tonedButton("Show all", "x", "gray", () => showRule(""))];
+		return ruleMetCount(rule) ? [tonedButton("Show", "eye", "blue", () => showRule(rule.id))] : [];
+	}
+	function showRule(id) {
+		shownRule = id;
+		drawRules();
+		applyRspamdFilter();
+		if (id) historyBox.scrollIntoView({ behavior: "smooth", block: "start" });
 	}
 	async function saveRules(rules) {
 		drawVisitors(await api("/api/mail/rspamd/rules", { json: { rules } }));
@@ -20268,6 +20487,8 @@ async function showRspamd(action = "") {
 			searched = found.searched || found.history.length;
 		}
 		rows = shownHistory.map(makeRow);
+		if (visitorState) drawRules();
+		fitSenders(list, rows);
 		list.replaceChildren(...(rows.length || action ? [...rows, none] : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })]));
 		applyRspamdFilter();
 	}
@@ -20280,15 +20501,15 @@ async function showRspamd(action = "") {
 		const words = searchWords(filter.value);
 		let shown = 0;
 		rows.forEach((row) => {
-			row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word));
+			row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word)) || Boolean(shownRule && !ruleTouched(row.item, shownRule));
 			if (!row.hidden) shown += 1;
 		});
 		filterBox.hidden = !rows.length;
 		// One action: how many it did so of all Rspamd keeps; else of the latest
-		shownCount.textContent = shownAction ? `${shown} of the ${searched} kept` : shown === rows.length ? String(rows.length) : `${shown} of ${rows.length}`;
+		shownCount.textContent = shownRule ? `${shown} counted by the rule` : shownAction ? `${shown} of the ${searched} kept` : shown === rows.length ? String(rows.length) : `${shown} of ${rows.length}`;
 		none.hidden = shown > 0 || (!shownAction && !rows.length);
 		const since = found.actions[shownAction] || 0;
-		none.textContent = !shownAction ? "No message matches."
+		none.textContent = shownRule ? "The rule counted none of these messages." : !shownAction ? "No message matches."
 			: rows.length ? `None of its ${rows.length} matches those words.`
 			: `None of the ${searched} messages Rspamd keeps was ${shownAction}: the ${since} since it started are older than those.`;
 	}
@@ -20298,6 +20519,7 @@ async function showRspamd(action = "") {
 			el("small", { textContent: "Newest first: open one for what weighed most" }), shownCount),
 		filterBox,
 		list);
+	fitSenders(list, rows);
 	list.replaceChildren(...(rows.length ? [...rows, none] : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })]));
 	filterBox.hidden = !rows.length;
 	$("#mail-panel").replaceChildren(mailServerBar("rspamd"), head, bar, rulesBox, blockedBox, historyBox);
@@ -24939,13 +25161,17 @@ function packageLine(item, servers, following) {
 	if (item.newSites === null || item.auto === null) rows.push(toolRow(item.newSites === null ? "New Umbraco sites" : "Auto update", differs, { on: false }));
 	if (!fixed && item.auto !== false) rows.push(autoPackageRow(item, following.last, there));
 	// Given a new version by Auto update, and not published since
-	if (item.waiting.length) rows.push(toolRow("To publish", "Their project is changed, what runs is not yet"), packageSites(item.waiting.map((site) => ({ ...site, note: !site.to ? `${site.from} removed` : site.from ? `${site.from} → ${site.to}` : `${site.to} added` })), servers));
+	// Each site once: one waiting for a publish is here, with what runs and what its project has, and not again below
+	const waits = new Set(item.waiting.map((site) => `${site.server || ""} ${site.site}`));
+	const settled = (sites) => sites.filter((site) => !waits.has(`${site.server || ""} ${site.site}`));
+	if (item.waiting.length) rows.push(toolRow("To publish", "What runs → what its project has, once it is published"), packageSites(item.waiting.map((site) => ({ ...site, note: !site.to ? `${site.from} removed` : site.from ? `${site.from} → ${site.to}` : `${site.to} added` })), servers));
 	// The sites that have it, with the button that takes it out of them (Harbor's own stays); those without are under Not installed, with Add to sites…
 	const having = item.uses.filter((use) => !use.locked), shutUses = item.uses.length - having.length;
-	if (item.uses.length) rows.push(toolRow("Installed", [`On ${count(item.uses.length)}`, shutUses ? `${shutUses} locked` : ""].filter(Boolean).join(" · "), { full: true,
+	if (item.uses.length) rows.push(toolRow("Installed", [`On ${count(item.uses.length)}`, item.waiting.length ? `${item.waiting.length} of them to publish, above` : "", shutUses ? `${shutUses} locked` : ""].filter(Boolean).join(" · "), { full: true,
 		action: having.length && !fixed ? Object.assign(tonedButton("Remove from sites…", "trash", "red", () => removeFromSites(item, having, servers)), { title: "Out of the projects of the sites you choose, or of them all" }) : null }));
 	for (const version of item.versions) {
-		const row = toolRow(version.version, packageFacts(version) || "Any site");
+		const shown = settled(version.sites), waiting = version.sites.length - shown.length;
+		const row = toolRow(version.version, [packageFacts(version) || "Any site", waiting ? `${count(waiting)} to publish, above` : ""].filter(Boolean).join(" · "));
 		row.classList.add("package-version-line");
 		const actions = el("span", { className: "tool-row-actions" });
 		if (version.with_harbor) actions.append(badge("Current", "package-with-harbor", "This version comes with the Harbor installed, so it stays"));
@@ -24955,12 +25181,12 @@ function packageLine(item, servers, following) {
 		// One a site is built with, or that comes with Harbor, cannot go: no button for it
 		if (!version.with_harbor && !version.sites.length) actions.append(tonedButton("Delete", "trash", "red", () => deletePackage(item, version)));
 		if (actions.childElementCount) row.append(actions);
-		rows.push(row, ...(version.sites.length ? [packageSites(version.sites, servers)] : []));
+		rows.push(row, ...(shown.length ? [packageSites(shown, servers)] : []));
 	}
 	const actions = [];
 	let usesRow = null;
 	if (!uploaded) {
-		if (item.uses.length) rows.push(usesRow = packageSites(item.uses.map((use) => ({ ...use, note: use.version })), servers));
+		if (settled(item.uses).length) rows.push(usesRow = packageSites(settled(item.uses).map((use) => ({ ...use, note: use.version })), servers));
 		const missing = servers.filter((server) => !there.includes(server));
 		if (missing.length) actions.push(copyToButton(missing, "Not chosen on",
 			() => packagesDo(missing, (server) => api(viaPath(server, packagePath(item.name)), { method: "PUT", json: { online: true, new_sites: item.newSites !== false, auto: item.auto === true } }))));
@@ -25015,7 +25241,7 @@ function packageLine(item, servers, following) {
 	() => ({ sites: [], known: false, held: [], lacking: [], lackingKnown: false })))).then((found) => {
 		if (!fixed) behind(found.flatMap((each) => each.sites), found.every((each) => each.known));
 		const held = found.flatMap((each) => each.held);
-		if (usesRow && held.length) usesRow.replaceWith(usesRow = packageSites(item.uses.map((use) => {
+		if (usesRow && held.length) usesRow.replaceWith(usesRow = packageSites(settled(item.uses).map((use) => {
 			const why = held.find((site) => site.site === use.site && site.server === use.server);
 			return { ...use, note: use.version + (why ? ` · ${heldBack(why)}` : "") };
 		}), servers));

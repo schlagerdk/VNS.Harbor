@@ -1041,6 +1041,15 @@ def rspamd_visitor(symbols):
 		return ""
 
 
+def rspamd_visitor_key(ip):
+	"""The visitor as Harbor blocks and counts it: an IPv4 address as it is, an IPv6 one as its /64 (its own addresses
+	change by themselves within it)"""
+	if not ip:
+		return ""
+	found = ipaddress.ip_address(ip)
+	return ip if found.version == 4 else str(ipaddress.ip_network(f"{ip}/64", strict=False))
+
+
 def rspamd_rules(symbols):
 	"""Harbor's rules that a message met: [{"id", "action"}], block (it was refused) or watch (it would have been)"""
 	found = []
@@ -1049,6 +1058,24 @@ def rspamd_rules(symbols):
 		for option in options if isinstance(options, list) else []:
 			if re.fullmatch(r"[a-z0-9-]{1,32}", str(option)):
 				found.append({"id": str(option), "action": action})
+	# Refused as the visitor was blocked by a rule before: that rule's block too
+	blocked = symbols.get("VNS_VISITOR_BLOCKED")
+	for option in (blocked.get("options") if isinstance(blocked, dict) and isinstance(blocked.get("options"), list) else []):
+		match = re.fullmatch(r"rule ([a-z0-9-]{1,32})", str(option))
+		if match and not any(each["id"] == match.group(1) for each in found):
+			found.append({"id": match.group(1), "action": "block"})
+	return found
+
+
+def rspamd_rule_counts(symbols):
+	"""Harbor's rules that counted a message, and how far: [{"id", "n", "count", "series"}] (VNS_RULE_COUNT; series,
+	the same message or visitor counted again, from module 5)"""
+	found = []
+	counted = symbols.get("VNS_RULE_COUNT")
+	for option in (counted.get("options") if isinstance(counted, dict) and isinstance(counted.get("options"), list) else []):
+		match = re.fullmatch(r"([a-z0-9-]{1,32}):(\d{1,7})/(\d{1,4})(?::([0-9a-f]{8}))?", str(option))
+		if match:
+			found.append({"id": match.group(1), "n": int(match.group(2)), "count": int(match.group(3)), "series": match.group(4) or ""})
 	return found
 
 
@@ -1074,8 +1101,8 @@ def rspamd(settings, count=100, opener=None, action=None):
 		                "score": round(float(item.get("score") or 0), 2), "required": round(float(item.get("required_score") or 0), 2),
 		                "from": str(item.get("sender_mime") or item.get("sender_smtp") or ""), "to": rcpt if isinstance(rcpt, list) else [str(rcpt)],
 		                "subject": rspamd_subject(item.get("subject")), "ip": str(item.get("ip") or ""), "user": str(item.get("user") or ""),
-		                "size": int(item.get("size") or 0), "visitor_ip": rspamd_visitor(symbols),
-		                "visitor_blocked": "VNS_VISITOR_BLOCKED" in symbols or "VNS_RULE_BLOCKED" in symbols, "rules": rspamd_rules(symbols),
+		                "size": int(item.get("size") or 0), "visitor_ip": rspamd_visitor(symbols), "visitor_key": rspamd_visitor_key(rspamd_visitor(symbols)),
+		                "visitor_blocked": "VNS_VISITOR_BLOCKED" in symbols or "VNS_RULE_BLOCKED" in symbols, "rules": rspamd_rules(symbols), "rule_counts": rspamd_rule_counts(symbols), "newsletter": "VNS_NEWSLETTER" in symbols,
 		                "symbols": [symbol for symbol in weighed if symbol["score"]][:8]})
 	searched = len(history)
 	kept = {name: sum(1 for item in history if item["action"] == name) for name in RSPAMD_ACTIONS}

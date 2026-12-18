@@ -875,11 +875,16 @@ VISITOR_RULES_MAP = f"{MAILCOW}/data/conf/rspamd/custom/vns_visitor_rules.json"
 VISITOR_RULES_IN_RSPAMD = "/etc/rspamd/custom/vns_visitor_rules.json"
 VISITOR_RULE_BLOCKED = "VNS_RULE_BLOCKED"
 VISITOR_RULE_WATCH = "VNS_RULE_WATCH"
+VISITOR_RULE_COUNT = "VNS_RULE_COUNT"
+VISITOR_NEWSLETTER = "VNS_NEWSLETTER"
+# The module's own version, one up each time what it does changes: a Harbor with an older one (not updated yet)
+# never writes its own over a newer, nor calls the newer one out of date
+VISITOR_IP_VERSION = 6
 # The module itself, kept beside this file and written to the mail server with its names and paths filled in
 VISITOR_IP_LUA = (Path(__file__).with_name("vns_visitor_ip.lua").read_text()
                   .replace("@@BLOCKED_MAP@@", VISITOR_BLOCKED_IN_RSPAMD).replace("@@RULES_MAP@@", VISITOR_RULES_IN_RSPAMD)
                   .replace("@@BLOCKED_SYMBOL@@", VISITOR_BLOCKED_SYMBOL).replace("@@RULE_BLOCKED@@", VISITOR_RULE_BLOCKED)
-                  .replace("@@RULE_WATCH@@", VISITOR_RULE_WATCH).replace("@@SYMBOL@@", VISITOR_IP_SYMBOL).replace("@@SCORE@@", VISITOR_BLOCKED_SCORE))
+                  .replace("@@RULE_WATCH@@", VISITOR_RULE_WATCH).replace("@@RULE_COUNT@@", VISITOR_RULE_COUNT).replace("@@NEWSLETTER@@", VISITOR_NEWSLETTER).replace("@@SYMBOL@@", VISITOR_IP_SYMBOL).replace("@@SCORE@@", VISITOR_BLOCKED_SCORE).replace("@@VERSION@@", str(VISITOR_IP_VERSION)))
 
 
 def with_visitor_section(text, on=True):
@@ -904,8 +909,16 @@ def visitor_ip(system, name):
     entry = _entry(system, name)
     # The four files in one call over SSH: Mail's Rspamd page waits on this before it is drawn
     text, conf, blocked, rules = _read_many(system, entry, (VISITOR_IP_FILE, VISITOR_IP_CONF, VISITOR_BLOCKED_MAP, VISITOR_RULES_MAP))
-    return {"on": bool(text.strip()), "current": text == VISITOR_IP_LUA and VISITOR_IP_SECTION in conf, "module": text,
+    version = module_version(text)
+    return {"on": bool(text.strip()), "current": (text == VISITOR_IP_LUA or version > VISITOR_IP_VERSION) and VISITOR_IP_SECTION in conf,
+            "version": version, "ours": VISITOR_IP_VERSION, "newer": version > VISITOR_IP_VERSION, "module": text,
             "blocked": blocked_in(blocked), "auto": auto_blocked(system, entry) if text.strip() else [], "rules": rules_in(rules)}
+
+
+def module_version(text):
+    """The version the module on the mail server says it is (0: none, or one from before versions)"""
+    found = re.search(r"(?m)^-- VNS Harbor module version (\d+)$", text or "")
+    return int(found[1]) if found else 0
 
 
 READ_MARK = "@@harbor-file@@"
@@ -1010,11 +1023,19 @@ def auto_blocked(system, entry):
 
 
 def clean_visitor(text):
-    """A visitor's address as Harbor blocks it (one address, IPv4 or IPv6); ValueError for anything else"""
-    ip = ipaddress.ip_address(str(text or "").strip())
+    """A visitor as Harbor blocks and counts it: an IPv4 address as it is, an IPv6 one as its /64 (the line a home or
+    an office has, whose own addresses change by themselves within it); ValueError for anything else"""
+    text = str(text or "").strip()
+    if "/" in text:
+        network = ipaddress.ip_network(text, strict=False)
+        if network.prefixlen != (32 if network.version == 4 else 64):
+            raise ValueError(f"{text} is not a visitor: an IPv4 address, or an IPv6 /64.")
+        ip = network.network_address
+    else:
+        ip = ipaddress.ip_address(text)
     if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
         raise ValueError(f"{ip} is not a visitor's address.")
-    return str(ip)
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network(f"{ip}/64", strict=False))
 
 
 def blocked_in(text):
@@ -1066,6 +1087,8 @@ def set_visitor_ip(system, name, on=True, planned=True):
     if not _read(system, entry, f"{MAILCOW}/mailcow.conf"):
         raise Stop(f"{name} has no mailcow ({MAILCOW}/mailcow.conf).")
     path, conf = shlex.quote(VISITOR_IP_FILE), shlex.quote(VISITOR_IP_CONF)
+    if on and module_version(_read(system, entry, VISITOR_IP_FILE)) > VISITOR_IP_VERSION:
+        raise Stop(f"The module on {name} is newer than this Harbor's: update Harbor here before you install it from here.")
     step = system.step if planned else system.say
     if planned:
         system.plan([f"Write the module on {name}" if on else f"Take the module away on {name}", "Check Rspamd's configuration", "Restart rspamd"])

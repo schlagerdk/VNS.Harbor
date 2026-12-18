@@ -65,6 +65,35 @@ function end(t, code) { t.exited = true; t.exitCode = code; finishTask(t, code, 
 		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
+	def test_several_servers_are_one_window(self):
+		"""Multi action over two servers opened a window a server, one after the other (1.6.36): they are one window,
+		each server's steps under its name, that stays until both have ended and closes by itself when both went well"""
+		self.run_windows("""
+globalThis.el = () => ({});
+const group = { tasks: [] };
+function startIn(id) {
+	const t = { id, pane: {}, taskState: "running", autoClose: true, group, where: id, steps: [], remove() { delete terminals[id]; } };
+	group.tasks.push(t);
+	terminals[id] = t;
+	showTaskWindow(t);
+	return t;
+}
+const a = startIn("a"), b = startIn("b");
+assert.strictEqual(taskShown, a, "the second joins the first one's window");
+assert.ok(!b.windowWaits, "and does not wait for a window of its own");
+end(b, 0); tick();
+assert.ok(taskDialog.open && taskShown === a, "open while one still runs");
+end(a, 0); tick();
+assert.ok(!taskDialog.open && !taskShown, "both went well: closed by itself");
+assert.deepStrictEqual(Object.keys(terminals), []);
+// One that fails: its output shown in the same window, which stays
+const c = startIn("c"), d = startIn("d");
+end(d, 1); tick();
+assert.ok(taskShown === c && group.output === d && c.outputOpen, "the failed one's output, in the one window");
+end(c, 0); tick();
+assert.ok(taskDialog.open, "stays to be read");
+""")
+
 	def test_the_window_stays_until_every_servers_task_is_done(self):
 		"""Multi action over several servers is a task a server: the window closed as the last one started went well,
 		with the first still running"""

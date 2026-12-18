@@ -15,7 +15,8 @@ class StoppedStepTests(unittest.TestCase):
 		for name in ("function reachedStep(", "function stoppedStep("):
 			start = source.index(name)
 			parts.append(source[start:source.index("\n}\n", start) + 3] if "\n" in source[start:source.index("}", start) + 1] else source[start:source.index("\n", start) + 1])
-		render = source[source.index("function renderTask("):]
+		# The window's steps are drawn by taskStepItems (each server's of a group too, 1.6.36)
+		render = source[source.index("function taskStepItems("):]
 		render = render[:render.index("\n}\n")]
 		self.assertIn("stopped?.said === index ? ", render.replace("if (stopped?.said === index) return null", "stopped?.said === index ? "))
 		self.assertIn("stopped?.at === index ? [stopped.why]", render)

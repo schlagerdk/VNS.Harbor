@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.36] - Unreleased
+
+### Changed
+- Multi action over several servers is one window: each server's steps under its name with its own state, and the output of the server chosen over it. It stays while any runs, shows the output of one that failed, and closes by itself when all went well. It was a window a server, one after the other.
+- Mail → Rspamd: a visitor with an IPv6 address is blocked and counted by its /64, the line a home or an office has, whose own addresses change by themselves within it; one address alone was blocked before. Its chip shows the address shortened (all of it in its title), and each visitor has a Copy button beside its block button, which says what it blocks: Block IP, or Block /64 for an IPv6 line.
+- Mail → Rspamd: a newsletter (a message with List-Unsubscribe, as every list mail has it) is neither counted by Harbor's rules nor refused for its visitor: sent by an editor, every one of its messages names the editor. Its visitor is still shown, with a Newsletter chip (module version 6).
+- Mail → Rspamd: Harbor's Rspamd module (version 5) says on each message which rule counted it, how far (the 2nd time) and in which series (the same message or visitor again), every one after its count too, and counts the same message also where it names no visitor, from the networks mailcow relays for (not its mailbox users' mail). In the list such a message has a bar at its left (red where a rule refused it, amber where one only watched, grey where one counted it again, and the first of such a series: a message sent once is not marked), the time as a chip (2nd, 3rd) beside its size (only for the rules there are now: one deleted since marks nothing), its counts when opened, and Show on the rule shows only those. Every refused message has the red bar too, by a rule or by what Rspamd weighed.
+
+### Fixed
+- Mail → Rspamd: Harbor's module on the mail server has a version, so a Harbor not updated yet says Module installed (newer) of a newer one instead of Module out of date, and never writes its own older one over it.
+- Mail → Rspamd: from → to is a line of its own under the subject, all of it, wrapped where it is long; with the Block column beside the list it was cut off after a few letters. The server, size and visitor are under it, the server's column as wide as the longest server shown and the size right after it. The subject has the row's whole width (the arrow at its right, Block on the line of the chips under it), on a phone too, where it takes up to two lines. A click on the visitor's chip copies its whole address, in place of a Copy button that looked as if it copied the whole message. Block IP and Unblock IP ask first.
+- A hover rule on Rspamd's messages without :not(:disabled…) failed the tests on GitHub (1.6.35).
+- Settings, Packages: a site waiting for a publish was under To publish and again under Installed (or under its version), so every site was there twice with two versions that seemed to differ. It is now only under To publish, as what runs → what its project has, and Installed and each version say how many of theirs wait there.
+
 ## [1.6.35] - 2026-12-18
 
 ### Added

@@ -18,7 +18,7 @@ class ActionToneTests(unittest.TestCase):
 		labels = {
 			# Settings changed are gray for now, as what is secondary (purple tried as too many colours on a page)
 			"gray": ["Back", "Cancel", "Copy link", "Edit…", "Edit service", "Change bindings…", "Rename…", "Sync setup…", "Settings…", "Set",
-				"Umbraco access…", "Change environment"],
+				"Umbraco access…", "Change environment", "Show all"],
 			"red": ["Delete site…", "Remove environment", "Stop", "Clear logs", "Reset", "Turn off", "Purge cache…", "Cancel move…", "Block"],
 			"orange": ["Restart", "Restart Apache", "Switch over…", "Take over…"],
 			"amber": ["Lock", "Lock site"],
@@ -26,7 +26,7 @@ class ActionToneTests(unittest.TestCase):
 			# Moves or copies data: purple (pink before)
 			"purple": ["Sync", "Sync settings…", "Copy", "Copy all 3", "Copy site", "Import…", "Export…", "Migrate…", "Convert…", "Upload", "Restore…", "Roll back…", "Backup"],
 			"green": ["Publish", "Publish all", "Add", "New file", "Install SQL tools", "Start", "Save", "Set up", "Unlock", "Unblock", "Issue certificate", "Turn on"],
-			"blue": ["Shell", "Files", "Changes", "Logs", "Error logs", "Open", "Manage", "Download", "See usage", "SQL Server…", "Refresh domains", "Tools…", "Server tools…"],
+			"blue": ["Shell", "Files", "Changes", "Logs", "Error logs", "Open", "Manage", "Download", "See usage", "SQL Server…", "Refresh domains", "Tools…", "Server tools…", "Show"],
 		}
 		harness = "%s\nconst labels = %s;\nconsole.log(JSON.stringify(Object.fromEntries(Object.entries(labels).map(([tone, list]) => [tone, list.map((label) => toneFor(label, \"none\"))]))));" % (table, json.dumps(labels))
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
