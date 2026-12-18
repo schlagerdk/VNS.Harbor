@@ -7,6 +7,9 @@ All notable changes to VNS Harbor are listed here, newest first.
 ### Fixed
 - DNS: a domain Cloudflare has marked moved no longer makes Harbor read every Cloudflare domain again each two minutes, as if it waited for its name servers. They are read every 15 minutes, as when every domain is active.
 - DNS: a domain that is not in use names the name servers Cloudflare saw at its registry when it marked it moved, when its registry does not answer.
+- Sync: a single destination takes the whole width, its state goes onto a line of its own where it does not fit beside the time (Changes not synced went past the card's edge), and What differs has its count as a pill of its own, spaced from its label.
+- Settings, Convert DB, Export Site, Changes and Umbraco access on a phone: Lock site alone stays at the right of the site's name at its own size, not a line across the card, and beside Exclude… or Export… the two are one height. In Changes, a site's size and its On | Off have a line of their own, with its buttons sharing the line under it (Lock site stood alone on a line under the rest). Each environment of a site with several has its address on a line of its own, in full (it was cut to a few letters), its kind under it with its engine or state at the right, and one under the main site has them in line with its address. A site's single environment has Umbraco access… across its width, as in the box of several.
+- Health, Sites on a phone: the search and Most memory | Most CPU each on a line of their own (Most CPU went past the card's edge), and the four numbers two by two, so what they mean is read in full.
 
 ## [1.6.30] - 2026-12-17
 

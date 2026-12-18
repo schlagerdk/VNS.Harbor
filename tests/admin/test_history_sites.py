@@ -378,7 +378,7 @@ console.log(JSON.stringify([rung, filter.value, changesChip, went, unfolded, cha
 		calls = source[source.index("const excludeCalls = "):source.index("function changesExcludeFile(")]
 		self.assertIn('{ method: "PUT", json: { site, excludes: lines }', calls)
 		# And in Settings, Changes, on each site that is on: here, and the same list sent to its environments on other servers
-		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), clearAll, total, onOff(", source)
+		self.assertIn("...(siteOn ? [settingsExclude(item)] : []), clearAll, changesState(total, onOff(", source)
 		self.assertIn("await onRemotes(item, ({ env, via }) => excludeCalls(via, env.folder).save(kept));", source)
 		# Harbor's own list shown beside it (uSync/, umbraco/Data/, *.pdf …), folded, only to look at; commas split too
 		self.assertIn("return jsonify(excludes=site_history.site_excludes(site), system=site_history.system_excludes(os.path.join(WEB_ROOT, site)))", (ROOT / "admin/app.py").read_text())

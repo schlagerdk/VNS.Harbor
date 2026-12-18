@@ -142,7 +142,7 @@ console.log(JSON.stringify([...found, site(open), env(alone, test)]));
 		changes = body(APP_JS.read_text(), "async function openChangesSettings(")
 		self.assertIn("...(held ? [...heldCount(", changes)
 		self.assertIn("end.prepend(...heldCount(changedThere));", changes)
-		self.assertIn("...(heldAny(listed) ? [total, onOff(siteOn, `Changes of ${item.site}`, null)] : [", changes)
+		self.assertIn("...(heldAny(listed) ? [changesState(total, onOff(siteOn, `Changes of ${item.site}`, null))]", changes)
 
 	def test_a_locked_site_is_exported_without_being_deleted(self):
 		"""A customer moving away is given theirs while it is locked: Export… stays, its deletion waits until it is unlocked"""

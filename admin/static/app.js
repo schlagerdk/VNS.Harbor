@@ -13617,7 +13617,9 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 		const heldEnv = (listed, key) => Boolean(listed?.locked || listed?.env_locks?.[key]);
 		// How many files are changed there, only said: its Changes opens once it is unlocked
 		const heldCount = (count) => count > 0 ? [el("span", { className: "changes-held", title: `${count} ${count === 1 ? "file" : "files"} changed: unlock it to open its Changes` }, svgIcon("history"), "Changes", el("span", { className: "count changes-count", textContent: String(count) }))] : [];
-		const heldAny = (listed) => Boolean(listed?.locked || Object.keys(listed?.env_locks || {}).length);
+		// A site's size of history and its On | Off in Settings, Changes, as one: side by side in its head, a line on a phone
+const changesState = (total, toggle) => el("span", { className: "changes-state" }, total, toggle);
+const heldAny = (listed) => Boolean(listed?.locked || Object.keys(listed?.env_locks || {}).length);
 		const siteOff = async (item) => heldAny(listedSite(item.site, server)) ? null : api(viaPath(server, "/api/history-sites"), { method: "PUT", json: { site: item.site, on: false } });
 		const setOn = async (item, on, folder = null) => {
 			const what = folder ? `${item.site} · ${folder.name}` : item.site;
@@ -13885,8 +13887,10 @@ async function openChangesSettings(server = "", list = $("#server-changes-list")
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
 					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []),
-					// What its histories take together, beside the site's own On | Off
-					el("span", { className: "export-site-action" }, ...(heldAny(listed) ? [total, onOff(siteOn, `Changes of ${item.site}`, null)] : [...(siteOn ? [settingsExclude(item)] : []), clearAll, total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value))]), ...listedSiteLock(listed, redraw))),
+					// What its histories take together, beside the site's own On | Off: the two one part, a line of their own
+					// on a phone with the buttons sharing the line under it
+					el("span", { className: "export-site-action" }, ...(heldAny(listed) ? [changesState(total, onOff(siteOn, `Changes of ${item.site}`, null))]
+						: [...(siteOn ? [settingsExclude(item)] : []), clearAll, changesState(total, onOff(siteOn, `Changes of ${item.site}`, (value) => setOn(item, value)))]), ...listedSiteLock(listed, redraw))),
 				el("ul", { className: "convert-rows" }, ...entries.map(row)));
 			// "changes" finds those with something changed, here or in an environment on another server
 			const changed = entries.some(({ env, folder }) => (folder && item.on && folder.on && folder.changed > 0) || (env?.mode === "remote" && env.changes > 0));

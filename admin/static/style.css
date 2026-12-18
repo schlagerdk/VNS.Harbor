@@ -1460,13 +1460,16 @@ dialog label.type-card.needs-server:hover:not(:where(:disabled, .disabled, .off)
 .sync-options { display: block; margin-bottom: 4px; }
 .sync-options legend { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .sync-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* A single destination takes the whole width: half of it left room for less than its status */
+.sync-choice:only-child { grid-column: 1 / -1; }
 .sync-choice { min-height: 68px; }
 .sync-choice .tc-sub { overflow-wrap: anywhere; }
 .sync-choice.env-all { --env-tone: var(--green); grid-column: 1 / -1; min-height: 0; }
 .sync-chips { display: flex; gap: 6px; margin-top: 6px; }
 /* Each destination's last syncs, as the dashboard in Umbraco shows them */
 .sync-status { display: grid; gap: 3px; margin-top: 8px; font-size: 12px; }
-.sync-status-row { display: flex; align-items: center; gap: 8px; }
+/* A pill that does not fit beside the time goes onto a line of its own, never past the card's edge */
+.sync-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .sync-status-kind { min-width: 56px; color: var(--text); font-weight: 600; }
 .sync-status-when { color: var(--muted); white-space: nowrap; }
 .sync-status-pill { margin-left: auto; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
@@ -1477,6 +1480,10 @@ dialog label.type-card.needs-server:hover:not(:where(:disabled, .disabled, .off)
 .sync-choice.up-to-date, .sync-choice.settings-behind { opacity: .6; cursor: not-allowed; }
 /* What differs: what a sync would change there, opened from the card */
 .sync-status-row.diff { margin-top: 6px; }
+/* Its icon, label and count spaced as the other toned buttons, the count a pill of its own inside the border */
+.sync-diff-button { display: inline-flex; align-items: center; gap: 6px; }
+.sync-diff-button .ico { width: 14px; height: 14px; margin: 0; }
+.sync-diff-button .count { min-width: 18px; margin-left: 2px; padding: 0 6px; border-radius: 999px; background: rgba(88, 166, 255, .2); color: var(--text); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
 /* While it is asked: a spinner in the button's place, as high as it, so the card keeps its height */
 .sync-status.loading .diff { min-height: 26px; color: var(--muted); }
 .sync-status.loading .activity-spinner { flex: none; box-sizing: border-box; }
@@ -4119,11 +4126,13 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.convert-row > span:empty { display: none; }
 	.convert-row { row-gap: 6px; }
 	button.env-padlock { position: static; }
-	/* Changes and Umbraco access: an environment's address on a line of its own, in full, then its kind with its state */
-	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px; }
-	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-unit { flex: 1 1 100%; }
-	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-env { flex: 1 1 auto; justify-content: flex-start; text-align: left; }
-	:is(#server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) .convert-unit-name { overflow-wrap: anywhere; white-space: normal; }
+	/* Settings' four lists of sites: an environment's address on a line of its own, in full (beside its kind it was cut to a few
+	   letters), then its kind with its state or engine at the right, and what it says under them */
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px; }
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-unit { flex: 1 1 100%; }
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-env { flex: 1 1 auto; justify-content: flex-start; text-align: left; }
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) .convert-unit-name { overflow-wrap: anywhere; white-space: normal; }
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > :is(.convert-detail, .convert-note, .convert-end, .convert-kept-toggle, button:last-child) { flex: 1 1 100%; }
 	/* Then what its history takes with its On | Off at the right (it went past the edge, cut off), and its buttons sharing a line */
 	#server-changes-list .convert-end { display: contents; }
 	#server-changes-list .convert-entry:not(:only-child) > .convert-row > .convert-detail { flex: 1 1 60%; }
@@ -4140,10 +4149,20 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.convert-group-head { flex-wrap: wrap; row-gap: 10px; }
 	.convert-group-head .convert-site-link { flex: 0 1 auto; }
 	.convert-group-head .export-site-action { flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; }
-	.convert-group-head .export-site-action > button { flex: 1 1 0; justify-content: center; }
-	/* A site with environments: what they take together and its On | Off first, its buttons under them */
-	.convert-group:has(.convert-entry:nth-child(2)) .export-site-action > .changes-total { order: -2; flex: 1 1 60%; }
-	.convert-group:has(.convert-entry:nth-child(2)) .export-site-action > .changes-toggle { order: -1; margin-left: auto; }
+	/* Its buttons sharing a line at one height (Exclude… stood lower than Lock site beside it) */
+	.convert-group-head .export-site-action > button { flex: 1 1 0; align-self: stretch; justify-content: center; }
+	/* Its lock alone (Umbraco access, Convert DB): it stays at the right of the name, its own size, not a line of its own */
+	.convert-group-head .export-site-action:has(> :is(.lock-site, .lock-toggle):only-child) { flex: none; margin-left: auto; }
+	.convert-group-head .export-site-action > :is(.lock-site, .lock-toggle):only-child { flex: none; min-width: 0; }
+	/* One environment: Umbraco access… across the line under the name, as it is in the box of several */
+	#server-umbraco-list .convert-group > .convert-rows > .convert-entry:only-child > .convert-row > .convert-end { flex: 1 1 100%; }
+	/* An environment under the main site: what follows its address in line with it, past the arrow */
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row:has(> .convert-unit > .ico) { padding-left: 38px; }
+	:is(#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list) .convert-entry:not(:only-child) > .convert-row > .convert-unit:has(> .ico) { margin-left: -26px; }
+	/* Changes: what its histories take (with several environments) and its On | Off on a line first, at the right, its
+	   buttons sharing the line under them (Lock site went onto a line of its own) */
+	.export-site-action > .changes-state { display: flex; order: -1; flex: 1 1 100%; align-items: center; gap: 10px; min-width: 0; }
+	.export-site-action > .changes-state > .changes-toggle { margin-left: auto; }
 	.convert-card .tool-title small { white-space: normal; }
 }
 /* Health: the server now (a tile per measure), its charts over the last day or week, and its OS updates */
@@ -4271,6 +4290,15 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 	.health-site { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
 	.health-site-name, .health-site-hours { grid-column: 1 / -1; }
 	.health-site-columns { display: none; }
+}
+/* On a phone: the search on a line of its own and the order under it, its two halves sharing the width (Most CPU went past
+   the card's edge), and the four numbers two by two, so what they mean is read in full */
+@media (max-width: 600px) {
+	.health-site-toolbar { flex-wrap: wrap; }
+	.health-site-toolbar .health-site-filter { flex: 1 1 100%; min-width: 0; }
+	.health-site-toolbar .health-range { flex: 1 1 100%; }
+	.health-site-toolbar .health-range > .crontab-seg { flex: 1 1 0; justify-content: center; }
+	.health-site { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* An environment's memory and CPU on its card */
 .meta .meta-apart { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .06); }
@@ -6496,6 +6524,8 @@ dialog.changes-dialog menu { margin-top: 12px; }
 .changes-toggle:has(button:disabled) { opacity: .55; }
 .changes-toggle button:disabled { opacity: 1; cursor: default; }
 .convert-row > .convert-end > .changes-button[hidden] { display: none; }
+/* Its size and On | Off side by side in the site's head, as if they stood there alone */
+.changes-state { display: contents; }
 .changes-total { font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .changes-group-off .convert-rows, .convert-entry.changes-off > .convert-row > :not(.convert-end) { opacity: .55; }
 .changes-state { font-size: 12.5px; font-weight: 600; white-space: nowrap; color: var(--muted); }
