@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.34] - Unreleased
+
+### Fixed
+- Tests: the page's code that keeps Needs attention from moving what is under the pointer stands where no test lifts the code around it to run on its own (1.6.33's tests failed on GitHub).
+
 ## [1.6.33] - 2026-12-18
 
 ### Fixed

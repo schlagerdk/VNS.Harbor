@@ -18,7 +18,7 @@ def part(text, start, end):
 class LateShiftTests(unittest.TestCase):
 	def test_what_comes_late_never_moves_what_is_aimed_at(self):
 		text = APP_JS.read_text()
-		code = part(text, "const LATE_QUIET =", "// ---- Needs attention on the overview")
+		code = part(text, "const LATE_QUIET =", "// What waits on the part open, above its cards")
 		harness = r"""
 const assert = require("node:assert/strict");
 let now = 10000;
