@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.39] - Unreleased
+## [1.6.39] - 2026-12-18
 
 ### Changed
 - Health: the memory bar shows the page cache after what programs use, in the same colour but faint, so the two together reach as far as Proxmox's figure (it counts the cache as used); the figure stays what programs use.
