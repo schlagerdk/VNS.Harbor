@@ -20299,10 +20299,10 @@ async function showRspamd(action = "") {
 		const cell = row.querySelector(":scope > .rspamd-block");
 		const ip = cell.dataset.visitor;
 		const blocked = Boolean(visitors?.has(ip));
-		// What it blocks, said on it: the address, or an IPv6 one's /64 (the line whose own addresses change within it)
-		const what = ip.includes("/") ? "/64" : "IP";
-		const act = blocked ? tonedButton(`Unblock ${what}`, "undo", "green", () => setVisitorBlocked(ip, false))
-			: tonedButton(`Block ${what}`, "ban", "red", () => setVisitorBlocked(ip, true));
+		// Block IP for IPv4 and IPv6 alike: that an IPv6 one blocks its /64 (the line whose own addresses change within
+		// it) is said in its title and in the confirmation
+		const act = blocked ? tonedButton("Unblock IP", "undo", "green", () => setVisitorBlocked(ip, false))
+			: tonedButton("Block IP", "ban", "red", () => setVisitorBlocked(ip, true));
 		act.title = `${blocked ? "Let in" : "Refuse the form mail of"} ${ip}${ip.includes("/") ? ": every address of this IPv6 line" : ""}`;
 		cell.replaceChildren(...(ip && visitors ? [act] : []));
 		const chip = row.querySelector(".rspamd-visitor");
@@ -20360,11 +20360,11 @@ async function showRspamd(action = "") {
 		// Blocking is asked first, as it refuses the visitor's form mail on every site; letting it in again is not
 		if (block) {
 			const line = ip.includes("/");
-			const confirmed = await ask({ title: line ? "Block this IPv6 line?" : "Block this visitor?", input: false, ok: line ? "Block /64" : "Block IP", danger: true,
+			const confirmed = await ask({ title: "Block this visitor?", input: false, ok: "Block IP", danger: true,
 				message: `${ip}: the form mail it sends through the mail server is refused, on every site, within a minute${line ? ". Every address of the line, as its own change within it" : ""}. Unblock lets it in again.` });
 			if (!confirmed) return;
 		} else {
-			const confirmed = await ask({ title: ip.includes("/") ? "Unblock this IPv6 line?" : "Unblock this visitor?", input: false, ok: ip.includes("/") ? "Unblock /64" : "Unblock IP",
+			const confirmed = await ask({ title: "Unblock this visitor?", input: false, ok: "Unblock IP",
 				message: `${ip}: the form mail it sends is let through again within a minute, and judged as any other.` });
 			if (!confirmed) return;
 		}

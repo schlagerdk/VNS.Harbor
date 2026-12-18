@@ -5628,9 +5628,16 @@ pre.rspamd-module { max-height: 50vh; overflow: auto; white-space: pre; font-siz
 	.rspamd-addresses > span:last-child { white-space: normal; overflow-wrap: anywhere; }
 	.rspamd-rule-row { grid-template-columns: auto minmax(0, 1fr) auto; }
 	.rspamd-rule-actions { grid-column: 1 / -1; }
-	/* Block at the right of the chips, as on a wide screen: the chips leave it room, the visitor's address shortened */
+	/* From → to, then the server, size and a rule's chips, then the visitor on a line of its own with Block at its right:
+	   the last column is kept for Block, the visitor's address shortened. As specific as the wide screen's columns for a
+	   list with visitors, or those win and push the visitor under Block */
+	.rspamd-who small.rspamd-meta, .dns-group-rows:has(.rspamd-visitor-cell:not(:empty)) .rspamd-who small.rspamd-meta { grid-template-columns: auto auto minmax(0, 1fr) 110px; }
+	.rspamd-meta > .rspamd-from { grid-column: 1; grid-row: 2; }
+	.rspamd-meta > .rspamd-fact { grid-column: 2; grid-row: 2; }
+	.rspamd-meta > .rspamd-rule-cell { grid-column: 3 / -1; grid-row: 2; }
+	.rspamd-meta > .rspamd-visitor-cell { grid-column: 1 / 4; grid-row: 3; }
+	.dns-group-rows:has(.rspamd-visitor-cell:not(:empty)) .rspamd-meta > .rspamd-visitor-cell:empty { display: none; }
 	.rspamd-block { padding: 0 14px 9px 0; }
-	.rspamd-row:has(> .rspamd-block:not(:empty)) .rspamd-who small.rspamd-meta { padding-right: 118px; }
 	/* The subject on up to two lines, not cut after a few words */
 	.rspamd-who strong { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 	.rspamd-block:empty { display: none; }

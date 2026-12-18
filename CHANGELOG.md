@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.44] - 2026-12-18
+
+### Fixed
+- Mail → Rspamd on a phone: the visitor's address was under its Block IP button. The server, size and a rule's chip now come on one line, and the visitor on a line of its own with Block at its right.
+- Mail → Rspamd: the button says Block IP (and Unblock IP) for an IPv6 visitor too, not Block /64; that it blocks the address's /64 is still said in its tooltip and when asked.
+
 ## [1.6.43] - 2026-12-18
 
 ### Changed
