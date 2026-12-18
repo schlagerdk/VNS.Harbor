@@ -4742,6 +4742,7 @@ function envPanel(site, env) {
 			changes.title = "What changed in its folder on its server, and a way back for each file";
 			// How many, as its status said it (asked of its server in the background, not once more for the button). Added
 			// after the card is drawn, as a site's own count is: its icon and colour go by its label, "Changes" alone
+			changes.hidden = !env.changes && !(env.kept > 0);
 			queueMicrotask(() => changesSaid(changes, env.changes || 0, env.kept > 0));
 			addWork("Ask AI", () => openAi(there, its, server), "push-right ai-button");
 		}
@@ -9352,8 +9353,10 @@ function changesRemember(site, key, count, history) {
 	changesKnown[changesKnownKey(site, key)] = { count: count || 0, history: Boolean(history) };
 	try { localStorage.setItem(CHANGES_KNOWN, JSON.stringify(changesKnown)); } catch (error) { /* none */ }
 }
-// The button's word and number
+// The button's word and number; none where there is nothing to see (no change, no earlier version): it opened an empty
+// window. History is turned off in Settings, Changes, as before
 function changesSaid(button, count, history) {
+	button.hidden = !count && !history;
 	button.querySelector(".count")?.remove();
 	changesLabel(button, count, history);
 	if (count) button.append(el("span", { className: "count changes-count", textContent: String(count), title: `${count} changed` }));
@@ -9364,14 +9367,17 @@ async function changesCount(site, env, button = null) {
 	const target = button || document.querySelector(`button.changes-button[data-site="${CSS.escape(site.name)}"][data-env="${CSS.escape(key)}"]`);
 	if (!target) return;
 	const known = changesKnown[changesKnownKey(site, key)];
-	// Before it is seen, but after the card is drawn: its icon and colour go by its label, "Changes" alone
+	// Before it is seen, but after the card is drawn: its icon and colour go by its label, "Changes" alone. Not shown
+	// until it is known there is something in it
+	if (button) target.hidden = !known?.count && !known?.history;
 	if (button && known) queueMicrotask(() => changesSaid(target, known.count, known.history));
 	try {
 		const data = await api(`/api/sites/${encodeURIComponent(site.name)}/changes/count?env=${encodeURIComponent(key)}`, { server: changesServer(site) });
 		changesRemember(site, key, data.count, data.history);
 		changesSaid(target, data.count, data.history);
 	} catch {
-		// The count is a help: the button works without it
+		// The count is a help: the button works without it, shown where nothing is known
+		if (!known) target.hidden = false;
 	}
 }
 // Esc in a file's versions goes back to the list, as Back does; in the list it closes the window

@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.40] - Unreleased
+
+### Changed
+- A site's Changes button is shown only where there is something in it: a changed file, or earlier versions kept (History). Where nothing had changed it opened an empty window. History is still turned off in Settings, Changes.
+
 ## [1.6.39] - 2026-12-18
 
 ### Changed

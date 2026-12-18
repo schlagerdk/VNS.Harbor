@@ -326,6 +326,36 @@ const api = () => new Promise((resolve) => { answer = resolve; });
 })();"""
 		self.assertEqual(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip(), "Changes History History History")
 
+	def test_no_button_where_there_is_nothing_to_see(self):
+		"""Changes opened an empty window (Nothing has changed) where no file had changed and no version was kept"""
+		import shutil
+		import subprocess
+		if not shutil.which("node"):
+			self.skipTest("node is not installed")
+		app_js = (ROOT / "admin/static/app.js").read_text()
+		code = app_js[app_js.index('const CHANGES_KNOWN'):app_js.index("// Esc in a file's versions goes back to the list")]
+		script = """
+const store = {}, localStorage = { getItem: (key) => store[key], setItem: (key, value) => { store[key] = value; } };
+const userServerOf = () => "", serverContext = "", changesKey = (env) => env.key, el = () => ({});
+const made = () => ({ hidden: false, querySelector: () => null, append() {} });
+const changesLabel = () => {};
+const answers = [{ count: 0, history: false }, { count: 2, history: false }, { count: 0, history: true }];
+const api = async () => answers.shift();
+""" + code + """
+(async () => {
+	const said = [];
+	for (const name of ["empty", "changed", "kept"]) {
+		const button = made();
+		const asked = changesCount({ name }, { key: "main" }, button);
+		said.push(button.hidden);
+		await asked;
+		said.push(button.hidden);
+	}
+	console.log(said.join(" "));
+})();"""
+		self.assertEqual(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip(),
+		                 "true true true false true false")
+
 	def test_back_from_a_file_is_where_the_list_was_left(self):
 		"""The list went to its top each time: the next file had to be scrolled to again"""
 		import shutil
