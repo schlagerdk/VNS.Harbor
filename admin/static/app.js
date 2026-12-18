@@ -20330,10 +20330,10 @@ async function showRspamd(action = "") {
 				return { className: "rspamd-rule-hit " + (count ? "heat" : tone), style: count ? `--heat: ${ruleHeat(count)}` : "" };
 			};
 			said.replaceChildren(...hits.map((hit) => el("span", toned(hit.id, hit.action), svgIcon(hit.action === "block" ? "ban" : "eye"),
-				el("span", { textContent: (hit.action === "block" ? `Refused by ${named(hit.id)}` : `Would have been refused by ${named(hit.id)} (watching only)`) + times(hit.id) }))),
+				el("span", { textContent: (hit.action === "block" ? `Refused by: ${named(hit.id)}` : `Would have been refused by: ${named(hit.id)} (watching only)`) + times(hit.id) }))),
 				...counts.filter((count) => !hits.some((hit) => hit.id === count.id)).map((count) => el("span", toned(count.id, "counted"), svgIcon("rows"),
-					el("span", { textContent: count.n === 1 ? `The first that ${named(count.id)} counted; the same came again above it (newer)`
-						: `Counted by ${named(count.id)}: the ${ordinal(count.n)} time, not refused (it refuses from the ${ordinal(count.count)})` }))));
+					el("span", { textContent: count.n === 1 ? `The first that: ${named(count.id)} counted; the same came again above it (newer)`
+						: `Counted by: ${named(count.id)}: the ${ordinal(count.n)} time, not refused (it refuses from the ${ordinal(count.count)})` }))));
 		}
 	}
 	// The mail server's state as last read: the module, the rules, and who is blocked by hand and by a rule

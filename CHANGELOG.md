@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.45] - 2026-12-18
+
+### Changed
+- Mail → Rspamd: an opened message names the rule after a colon (Counted by: …, The first that: …, Refused by: …), so where its name starts is clear.
+
 ## [1.6.44] - 2026-12-18
 
 ### Fixed
