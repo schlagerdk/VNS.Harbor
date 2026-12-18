@@ -2205,6 +2205,7 @@ const iconPaths = {
 	stop: "M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
 	file: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h8",
 	globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
+	ban: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.64 5.64l12.72 12.72",
 	shield: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM9 12l2 2 4-4",
 	sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4",
 	activity: "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
@@ -2228,7 +2229,7 @@ const iconPaths = {
 // tests, purple moves or copies data, green creates or starts, blue opens something to look at or work in
 const ACTION_TONES = [
 	["gray", /^(Back|Cancel|Copy link)$/],
-	["red", /^(Delete|Remove|Stop|Clear|Reset|Turn off|Blocking|Purge|Drop|Cancel move)(?!\w)/],
+	["red", /^(Delete|Remove|Stop|Clear|Reset|Turn off|Blocking|Block|Purge|Drop|Cancel move)(?!\w)/],
 	["orange", /^(Restart|Reboot(?! needed)|Reload|Switch over|Take over)(?!\w)/],
 	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
 	["teal", /^(Check|Test|Measure|Send test|Send a test|Verify)(?!\w)/],
@@ -2237,7 +2238,7 @@ const ACTION_TONES = [
 	// Moves or copies data: purple (1.0.194; pink before)
 	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
 	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup|Use on every server|Send to every server)/],
-	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Turn on|Release|Send|Create|Update|Take in use)(?!\w)/],
+	["green", /^(Publish|Add|New|Install|Start|Run|Save|Set up|Setup|Issue certificate|Unlock|Unblock|Turn on|Release|Send|Create|Update|Take in use)(?!\w)/],
 	["blue", /^(Shell|Server shell|Files|Logs?|Error logs|Apache error logs|Open|Manage|Browse|Servers…|Tools…|Server tools…|Download|Web server|Web Server…|SQL Server|Admin site|See usage|Usage|Proxmox…|List sites…|Choose file…|Query|Connect…|Refresh|Read again|What changed|Changes)(?!\w)/],
 ];
 function toneFor(label, fallback = "") {
@@ -15201,11 +15202,23 @@ function healthDiskOrder(mounts) {
 	return [...mounts].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 // What the CPU tile's figure is of: the load on its CPUs, or in a container the CPUs it keeps busy itself (its load is
-// its node's)
+// its node's). Busy by the time its CPUs worked where the server measures it (cpu), else by its load
 function cpuDetail(now) {
 	const cpus = `${now.cpus} CPU${now.cpus === 1 ? "" : "s"}`;
-	const state = now.load / now.cpus >= 1 ? "busy" : "room to spare";
+	const state = cpuLevel(now) === "over" ? "busy" : "room to spare";
 	return now.load_kind === "busy" ? `${now.load.toFixed(2)} of ${cpus} in use: ${state}` : `Load ${now.load.toFixed(2)} on ${cpus}: ${state}`;
+}
+// The CPU tile's figure: the time its CPUs worked, in % of them all, as Proxmox says it. An older Harbor measures only
+// its load: its load over its CPUs then (0.18 on 2 CPUs said 9 % where Proxmox said 1.2 %)
+const cpuNow = (now) => typeof now.cpu === "number" ? now.cpu : cpuPercent(now.load, now.cpus);
+// Its level: busy from 70 % of the time its CPUs have, all of it used from 90 %; by its load where that is all there is
+const cpuLevel = (now) => typeof now.cpu === "number" ? (now.cpu >= 90 ? "over" : now.cpu >= 70 ? "near" : "ok") : loadLevel(now.load, now.cpus);
+// The memory tile's line: its size, and the page cache beside it (used, but given back whenever a program needs it, so
+// not counted: Proxmox counts it, and said 77 % where Harbor said 38 %)
+function memoryDetail(now) {
+	const size = `of ${(now.memory_mb / 1024).toFixed(1)} GB`;
+	if (!(now.cache_mb >= 100)) return size;
+	return `${size} · + ${now.cache_mb >= 1024 ? (now.cache_mb / 1024).toFixed(1) + " GB" : now.cache_mb + " MB"} page cache`;
 }
 // How busy its CPUs are, in % as the other tiles: its load (the work running or waiting, a number with no unit) over its
 // CPUs; 100 % all of them busy, more work waiting past it
@@ -15220,10 +15233,9 @@ function healthMeasures(now, limits = {}, past = new Set()) {
 		const level = healthLevel(value, limit, past.has(key));
 		return { key, icon, title, value, percent: parseFloat(value), detail, limit, level, past: past.has(key) };
 	};
-	const load = loadLevel(now.load, now.cpus);
 	return [
-		{ key: "load", icon: "cpu", title: "CPU", value: `${cpuPercent(now.load, now.cpus)} %`, percent: cpuPercent(now.load, now.cpus), detail: cpuDetail(now), level: load, past: past.has("load") },
-		measure("memory", "memory", "Memory", `${now.memory} %`, `of ${(now.memory_mb / 1024).toFixed(1)} GB`, limits.memory),
+		{ key: "load", icon: "cpu", title: "CPU", value: `${cpuNow(now)} %`, percent: cpuNow(now), detail: cpuDetail(now), level: cpuLevel(now), past: past.has("load") },
+		measure("memory", "memory", "Memory", `${now.memory} %`, memoryDetail(now), limits.memory),
 		...(now.swap === null ? [] : [measure("swap", "memory", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
 		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
 			const disk = now.disks[mount];
@@ -15555,7 +15567,10 @@ function healthCards(data, server = "") {
 			: el("div", { className: "health-chart-grid" },
 				healthChart("Memory", samples, (item) => item.memory, { max: 100, unit: " %", limit: limits.memory, tone: HEALTH_TONES.memory }),
 				...(now.swap === null ? [] : [healthChart("Swap", samples, (item) => item.swap, { max: 100, unit: " %", limit: limits.swap, tone: HEALTH_TONES.swap })]),
-				healthChart(`CPU (load on ${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.load, { max: Math.max(1, ...samples.map((item) => item.load)) * 1.25, unit: "", digits: 2, tone: HEALTH_TONES.load }),
+				// The time its CPUs worked, as the tile says it; its load where the samples have nothing else (an older Harbor)
+				samples.some((item) => typeof item.cpu === "number")
+					? healthChart(`CPU (${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.cpu, { max: 100, unit: " %", tone: HEALTH_TONES.load })
+					: healthChart(`CPU (load on ${now.cpus} CPU${now.cpus === 1 ? "" : "s"})`, samples, (item) => item.load, { max: Math.max(1, ...samples.map((item) => item.load)) * 1.25, unit: "", digits: 2, tone: HEALTH_TONES.load }),
 				...disks.map(([mount]) => healthChart(`Disk ${mount}`, samples, (item) => item.disks?.[mount]?.used, { max: 100, unit: " %", limit: limits.disk, tone: HEALTH_TONES.disk }))));
 	return [overview, charts, healthSites([{ data, server }])];
 }
@@ -19682,6 +19697,22 @@ async function showMailQueue(found = null) {
 // The server a message came from, by what Harbor knows of it: one of its servers (in its colour, with its system's
 // logo), mailcow itself (SOGo's notices, from its own containers), a server elsewhere by its reverse DNS name (shown by
 // its domain, google.com, never in a server's colour), else its address
+// A rule for form mail in words: what it counts, how often and within how long
+function ruleText(rule) {
+	return `${rule.kind === "message" ? "Same message to the same recipients" : "Same visitor"} ${rule.count} times within ${rule.minutes} min`;
+}
+
+// Who filled in the website's form that sent it: the X-Visitor-IP header the site adds, as Harbor's module on the mail
+// server keeps it (VNS_VISITOR_IP). Shown only: anyone's mail can say it
+function rspamdVisitor(item, blocked = false) {
+	if (!item.visitor_ip) return [];
+	const title = `The visitor who filled in the form: ${item.visitor_ip} (X-Visitor-IP, as the sender says it)`;
+	// Red only while the visitor is blocked now: a message refused before says so in what Rspamd did
+	return [el("span", { className: "rspamd-visitor" + (blocked ? " blocked" : ""), "data-visitor": item.visitor_ip,
+		title: blocked ? `${title}. Blocked now` : title },
+		svgIcon(blocked ? "ban" : "user"), el("span", { textContent: item.visitor_ip }))];
+}
+
 function rspamdSender(item) {
 	if (item.sender === "mailcow") return el("span", { className: "rspamd-sender other", title: `mailcow itself (SOGo and its other containers), ${item.ip}` },
 		svgIcon("mail"), el("span", { textContent: "mailcow" }));
@@ -19989,7 +20020,9 @@ async function showRspamd(action = "") {
 	drawMailDomains();
 	$("#mail-server").classList.add("active");
 	$("#mail-panel").replaceChildren(mailServerBar("rspamd"), loadingState("Asking Rspamd…"));
-	const found = await api("/api/mail/rspamd");
+	// The messages, and the mail server's module, rules and block list, read together: the page drawn once, with
+	// nothing coming in late to change colour or push the list down (the block list is read over SSH)
+	const [found, visitorFound] = await Promise.all([api("/api/mail/rspamd"), api("/api/mail/rspamd/blocked").catch(() => null)]);
 	const total = Object.values(found.actions).reduce((all, count) => all + count, 0) || 1;
 	const chip = (icon, text, title = "") => el("span", { className: "dns-chip", title }, svgIcon(icon), text);
 	const days = Math.floor(found.uptime / 86400), hours = Math.floor(found.uptime % 86400 / 3600);
@@ -20024,14 +20057,17 @@ async function showRspamd(action = "") {
 	let shownAction = "";
 	const filter = el("input", { type: "search", className: "sql-filter", placeholder: "Find a sender, recipient or subject…", autocomplete: "off", spellcheck: false });
 	const makeRow = (item) => {
-		const symbols = el("div", { className: "rspamd-symbols", hidden: true }, ...(item.symbols.length ? item.symbols.map((symbol) =>
+		// Opened: what Harbor's rules did with it (in words, once the rules are read), then what weighed most
+		const symbols = el("div", { className: "rspamd-symbols", hidden: true }, el("div", { className: "rspamd-rule-hits", hidden: !(item.rules || []).length }),
+			...(item.symbols.length ? item.symbols.map((symbol) =>
 			el("span", { className: "dns-chip" + (symbol.score > 0 ? " full" : " relay"), textContent: `${symbol.name} ${symbol.score > 0 ? "+" : ""}${symbol.score}` }))
 			: [el("span", { className: "muted", textContent: "No symbol weighed." })]));
-		// Opened only where a rule weighed against it: one that only counted for it (MIME_GOOD -0.1 alone) has nothing to show
-		const worth = item.symbols.some((symbol) => symbol.score > 0);
+		// Opened only where a rule weighed against it, or one of Harbor's met it: one that only counted for it (MIME_GOOD
+		// -0.1 alone) has nothing to show
+		const worth = item.symbols.some((symbol) => symbol.score > 0) || Boolean((item.rules || []).length);
 		// Found by what it shows: its addresses, subject, action, and the server it came from by name and address (and who
 		// logged in to send it)
-		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip, item.server, item.user].filter(Boolean).join(" ").toLowerCase() },
+		const row = el("div", { className: "rspamd-row", "data-search": [item.from, ...item.to, item.subject, item.action, item.ip, item.server, item.user, item.visitor_ip].filter(Boolean).join(" ").toLowerCase() },
 			el(worth ? "button" : "div", worth ? { type: "button", className: "rspamd-line", ariaExpanded: "false", onclick: (event) => {
 				symbols.hidden = !symbols.hidden;
 				event.currentTarget.setAttribute("aria-expanded", String(!symbols.hidden));
@@ -20045,10 +20081,171 @@ async function showRspamd(action = "") {
 						// In columns, the same down the list: the server, its size, then the addresses (and who logged in to send it)
 						el("span", { className: "rspamd-from" }, ...(item.ip ? [rspamdSender(item)] : [])),
 						el("span", { className: "rspamd-fact", textContent: item.size ? bytesText(item.size) : "" }),
-						el("span", { className: "rspamd-addresses", textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}` + (item.user && item.user !== "unknown" ? ` · by ${item.user}` : "") }))),
-				worth ? svgIcon("chevron") : el("span")), ...(worth ? [symbols] : []));
+						// Who filled in the form, in a column of its own (none: an empty one, the addresses in line)
+						el("span", { className: "rspamd-visitor-cell" }, ...rspamdVisitor(item, visitors?.has(item.visitor_ip))),
+						el("span", { className: "rspamd-addresses" },
+							el("span", { textContent: `${item.from || "?"} → ${item.to.join(", ") || "?"}` + (item.user && item.user !== "unknown" ? ` · by ${item.user}` : "") })))),
+				worth ? svgIcon("chevron") : el("span")),
+			// Block (or Unblock) the visitor who filled in the form: beside the line, not in it (a button in a button)
+			el("span", { className: "rspamd-block", "data-visitor": item.visitor_ip || "" }), ...(worth ? [symbols] : []));
+		row.item = item;
+		drawVisitorBlock(row);
 		return row;
 	};
+	// The visitors blocked (their X-Visitor-IP refused by Rspamd), read from the mail server with the list; null where
+	// it cannot be read, and no button is shown
+	let visitors = visitorFound ? new Map([...(visitorFound.blocked || []).map((item) => [item.ip, { since: item.since }]),
+		...(visitorFound.auto || []).map((item) => [item.ip, { rule: item.rule, seconds: item.seconds }])]) : null;
+	function drawVisitorBlock(row) {
+		const cell = row.querySelector(":scope > .rspamd-block");
+		const ip = cell.dataset.visitor;
+		const blocked = Boolean(visitors?.has(ip));
+		cell.replaceChildren(...(ip && visitors ? [blocked
+			? tonedButton("Unblock", "undo", "green", () => setVisitorBlocked(ip, false))
+			: tonedButton("Block", "ban", "red", () => setVisitorBlocked(ip, true))] : []));
+		const chip = row.querySelector(".rspamd-visitor");
+		const hits = row.item?.rules || [];
+		if (chip && visitors) {
+			chip.classList.toggle("blocked", blocked);
+			chip.querySelector(".ico")?.replaceWith(svgIcon(blocked ? "ban" : "user"));
+		}
+		const said = row.querySelector(".rspamd-rule-hits");
+		if (said && hits.length) {
+			const rules = visitorState?.rules || [];
+			said.replaceChildren(...hits.map((hit) => {
+				const rule = rules.find((each) => each.id === hit.id);
+				const what = rule ? ruleText(rule) : visitorState ? "a rule since deleted" : "one of Harbor's rules";
+				return el("span", { className: "rspamd-rule-hit " + hit.action }, svgIcon(hit.action === "block" ? "ban" : "eye"),
+					el("span", { textContent: hit.action === "block" ? `Refused, and the visitor blocked, by ${what}` : `Would have been refused by ${what} (watching only)` }));
+			}));
+		}
+	}
+	// The mail server's state as last read: the module, the rules, and who is blocked by hand and by a rule
+	let visitorState = visitorFound;
+	function drawVisitors(found) {
+		visitorState = found;
+		visitors = new Map([...(found.blocked || []).map((item) => [item.ip, { since: item.since }]), ...(found.auto || []).map((item) => [item.ip, { rule: item.rule, seconds: item.seconds }])]);
+		rows.forEach(drawVisitorBlock);
+		blockedBox.hidden = !visitors.size;
+		blockedCount.textContent = String(visitors.size);
+		const rules = found.rules || [];
+		blockedList.replaceChildren(...[...visitors].map(([ip, item]) => {
+			const rule = rules.find((each) => each.id === item.rule);
+			const said = item.seconds !== undefined ? `By a rule${rule ? `: ${ruleText(rule)}` : ""} · ${item.seconds >= 3600 ? Math.ceil(item.seconds / 3600) + " h" : Math.ceil(item.seconds / 60) + " min"} left`
+				: item.since ? `Blocked ${formatDay(new Date(item.since))}` : "Blocked";
+			return el("div", { className: "rspamd-blocked-row" },
+				el("span", { className: "rspamd-visitor blocked" }, svgIcon("ban"), el("span", { textContent: ip })),
+				el("small", { className: "muted", textContent: said }),
+				tonedButton("Unblock", "undo", "green", () => setVisitorBlocked(ip, false)));
+		}));
+		drawRules();
+	}
+	async function setVisitorBlocked(ip, block) {
+		const buttons = [...$("#mail-panel").querySelectorAll(`.rspamd-block[data-visitor="${CSS.escape(ip)}"] button, .rspamd-blocked-row button`)];
+		buttons.forEach((button) => { button.disabled = true; });
+		try {
+			drawVisitors(await api("/api/mail/rspamd/blocked", { json: { ip, block } }));
+		} finally {
+			buttons.forEach((button) => { button.disabled = false; });
+		}
+		toast(block ? `${ip} is blocked: the form mail it sends is refused within a minute.` : `${ip} is no longer blocked.`, "ok");
+	}
+	// Harbor's module on the mail server, and its rules: each as it is, Edit… and Delete; Add rule, Install where the
+	// module is not as Harbor writes it, and Open to read it
+	const rulesState = el("span", { className: "dns-chip mail-state unknown", textContent: "…" });
+	const rulesActions = el("div", { className: "mail-head-actions" });
+	const rulesList = el("div", { className: "dns-group-rows rspamd-rules" });
+	const rulesBox = el("section", { className: "dns-group mail-group", hidden: true },
+		el("div", { className: "dns-group-head rspamd-rules-head" }, el("span", { className: "mail-group-icon" }, svgIcon("sliders")), el("strong", { textContent: "Rules for form mail" }),
+			el("small", { textContent: "Counted by the visitor in X-Visitor-IP, or the same message to the same recipients" }), rulesState, rulesActions),
+		rulesList);
+	function drawRules() {
+		const found = visitorState;
+		rulesBox.hidden = false;
+		rulesState.className = "dns-chip mail-state " + (found.current ? "ok" : found.on ? "warn" : "missing");
+		rulesState.textContent = found.current ? "Module installed" : found.on ? "Module out of date" : "Module not installed";
+		rulesActions.replaceChildren(
+			...(found.current ? [] : [tonedButton("Install", "download", "green", installVisitorModule)]),
+			...(found.on ? [tonedButton("Open", "file", "blue", () => openFormDialog({ icon: "file", title: "Harbor's Rspamd module", text: "plugins.d/vns_visitor_ip.lua on the mail server",
+				fields: [el("pre", { className: "configtest-lines rspamd-module", textContent: found.module || "" })], closeOnly: true }))] : []),
+			tonedButton("Add rule", "plus", "green", () => editRule(null)));
+		const rules = found.rules || [];
+		rulesList.replaceChildren(...(rules.length ? rules.map((rule) => el("div", { className: "rspamd-rule-row" + (rule.on ? "" : " off") },
+			el("span", { className: "mail-group-icon" }, svgIcon(rule.kind === "visitor" ? "user" : "copy")),
+			el("span", { className: "rspamd-rule-text" }, el("strong", { textContent: ruleText(rule) }),
+				el("small", { className: "muted", textContent: (rule.action === "block" ? `Its mail is refused, and the visitor blocked for ${rule.hours} h` : "Watching only: it refuses nothing")
+					+ ruleMet(rule) })),
+			el("span", { className: "dns-chip mail-state " + (!rule.on ? "unknown" : rule.action === "block" ? "missing" : "warn"), textContent: !rule.on ? "Off" : rule.action === "block" ? "Blocking" : "Watching" }),
+			el("span", { className: "rspamd-rule-actions" },
+				tonedButton("Edit…", "pencil", "gray", () => editRule(rule)),
+				tonedButton("Delete", "trash", "red", () => deleteRule(rule)))))
+			: [el("p", { className: "muted mail-none", textContent: "No rules yet. A new rule watches only, until you see it marks the right messages." })]));
+	}
+	// How many of the latest messages a rule met, said under it: what a rule watching only would have refused
+	function ruleMet(rule) {
+		const met = found.history.filter((item) => (item.rules || []).some((hit) => hit.id === rule.id)).length;
+		return met ? ` · ${rule.action === "block" && rule.on ? "refused" : "would have refused"} ${met} of the latest messages (open one to see)` : " · none of the latest messages met it";
+	}
+	async function saveRules(rules) {
+		drawVisitors(await api("/api/mail/rspamd/rules", { json: { rules } }));
+	}
+	async function installVisitorModule() {
+		const confirmed = await ask({ title: "Install Harbor's Rspamd module?", input: false, ok: "Install",
+			message: "It is written on the mail server and checked by Rspamd, and rspamd restarts for a few seconds. The old file is put back if Rspamd does not take it." });
+		if (!confirmed) return;
+		drawVisitors(await api("/api/mail/rspamd/module", { method: "POST" }));
+		toast("Harbor's Rspamd module is installed.", "ok");
+	}
+	async function deleteRule(rule) {
+		const confirmed = await ask({ title: "Delete this rule?", input: false, ok: "Delete", danger: true, message: ruleText(rule) });
+		if (!confirmed) return;
+		await saveRules(visitorState.rules.filter((each) => each.id !== rule.id));
+		toast("The rule is deleted.", "ok");
+	}
+	function editRule(rule) {
+		// Choices as cards, as Harbor's other dialogs have them: what it is, and what it means
+		const card = (name, value, title, sub, checked) => el("label", { className: "type-card" },
+			el("input", { type: "radio", name, value, required: true, checked }),
+			el("span", { className: "tc-title", textContent: title }), el("span", { className: "tc-sub", textContent: sub }));
+		const kind = el("div", { className: "type-cards", role: "radiogroup", ariaLabel: "What is counted" },
+			card("kind", "visitor", "Same visitor", "The address the website puts in X-Visitor-IP", (rule?.kind || "visitor") === "visitor"),
+			card("kind", "message", "Same message", "Same sender, recipients, subject and text", rule?.kind === "message"));
+		// A new rule watches only, until it has been seen to mark the right messages
+		const chosenAction = rule?.action || "watch";
+		const action = el("div", { className: "type-cards", role: "radiogroup", ariaLabel: "What it does" },
+			card("action", "watch", "Watch only", "Says what it would refuse", chosenAction === "watch"),
+			card("action", "block", "Block", "Refuses, and blocks the visitor", chosenAction === "block"));
+		// On or off, as a choice is elsewhere in Harbor's dialogs: a card with its box; off, the rule is kept and counts nothing
+		const on = checkOption("on", "The rule is on", "Rspamd counts by it. Off, it is kept but counts nothing", rule ? rule.on : true, "activity", "green");
+		const number = (name, value, min, max) => el("input", { name, type: "number", min, max, step: 1, required: true, value });
+		const hours = el("label", {}, "Blocked for (hours)", number("hours", rule?.hours ?? 24, 1, 8760));
+		// A caption over each set of cards, as a field's label (a label around them would choose the first)
+		const field = (caption, cards) => el("div", { className: "rule-field" }, el("span", { textContent: caption }), cards);
+		const fields = [field("Counts", kind),
+			el("div", { className: "ns-grid" }, el("label", {}, "Times", number("count", rule?.count ?? 3, 2, 1000)), el("label", {}, "Within (minutes)", number("minutes", rule?.minutes ?? 10, 1, 1440))),
+			field("Then", action), hours, on];
+		const sync = () => { hours.hidden = action.querySelector("input:checked")?.value !== "block"; };
+		action.addEventListener("change", sync);
+		sync();
+		openFormDialog({ icon: "sliders", title: rule ? "Edit the rule" : "Add a rule", ok: rule ? "Save" : "Add rule", fields,
+			submit: async (form) => {
+				const value = (name) => form.elements.namedItem(name)?.value;
+				const chosen = form.querySelector("input[name=action]:checked")?.value || "watch";
+				const isOn = form.elements.namedItem("on")?.checked !== false;
+				const made = { ...(rule ? { id: rule.id } : {}), kind: form.querySelector("input[name=kind]:checked")?.value || "visitor",
+					count: Number(value("count")), minutes: Number(value("minutes")), hours: Number(value("hours") || 24),
+					action: chosen, on: isOn };
+				const rules = visitorState.rules || [];
+				await saveRules(rule ? rules.map((each) => each.id === rule.id ? made : each) : [...rules, made]);
+				toast(rule ? "The rule is saved: Rspamd counts by it within a minute." : "The rule is added: Rspamd counts by it within a minute.", "ok");
+			} });
+	}
+	const blockedCount = el("span", { className: "dns-group-count", textContent: "0" });
+	const blockedList = el("div", { className: "dns-group-rows rspamd-blocked" });
+	const blockedBox = el("section", { className: "dns-group mail-group", hidden: true },
+		el("div", { className: "dns-group-head" }, el("span", { className: "mail-group-icon" }, svgIcon("ban")), el("strong", { textContent: "Blocked visitors" }),
+			el("small", { textContent: "Form mail that names them in X-Visitor-IP is refused" }), blockedCount),
+		blockedList);
 	// The latest messages; one action chosen, every message it did so of all Rspamd keeps (asked for then)
 	let shownHistory = found.history;
 	let searched = found.searched || found.history.length;
@@ -20103,7 +20300,8 @@ async function showRspamd(action = "") {
 		list);
 	list.replaceChildren(...(rows.length ? [...rows, none] : [el("p", { className: "muted mail-none", textContent: "Rspamd has scanned nothing yet." })]));
 	filterBox.hidden = !rows.length;
-	$("#mail-panel").replaceChildren(mailServerBar("rspamd"), head, bar, historyBox);
+	$("#mail-panel").replaceChildren(mailServerBar("rspamd"), head, bar, rulesBox, blockedBox, historyBox);
+	if (visitorFound) drawVisitors(visitorFound);
 	if (action) await showRspamdAction(action);
 	// Ready to find a sender, recipient or subject at once (where there is anything to find)
 	if (!filterBox.hidden) filter.focus({ preventScroll: true });

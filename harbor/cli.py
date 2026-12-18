@@ -491,6 +491,28 @@ def _servers(args, system):
             mail_server.set_loop(system, args.name, args.add or args.remove, add=bool(args.add), by=args.by, code=args.code, text=args.text)
         else:
             print(json.dumps(mail_server.loop(system, args.name)))
+    elif args.command == "mail-visitor-ip":
+        from harbor.server import mail_server
+        import json
+        if args.rules:
+            # From the admin in the task's environment (HARBOR_MAIL_RULES), else on stdin: {"rules": [...]}
+            given = json.loads(os.environ.get("HARBOR_MAIL_RULES") or sys.stdin.read() or "{}")
+            try:
+                mail_server.set_visitor_rules(system, args.name, given.get("rules"))
+            except ValueError as error:
+                raise Stop(str(error)) from None
+            print(json.dumps(mail_server.visitor_ip(system, args.name)))
+        elif args.block or args.unblock:
+            try:
+                mail_server.block_visitor(system, args.name, args.block or args.unblock, block=bool(args.block))
+            except ValueError as error:
+                raise Stop(str(error)) from None
+            print(json.dumps(mail_server.visitor_ip(system, args.name)))
+        elif args.on or args.off:
+            mail_server.set_visitor_ip(system, args.name, on=bool(args.on))
+            print(json.dumps(mail_server.visitor_ip(system, args.name)))
+        else:
+            print(json.dumps(mail_server.visitor_ip(system, args.name)))
     elif args.command == "mail-health":
         from harbor.server import mail_server
         import json
@@ -1637,6 +1659,15 @@ def parser():
     command.add_argument("--by", default="mx.google.com", help="with --add: the other mail server's name in its Received header (*.name for every name under it)")
     command.add_argument("--code", default="5.1.1", help="with --add: the enhanced status code the sender is told")
     command.add_argument("--text", default="Recipient address does not exist", help="with --add: the words the sender is told")
+    command.set_defaults(handler=_servers)
+    command = other.add_parser("mail-visitor-ip", help="whether Rspamd on the server's mailcow keeps the X-Visitor-IP header of the mail sites send, and the visitors blocked (JSON); its module written or taken away (rspamd restarted), or a visitor blocked or unblocked")
+    command.add_argument("name")
+    group = command.add_mutually_exclusive_group()
+    group.add_argument("--on", action="store_true")
+    group.add_argument("--off", action="store_true")
+    group.add_argument("--block", metavar="IP", help="a visitor's address added to the block list: its form mail refused")
+    group.add_argument("--unblock", metavar="IP", help="a visitor's address taken out of the block list")
+    group.add_argument("--rules", action="store_true", help="the rules written from stdin as JSON ({\"rules\": [...]}): the same visitor or message so many times within so many minutes, watched or blocked")
     command.set_defaults(handler=_servers)
     command = other.add_parser("mail-health", help="how the server is now (memory, swap, load, disks, OS updates, uptime), as JSON")
     command.add_argument("name")

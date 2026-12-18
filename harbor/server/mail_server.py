@@ -7,12 +7,15 @@ own SSH key: from inside to a mail server in a DMZ, never the other way.
   harbor servers mail-relay NAME --set                new networks or files as JSON on stdin; postfix and rspamd restarted
   harbor servers mail-loop NAME                       the loop rule's files and Postfix as they are, as JSON
   harbor servers mail-loop NAME --add|--remove DOMAIN a relay domain's loop rule written or taken out; postfix restarted
+  harbor servers mail-visitor-ip NAME [--on|--off]    Rspamd's module that keeps X-Visitor-IP, as JSON, or written or taken away
+  harbor servers mail-visitor-ip NAME --block|--unblock IP   a visitor in the block list or out of it: its form mail refused
 
 The relay networks are in both files, the same: Postfix's mynetworks (extra.cf) lets them send without a login, and
 Rspamd's local_addrs (options.inc) does not score them as strangers. mailcow's own networks (loopback, link-local and
 its Docker network) are always in both and never shown to be taken out.
 """
 import ipaddress
+from pathlib import Path
 import json
 import re
 import secrets
@@ -754,7 +757,8 @@ def harbor_mail(hostname):
             "sender": "harbor@" + hostname.split(".", 1)[1], "to": []}
 
 
-CONNECT_STEPS = ["Name it in the servers' /etc/hosts", "Let Harbor's servers send through it", "Send Harbor's mail through it"]
+CONNECT_STEPS = ["Name it in the servers' /etc/hosts", "Let Harbor's servers send through it", "Keep the visitor's address of the sites' form mail",
+                 "Send Harbor's mail through it"]
 
 
 def connect(system, name, hostname=None):
@@ -811,6 +815,16 @@ def connect(system, name, hostname=None):
     if name in known:
         known[name]["mail_set_up"] = sorted(members)
         write_json(system.path(SERVERS), known)
+    system.step("Keep the visitor's address of the sites' form mail")
+    # Harbor's Rspamd module (X-Visitor-IP), so Mail's Rspamd list shows who filled in a form: written where it is not
+    # as Harbor writes it, rspamd restarted only then; one Rspamd does not take is put back and said, never a stop
+    if visitor_ip(system, name)["current"]:
+        system.say("Rspamd keeps the visitor's address already.")
+    else:
+        try:
+            set_visitor_ip(system, name, planned=False)
+        except Stop as error:
+            system.warn(str(error))
     system.step("Send Harbor's mail through it")
     report = _site_report()
     current = report.load_mail()
@@ -830,6 +844,256 @@ def connect(system, name, hostname=None):
                 system.warn(f"{member} did not take the mail server: {(answer.get('body') or {}).get('error') or answer.get('status')}")
         except Stop as error:
             system.warn(f"{member} did not take the mail server: {error}")
+
+
+# ---- the visitor's address: who filled in a website's form, from the X-Visitor-IP header the site adds to its mail
+#
+# Rspamd's history keeps no headers, but it keeps each symbol's options. A module of Harbor's own in plugins.d (which
+# mailcow mounts at /etc/rspamd/plugins.d and loads by try_path) adds a symbol that weighs nothing, with the address as
+# its option, so Mail's Rspamd list can show it. The header is what the sender says: a site of the user's sets it, but
+# anyone else's mail can too, so it is shown, never trusted for anything.
+
+VISITOR_IP_FILE = f"{MAILCOW}/data/conf/rspamd/plugins.d/vns_visitor_ip.lua"
+# Rspamd turns off a module of plugins.d that has no section of its own ("disabling unconfigured lua module"), and only
+# rspamd.conf.local, of the files mailcow mounts, is read at the top: its section is kept there between Harbor's marks.
+# mailcow ships the file with one comment, and its update.sh commits local changes before it merges, so it stays
+VISITOR_IP_CONF = f"{MAILCOW}/data/conf/rspamd/rspamd.conf.local"
+VISITOR_IP_MARKS = ("# BEGIN VNS Harbor: the visitor's address (harbor servers mail-visitor-ip)", "# END VNS Harbor")
+VISITOR_IP_SECTION = f"{VISITOR_IP_MARKS[0]}\nvns_visitor_ip {{\n  enabled = true;\n}}\n{VISITOR_IP_MARKS[1]}\n"
+VISITOR_IP_SYMBOL = "VNS_VISITOR_IP"
+VISITOR_BLOCKED_SYMBOL = "VNS_VISITOR_BLOCKED"
+# More than any reject score (mailcow's is 15): a blocked visitor's mail is refused, the website told so as it sends
+VISITOR_BLOCKED_SCORE = "50.0"
+# The block list, beside mailcow's own maps in custom/ (gitignored there), and where Rspamd sees it
+VISITOR_BLOCKED_MAP = f"{MAILCOW}/data/conf/rspamd/custom/vns_visitor_blocked.map"
+VISITOR_BLOCKED_IN_RSPAMD = "/etc/rspamd/custom/vns_visitor_blocked.map"
+VISITOR_BLOCKED_HEAD = ("# Written by VNS Harbor (Mail, Rspamd: Block): visitors whose form mail is refused, by their X-Visitor-IP.\n"
+                        "# An address a line, and the day it was blocked.\n")
+# How long rspamd's workers take to start after a restart, before its lists are made new to it
+VISITOR_SETTLE = 8
+VISITOR_RULES_MAP = f"{MAILCOW}/data/conf/rspamd/custom/vns_visitor_rules.json"
+VISITOR_RULES_IN_RSPAMD = "/etc/rspamd/custom/vns_visitor_rules.json"
+VISITOR_RULE_BLOCKED = "VNS_RULE_BLOCKED"
+VISITOR_RULE_WATCH = "VNS_RULE_WATCH"
+# The module itself, kept beside this file and written to the mail server with its names and paths filled in
+VISITOR_IP_LUA = (Path(__file__).with_name("vns_visitor_ip.lua").read_text()
+                  .replace("@@BLOCKED_MAP@@", VISITOR_BLOCKED_IN_RSPAMD).replace("@@RULES_MAP@@", VISITOR_RULES_IN_RSPAMD)
+                  .replace("@@BLOCKED_SYMBOL@@", VISITOR_BLOCKED_SYMBOL).replace("@@RULE_BLOCKED@@", VISITOR_RULE_BLOCKED)
+                  .replace("@@RULE_WATCH@@", VISITOR_RULE_WATCH).replace("@@SYMBOL@@", VISITOR_IP_SYMBOL).replace("@@SCORE@@", VISITOR_BLOCKED_SCORE))
+
+
+def with_visitor_section(text, on=True):
+    """rspamd.conf.local with the module's section between Harbor's marks (or without it), the rest kept as it is"""
+    begin, end = (re.escape(mark) for mark in VISITOR_IP_MARKS)
+    kept = re.sub(rf"(?ms)^{begin}$.*?^{end}$\n?", "", text or "")
+    if not on:
+        return kept
+    return (kept if not kept or kept.endswith("\n") else kept + "\n") + VISITOR_IP_SECTION
+
+
+def _rspamd_checked(system, entry):
+    """Rspamd's own check of its configuration in its container: (ok, its last line)"""
+    result = _run(system, entry, f"cd {MAILCOW} && docker compose exec -T rspamd-mailcow rspamadm configtest 2>&1", check=False)
+    lines = (result.stdout or "").strip().splitlines()
+    return result.ok and any("syntax OK" in line for line in lines), (lines[-1] if lines else "no answer")
+
+
+def visitor_ip(system, name):
+    """Whether the module is on the mail server and as Harbor writes it, the file itself, the visitors blocked by hand
+    and by a rule (from Redis), and the rules: {"on", "current", "module", "blocked", "auto", "rules"}"""
+    entry = _entry(system, name)
+    # The four files in one call over SSH: Mail's Rspamd page waits on this before it is drawn
+    text, conf, blocked, rules = _read_many(system, entry, (VISITOR_IP_FILE, VISITOR_IP_CONF, VISITOR_BLOCKED_MAP, VISITOR_RULES_MAP))
+    return {"on": bool(text.strip()), "current": text == VISITOR_IP_LUA and VISITOR_IP_SECTION in conf, "module": text,
+            "blocked": blocked_in(blocked), "auto": auto_blocked(system, entry) if text.strip() else [], "rules": rules_in(rules)}
+
+
+READ_MARK = "@@harbor-file@@"
+
+
+def _read_many(system, entry, paths):
+    """Several files read in one call, each "" where it is not there"""
+    command = "; ".join(f"cat {shlex.quote(path)} 2>/dev/null; echo {READ_MARK}" for path in paths)
+    parts = _run(system, entry, command, check=False).stdout.split(READ_MARK + "\n")
+    return [(parts[index] if index < len(parts) else "") for index in range(len(paths))]
+
+
+# ---- the rules: the same visitor, or the same message to the same recipients, so many times within so many minutes
+
+RULE_KINDS = ("visitor", "message")
+RULE_ACTIONS = ("watch", "block")
+RULE_ID = re.compile(r"[a-z0-9-]{1,32}")
+RULES_MOST = 20
+
+
+def clean_rule(rule):
+    """A rule as Harbor writes it; ValueError for one it does not. A new one gets an id of its own"""
+    if not isinstance(rule, dict):
+        raise ValueError("A rule is a set of fields.")
+    kind, action = rule.get("kind"), rule.get("action")
+    if kind not in RULE_KINDS:
+        raise ValueError("A rule counts the same visitor or the same message.")
+    if action not in RULE_ACTIONS:
+        raise ValueError("A rule watches only, or blocks.")
+    try:
+        count, minutes, hours = int(rule.get("count")), int(rule.get("minutes")), int(rule.get("hours") or 24)
+    except (TypeError, ValueError):
+        raise ValueError("Give the times, the minutes and the hours as whole numbers.") from None
+    if not 2 <= count <= 1000:
+        raise ValueError("A rule counts 2 to 1000 times.")
+    if not 1 <= minutes <= 1440:
+        raise ValueError("A rule counts within 1 to 1440 minutes.")
+    if not 1 <= hours <= 8760:
+        raise ValueError("A rule blocks for 1 to 8760 hours.")
+    rule_id = str(rule.get("id") or "")
+    if not RULE_ID.fullmatch(rule_id):
+        rule_id = secrets.token_hex(4)
+    return {"id": rule_id, "kind": kind, "count": count, "minutes": minutes, "action": action, "hours": hours, "on": rule.get("on") is not False}
+
+
+def rules_in(text):
+    """The rules the file on the mail server holds, those Harbor would write"""
+    try:
+        found = json.loads(text or "{}")
+    except ValueError:
+        return []
+    kept = []
+    for rule in found.get("rules", []) if isinstance(found, dict) and isinstance(found.get("rules"), list) else []:
+        try:
+            kept.append(clean_rule(rule))
+        except ValueError:
+            continue
+    return kept
+
+
+def rules_text(rules):
+    return json.dumps({"written_by": "VNS Harbor (Mail, Rspamd: Rules)", "rules": rules}, indent=2) + "\n"
+
+
+def set_visitor_rules(system, name, rules):
+    """The rules written as given (each checked, at most RULES_MOST), read again by Rspamd by itself; the module written
+    after them where it is not there as Harbor writes it"""
+    if not isinstance(rules, list) or len(rules) > RULES_MOST:
+        raise ValueError(f"Give at most {RULES_MOST} rules.")
+    cleaned = [clean_rule(rule) for rule in rules]
+    if len({rule["id"] for rule in cleaned}) != len(cleaned):
+        raise ValueError("Two rules have the same id.")
+    entry = _entry(system, name)
+    _write(system, entry, VISITOR_RULES_MAP, rules_text(cleaned))
+    if not visitor_ip(system, name)["current"]:
+        set_visitor_ip(system, name, planned=False)
+    system.say(f"{len(cleaned)} rule{'s' if len(cleaned) != 1 else ''} on {name}: Rspamd counts by them within a minute.")
+    return cleaned
+
+
+# The visitors a rule blocked, kept in mailcow's Redis until their hours are over (vns:blocked:IP = the rule's id)
+def _redis(command):
+    script = f'r() {{ redis-cli -a "$REDISPASS" --no-auth-warning "$@"; }}; {command}'
+    return f"cd {MAILCOW} && docker compose exec -T redis-mailcow sh -c {shlex.quote(script)}"
+
+
+def auto_blocked(system, entry):
+    """[{"ip", "rule", "seconds"}]: who a rule blocked, and for how long still"""
+    result = _run(system, entry, _redis('for k in $(r --scan --pattern "vns:blocked:*"); do printf "%s %s %s\\n" "$k" "$(r TTL "$k")" "$(r GET "$k")"; done'), check=False)
+    found = []
+    for line in (result.stdout or "").splitlines() if result.ok else []:
+        words = line.split()
+        if len(words) < 2 or not words[0].startswith("vns:blocked:"):
+            continue
+        try:
+            ip = clean_visitor(words[0][len("vns:blocked:"):])
+            seconds = int(words[1])
+        except ValueError:
+            continue
+        found.append({"ip": ip, "rule": words[2] if len(words) > 2 and RULE_ID.fullmatch(words[2]) else "", "seconds": max(seconds, 0)})
+    return sorted(found, key=lambda item: -item["seconds"])
+
+
+def clean_visitor(text):
+    """A visitor's address as Harbor blocks it (one address, IPv4 or IPv6); ValueError for anything else"""
+    ip = ipaddress.ip_address(str(text or "").strip())
+    if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+        raise ValueError(f"{ip} is not a visitor's address.")
+    return str(ip)
+
+
+def blocked_in(text):
+    """The block list's visitors as the map has them: [{"ip", "since"}], in its order, each once"""
+    found = {}
+    for line in (text or "").splitlines():
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        try:
+            ip = clean_visitor(words[0])
+        except ValueError:
+            continue
+        since = words[1] if len(words) > 1 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", words[1]) else ""
+        found.setdefault(ip, {"ip": ip, "since": since})
+    return list(found.values())
+
+
+def blocked_text(blocked):
+    """The block list written: Harbor's head, then an address a line with the day it was blocked"""
+    return VISITOR_BLOCKED_HEAD + "".join(f"{item['ip']} {item['since']}".rstrip() + "\n" for item in blocked)
+
+
+def block_visitor(system, name, ip, block=True):
+    """A visitor added to the block list (or taken out of it). Rspamd reads the map again by itself (map_watch_interval,
+    30 s in mailcow), so nothing is restarted; the module is written first where it is not there as Harbor writes it"""
+    ip = clean_visitor(ip)
+    entry = _entry(system, name)
+    blocked = blocked_in(_read(system, entry, VISITOR_BLOCKED_MAP))
+    if block and not any(item["ip"] == ip for item in blocked):
+        blocked.append({"ip": ip, "since": time.strftime("%Y-%m-%d")})
+    elif not block:
+        blocked = [item for item in blocked if item["ip"] != ip]
+        # One a rule blocked too: let in at once, not when its hours are over
+        _run(system, entry, _redis(f"r DEL {shlex.quote('vns:blocked:' + ip)} >/dev/null"), check=False)
+    _write(system, entry, VISITOR_BLOCKED_MAP, blocked_text(blocked))
+    # The module after the list: a list written just as rspamd starts again was not read until it changed once more
+    if block and not visitor_ip(system, name)["current"]:
+        set_visitor_ip(system, name, planned=False)
+    system.say(f"{ip} is {'blocked: its form mail is refused within a minute' if block else 'no longer blocked'} on {name}.")
+    return blocked
+
+
+def set_visitor_ip(system, name, on=True, planned=True):
+    """The module written (or taken away), Rspamd's configuration checked, and rspamd restarted; the old file put back
+    when Rspamd does not take the new one. planned=False: a step of another command's (connect), which says its lines
+    within its own step"""
+    entry = _entry(system, name)
+    if not _read(system, entry, f"{MAILCOW}/mailcow.conf"):
+        raise Stop(f"{name} has no mailcow ({MAILCOW}/mailcow.conf).")
+    path, conf = shlex.quote(VISITOR_IP_FILE), shlex.quote(VISITOR_IP_CONF)
+    step = system.step if planned else system.say
+    if planned:
+        system.plan([f"Write the module on {name}" if on else f"Take the module away on {name}", "Check Rspamd's configuration", "Restart rspamd"])
+    step(f"Write the module on {name}" if on else f"Take the module away on {name}")
+    for each in (path, conf):
+        _run(system, entry, f"if test -f {each}; then cp -p {each} {each}.harbor-bak; else rm -f {each}.harbor-bak; fi")
+    _write(system, entry, VISITOR_IP_CONF, with_visitor_section(_read(system, entry, VISITOR_IP_CONF), on))
+    if on:
+        # The block list there before the module that reads it, kept as it is
+        _run(system, entry, f"test -f {shlex.quote(VISITOR_BLOCKED_MAP)} || printf %s {shlex.quote(VISITOR_BLOCKED_HEAD)} > {shlex.quote(VISITOR_BLOCKED_MAP)}")
+        _run(system, entry, f"test -f {shlex.quote(VISITOR_RULES_MAP)} || printf %s {shlex.quote(rules_text([]))} > {shlex.quote(VISITOR_RULES_MAP)}")
+        _write(system, entry, VISITOR_IP_FILE, VISITOR_IP_LUA)
+    else:
+        _run(system, entry, f"rm -f {path}")
+    step("Check Rspamd's configuration")
+    ok, said = _rspamd_checked(system, entry)
+    if not ok:
+        for each in (path, conf):
+            _run(system, entry, f"if test -f {each}.harbor-bak; then mv {each}.harbor-bak {each}; else rm -f {each}; fi")
+        raise Stop(f"Rspamd did not take the module, so it is as it was (rspamd not restarted): {said}")
+    step("Restart rspamd")
+    _run(system, entry, f"cd {MAILCOW} && docker compose restart rspamd-mailcow >/dev/null")
+    if on:
+        # A list written as rspamd started again was not read until it changed once more: both made new to it once
+        # its workers run, so it reads them as they are
+        time.sleep(VISITOR_SETTLE)
+        _run(system, entry, f"touch {shlex.quote(VISITOR_BLOCKED_MAP)} {shlex.quote(VISITOR_RULES_MAP)}", check=False)
+    system.say(f"Rspamd on {name} {'keeps the visitor address of each message (X-Visitor-IP)' if on else 'no longer keeps the visitor address'}.")
 
 
 # ---- how the server is (Mail's Status)

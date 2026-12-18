@@ -243,6 +243,32 @@ class ConnectTests(unittest.TestCase):
 		                                    "sender": "harbor@example.com", "to": []}])
 		self.assertEqual(sorted(name for name, path, body in self.asked if path == "/api/notifications/inherit"), ["sql-02", "web-09"])
 
+	def test_rspamd_keeps_the_visitors_address_once_it_is_added(self):
+		"""Harbor's Rspamd module (X-Visitor-IP, 1.6.35) written as a mail server is added or set up, rspamd restarted
+		only where it is not there as Harbor writes it, and one Rspamd does not take only said"""
+		from unittest.mock import patch
+		from harbor.core.system import Stop
+		written = []
+		state = {"current": False}
+
+		def write(system, name, on=True, planned=True):
+			written.append((name, on, planned))
+			if state.get("refused"):
+				raise Stop("Rspamd did not take the module")
+		with patch.object(mail_server, "visitor_ip", lambda system, name: {"on": state["current"], "current": state["current"]}), \
+		     patch.object(mail_server, "set_visitor_ip", write):
+			mail_server.connect(self.system, "mail-01", "mail.example.com")
+			self.assertEqual(written, [("mail-01", True, False)])
+			state["current"] = True
+			self.system.plan(mail_server.CONNECT_STEPS)
+			mail_server.connect(self.system, "mail-01", "mail.example.com")
+			self.assertEqual(len(written), 1, "there already: rspamd not restarted again")
+			state.update(current=False, refused=True)
+			self.system.plan(mail_server.CONNECT_STEPS)
+			mail_server.connect(self.system, "mail-01", "mail.example.com")
+			self.assertEqual(len(written), 2)
+		self.assertIn("Rspamd did not take the module", self.system.said)
+
 	def test_a_mail_server_set_up_already_is_kept(self):
 		self.mail.update(host="smtp.example.org", port=465, security="ssl", user="u", sender="ops@example.org")
 		mail_server.connect(self.system, "mail-01", "mail.example.com")

@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.35] - Unreleased
+
+### Added
+- Mail → Rspamd: a message a website's form sent shows who filled in the form, from the X-Visitor-IP header the site adds, as a chip beside its addresses, and the list is searched by it. Rspamd keeps no headers in its history, so a module of Harbor's own on the mail server keeps it as a symbol that weighs nothing (VNS_VISITOR_IP), with its section in rspamd.conf.local (Rspamd turns off a module without one). It is installed when a mail server is set up or added under Mail (Use for Mail, and Set up Harbor's mail again), rspamd restarted only where it was not there yet; `harbor servers mail-visitor-ip NAME --on|--off` writes or takes it away by hand. Rspamd checks its configuration first, and the old files are put back without restarting rspamd when the check fails. The header is shown only, never trusted: anyone's mail can carry it.
+- Mail → Rspamd: Block beside a message's visitor puts its address in a block list on the mail server, and Rspamd refuses the form mail that names it in X-Visitor-IP (VNS_VISITOR_BLOCKED weighs 50, past mailcow's reject score of 15), so the website is told as it sends. Rspamd reads the list again by itself within 30 s: nothing is restarted. Blocked visitors are listed above the messages with Unblock, a blocked one's chip is red, and `harbor servers mail-visitor-ip NAME --block|--unblock IP` does the same by hand.
+- Mail → Rspamd: Rules for form mail, made in Harbor: the same visitor, or the same message (the same sender, recipients, subject and text: the same text to someone else is another message), so many times within so many minutes. A rule watches only, marking in the list the messages it would refuse (Rule would block), or blocks: that message is refused and the visitor blocked for the rule's hours, listed under Blocked visitors with the time left and Unblock. A new rule watches only. Rspamd counts in mailcow's Redis and reads the rules again by itself: saving one restarts nothing. The section also says whether Harbor's module is installed and as Harbor writes it, with Install where it is not and Open to read it; `harbor servers mail-visitor-ip NAME --rules` writes the rules from JSON.
+- Mail → Rspamd: the visitor has a column of its own beside the server and size, so from → to keeps its room; a message one of Harbor's rules met opens to say which rule and what it did, and each rule says how many of the latest messages it refused, or would have refused while it watches only. The visitor's chip is red only while the visitor is blocked. The rules, the block list and the messages are read together and the page drawn once, so nothing comes in late to push the list down or change colour. An opened message's line and its Block are one row, and its arrow points down.
+
+### Fixed
+- Harbor AI in Umbraco: Stop said "Claude was not stopped. Harbor did not answer" while Claude was publishing the site, which restarts it, and Claude went on until Stop was clicked again. Stop is now asked again until the site is back, its button waiting meanwhile, and only a refusal or two minutes without an answer is said (VNS.Harbor 18.4.0.11).
+- Health: CPU is the time the server's CPUs worked, in % of them all, as Proxmox says it, over the minutes since the last sample. It was the load over the CPUs, which counts what waits on a disk and Harbor's own short jobs: a quiet server with 2 CPUs said 9 % where Proxmox said 1.2 %. The load is still said under it, and the chart shows the same %. A server on an older Harbor shows its load as before.
+- Health: Memory says the page cache beside the memory used (of 31.3 GB · + 12.7 GB page cache). It is in use but given back whenever a program needs the room, so it is not counted; Proxmox counts it, and said 77 % where Harbor said 38 %.
+
 ## [1.6.34] - 2026-12-18
 
 ### Fixed

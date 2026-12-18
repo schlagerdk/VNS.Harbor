@@ -129,9 +129,12 @@ def memory(meminfo=Path("/proc/meminfo")):
 		values[name] = int(rest.split()[0]) if rest.split() else 0
 	total, available = values.get("MemTotal", 0), values.get("MemAvailable", values.get("MemFree", 0))
 	swap_total, swap_free = values.get("SwapTotal", 0), values.get("SwapFree", 0)
+	# The page cache and the like: in use, but given back whenever a program needs the room, so not counted as used.
+	# Proxmox counts it (all but the free memory): what it says is the two together
+	cache = max(0, available - values.get("MemFree", available))
 	return {"memory": round(100 * (total - available) / total, 1) if total else 0,
-			"memory_mb": round(total / 1024), "swap": round(100 * (swap_total - swap_free) / swap_total, 1) if swap_total else None,
-			"swap_mb": round(swap_total / 1024)}
+			"memory_mb": round(total / 1024), "cache_mb": round(cache / 1024),
+			"swap": round(100 * (swap_total - swap_free) / swap_total, 1) if swap_total else None, "swap_mb": round(swap_total / 1024)}
 
 
 def disks(mounts=Path("/proc/mounts"), statvfs=os.statvfs):
@@ -195,12 +198,54 @@ def container_busy(window=1.0, stat=CPU_STAT, marker=CONTAINER, sleep=time.sleep
 	return round(max(0, second - first) / 1e6 / max(ended - started, 1e-3), 2)
 
 
+PROC_STAT = Path("/proc/stat")
+CPU_STAT_READINGS = "cpu-stat.json"
+
+
+def cpu_used(window=1.0, stat=PROC_STAT, sleep=time.sleep, clock=time.time, state=None, keep=False):
+	"""The percent of all its CPUs' time spent working (user, nice, system, irq, softirq; not idle, waiting on a disk or
+	taken by the host), as Proxmox measures a VM. Its load was shown instead: 0.18 on 2 CPUs said 9 % where Proxmox said
+	1.2 %, as the load counts what waits on a disk and Harbor's own short jobs. Over the minutes since a reading the
+	samples keep (state, written with keep), as container_busy; over a second only before there is one. None where
+	/proc/stat is not read"""
+	def used():
+		fields = [int(value) for value in next(line for line in stat.read_text().splitlines() if line.startswith("cpu ")).split()[1:9]]
+		fields += [0] * (8 - len(fields))
+		user, nice, system, idle, iowait, irq, softirq, steal = fields
+		busy = user + nice + system + irq + softirq
+		return busy, busy + idle + iowait + steal
+	def percent(before, after):
+		spent = after[1] - before[1]
+		return round(min(100.0, max(0.0, 100 * (after[0] - before[0]) / spent)), 1) if spent > 0 else None
+	try:
+		first, started = used(), clock()
+	except (OSError, ValueError, StopIteration):
+		return None
+	if state is not None:
+		path = Path(state) / CPU_STAT_READINGS
+		readings = [item for item in read_json(path, []) if isinstance(item, dict) and all(isinstance(item.get(key), (int, float)) for key in ("busy", "total", "at"))]
+		# The newest at least half a minute old, and no more than a quarter of an hour (none from before a reboot)
+		earlier = next((item for item in reversed(readings) if 30 <= started - item["at"] <= 900 and item["busy"] <= first[0] and item["total"] < first[1]), None)
+		if keep:
+			write_json(path, [*readings[-2:], {"busy": first[0], "total": first[1], "at": started}])
+		if earlier:
+			return percent((earlier["busy"], earlier["total"]), first)
+	try:
+		sleep(window)
+		return percent(first, used())
+	except (OSError, ValueError, StopIteration):
+		return None
+
+
 def sample(now=None, state=None, keep=False):
 	# The load: the work running or waiting, as the node has it; in a container the CPUs it keeps busy itself (load_kind)
 	busy = container_busy(state=state, keep=keep)
 	load = float(Path("/proc/loadavg").read_text().split()[0]) if busy is None else busy
+	cpus = os.cpu_count() or 1
+	# The CPU's tile and chart: the time its CPUs worked, in % of them all (in a container, of the CPUs it keeps busy)
+	cpu = round(min(100.0, 100 * busy / cpus), 1) if busy is not None else cpu_used(state=state, keep=keep)
 	return {"at": int(now or time.time()), "load": load, **({"load_kind": "busy"} if busy is not None else {}),
-		"cpus": os.cpu_count() or 1, **memory(), "disks": disks()}
+		**({"cpu": cpu} if cpu is not None else {}), "cpus": cpus, **memory(), "disks": disks()}
 
 
 # ---- each site's memory and CPU

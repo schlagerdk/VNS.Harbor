@@ -10,6 +10,8 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 
 const API = "/umbraco/management/api/v1/vns-harbor/ai";
 const RETRY = 4000;
+// How long Stop is asked again while the site does not answer (a publish Claude was asked for restarts it)
+const STOP_PATIENCE = 120000;
 const DRAFT = "vns-harbor-ai-draft";
 // What Harbor takes with one message
 const MAX_REFS = 8;
@@ -100,7 +102,7 @@ export function rowsOf(events) {
 
 export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 	static properties = { _state: { state: true }, _events: { state: true }, _busy: { state: true }, _ready: { state: true }, _installed: { state: true }, _read: { state: true },
-		_lost: { state: true }, _sending: { state: true }, _text: { state: true }, _earlier: { state: true }, _menu: { state: true }, _opened: { state: true },
+		_lost: { state: true }, _sending: { state: true }, _stopping: { state: true }, _text: { state: true }, _earlier: { state: true }, _menu: { state: true }, _opened: { state: true },
 		_refs: { state: true }, _adding: { state: true }, _over: { state: true }, _pick: { state: true }, _shown: { state: true } };
 
 	constructor() {
@@ -494,9 +496,22 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 		if (this.isConnected) this.#poll();
 	}
 
+	// The site may be away while Claude publishes it: Stop is asked again until it is back, as the chat is, and only
+	// a refusal, or no answer for STOP_PATIENCE, is said. It said Claude was not stopped while the site restarted
 	async #stop() {
-		const { ok, body } = await this.#call("/chat?stop=true", { method: "DELETE" });
-		if (!ok) return this.#problem(this.#t("notStopped"), body);
+		if (this._stopping) return;
+		this._stopping = true;
+		try {
+			const until = Date.now() + STOP_PATIENCE;
+			for (;;) {
+				const { ok, status, body } = await this.#call("/chat?stop=true", { method: "DELETE" });
+				if (ok) break;
+				if (!this.#unanswered(status) || Date.now() >= until) return this.#problem(this.#t("notStopped"), body);
+				await this.#wait();
+			}
+		} finally {
+			this._stopping = false;
+		}
 		this.#poll();
 	}
 
@@ -745,7 +760,7 @@ export default class VnsHarborAi extends UmbElementMixin(LitElement) {
 						<uui-button look="outline" class="green" label=${this.#t("addImage")} title=${this.#t("addImageHint")} ?disabled=${off || full} @click=${() => this.#choose()}><uui-icon name="icon-picture"></uui-icon> ${this.#t("image")}</uui-button>` : nothing}
 					${this._state.files ? html`<uui-button look="outline" class="green" label=${this.#t("addFile")} title=${this.#t("addFileHint")} ?disabled=${off || full || Boolean(this._pick)} @click=${() => this.#folder()}><uui-icon name="icon-document"></uui-icon> ${this.#t("file")}</uui-button>` : nothing}
 					<small>${this.#t("keys")}</small>
-					${this._busy ? html`<uui-button look="outline" class="red" label=${this.#t("stop")} @click=${() => this.#stop()}><uui-icon name="icon-stop"></uui-icon> ${this.#t("stop")}</uui-button>`
+					${this._busy ? html`<uui-button look="outline" class="red" label=${this.#t("stop")} .state=${this._stopping ? "waiting" : undefined} ?disabled=${this._stopping} @click=${() => this.#stop()}><uui-icon name="icon-stop"></uui-icon> ${this.#t("stop")}</uui-button>`
 						: html`<uui-button look="primary" class="primary" label=${this.#t("send")} .state=${this._sending ? "waiting" : undefined} ?disabled=${off || this._sending || this._adding > 0 || !this._text.trim()} @click=${() => this.#send()}>
 							<uui-icon name="icon-paper-plane"></uui-icon> ${this.#t("send")}</uui-button>`}
 				</div></div></div>

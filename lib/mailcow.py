@@ -8,6 +8,7 @@ mailcow answers 200 to a write that failed too: its messages say which (type suc
 from concurrent.futures import ThreadPoolExecutor
 from email.header import decode_header, make_header
 from email.parser import HeaderParser
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -1024,6 +1025,33 @@ def rspamd_subject(subject):
 	return str(subject or "").replace('\\"', '"')
 
 
+# The symbol Harbor's module on the mail server adds (harbor/server/mail_server.py): its option is the address of the
+# visitor who filled in a website's form, from the X-Visitor-IP header the site adds
+RSPAMD_VISITOR = "VNS_VISITOR_IP"
+
+
+def rspamd_visitor(symbols):
+	"""The visitor's address a message's symbols hold, or "": only one that is an address"""
+	options = (symbols.get(RSPAMD_VISITOR) or {}).get("options") if isinstance(symbols.get(RSPAMD_VISITOR), dict) else None
+	if not isinstance(options, list) or not options:
+		return ""
+	try:
+		return str(ipaddress.ip_address(str(options[0]).strip()))
+	except ValueError:
+		return ""
+
+
+def rspamd_rules(symbols):
+	"""Harbor's rules that a message met: [{"id", "action"}], block (it was refused) or watch (it would have been)"""
+	found = []
+	for symbol, action in (("VNS_RULE_BLOCKED", "block"), ("VNS_RULE_WATCH", "watch")):
+		options = (symbols.get(symbol) or {}).get("options") if isinstance(symbols.get(symbol), dict) else None
+		for option in options if isinstance(options, list) else []:
+			if re.fullmatch(r"[a-z0-9-]{1,32}", str(option)):
+				found.append({"id": str(option), "action": action})
+	return found
+
+
 def rspamd(settings, count=100, opener=None, action=None):
 	"""{version, uptime, scanned, spam, ham, learned, actions: {action: n}, kept: {action: n}, history: [message],
 	searched}, newest first. All Rspamd keeps is read, so kept says how many of each there are to show; history is the
@@ -1046,7 +1074,9 @@ def rspamd(settings, count=100, opener=None, action=None):
 		                "score": round(float(item.get("score") or 0), 2), "required": round(float(item.get("required_score") or 0), 2),
 		                "from": str(item.get("sender_mime") or item.get("sender_smtp") or ""), "to": rcpt if isinstance(rcpt, list) else [str(rcpt)],
 		                "subject": rspamd_subject(item.get("subject")), "ip": str(item.get("ip") or ""), "user": str(item.get("user") or ""),
-		                "size": int(item.get("size") or 0), "symbols": [symbol for symbol in weighed if symbol["score"]][:8]})
+		                "size": int(item.get("size") or 0), "visitor_ip": rspamd_visitor(symbols),
+		                "visitor_blocked": "VNS_VISITOR_BLOCKED" in symbols or "VNS_RULE_BLOCKED" in symbols, "rules": rspamd_rules(symbols),
+		                "symbols": [symbol for symbol in weighed if symbol["score"]][:8]})
 	searched = len(history)
 	kept = {name: sum(1 for item in history if item["action"] == name) for name in RSPAMD_ACTIONS}
 	history = [item for item in history if item["action"] == action] if action else history[:int(count)]

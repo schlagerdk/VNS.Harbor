@@ -64,7 +64,7 @@ class ServerHealthTests(unittest.TestCase):
 	def test_memory_and_disk_from_the_kernel(self):
 		meminfo = self.state / "meminfo"
 		meminfo.write_text("MemTotal:  4000000 kB\nMemFree: 100000 kB\nMemAvailable: 1000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
-		self.assertEqual(health.memory(meminfo), {"memory": 75.0, "memory_mb": 3906, "swap": None, "swap_mb": 0})
+		self.assertEqual(health.memory(meminfo), {"memory": 75.0, "memory_mb": 3906, "cache_mb": 879, "swap": None, "swap_mb": 0})
 		mounts = self.state / "mounts"
 		mounts.write_text("/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n/dev/sda1 /var/lib/docker ext4 rw 0 0\n/dev/loop1 /snap/core squashfs ro 0 0\n")
 		stat = os.statvfs_result((4096, 4096, 1000, 250, 200, 0, 0, 0, 0, 255))
@@ -249,6 +249,35 @@ class ContainerCpuTests(unittest.TestCase):
 			self.assertIsNone(health.container_busy(stat=stat, marker=marker, sleep=lambda seconds: None))
 
 
+class CpuUsedTests(unittest.TestCase):
+	"""The CPU tile said the load over the CPUs: 0.18 on 2 CPUs was 9 % where Proxmox said 1.2 %. The time the CPUs
+	worked is read from /proc/stat instead, and the page cache Proxmox counts as used is said beside the memory"""
+
+	def test_the_time_the_cpus_worked_not_the_load(self):
+		with tempfile.TemporaryDirectory() as folder:
+			stat = Path(folder) / "stat"
+			# user nice system idle iowait irq softirq steal: 30 of 1000 worked, waiting on a disk and the host's not counted
+			readings = iter(["cpu  100 0 50 800 40 0 0 10 0 0\n", "cpu  120 0 60 1600 140 0 0 80 0 0\n"])
+			stat.write_text(next(readings))
+			self.assertEqual(health.cpu_used(stat=stat, sleep=lambda seconds: stat.write_text(next(readings))), 3.0)
+			# Over the minutes since the samples' reading, not a second of Health's own
+			state = Path(folder) / "state"
+			stat.write_text("cpu  1000 0 0 9000 0 0 0 0 0 0\n")
+			health.cpu_used(stat=stat, clock=lambda: 1000.0, state=state, keep=True, sleep=lambda seconds: None)
+			stat.write_text("cpu  1500 0 0 18500 0 0 0 0 0 0\n")
+			self.assertEqual(health.cpu_used(stat=stat, clock=lambda: 1300.0, state=state, sleep=lambda seconds: self.fail("waited")), 5.0)
+			self.assertEqual(len(json.loads((state / health.CPU_STAT_READINGS).read_text())), 1)
+			stat.unlink()
+			self.assertIsNone(health.cpu_used(stat=stat, sleep=lambda seconds: None))
+
+	def test_the_page_cache_beside_the_memory_used(self):
+		with tempfile.TemporaryDirectory() as folder:
+			info = Path(folder) / "meminfo"
+			info.write_text("MemTotal: 32856580 kB\nMemFree: 7034360 kB\nMemAvailable: 20353088 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
+			found = health.memory(info)
+			self.assertEqual((found["memory"], found["cache_mb"]), (38.1, 13007))
+
+
 class OpenOsUpdatesTests(unittest.TestCase):
 	def test_updates_waiting_opens_where_they_are_installed(self):
 		"""Updates waiting on the mail server's line was a badge, with no way to the updates from it"""
@@ -307,7 +336,7 @@ console.log(JSON.stringify([shape(healthLine({ loading: true }, "web-01", "web-0
 	/30|8000/.test(kept["vns-health-shapes"])]));
 """ % "\n".join([lift("const HEALTH_NAMES = ", ";\n"), lift("const HEALTH_LEVELS = ", ";\n"), lift("function healthLevel("), lift("const loadLevel = ", ";\n"),
 			lift("const healthShapes = ", "})();\n"), lift("function rememberHealthShape("), lift("function rememberHealth("), lift("function healthPlaceholder("), lift("function healthWaiting("),
-			lift("function healthDiskOrder("), lift("function cpuDetail("), lift("function cpuPercent("), lift("function healthMeasures("), lift("function healthBar("), lift("function healthLine(")])
+			lift("function healthDiskOrder("), lift("function cpuDetail("), lift("const cpuNow = ", ";\n"), lift("const cpuLevel = ", ";\n"), lift("function memoryDetail("), lift("function cpuPercent("), lift("function healthMeasures("), lift("function healthBar("), lift("function healthLine(")])
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 		waiting, read, sites, numbers = json.loads(result.stdout)

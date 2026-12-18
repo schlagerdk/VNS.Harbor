@@ -377,6 +377,71 @@ const open = async (who, said) => {
 		self.assertTrue(away[-1])
 
 	@unittest.skipUnless(shutil.which("node"), "Needs node")
+	def test_stop_is_asked_again_while_the_site_restarts(self):
+		"""Claude publishing the site restarts it: Stop said "Claude was not stopped" while it was away, and stopped it
+		only when clicked again. It is asked again until the site answers; only a refusal, or a long silence, is said"""
+		source = re.sub(r"^import .*$", "", (PLUGIN / "ai.js").read_text(), flags=re.M).replace("export default class", "class").replace("export function", "function")
+		source = source.replace("const RETRY = 4000;", "const RETRY = 5;").replace("const STOP_PATIENCE = 120000;", "let STOP_PATIENCE = 2000;")
+		self.assertIn("let STOP_PATIENCE", source)
+		script = r"""
+const sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+const removeEventListener = () => {};
+const document = { addEventListener() {}, removeEventListener() {}, visibilityState: "visible" };
+const UMB_AUTH_CONTEXT = "auth", UMB_CURRENT_USER_CONTEXT = "user", UMB_NOTIFICATION_CONTEXT = "notes", nothing = "";
+const html = () => ({}), css = () => "";
+let said = [], deletes = 0, answer = () => ({ ok: true, status: 200 });
+class LitElement {
+	localize = { term: (key) => key };
+	consumeContext(context, take) { take(context === "auth" ? { getLatestToken: async () => "t" } : context === "user" ? { unique: "anna" } : { peek: (kind, { data }) => said.push(data.headline) }); }
+	observe(value, take) { take(value); }
+	renderRoot = { querySelector() {} };
+	updateComplete = Promise.resolve();
+	requestUpdate() {}
+}
+const UmbElementMixin = (base) => base;
+const customElements = { get() {}, define() {} };
+const fetch = async (url, options = {}) => {
+	if (options.method === "DELETE") {
+		deletes += 1;
+		const found = answer(deletes);
+		if (found === "away") throw new TypeError("fetch failed");
+		return { ok: found.ok, status: found.status, json: async () => ({}) };
+	}
+	return { ok: true, status: 200, json: async () => ({ events: [], busy: false, chats: [] }) };
+};
+""" + source + r"""
+(async () => {
+	const result = {};
+	const tab = new VnsHarborAi();
+	tab._state = { available: true };
+	// Away twice (the site restarting), then answered: stopped, nothing said
+	answer = (n) => n <= 2 ? "away" : { ok: true, status: 200 };
+	await tab.stopForTest();
+	result.away = { deletes, said: [...said], stopping: tab._stopping };
+	// Refused: said at once, asked once
+	deletes = 0; said = [];
+	answer = () => ({ ok: false, status: 403 });
+	await tab.stopForTest();
+	result.refused = { deletes, said: [...said] };
+	// Away for longer than STOP_PATIENCE: said then
+	deletes = 0; said = []; STOP_PATIENCE = 30;
+	answer = () => "away";
+	await tab.stopForTest();
+	result.gone = { said: [...said], more: deletes > 1 };
+	console.log(JSON.stringify(result));
+})();"""
+		# The private #stop is reached through a method put in the class for the test alone
+		script = script.replace("	async #stop() {", "	stopForTest() { return this.#stop(); }\n	async #stop() {", 1)
+		done = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+		result = json.loads(done.stdout)
+		self.assertEqual(result["away"], {"deletes": 3, "said": [], "stopping": False})
+		self.assertEqual(result["refused"], {"deletes": 1, "said": ["vnsHarbor_ai_notStopped"]})
+		self.assertEqual(result["gone"], {"said": ["vnsHarbor_ai_notStopped"], "more": True})
+		# The button waits meanwhile, and is not clicked twice
+		self.assertIn('.state=${this._stopping ? "waiting" : undefined} ?disabled=${this._stopping} @click=${() => this.#stop()}', source)
+
+	@unittest.skipUnless(shutil.which("node"), "Needs node")
 	def test_what_is_written_is_there_when_the_tab_is_opened_again(self):
 		"""Settings opened and Content again: Umbraco makes the tab anew, and the message being written was gone"""
 		source = re.sub(r"^import .*$", "", (PLUGIN / "ai.js").read_text(), flags=re.M).replace("export default class", "class").replace("export function", "function")

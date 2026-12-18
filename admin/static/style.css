@@ -5489,12 +5489,43 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-filter[hidden] { display: none; }
 .rspamd-row + .rspamd-row { border-top: 1px solid rgba(255, 255, 255, .05); }
 .rspamd-row[hidden] { display: none; }
+/* The line, and at its right Block or Unblock for the visitor who filled in the form (none: no column) */
+.rspamd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.rspamd-row > .rspamd-symbols { grid-column: 1 / -1; }
+.rspamd-block { display: flex; justify-content: flex-end; }
+.dns-group-rows:has(.rspamd-block:not(:empty)) .rspamd-block { width: 92px; padding-right: 16px; }
+/* As small as the chips in the line: a row is no taller for it */
+.rspamd-block button { display: inline-flex; align-items: center; min-height: 0; height: 26px; padding: 0 10px; gap: 6px; font-size: 12px; line-height: 1; }
+.rspamd-block button .ico { width: 13px; height: 13px; margin: 0; }
+.rspamd-visitor.blocked { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); background: color-mix(in srgb, var(--red) 12%, transparent); color: #ffa198; }
+.rspamd-visitor.blocked .ico { color: var(--red); }
+.rspamd-blocked-row { display: flex; align-items: center; gap: 12px; padding: 9px 16px; }
+.rspamd-blocked-row + .rspamd-blocked-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.rspamd-blocked-row > small { flex: 1; min-width: 0; }
+/* Harbor's rules for form mail: what it counts, what it does, and its state, then Edit… and Delete */
+.rspamd-rule-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 16px; }
+.rspamd-rule-row + .rspamd-rule-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.rspamd-rule-row.off .rspamd-rule-text { opacity: .6; }
+.rspamd-rule-text { display: grid; gap: 2px; min-width: 0; }
+.rspamd-rule-text strong { font-size: 13.5px; font-weight: 600; }
+.rspamd-rule-text small { font-size: 12px; }
+.rspamd-rule-actions { display: flex; gap: 8px; }
+/* The module's state and its buttons at the right of the head; under it on a narrow screen */
+.rspamd-rules-head { flex-wrap: wrap; }
+.rspamd-rules-head > small { flex: 1 1 240px; min-width: 0; }
+.rspamd-rules-head > .mail-head-actions { margin-left: auto; }
+/* A rule's dialog: its cards as a field of their own, no margin of their own under them */
+.rule-field { display: grid; gap: 4px; margin-bottom: 12px; color: var(--muted); font-size: 12.5px; }
+.rule-field > .type-cards { margin-bottom: 0; }
+@media (max-width: 560px) { .rule-field > .type-cards { grid-auto-flow: row; } }
+pre.rspamd-module { max-height: 50vh; overflow: auto; white-space: pre; font-size: 11.5px; }
 .rspamd-line { display: grid; grid-template-columns: 150px 120px 90px minmax(0, 1fr) 16px; align-items: center; gap: 12px; width: 100%; padding: 9px 16px;
 	border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.rspamd-line:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .03); }
+/* The whole row lights up, Block beside the line too */
+.rspamd-row:has(> .rspamd-line:hover:not(:where(:disabled, .disabled, .off))) { background: rgba(255, 255, 255, .03); }
 .rspamd-line > .ico { width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
 .rspamd-line.off { cursor: default; }
-.rspamd-line[aria-expanded="true"] > .ico { transform: rotate(180deg); }
+.rspamd-line[aria-expanded="true"] > .ico { transform: rotate(90deg); }
 .rspamd-time { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rspamd-action { justify-self: start; text-transform: capitalize; }
 .mail-state.grey { background: rgba(139, 148, 158, .16); color: #c9d1d9; }
@@ -5503,11 +5534,27 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-score { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rspamd-who { display: grid; min-width: 0; }
 .rspamd-who strong, .rspamd-who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rspamd-visitor-cell { display: flex; min-width: 0; }
+.rspamd-visitor-cell:empty { display: none; }
+/* A column for the visitor where any message has one: the same down the list */
+.dns-group-rows:has(.rspamd-visitor-cell:not(:empty)) .rspamd-who small.rspamd-meta { grid-template-columns: 130px 52px 150px minmax(0, 1fr); }
+.dns-group-rows:has(.rspamd-visitor-cell:not(:empty)) .rspamd-visitor-cell:empty { display: flex; }
+.rspamd-visitor-cell .rspamd-visitor { max-width: 100%; min-width: 0; }
+.rspamd-visitor-cell .rspamd-visitor > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rspamd-rule-hits { display: grid; flex-basis: 100%; gap: 4px; margin-bottom: 4px; }
+.rspamd-rule-hits[hidden] { display: none; }
+.rspamd-rule-hit { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.rspamd-rule-hit .ico { flex: none; width: 13px; height: 13px; margin: 0; }
+.rspamd-rule-hit.block { color: #ffa198; }
+.rspamd-rule-hit.watch { color: #e3b341; }
 .rspamd-who strong { font-size: 13.5px; font-weight: 600; }
 .rspamd-who small { color: var(--muted); font-size: 11.5px; }
 .rspamd-who small.rspamd-meta { display: grid; grid-template-columns: 130px 52px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0; margin-top: 4px; }
 .rspamd-from { display: flex; min-width: 0; }
-.rspamd-addresses { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rspamd-addresses { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rspamd-addresses > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rspamd-visitor { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0 7px; border: 1px solid color-mix(in srgb, var(--purple) 40%, var(--line)); border-radius: 6px; background: color-mix(in srgb, var(--purple) 10%, transparent); color: #c9d1d9; font-size: 11px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums; }
+.rspamd-visitor .ico { flex: none; width: 11px; height: 11px; margin: 0; color: var(--purple); }
 /* Neutral, never a state's pill beside what Rspamd did */
 .rspamd-sender { display: inline-flex; max-width: 100%; min-width: 0; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, .03); color: #c9d1d9; font-size: 11px; font-weight: 600; line-height: 20px; }
 .rspamd-sender .ico { flex: none; width: 11px; height: 11px; margin: 0; }
@@ -5520,7 +5567,9 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-symbols { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 16px; }
 /* An opened message is one block: its line and what weighed most on one ground, apart from the next */
 .rspamd-row:has(> .rspamd-line[aria-expanded="true"]) { background: rgba(255, 255, 255, .03); }
-.rspamd-line[aria-expanded="true"] { border-bottom: 1px dashed rgba(255, 255, 255, .06); }
+/* The line and Block are one row: the dashed line under both, the button's own hover colour not on the line */
+.rspamd-line:hover, .rspamd-line:focus { background: transparent; }
+.rspamd-row:has(> .rspamd-line[aria-expanded="true"]) > .rspamd-symbols { border-top: 1px dashed rgba(255, 255, 255, .06); }
 .rspamd-symbols small { flex-basis: 100%; }
 @media (max-width: 720px) {
 	/* On a phone: its action and when at the right of it, then the subject, the server and size, and from → to in full */
@@ -5532,7 +5581,14 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 	.rspamd-who { grid-column: 1 / -1; grid-row: 2; gap: 6px; }
 	.rspamd-who small.rspamd-meta { grid-template-columns: auto auto minmax(0, 1fr); gap: 6px 10px; margin-top: 0; white-space: normal; overflow: visible; }
 	.rspamd-fact { text-align: left; }
-	.rspamd-addresses { grid-column: 1 / -1; color: #c9d1d9; font-size: 12px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+	.rspamd-addresses { grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 8px; color: #c9d1d9; font-size: 12px; line-height: 1.45; }
+	.rspamd-addresses > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+	/* Block under the message, at its left */
+	.rspamd-row { grid-template-columns: minmax(0, 1fr); }
+	.rspamd-rule-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+	.rspamd-rule-actions { grid-column: 1 / -1; }
+	.dns-group-rows:has(.rspamd-block:not(:empty)) .rspamd-block { width: auto; justify-content: flex-start; padding: 0 14px 11px; }
+	.rspamd-block:empty { display: none; }
 }
 /* Mail's welcome in its own colour, as Cloudflare's is in orange */
 #mail-panel .cf-welcome-icon { border-color: rgba(88, 166, 255, .35); color: #9ecbff; background: linear-gradient(135deg, rgba(88, 166, 255, .18), rgba(163, 113, 247, .14)); box-shadow: 0 0 60px rgba(88, 166, 255, .12); }

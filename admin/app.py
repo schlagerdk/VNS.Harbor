@@ -1047,6 +1047,73 @@ def api_mail_loop(name):
     return jsonify(**found, host=mailcow["host"], domain=name, relay=relay, change=found["changes"].get(name))
 
 
+def mail_visitors(*options, given=None):
+    """harbor servers mail-visitor-ip on Mail's mailcow server: whether Rspamd keeps the visitor's address (X-Visitor-IP)
+    and the visitors blocked, after the change asked for (--block IP, --unblock IP)"""
+    settings = _mailcow.load()
+    name = mail_server_name(settings)
+    if not name:
+        return error("Mail's mailcow is not a server in Servers: the block list is kept on it.", 409)
+    said = ""
+    try:
+        env = {**os.environ, "HARBOR_MAIL_RULES": json.dumps(given)} if given is not None else None
+        result = subprocess.run(["/usr/bin/python3", HARBOR_COMMAND, "servers", "mail-visitor-ip", name, *options], capture_output=True, text=True, timeout=120, env=env)
+        said = result.stdout + result.stderr
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        lines = [line for line in said.splitlines() if line.strip() and not line.startswith("{")]
+        return error(lines[-1] if lines else f"{name} could not be read.", 502)
+    return jsonify(**found, server=name)
+
+
+@app.route("/api/mail/rspamd/blocked")
+def api_mail_rspamd_blocked():
+    """The visitors whose form mail Rspamd refuses (their X-Visitor-IP), and whether its module is there"""
+    require_admin()
+    return mail_visitors()
+
+
+@app.route("/api/mail/rspamd/blocked", methods=["POST"])
+def api_mail_rspamd_block():
+    """A visitor blocked (or unblocked, block false): Rspamd refuses the form mail that names it in X-Visitor-IP"""
+    require_admin()
+    body = request.get_json(silent=True) or {}
+    try:
+        ip = str(ipaddress.ip_address(str(body.get("ip") or "").strip()))
+    except ValueError:
+        return error("Not an IP address.")
+    block = body.get("block", True) is not False
+    answer = mail_visitors("--block" if block else "--unblock", ip)
+    # An error is said as a (body, status) pair; the list itself as it is now
+    if not isinstance(answer, tuple):
+        audit(f"{'Blocked' if block else 'Unblocked'} the visitor {ip} in Rspamd (X-Visitor-IP)")
+    return answer
+
+
+@app.route("/api/mail/rspamd/rules", methods=["POST"])
+def api_mail_rspamd_rules():
+    """Harbor's rules for form mail, all of them as they are to be: the same visitor, or the same message to the same
+    recipients, so many times within so many minutes, watched only or blocked"""
+    require_admin()
+    rules = (request.get_json(silent=True) or {}).get("rules")
+    if not isinstance(rules, list):
+        return error("Give the rules.")
+    answer = mail_visitors("--rules", given={"rules": rules})
+    if not isinstance(answer, tuple):
+        audit(f"Saved {len(rules)} Rspamd rule{'s' if len(rules) != 1 else ''} for form mail")
+    return answer
+
+
+@app.route("/api/mail/rspamd/module", methods=["POST"])
+def api_mail_rspamd_module():
+    """Harbor's Rspamd module written again as Harbor writes it: Rspamd checks it, and is restarted"""
+    require_admin()
+    answer = mail_visitors("--on")
+    if not isinstance(answer, tuple):
+        audit("Installed Harbor's Rspamd module (X-Visitor-IP)")
+    return answer
+
+
 @app.route("/api/mail/rspamd/clear", methods=["POST"])
 def api_mail_rspamd_clear():
     """Rspamd's latest messages emptied and its counts set to nought, with the password of its own UI: the one given, kept for the next time, or

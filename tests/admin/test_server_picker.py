@@ -144,7 +144,7 @@ const healthHardwareOf = () => ({ done: true, found: { any: true }, vm: null });
 
     def test_new_hardware_and_what_waits_for_a_restart_said_in_words(self):
         source = APP.read_text()
-        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxCpus("):source.index("async function askResize(")]
+        words = source[source.index("function hardwareText("):source.index("function healthHardware(")] + source[source.index("const loadLevel = "):source.index("\n", source.index("const loadLevel = "))] + "\n" + source[source.index("function healthDiskOrder("):source.index("function healthTiles(")] + source[source.index("function proxmoxCpus("):source.index("async function askResize(")]
         harness = """
 const check = (got, wanted) => { if (got !== wanted) throw new Error(got + " != " + wanted); };
 check(hardwareText({ disks: [{ mount: "/", now_gb: 39, new_gb: 59.9 }], cpus: 2, memory_gb: 16 }), "/ 39 → 59.9 GB · 2 CPUs · 16 GB memory");
@@ -163,6 +163,16 @@ check(cpuPercent(12, 8), 150);
 // A container's figure is the CPUs it keeps busy itself, not its node's load
 check(cpuDetail({ load: 0.02, cpus: 2, load_kind: "busy" }), "0.02 of 2 CPUs in use: room to spare");
 check(cpuDetail({ load: 0.74, cpus: 128 }), "Load 0.74 on 128 CPUs: room to spare");
+// Measured by the time its CPUs worked, as Proxmox: not its load over its CPUs (0.18 on 2 said 9 %); an older Harbor's by its load
+check(cpuNow({ load: 0.18, cpus: 2, cpu: 1.2 }), 1.2);
+check(cpuNow({ load: 0.18, cpus: 2 }), 9);
+check(cpuLevel({ load: 3, cpus: 2, cpu: 20 }), "ok");
+check(cpuLevel({ load: 0.1, cpus: 2, cpu: 95 }), "over");
+check(cpuDetail({ load: 0.18, cpus: 2, cpu: 1.2 }), "Load 0.18 on 2 CPUs: room to spare");
+// The page cache Proxmox counts as used, beside the memory
+check(memoryDetail({ memory_mb: 32087, cache_mb: 12977 }), "of 31.3 GB · + 12.7 GB page cache");
+check(memoryDetail({ memory_mb: 1946, cache_mb: 412 }), "of 1.9 GB · + 412 MB page cache");
+check(memoryDetail({ memory_mb: 1946 }), "of 1.9 GB");
 // Change… on Health: its size said, and what Proxmox would refuse said by its field as it is typed
 const sized = { kind: "qemu", vcpus: 4, max_cpus: 4, memory_mb: 8192, node_cpus: 128, disks: [{ key: "scsi0", size_gb: 40 }] };
 check(proxmoxSizeText(sized), "4 CPUs · 8 GB memory · disk 40 GB");
