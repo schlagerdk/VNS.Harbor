@@ -15324,7 +15324,9 @@ function healthMeasures(now, limits = {}, past = new Set()) {
 	};
 	return [
 		{ key: "load", icon: "cpu", title: "CPU", value: `${cpuNow(now)} %`, percent: cpuNow(now), detail: cpuDetail(now), level: cpuLevel(now), past: past.has("load") },
-		measure("memory", "memory", "Memory", `${now.memory} %`, memoryDetail(now), limits.memory),
+		// The page cache after it in the bar, lighter: used, as Proxmox counts it, but given back whenever a program needs it
+		{ ...measure("memory", "memory", "Memory", `${now.memory} %`, memoryDetail(now), limits.memory),
+			cache: now.cache_mb >= 100 && now.memory_mb ? Math.round(now.cache_mb / now.memory_mb * 1000) / 10 : 0 },
 		...(now.swap === null ? [] : [measure("swap", "memory", "Swap", `${now.swap} %`, `of ${(now.swap_mb / 1024).toFixed(1)} GB`, limits.swap)]),
 		...healthDiskOrder(Object.keys(now.disks || {})).map((mount) => {
 			const disk = now.disks[mount];
@@ -15332,9 +15334,14 @@ function healthMeasures(now, limits = {}, past = new Set()) {
 		}),
 	];
 }
-// A bar filled as far as it is used, its limit marked
-function healthBar(percent, tone, limit) {
-	return el("div", { className: "health-bar" }, el("span", { style: `width:${Math.min(100, Math.max(1, percent || 0))}%;background:${tone}` }),
+// A bar filled as far as it is used, its limit marked; memory's page cache after it, lighter (the two together as far as
+// Proxmox's figure goes)
+function healthBar(percent, tone, limit, cache = 0) {
+	const used = Math.min(100, Math.max(1, percent || 0));
+	const rest = Math.min(100 - used, Math.max(0, cache || 0));
+	return el("div", { className: "health-bar" },
+		...(rest ? [el("span", { className: "health-bar-cache", style: `left:${used}%;width:${rest}%;background:${tone}`, title: `+ ${cache} % page cache` })] : []),
+		el("span", { style: `width:${used}%;background:${tone}` }),
 		...(limit ? [el("i", { style: `left:${limit}%`, title: `Limit ${limit} %` })] : []));
 }
 function healthTiles(now, limits = {}, past = new Set()) {
@@ -15347,7 +15354,7 @@ function healthTiles(now, limits = {}, past = new Set()) {
 				el("span", { className: "health-tile-icon", ariaHidden: "true" }, svgIcon(item.icon)), el("span", { className: "health-tile-name", textContent: item.title }),
 				el("span", { className: "health-dot", style: `background:${tone}` })),
 			el("strong", { className: "health-tile-value", textContent: item.value }),
-			healthBar(item.percent, tone, item.limit),
+			healthBar(item.percent, tone, item.limit, item.cache),
 			el("small", { textContent: item.detail }));
 	});
 }
@@ -15382,7 +15389,7 @@ function healthLine(data, server, label) {
 		// Its value in its level's colour, what it is of under its bar (of 32 GB, 0.14 of 10 CPUs)
 		return el("span", { className: `health-line-measure level-${item.level}` + (item.past ? " past" : ""), title: `${item.title}: ${item.value}, ${item.detail}` },
 			el("span", { className: "health-line-label" }, svgIcon(item.icon), item.title),
-			el("strong", { textContent: item.value, style: item.level === "ok" ? "" : `color:${tone}` }), healthBar(item.percent, tone, item.limit),
+			el("strong", { textContent: item.value, style: item.level === "ok" ? "" : `color:${tone}` }), healthBar(item.percent, tone, item.limit, item.cache),
 			el("small", { className: "health-line-detail", textContent: item.detail }));
 	});
 	// Short, as there is little room: the numbers are in its measures, the whole of it under the pointer

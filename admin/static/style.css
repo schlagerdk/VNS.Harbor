@@ -4203,6 +4203,8 @@ dialog.newsite .convert-form .hint { margin: 4px 0 16px; }
 .health-tile small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .health-bar { position: relative; height: 6px; border-radius: 999px; background: var(--hover); }
 .health-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 999px; }
+/* Memory's page cache after what programs use: the same colour, faint, its left end square against the used part */
+.health-bar > span.health-bar-cache { right: auto; border-radius: 0 999px 999px 0; opacity: .3; }
 .health-bar > i { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); opacity: .55; }
 /* Two charts a row; one left over on its own takes the whole row */
 .health-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
