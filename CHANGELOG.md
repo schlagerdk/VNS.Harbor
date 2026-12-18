@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.37] - Unreleased
+
+### Changed
+- Mail → Rspamd: Rules for form mail are two, always there: Same visitor and Same message, each edited or turned off in place, in place of Add rule and Delete. A rule can only watch or block, so a second of the same kind added little but confusion over which came first. A rule not saved yet is off; one saved before keeps what it has counted.
+- Mail → Rspamd: a rule of the same message says in the list all it counts by, and so does the head of Rules for form mail: the same sender, recipients, subject and text, not only the recipients.
+
 ## [1.6.36] - 2026-12-18
 
 ### Changed

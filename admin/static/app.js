@@ -19788,7 +19788,7 @@ async function showMailQueue(found = null) {
 // its domain, google.com, never in a server's colour), else its address
 // A rule for form mail in words: what it counts, how often and within how long
 function ruleText(rule) {
-	return `${rule.kind === "message" ? "Same message to the same recipients" : "Same visitor"} ${rule.count} times within ${rule.minutes} min`;
+	return `${rule.kind === "message" ? "Same sender, recipients, subject and text" : "Same visitor"} ${rule.count} times within ${rule.minutes} min`;
 }
 
 // Who filled in the website's form that sent it: the X-Visitor-IP header the site adds, as Harbor's module on the mail
@@ -20349,14 +20349,14 @@ async function showRspamd(action = "") {
 		}
 		toast(block ? `${ip} is blocked${ip.includes("/") ? " (the IPv6 line, whose own addresses change within it)" : ""}: the form mail it sends is refused within a minute.` : `${ip} is no longer blocked.`, "ok");
 	}
-	// Harbor's module on the mail server, and its rules: each as it is, Edit… and Delete; Add rule, Install where the
+	// Harbor's module on the mail server, and its two rules (same visitor, same message): each as it is, and Edit…; Install where the
 	// module is not as Harbor writes it, and Open to read it
 	const rulesState = el("span", { className: "dns-chip mail-state unknown", textContent: "…" });
 	const rulesActions = el("div", { className: "mail-head-actions" });
 	const rulesList = el("div", { className: "dns-group-rows rspamd-rules" });
 	const rulesBox = el("section", { className: "dns-group mail-group", hidden: true },
 		el("div", { className: "dns-group-head rspamd-rules-head" }, el("span", { className: "mail-group-icon" }, svgIcon("sliders")), el("strong", { textContent: "Rules for form mail" }),
-			el("small", { textContent: "Counted by the visitor in X-Visitor-IP, or the same message to the same recipients" }), rulesState, rulesActions),
+			el("small", { textContent: "Counted by the visitor in X-Visitor-IP, or the same sender, recipients, subject and text" }), rulesState, rulesActions),
 		rulesList);
 	function drawRules() {
 		const found = visitorState;
@@ -20369,20 +20369,23 @@ async function showRspamd(action = "") {
 		rulesActions.replaceChildren(
 			...(found.current ? [] : [tonedButton("Install", "download", "green", installVisitorModule)]),
 			...(found.on ? [tonedButton("Open", "file", "blue", () => openFormDialog({ icon: "file", title: "Harbor's Rspamd module", text: "plugins.d/vns_visitor_ip.lua on the mail server",
-				fields: [el("pre", { className: "configtest-lines rspamd-module", textContent: found.module || "" })], closeOnly: true }))] : []),
-			tonedButton("Add rule", "plus", "green", () => editRule(null)));
-		const rules = found.rules || [];
-		rulesList.replaceChildren(...(rules.length ? rules.map((rule) => el("div", { className: "rspamd-rule-row" + (rule.on ? "" : " off") },
+				fields: [el("pre", { className: "configtest-lines rspamd-module", textContent: found.module || "" })], closeOnly: true }))] : []));
+		rulesList.replaceChildren(...fixedRules().map((rule) => el("div", { className: "rspamd-rule-row" + (rule.on ? "" : " off") },
 			el("span", { className: "mail-group-icon" }, svgIcon(rule.kind === "visitor" ? "user" : "copy")),
 			el("span", { className: "rspamd-rule-text" }, el("strong", { textContent: ruleText(rule) }),
-				el("small", { className: "muted", textContent: (rule.action === "block" ? `Its mail is refused, and the visitor blocked for ${rule.hours} h` : "Watching only: it refuses nothing")
-					+ ruleMet(rule) })),
+				el("small", { className: "muted", textContent: !rule.on ? "Off: it counts nothing. Edit… turns it on (watching only, until you see it marks the right messages)"
+					: (rule.action === "block" ? `Its mail is refused, and the visitor blocked for ${rule.hours} h` : "Watching only: it refuses nothing") + ruleMet(rule) })),
 			el("span", { className: "dns-chip mail-state " + (!rule.on ? "unknown" : rule.action === "block" ? "missing" : "warn"), textContent: !rule.on ? "Off" : rule.action === "block" ? "Blocking" : "Watching" }),
 			el("span", { className: "rspamd-rule-actions" },
 				...ruleShow(rule),
-				tonedButton("Edit…", "pencil", "gray", () => editRule(rule)),
-				tonedButton("Delete", "trash", "red", () => deleteRule(rule)))))
-			: [el("p", { className: "muted mail-none", textContent: "No rules yet. A new rule watches only, until you see it marks the right messages." })]));
+				tonedButton("Edit…", "pencil", "gray", () => editRule(rule))))));
+	}
+	// Two rules, always: the same visitor, and the same message. A rule can only watch or block, so a second of the same
+	// kind would add nothing but a longer time; each is edited, or turned off, in place. One not saved yet is off
+	function fixedRules() {
+		const rules = visitorState?.rules || [];
+		return ["visitor", "message"].map((kind) => rules.find((rule) => rule.kind === kind)
+			|| { id: kind, kind, count: 3, minutes: 10, action: "watch", hours: 24, on: false, unsaved: true });
 	}
 	// What a rule did with the messages in the list, said under it: how many it counted, and of them how many it refused
 	// (or would have, watching only)
@@ -20415,48 +20418,40 @@ async function showRspamd(action = "") {
 		drawVisitors(await api("/api/mail/rspamd/module", { method: "POST" }));
 		toast("Harbor's Rspamd module is installed.", "ok");
 	}
-	async function deleteRule(rule) {
-		const confirmed = await ask({ title: "Delete this rule?", input: false, ok: "Delete", danger: true, message: ruleText(rule) });
-		if (!confirmed) return;
-		await saveRules(visitorState.rules.filter((each) => each.id !== rule.id));
-		toast("The rule is deleted.", "ok");
-	}
 	function editRule(rule) {
 		// Choices as cards, as Harbor's other dialogs have them: what it is, and what it means
 		const card = (name, value, title, sub, checked) => el("label", { className: "type-card" },
 			el("input", { type: "radio", name, value, required: true, checked }),
 			el("span", { className: "tc-title", textContent: title }), el("span", { className: "tc-sub", textContent: sub }));
-		const kind = el("div", { className: "type-cards", role: "radiogroup", ariaLabel: "What is counted" },
-			card("kind", "visitor", "Same visitor", "The address the website puts in X-Visitor-IP", (rule?.kind || "visitor") === "visitor"),
-			card("kind", "message", "Same message", "Same sender, recipients, subject and text", rule?.kind === "message"));
-		// A new rule watches only, until it has been seen to mark the right messages
-		const chosenAction = rule?.action || "watch";
+		// What it counts is the rule itself (one of the two), said above its fields
+		const counts = rule.kind === "message" ? "The same sender, recipients, subject and text" : "The same visitor: the address the website puts in X-Visitor-IP";
+		// A rule turned on watches only, until it has been seen to mark the right messages
+		const chosenAction = rule.on ? rule.action : "watch";
 		const action = el("div", { className: "type-cards", role: "radiogroup", ariaLabel: "What it does" },
 			card("action", "watch", "Watch only", "Says what it would refuse", chosenAction === "watch"),
 			card("action", "block", "Block", "Refuses, and blocks the visitor", chosenAction === "block"));
 		// On or off, as a choice is elsewhere in Harbor's dialogs: a card with its box; off, the rule is kept and counts nothing
-		const on = checkOption("on", "The rule is on", "Rspamd counts by it. Off, it is kept but counts nothing", rule ? rule.on : true, "activity", "green");
+		const on = checkOption("on", "The rule is on", "Rspamd counts by it. Off, it is kept but counts nothing", rule.unsaved ? true : rule.on, "activity", "green");
 		const number = (name, value, min, max) => el("input", { name, type: "number", min, max, step: 1, required: true, value });
-		const hours = el("label", {}, "Blocked for (hours)", number("hours", rule?.hours ?? 24, 1, 8760));
+		const hours = el("label", {}, "Blocked for (hours)", number("hours", rule.hours, 1, 8760));
 		// A caption over each set of cards, as a field's label (a label around them would choose the first)
 		const field = (caption, cards) => el("div", { className: "rule-field" }, el("span", { textContent: caption }), cards);
-		const fields = [field("Counts", kind),
-			el("div", { className: "ns-grid" }, el("label", {}, "Times", number("count", rule?.count ?? 3, 2, 1000)), el("label", {}, "Within (minutes)", number("minutes", rule?.minutes ?? 10, 1, 1440))),
+		const fields = [el("div", { className: "ns-grid" }, el("label", {}, "Times", number("count", rule.count, 2, 1000)), el("label", {}, "Within (minutes)", number("minutes", rule.minutes, 1, 1440))),
 			field("Then", action), hours, on];
 		const sync = () => { hours.hidden = action.querySelector("input:checked")?.value !== "block"; };
 		action.addEventListener("change", sync);
 		sync();
-		openFormDialog({ icon: "sliders", title: rule ? "Edit the rule" : "Add a rule", ok: rule ? "Save" : "Add rule", fields,
+		openFormDialog({ icon: rule.kind === "message" ? "copy" : "user", title: rule.kind === "message" ? "Same message" : "Same visitor", text: counts, ok: "Save", fields,
 			submit: async (form) => {
 				const value = (name) => form.elements.namedItem(name)?.value;
 				const chosen = form.querySelector("input[name=action]:checked")?.value || "watch";
 				const isOn = form.elements.namedItem("on")?.checked !== false;
-				const made = { ...(rule ? { id: rule.id } : {}), kind: form.querySelector("input[name=kind]:checked")?.value || "visitor",
+				const made = { id: rule.id, kind: rule.kind,
 					count: Number(value("count")), minutes: Number(value("minutes")), hours: Number(value("hours") || 24),
 					action: chosen, on: isOn };
-				const rules = visitorState.rules || [];
-				await saveRules(rule ? rules.map((each) => each.id === rule.id ? made : each) : [...rules, made]);
-				toast(rule ? "The rule is saved: Rspamd counts by it within a minute." : "The rule is added: Rspamd counts by it within a minute.", "ok");
+				// The two as they are, this one changed; one never saved and still off is not written
+				await saveRules(fixedRules().map((each) => each.kind === rule.kind ? made : each).filter((each) => !each.unsaved).map(({ unsaved, ...each }) => each));
+				toast(isOn ? "The rule is saved: Rspamd counts by it within a minute." : "The rule is off: Rspamd counts nothing by it.", "ok");
 			} });
 	}
 	const blockedCount = el("span", { className: "dns-group-count", textContent: "0" });
