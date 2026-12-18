@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.31] - Unreleased
+## [1.6.31] - 2026-12-18
 
 ### Fixed
 - DNS: a domain Cloudflare has marked moved no longer makes Harbor read every Cloudflare domain again each two minutes, as if it waited for its name servers. They are read every 15 minutes, as when every domain is active.
