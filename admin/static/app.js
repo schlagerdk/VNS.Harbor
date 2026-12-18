@@ -19838,8 +19838,16 @@ function rspamdVisitor(item, blocked = false) {
 	});
 	return [chip];
 }
-// How far each of Harbor's rules had counted a message (2/3), in its bar's colour: red where one refused it, amber
-// where one watching only would have, grey where one counted it but not to its count yet
+// The colour of how far a rule had counted a message: green for the first, through amber, to red from the time the rule
+// refuses (the 3rd of 3, the 10th of 10) and every one after it
+function ruleHeat(count) {
+	const share = Math.min(1, Math.max(0, (count.n - 1) / Math.max(1, count.count - 1)));
+	const [green, amber, red] = [128, 42, 3];
+	const hue = share < .5 ? green + (amber - green) * share * 2 : amber + (red - amber) * (share - .5) * 2;
+	return `hsl(${Math.round(hue)} 75% 66%)`;
+}
+// How far each of Harbor's rules had counted a message (2nd), coloured by how near the rule's count it is; its icon
+// says what the rule did: refused it, would have (watching only), or only counted it
 function rspamdRuleCounts(item) {
 	const hits = item.rules || [];
 	const counts = item.rule_counts || [];
@@ -19856,7 +19864,7 @@ function rspamdRuleCounts(item) {
 		const title = hit?.action === "block" ? `Refused by one of Harbor's rules${said ? `: ${said}` : ""}`
 			: hit ? `Would have been refused by one of Harbor's rules, watching only${said ? `: ${said}` : ""}`
 			: `Counted by one of Harbor's rules: ${said}, not refused`;
-		return el("span", { className: "rspamd-rule-count " + tone, title }, svgIcon(hit?.action === "block" ? "ban" : hit ? "eye" : "rows"),
+		return el("span", { className: "rspamd-rule-count " + (count ? "heat" : tone), style: count ? `--heat: ${ruleHeat(count)}` : "", title }, svgIcon(hit?.action === "block" ? "ban" : hit ? "eye" : "rows"),
 			el("span", { textContent: count ? ordinal(count.n) : "Rule" }));
 	})];
 }
@@ -20271,13 +20279,15 @@ async function showRspamd(action = "") {
 			// Block (or Unblock) the visitor who filled in the form: beside the line, not in it (a button in a button)
 			el("span", { className: "rspamd-block", "data-visitor": item.visitor_key || "" }), ...(worth ? [symbols] : []));
 		row.item = item;
-		// Marked where one of Harbor's rules met it: red where one blocked, amber where one only watched, grey where one
-		// counted it but has not come to its count
-		const hit = (item.rules || [])[0];
+		// Marked where one of Harbor's rules met or counted it, in its chip's colour (the nearest to its count, of several)
+		const hit = (item.rules || []).find((each) => each.action === "block") || (item.rules || [])[0];
+		const nearest = [...(item.rule_counts || [])].sort((a, b) => b.n / b.count - a.n / a.count)[0];
 		// Every refused message red too, by a rule or by what Rspamd weighed, so it is told from the ones let through
-		if (hit) row.classList.add("rule-hit", hit.action === "block" ? "block" : "watch");
-		else if (item.action === "reject") row.classList.add("rule-hit", "block");
-		else if ((item.rule_counts || []).length) row.classList.add("rule-hit", "counted");
+		if (hit?.action === "block" || item.action === "reject") row.classList.add("rule-hit", "block");
+		else if (nearest) {
+			row.classList.add("rule-hit", "heat");
+			row.style.setProperty("--heat", ruleHeat(nearest));
+		} else if (hit) row.classList.add("rule-hit", "watch");
 		drawVisitorBlock(row);
 		return row;
 	};
@@ -20314,9 +20324,14 @@ async function showRspamd(action = "") {
 				const count = counts.find((each) => each.id === id);
 				return count ? ` (the ${ordinal(count.n)} time)` : "";
 			};
-			said.replaceChildren(...hits.map((hit) => el("span", { className: "rspamd-rule-hit " + hit.action }, svgIcon(hit.action === "block" ? "ban" : "eye"),
+			// In the chip's colour, where it had been counted
+			const toned = (id, tone) => {
+				const count = counts.find((each) => each.id === id);
+				return { className: "rspamd-rule-hit " + (count ? "heat" : tone), style: count ? `--heat: ${ruleHeat(count)}` : "" };
+			};
+			said.replaceChildren(...hits.map((hit) => el("span", toned(hit.id, hit.action), svgIcon(hit.action === "block" ? "ban" : "eye"),
 				el("span", { textContent: (hit.action === "block" ? `Refused by ${named(hit.id)}` : `Would have been refused by ${named(hit.id)} (watching only)`) + times(hit.id) }))),
-				...counts.filter((count) => !hits.some((hit) => hit.id === count.id)).map((count) => el("span", { className: "rspamd-rule-hit counted" }, svgIcon("rows"),
+				...counts.filter((count) => !hits.some((hit) => hit.id === count.id)).map((count) => el("span", toned(count.id, "counted"), svgIcon("rows"),
 					el("span", { textContent: count.n === 1 ? `The first that ${named(count.id)} counted; the same came again above it (newer)`
 						: `Counted by ${named(count.id)}: the ${ordinal(count.n)} time, not refused (it refuses from the ${ordinal(count.count)})` }))));
 		}

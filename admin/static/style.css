@@ -5507,11 +5507,12 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .rspamd-filter[hidden] { display: none; }
 .rspamd-row + .rspamd-row { border-top: 1px solid rgba(255, 255, 255, .05); }
 .rspamd-row[hidden] { display: none; }
-/* A message one of Harbor's rules met: a bar at its left, red where one blocked, amber where one only watched */
+/* A message one of Harbor's rules met: a bar at its left, red where one blocked, else in
+   the colour of how far it was counted (--heat, ruleHeat in app.js: green for the first, red from the rule's count) */
 .rspamd-row.rule-hit { box-shadow: inset 3px 0 0 var(--rule-hit); }
 .rspamd-row.rule-hit.block { --rule-hit: color-mix(in srgb, var(--red) 75%, transparent); }
 .rspamd-row.rule-hit.watch { --rule-hit: color-mix(in srgb, #d29922 75%, transparent); }
-.rspamd-row.rule-hit.counted { --rule-hit: rgba(139, 148, 158, .55); }
+.rspamd-row.rule-hit.heat { --rule-hit: color-mix(in srgb, var(--heat) 75%, transparent); }
 /* The line across the whole row, its subject as long as there is room; Block or Unblock for the visitor who filled in
    the form at its right, on the line of its chips, where nothing else is */
 .rspamd-row { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -5566,6 +5567,7 @@ pre.rspamd-module { max-height: 50vh; overflow: auto; white-space: pre; font-siz
 .rspamd-rule-count.block { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); background: color-mix(in srgb, var(--red) 12%, transparent); color: #ffa198; }
 .rspamd-rule-count.watch { border-color: color-mix(in srgb, #d29922 45%, var(--line)); background: color-mix(in srgb, #d29922 12%, transparent); color: #e3b341; }
 .rspamd-rule-count.counted { background: rgba(255, 255, 255, .03); }
+.rspamd-rule-count.heat { border-color: color-mix(in srgb, var(--heat) 45%, var(--line)); background: color-mix(in srgb, var(--heat) 12%, transparent); color: var(--heat); }
 .rspamd-visitor-cell:empty { display: none; }
 /* A column for the visitor where any message has one: the same down the list */
 .dns-group-rows:has(.rspamd-visitor-cell:not(:empty)) .rspamd-who small.rspamd-meta { grid-template-columns: var(--rspamd-sender, 130px) 52px 190px auto; }
@@ -5579,6 +5581,7 @@ pre.rspamd-module { max-height: 50vh; overflow: auto; white-space: pre; font-siz
 .rspamd-rule-hit.block { color: #ffa198; }
 .rspamd-rule-hit.watch { color: #e3b341; }
 .rspamd-rule-hit.counted { color: var(--muted); }
+.rspamd-rule-hit.heat { color: var(--heat); }
 .rspamd-who strong { font-size: 13.5px; font-weight: 600; }
 .rspamd-who small { color: var(--muted); font-size: 11.5px; }
 /* From → to on a line of its own under the subject, all of it, wrapped where it is long; the server, size and visitor

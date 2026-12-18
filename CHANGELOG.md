@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.43] - 2026-12-18
+
+### Changed
+- Mail → Rspamd: the chip of a message one of Harbor's rules counted (1st, 2nd, 3rd) is coloured by how near the rule's count it is: green for the first, through amber, to red from the time the rule refuses, and every one after it (4th, 5th). The bar at its left and what it says when opened have the same colour; the icon still tells whether it was refused, watched or only counted.
+
 ## [1.6.42] - 2026-12-18
 
 ### Changed
