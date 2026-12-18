@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.32] - 2026-12-18
+
+### Fixes
+
+- A domain Cloudflare marked moved no longer rereads the domains every two minutes, and the sync cards, Umbraco access and Health's sites fit on a phone (1.6.31)
+
 ## [1.6.31] - 2026-12-18
 
 ### Fixed
