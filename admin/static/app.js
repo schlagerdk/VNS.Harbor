@@ -21242,9 +21242,12 @@ function drawDnsZoneState() {
 }
 // A domain in Cloudflare not answered from there: its name servers elsewhere at its registry. What is changed here makes
 // no difference: Remove… takes it out of Cloudflare, or it is moved back (Harbor does it for one registered at Simply.com,
-// else Cloudflare's name servers are put in at its registrar)
+// else Cloudflare's name servers are put in at its registrar). Its name servers as its registry answers, else as
+// Cloudflare saw them when it marked it moved, else Simply.com's list
+const dnsAwayServers = (zone) => [zone.delegation?.name_servers, zone.observed_name_servers, simplyOf(zone.name)?.name_servers]
+	.find((servers) => servers?.length) || [];
 function dnsAwayPanel(zone) {
-	const servers = zone.delegation?.name_servers || simplyOf(zone.name)?.name_servers || [];
+	const servers = dnsAwayServers(zone);
 	const ours = zone.name_servers || [];
 	const simply = simplyOf(zone.name);
 	const keeper = servers.length ? [...new Set(servers.map(nameServerKeeper))].join(" and ") : "";

@@ -60,6 +60,14 @@ class CloudflareTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(cloudflare.load(path), token)
 
+    def test_the_name_servers_cloudflare_saw_kept_for_a_moved_zone(self):
+        moved = {"id": ZONE, "name": "shop.dk", "status": "moved", "name_servers": ["woz.ns.cloudflare.com"],
+                 "activation_failure_reason": "ns_delegated_from_provider", "observed_name_servers": ["ns1.simply.com.", "NS2.simply.com."]}
+        fake = FakeCloudflare({"/zones": ([moved, {"id": ZONE, "name": "a.dk", "status": "active"}], 1)})
+        found = cloudflare.zones({"token": "t" * 40}, opener=fake)
+        self.assertEqual(found[1]["observed_name_servers"], ["ns1.simply.com", "ns2.simply.com"])
+        self.assertEqual(found[0]["observed_name_servers"], [])
+
     def test_calls_log_in_as_the_account_says(self):
         fake = FakeCloudflare({"/zones": ([{"id": ZONE, "name": "shop.dk", "status": "active"}], 1)})
         cloudflare.zones({"email": "ops@example.com", "key": "k" * 37}, opener=fake)
@@ -344,6 +352,11 @@ class CloudflareTests(unittest.TestCase):
             # One waiting for its name servers: read again sooner, as it turns active by itself
             kept = json.loads(path.read_text())
             path.write_text(json.dumps({**kept, "zones": [{**kept["zones"][0], "status": "pending"}], "read": kept["read"] - cloudflare.KEPT_FOR_PENDING - 1}))
+            cloudflare.kept_zones({"auth": "token", "token": "u" * 40}, path, opener=fake)
+            self.assertEqual(len(fake.asked), 5)
+            # One marked moved waits for nothing: read again after KEPT_FOR, not every two minutes
+            kept = json.loads(path.read_text())
+            path.write_text(json.dumps({**kept, "zones": [{**kept["zones"][0], "status": "moved"}], "read": kept["read"] - cloudflare.KEPT_FOR_PENDING - 1}))
             cloudflare.kept_zones({"auth": "token", "token": "u" * 40}, path, opener=fake)
             self.assertEqual(len(fake.asked), 5)
             cloudflare.forget_zones(path)

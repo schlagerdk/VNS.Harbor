@@ -102,6 +102,8 @@ class AwayInTheListTests(unittest.TestCase):
 		source = APP.read_text()
 		start = source.index("const cloudflareServer =")
 		helpers = source[start:source.index("// Every domain, Cloudflare's and Simply.com's, as one list", start)]
+		away = source.index("const dnsAwayServers =")
+		helpers += source[away:source.index("function dnsAwayPanel(", away)]
 		self.assertIn("dnsAwayPanel(zone)", source)
 		harness = "let simplyDomains = [];\nconst simplyOf = (name) => simplyDomains.find((item) => item.ascii === name);\n" + helpers + r"""
 const assert = require("node:assert/strict");
@@ -120,6 +122,11 @@ const unknown = { name_servers: null, cloudflare: null };
 assert.equal(dnsZoneAway({ name: "b.dk", status: "active", delegation: unknown }), true);
 assert.equal(dnsZoneAway({ name: "c.dk", status: "active", delegation: unknown }), false);
 assert.equal(dnsZoneAway({ name: "b.dk", status: "pending" }), false);
+// The panel's name servers: the registry's, else those Cloudflare saw when it marked it moved, else Simply.com's list
+assert.deepEqual(dnsAwayServers({ name: "b.dk", status: "moved", observed_name_servers: ["ns3.simply.com"], delegation: { name_servers: ["ns9.example.com"] } }), ["ns9.example.com"]);
+assert.deepEqual(dnsAwayServers({ name: "b.dk", status: "moved", observed_name_servers: ["ns3.simply.com"], delegation: unknown }), ["ns3.simply.com"]);
+assert.deepEqual(dnsAwayServers({ name: "b.dk", status: "moved", observed_name_servers: [] }), ["ns1.simply.com", "ns2.simply.com"]);
+assert.deepEqual(dnsAwayServers({ name: "x.dk", status: "moved" }), []);
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)

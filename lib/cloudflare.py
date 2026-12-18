@@ -126,9 +126,12 @@ def verify(settings, opener=None):
 
 
 def zones(settings, opener=None):
-    """[{id, name, status, name_servers}], by name: the name servers Cloudflare gave it, to be set at its registrar"""
+    """[{id, name, status, name_servers, original_name_servers, observed_name_servers}], by name: the name servers
+    Cloudflare gave it, to be set at its registrar, and those Cloudflare itself saw at its registry (given once it is
+    marked moved), without the final dot"""
     return sorted(({"id": item["id"], "name": item["name"], "status": item.get("status", ""), "name_servers": item.get("name_servers") or [],
-                    "original_name_servers": item.get("original_name_servers") or []}
+                    "original_name_servers": item.get("original_name_servers") or [],
+                    "observed_name_servers": [str(server).rstrip(".").lower() for server in item.get("observed_name_servers") or []]}
                    for item in pages(settings, "/zones", opener=opener)), key=lambda item: item["name"])
 
 
@@ -269,7 +272,8 @@ def kept_zones(settings, path, fresh=False, opener=None):
     if not fresh:
         try:
             kept = json.loads(Path(path).read_text(encoding="utf-8"))
-            waiting = any(isinstance(item, dict) and item.get("status") not in ("active", None) for item in kept.get("zones") or [])
+            # Waiting for its name servers (pending, initializing): a moved one is done, and waits for nothing
+            waiting = any(isinstance(item, dict) and item.get("status") not in ("active", "moved", None) for item in kept.get("zones") or [])
             if kept.get("account") == account and isinstance(kept.get("zones"), list) and \
                     time.time() - float(kept.get("read") or 0) < (KEPT_FOR_PENDING if waiting else KEPT_FOR):
                 return {"zones": kept["zones"], "read": kept.get("read")}
