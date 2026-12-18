@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.42] - 2026-12-18
+
+### Changed
+- Mail → Rspamd: the first message of a series one of Harbor's rules counted again has its chip too (1st), as the 2nd and 3rd have. A message sent once is still not marked.
+
+### Fixed
+- Mail → Rspamd: the chip of a message a rule only counted (2nd) had an empty space where its icon should be, and the first of a series, opened, said the same came again below it: the newer ones are above.
+
 ## [1.6.41] - 2026-12-18
 
 ### Fixed

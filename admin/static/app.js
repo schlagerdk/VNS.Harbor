@@ -19847,8 +19847,8 @@ function rspamdRuleCounts(item) {
 	// A newsletter (List-Unsubscribe): its visitor is the editor who sent it, so no rule counts it and no block refuses it
 	const newsletter = item.newsletter ? [el("span", { className: "rspamd-rule-count counted", title: "A newsletter (it has List-Unsubscribe): Harbor's rules do not count it and its visitor is never refused" },
 		svgIcon("mail"), el("span", { textContent: "Newsletter" }))] : [];
-	// The first of a series has no chip: its bar and what it says when opened tell it
-	return [...newsletter, ...ids.filter((id) => hits.some((hit) => hit.id === id) || counts.some((count) => count.id === id && count.n >= 2)).map((id) => {
+	// The first of a series too (1st), so it is told which the 2nd and 3rd belong to: one sent once is not in rule_counts
+	return [...newsletter, ...ids.map((id) => {
 		const hit = hits.find((each) => each.id === id);
 		const count = counts.find((each) => each.id === id);
 		const tone = hit ? hit.action : "counted";
@@ -19856,7 +19856,7 @@ function rspamdRuleCounts(item) {
 		const title = hit?.action === "block" ? `Refused by one of Harbor's rules${said ? `: ${said}` : ""}`
 			: hit ? `Would have been refused by one of Harbor's rules, watching only${said ? `: ${said}` : ""}`
 			: `Counted by one of Harbor's rules: ${said}, not refused`;
-		return el("span", { className: "rspamd-rule-count " + tone, title }, svgIcon(hit?.action === "block" ? "ban" : hit ? "eye" : "list"),
+		return el("span", { className: "rspamd-rule-count " + tone, title }, svgIcon(hit?.action === "block" ? "ban" : hit ? "eye" : "rows"),
 			el("span", { textContent: count ? ordinal(count.n) : "Rule" }));
 	})];
 }
@@ -20316,8 +20316,8 @@ async function showRspamd(action = "") {
 			};
 			said.replaceChildren(...hits.map((hit) => el("span", { className: "rspamd-rule-hit " + hit.action }, svgIcon(hit.action === "block" ? "ban" : "eye"),
 				el("span", { textContent: (hit.action === "block" ? `Refused by ${named(hit.id)}` : `Would have been refused by ${named(hit.id)} (watching only)`) + times(hit.id) }))),
-				...counts.filter((count) => !hits.some((hit) => hit.id === count.id)).map((count) => el("span", { className: "rspamd-rule-hit counted" }, svgIcon("list"),
-					el("span", { textContent: count.n === 1 ? `The first that ${named(count.id)} counted; the same came again below it (newer)`
+				...counts.filter((count) => !hits.some((hit) => hit.id === count.id)).map((count) => el("span", { className: "rspamd-rule-hit counted" }, svgIcon("rows"),
+					el("span", { textContent: count.n === 1 ? `The first that ${named(count.id)} counted; the same came again above it (newer)`
 						: `Counted by ${named(count.id)}: the ${ordinal(count.n)} time, not refused (it refuses from the ${ordinal(count.count)})` }))));
 		}
 	}
