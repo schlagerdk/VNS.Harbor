@@ -3496,6 +3496,47 @@ function compactEnvironmentRow(site, env, environment) {
 	return row;
 }
 
+// ---- What comes in late above the page (Needs attention, read after the page is drawn) never moves what is under the
+// pointer: it moved the buttons below as they were aimed at, and the click hit another. Drawn above what is in view, the
+// page is scrolled by as much, so nothing seen moves; else it waits while the pointer moves (at most LATE_WAIT_MOST),
+// and for a moment after it came, a click on the page is not taken. What a click or a key changed is drawn at once
+const LATE_QUIET = 800, LATE_WAIT_MOST = 4000, LATE_GUARD = 600;
+const lateShift = { acted: 0, moved: 0, shifted: 0, waits: new Map() };
+addEventListener("pointerdown", () => { lateShift.acted = performance.now(); }, true);
+addEventListener("keydown", () => { lateShift.acted = performance.now(); }, true);
+addEventListener("pointermove", () => { lateShift.moved = performance.now(); }, { capture: true, passive: true });
+addEventListener("click", (event) => {
+	if (!event.isTrusted || performance.now() - lateShift.shifted >= LATE_GUARD) return;
+	event.preventDefault();
+	event.stopPropagation();
+}, true);
+// key: one wait for each place, the newest change kept. anchor(): what stands right under it (its top tells how far
+// everything after it moved). change(): draws it as it is now
+function withoutShift(key, anchor, change) {
+	const waiting = lateShift.waits.get(key);
+	clearTimeout(waiting?.timer);
+	const since = waiting?.since ?? performance.now();
+	const apply = (caused = false) => {
+		lateShift.waits.delete(key);
+		const under = anchor();
+		const before = under?.isConnected ? under.getBoundingClientRect().top : null;
+		change();
+		if (before == null || !under.isConnected) return;
+		const moved = under.getBoundingClientRect().top - before;
+		if (!moved) return;
+		// Above what is in view: scrolled by as much, nothing seen moves
+		if (before < 0) return window.scrollBy(0, moved);
+		if (!caused) lateShift.shifted = performance.now();
+	};
+	const now = performance.now();
+	const under = anchor();
+	const caused = now - lateShift.acted < 400;
+	const above = under?.isConnected && under.getBoundingClientRect().top < 0;
+	if (caused) return apply(true);
+	if (above || !under?.isConnected || now - lateShift.moved >= LATE_QUIET || now - since >= LATE_WAIT_MOST) return apply();
+	lateShift.waits.set(key, { since, timer: setTimeout(() => withoutShift(key, anchor, change), LATE_QUIET - (now - lateShift.moved) + 20) });
+}
+
 // ---- Needs attention on the overview: what keep-alive finds wrong, a failed service, an environment gone from its server
 let keepAliveProblems = [];
 // The badges cleared ({key: what it said then}), the sites' problems among them (Clear in Needs attention)
@@ -3565,6 +3606,10 @@ function siteProblems(site) {
 
 // Needs attention, above the cards: each problem of the sites shown, the worst first, with a way straight to it
 function renderSiteAttention(sites) {
+	// Read late (keep-alive's problems after the sites): drawn without moving the cards under the pointer
+	withoutShift("site-attention", () => $("#site-attention").nextElementSibling, () => drawSiteAttention(sites));
+}
+function drawSiteAttention(sites) {
 	const box = $("#site-attention");
 	const rows = [];
 	for (const site of sites) for (const problem of siteProblems(site)) rows.push({ site, ...problem });
@@ -24360,6 +24405,17 @@ async function clearAttention(items) {
 }
 // What waits on the part open, above its cards, each with Clear (and Clear all): the same list as its badge
 function drawAttentionStrip() {
+	// Read after the part is drawn (its members' too, on a master): drawn without moving what is under the pointer
+	const pane = () => currentView === "server" ? $("#server-pane-" + paneOf(serverTab)) : null;
+	const under = () => {
+		const shown = pane();
+		if (!shown) return null;
+		const strip = shown.querySelector(":scope > .attention-strip");
+		return strip ? strip.nextElementSibling : shown.querySelector(":scope > .server-pane-head")?.nextElementSibling || shown.firstElementChild;
+	};
+	withoutShift("attention-strip", under, drawAttentionStripNow);
+}
+function drawAttentionStripNow() {
 	for (const strip of document.querySelectorAll(".attention-strip")) strip.remove();
 	if (currentView !== "server") return;
 	const items = attentionFound[serverTab]?.items || [];

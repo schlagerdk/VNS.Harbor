@@ -77,7 +77,7 @@ console.log(JSON.stringify(found));
 
 	def test_every_list_of_sites_says_it(self):
 		text = APP_JS.read_text()
-		lists = ("function siteCard(", "function renderSiteAttention(", "function siteGrantRow(",
+		lists = ("function siteCard(", "function drawSiteAttention(", "function siteGrantRow(",
 			"function toolUsage(", "function askRemoveServer(", "function renderMemberSites(", "function openAdoptDialog(")
 		for start in lists:
 			with self.subTest(start):
