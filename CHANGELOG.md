@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.35] - Unreleased
+## [1.6.35] - 2026-12-18
 
 ### Added
 - Mail → Rspamd: a message a website's form sent shows who filled in the form, from the X-Visitor-IP header the site adds, as a chip beside its addresses, and the list is searched by it. Rspamd keeps no headers in its history, so a module of Harbor's own on the mail server keeps it as a symbol that weighs nothing (VNS_VISITOR_IP), with its section in rspamd.conf.local (Rspamd turns off a module without one). It is installed when a mail server is set up or added under Mail (Use for Mail, and Set up Harbor's mail again), rspamd restarted only where it was not there yet; `harbor servers mail-visitor-ip NAME --on|--off` writes or takes it away by hand. Rspamd checks its configuration first, and the old files are put back without restarting rspamd when the check fails. The header is shown only, never trusted: anyone's mail can carry it.
