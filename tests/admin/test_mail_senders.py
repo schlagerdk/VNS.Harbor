@@ -154,6 +154,23 @@ class SenderNameTests(unittest.TestCase):
 
 
 
+class VisitorAddressTests(unittest.TestCase):
+	def test_an_ipv6_line_is_blocked_as_the_list_gives_it(self):
+		"""Block /64 sent the visitor's /64 (2001:db8:1:2::/64), and the admin said Not an IP address"""
+		tree = ast.parse(APP.read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "visitor_address"]
+		ns = {"ipaddress": __import__("ipaddress")}
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "visitor", "exec"), ns)
+		check = ns["visitor_address"]
+		self.assertEqual(check("2001:db8:1:2::/64"), "2001:db8:1:2::/64")
+		self.assertEqual(check(" 192.0.2.44 "), "192.0.2.44")
+		self.assertEqual(check("2001:DB8::1"), "2001:db8::1")
+		self.assertEqual(check("192.0.2.44/32"), "192.0.2.44/32")
+		for wrong in ("2001:db8::/48", "192.0.2.0/24", "x", ""):
+			with self.assertRaises(ValueError):
+				check(wrong)
+
+
 class ServerPickerTests(unittest.TestCase):
 	def test_a_mail_server_is_no_place_for_a_site(self):
 		"""The mail server (mailcow there) was offered for a new environment (1.0.149): a mail server is never offered for

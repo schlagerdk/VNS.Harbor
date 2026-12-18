@@ -1073,15 +1073,27 @@ def api_mail_rspamd_blocked():
     return mail_visitors()
 
 
+def visitor_address(text):
+    """A visitor as Mail's Rspamd list blocks it: an address, or an IPv6 /64 (its line), as the list gives it. ValueError
+    for anything else: the mail server says more of what it takes"""
+    text = str(text or "").strip()
+    if "/" not in text:
+        return str(ipaddress.ip_address(text))
+    network = ipaddress.ip_network(text, strict=False)
+    if network.prefixlen != (32 if network.version == 4 else 64):
+        raise ValueError(text)
+    return str(network)
+
+
 @app.route("/api/mail/rspamd/blocked", methods=["POST"])
 def api_mail_rspamd_block():
     """A visitor blocked (or unblocked, block false): Rspamd refuses the form mail that names it in X-Visitor-IP"""
     require_admin()
     body = request.get_json(silent=True) or {}
     try:
-        ip = str(ipaddress.ip_address(str(body.get("ip") or "").strip()))
+        ip = visitor_address(body.get("ip"))
     except ValueError:
-        return error("Not an IP address.")
+        return error("Not an IP address, nor an IPv6 /64.")
     block = body.get("block", True) is not False
     answer = mail_visitors("--block" if block else "--unblock", ip)
     # An error is said as a (body, status) pair; the list itself as it is now

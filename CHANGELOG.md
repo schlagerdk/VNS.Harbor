@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.38] - Unreleased
+
+### Fixed
+- Mail → Rspamd: Block /64 on a visitor with an IPv6 address said Not an IP address: the admin took only an address, not the visitor's /64 the list sends.
+
 ## [1.6.37] - 2026-12-18
 
 ### Changed
