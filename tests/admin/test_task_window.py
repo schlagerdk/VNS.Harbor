@@ -94,6 +94,32 @@ end(c, 0); tick();
 assert.ok(taskDialog.open, "stays to be read");
 """)
 
+	def test_a_package_on_several_servers_is_one_window(self):
+		"""Updating a package in every site opened a window a server, as Multi action did before (1.6.40)"""
+		start = SOURCE.index("async function packageTasks(")
+		code = SOURCE[start:SOURCE.index("\n}\n", start) + 3]
+		script = """
+const assert = require("assert");
+const opened = [], read = [];
+const ownServerName = () => "harbor.example.com", serverTabOpen = () => true, run = (does) => does();
+const loadSites = () => read.push("sites"), openPackages = () => read.push("packages");
+const openTask = async (payload, options) => { const t = { payload, ...options }; opened.push(t); if (options.group) options.group.tasks.push(t); return t; };
+""" + code + """
+(async () => {
+	await packageTasks([["", { tool: "auto_packages" }], ["prod-01", { tool: "auto_packages" }]]);
+	assert.strictEqual(opened.length, 2);
+	assert.ok(opened[0].group && opened[0].group === opened[1].group, "one group: one window");
+	assert.deepStrictEqual(opened.map((t) => t.group.where(t.server)), ["harbor.example.com", "prod-01"]);
+	assert.ok(opened.every((t) => t.fixed));
+	opened.forEach((t) => t.afterTask());
+	assert.deepStrictEqual(read, ["sites", "packages"], "read again once");
+	opened.length = 0;
+	await packageTasks([["", { tool: "auto_packages" }]]);
+	assert.strictEqual(opened[0].group, null, "one server: a window of its own, as before");
+})().catch((error) => { console.error(error); process.exit(1); });"""
+		result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_the_window_stays_until_every_servers_task_is_done(self):
 		"""Multi action over several servers is a task a server: the window closed as the last one started went well,
 		with the first still running"""

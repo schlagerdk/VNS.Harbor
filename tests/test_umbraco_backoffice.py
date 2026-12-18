@@ -283,6 +283,19 @@ class BackofficeTests(unittest.TestCase):
         self.assertIsNone(backoffice.usync_import(self.system, "shop.dk", "main", ("Content",), opener=opener, action="import-content"))
         self.assertTrue(any("package is older and cannot do this" in line for line in self.system.said))
 
+    def test_a_publish_says_nothing_of_usync_where_it_is_not_installed(self):
+        """A site with a uSync folder left behind but no uSync warned twice on each publish that uSync could not import"""
+        site = self.root / "var/www/shop.dk"
+        (site / "uSync/v17").mkdir(parents=True)
+        with mock.patch.object(backoffice, "usync_import", return_value=None) as asked:
+            backoffice.import_after_publish(self.system, "shop.dk")
+            asked.assert_not_called()
+            self.assertEqual(self.system.said, [])
+            # With uSync in its project: imported (and told where it could not be)
+            (site / "Shop.csproj").write_text(PROJECT.replace("</ItemGroup>", '<PackageReference Include="uSync" Version="17.0.0" /></ItemGroup>'))
+            backoffice.import_after_publish(self.system, "shop.dk")
+            asked.assert_called_once()
+
     def test_an_older_package_or_none_uSync_leaves_it_as_before(self):
         opener, _ = self.importer([(404, {})])
         self.assertIsNone(backoffice.usync_import(self.system, "shop.dk", "main", opener=opener))

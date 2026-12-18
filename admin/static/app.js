@@ -25284,10 +25284,8 @@ function packageSitesDialog({ item, sites, servers, act, title, text, hint, ok, 
 			const chosen = sites.filter((site, at) => inputs[at].checked);
 			if (!chosen.length) throw new Error("Choose at least one site");
 			formDialog.close();
-			for (const server of new Set(chosen.map((site) => site.server))) {
-				const t = await openTask({ kind: "server_tool", tool: "auto_packages", act, package: item.name, sites: chosen.filter((site) => site.server === server).map((site) => site.site) }, { server, fixed: true });
-				if (t) t.afterTask = () => { run(() => loadSites()); if (serverTabOpen("packages")) return openPackages(); };
-			}
+			await packageTasks([...new Set(chosen.map((site) => site.server))].map((server) =>
+				[server, { kind: "server_tool", tool: "auto_packages", act, package: item.name, sites: chosen.filter((site) => site.server === server).map((site) => site.site) }]));
 		} });
 }
 const addToSites = (item, sites, servers) => packageSitesDialog({ item, sites, servers, act: "add", title: `Add ${item.name}`, ok: "Add", sub: (site) => `${item.name} ${site.latest}`,
@@ -25360,9 +25358,23 @@ async function updateBehind(item, sites, locked) {
 	const shown = names.length > 8 ? [...names.slice(0, 7), `and ${names.length - 7} more`] : names;
 	if (!(await ask({ title: `Update ${item.name} in ${sites.length === 1 ? sites[0].site : sites.length + " sites"}?`, input: false, ok: "Update",
 		message: `Only the sites' projects are changed. Nothing is published or restarted: each site and its environments then wait for a publish.${locked ? " Locked sites are left out." : ""}\n\n${shown.join("\n")}` }))) return;
-	for (const server of new Set(sites.map((site) => site.server))) {
-		const t = await openTask({ kind: "server_tool", ...(item.own ? { tool: "follow_package" } : { tool: "auto_packages", package: item.name }) }, { server, fixed: true });
-		if (t) t.afterTask = () => { run(() => loadSites()); if (serverTabOpen("packages")) return openPackages(); };
+	await packageTasks([...new Set(sites.map((site) => site.server))].map((server) =>
+		[server, { kind: "server_tool", ...(item.own ? { tool: "follow_package" } : { tool: "auto_packages", package: item.name }) }]));
+}
+// A package's task on each server that has sites for it, in one window where there are several (as Multi action is),
+// each server's steps under its name; the sites and Packages read again once, when they are done
+async function packageTasks(entries) {
+	const group = entries.length > 1 ? { tasks: [], where: (server) => server || ownServerName() } : null;
+	let ran = false;
+	const after = () => {
+		if (ran) return;
+		ran = true;
+		run(() => loadSites());
+		if (serverTabOpen("packages")) return openPackages();
+	};
+	for (const [server, payload] of entries) {
+		const t = await openTask(payload, { server, fixed: true, group });
+		if (t) t.afterTask = after;
 	}
 }
 // Done on each server, all of them tried: then the list read again, and what failed said with its server

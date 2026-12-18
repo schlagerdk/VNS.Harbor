@@ -29,6 +29,8 @@ from harbor.umbraco.ai import KEY
 
 LIFETIME = 60
 PACKAGE = re.compile(r'<PackageReference\s+Include="VNS\.Harbor"', re.I)
+# uSync itself (uSync, or its parts uSync.BackOffice, uSync.Core) in the project
+USYNC = re.compile(r'<PackageReference\s+Include="uSync(\.BackOffice|\.Core)?"', re.I)
 
 
 def uses_package(system, site):
@@ -39,6 +41,16 @@ def uses_package(system, site):
     if projects:
         return any(PACKAGE.search(path.read_text(errors="replace")) for path in projects)
     return any((folder / "VNS.Harbor.dll").is_file() for folder in (root, root / "_publish"))
+
+
+def uses_usync(system, site):
+    """The project references uSync; or, for a site with no project here, its build has uSync's dll. A uSync folder
+    alone is no sign: one is left behind when uSync was taken out"""
+    root = system.path(site.site_root)
+    projects = list(root.glob("*.csproj"))
+    if projects:
+        return any(USYNC.search(path.read_text(errors="replace")) for path in projects)
+    return any((folder / dll).is_file() for folder in (root, root / "_publish") for dll in ("uSync.BackOffice.dll", "uSync.Core.dll"))
 
 
 def connection(system, site, environment="main"):
@@ -494,10 +506,11 @@ def content(system, name, action, environment="main"):
 
 def import_after_publish(system, name):
     """After the main site is published: the settings its uSync folder brought imported by uSync, as ImportAtStartup did
-    before Harbor imported them itself (1.0.92). A site without uSync, or without the package, is left as it is."""
+    before Harbor imported them itself (1.0.92). A site without uSync (its folder left behind, uSync itself taken out),
+    or without the package, is left as it is, and nothing is said of it"""
     site = site_named(system, name)
     roots = {system.path(site.site_root), system.path(running_folder(system, site, "main"))}
-    if not any(any(root.glob("uSync/*/")) for root in roots) or not uses_package(system, site):
+    if not any(any(root.glob("uSync/*/")) for root in roots) or not uses_package(system, site) or not uses_usync(system, site):
         return
     if usync_import(system, site.name, "main", ("Settings",), label=site.name, ready_wait=180) is None:
         system.warn("uSync did not import the settings that came with this publish: import them in its backoffice "

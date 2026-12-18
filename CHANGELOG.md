@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.41] - Unreleased
+
+### Fixed
+- Settings, Packages: updating, adding or removing a package in sites on several servers opened a window a server, as Multi action did before 1.6.36: it is one window, each server's steps under its name, and the sites and Packages are read again once when all are done.
+- A publish of a site with a uSync folder but no uSync (taken out, its folder left behind) warned twice that uSync could not import: a site whose project has no uSync is not asked to import.
+
 ## [1.6.40] - 2026-12-18
 
 ### Changed
