@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.36] - Unreleased
+## [1.6.36] - 2026-12-18
 
 ### Changed
 - Multi action over several servers is one window: each server's steps under its name with its own state, and the output of the server chosen over it. It stays while any runs, shows the output of one that failed, and closes by itself when all went well. It was a window a server, one after the other.
