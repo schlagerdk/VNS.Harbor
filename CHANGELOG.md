@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.46] - 2026-12-19
+
+### Fixed
+- Web Server: scrolled down the list of sites, the page jumped to its top each time the sites were read again (every 15 seconds). It now stays where it is.
+
 ## [1.6.45] - 2026-12-18
 
 ### Changed

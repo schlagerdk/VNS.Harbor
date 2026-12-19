@@ -73,6 +73,38 @@ assert.equal(drawn, 4);
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
 
+	def test_the_sites_read_again_leave_the_page_where_it_is_scrolled_to(self):
+		"""Web Server went to its top each time its sites were read again (every 15 seconds): Needs attention measured the
+		page while the cards were taken out, and the browser cannot stay scrolled down a page that short (1.6.46)"""
+		text = APP_JS.read_text()
+		code = part(text, "function renderSites() {", "// A Windows server's sites, listed where they are")
+		harness = r"""
+const assert = require("node:assert/strict");
+const nodes = {};
+const $ = (id) => nodes[id] ||= { children: [], classes: new Set(), dataset: {}, focus() {}, get childElementCount() { return this.children.length; },
+	replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); },
+	classList: { toggle: () => {}, add: () => {}, remove: () => {} } };
+const document = { activeElement: {}, body: {}, querySelector: () => null };
+const currentUser = { admin: true, create_sites: true }, serverContext = "", memberSites = [], multiSites = new Set(), phoneWidth = { matches: false };
+let query = "", filter = "all", currentView = "sites", siteLayout = "grid", sitesListed = 0, windowsListed = 0;
+const sites = ["a", "b", "c"].map((name) => ({ name, environments: [] }));
+const listedSites = () => sites, overviewSites = listedSites, matches = () => true, sitesStillRead = () => false, namesServers = () => false;
+const renderStats = () => {}, renderMultiSelection = () => {}, showNewSiteButton = () => {}, updateSiteActivity = () => {}, renderCardUpdateChecks = () => {};
+const decorate = () => {}, renderMemberSites = () => {}, windowsSiteGroups = () => [], siteCard = (site) => site.name;
+let layoutApplied = 0;
+const applySiteLayout = () => { layoutApplied += 1; };
+const measured = [];
+const renderSiteAttention = () => { measured.push([$("#sites").children.length, layoutApplied]); };
+""" + code + r"""
+renderSites();
+renderSites();
+// Measured with the cards as they stood, before anything of them is changed; all are there again after
+assert.deepEqual(measured, [[0, 0], [3, 1]]);
+assert.deepEqual($("#sites").children, ["a", "b", "c"]);
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_both_needs_attention_go_through_it(self):
 		text = APP_JS.read_text()
 		self.assertIn('withoutShift("site-attention", () => $("#site-attention").nextElementSibling, () => drawSiteAttention(sites));', text)

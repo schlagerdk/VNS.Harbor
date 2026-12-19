@@ -2540,8 +2540,6 @@ function renderSites() {
 	}
 	renderMultiSelection();
 	const box = $("#sites");
-	applySiteLayout();
-	box.replaceChildren();
 	const visible = overviewSites().filter(matches);
 	// Not "your first site" while sites are still read: they may come
 	$("#no-sites").hidden = visible.length > 0 || sitesStillRead();
@@ -2561,7 +2559,11 @@ function renderSites() {
 		$("#empty-sites-title").textContent = "No sites for you yet";
 		$("#empty-sites-description").textContent = "An administrator gives you access to the sites you work on.";
 	}
+	// Before the cards are taken out: it measures the page, and a page measured without them is too short to stay scrolled
+	// down, so every reading of the list (each 15 seconds) sent it to its top
 	renderSiteAttention(visible);
+	applySiteLayout();
+	box.replaceChildren();
 	// An administrator's sites on every server: a group a server, its name over its sites (a user sees none of that)
 	const servers = namesServers() ? joinedMembers() : [];
 	box.classList.toggle("grouped", servers.length > 0);
