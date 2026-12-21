@@ -979,6 +979,9 @@ def restore_here(system, identifier):
 		members = [member for member in tar.getmembers() if not member.name.startswith("/") and ".." not in member.name.split("/")]
 		tar.extractall(system.path("/"), members=members, filter="tar")
 	item = meta(system, identifier)
+	# One with a last day it was to be deleted after is not deleted again by it
+	from harbor.sites import expiry
+	expiry.restored(system, item["site"])
 	system.run("systemctl", "daemon-reload", check=False)
 	for path in item.get("snapshot", {}).get("local", []):
 		if path.startswith("/etc/systemd/system/") and path.endswith(".service"):

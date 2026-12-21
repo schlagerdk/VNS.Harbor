@@ -120,6 +120,8 @@ class Deletion:
         remove(system, f"/etc/apache2/sites-enabled/{name}.conf")
         # Its Blocking rules: a new site of the same name starts without them
         remove(system, f"/var/lib/harbor/gate/{name}.json")
+        # Its service stopped with its last day (Expiry): nothing to start again
+        remove(system, f"/var/lib/harbor/expiry-stopped/{unit}")
         # The site that answers any name has one more link to its config
         if default_site(system) == name:
             system.say(f"{name} no longer answers any name")
@@ -355,6 +357,11 @@ def delete_site(system, name="", delete_certificates="", scope="all", target="",
             system.say("Forget the databases kept after conversions of the deleted sites")
     except OSError as error:
         system.warn(f"The conversions of the deleted sites could not be forgotten: {error}")
+
+    # Its last day (Expiry): a new site of the same name does not take it over
+    for expiry in ([f"expiry.{target_id}.json" for target_id in targets] if scope == "prod"
+                   else [path.name for path in system.path(f"/var/lib/harbor/sites/{name}").glob("expiry*.json")]):
+        remove(system, f"/var/lib/harbor/sites/{name}/{expiry}")
 
     system.say("Reload daemon")
     system.run("systemctl", "daemon-reload", check=False)

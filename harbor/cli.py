@@ -980,6 +980,35 @@ def _gate(args, system):
     gate.apply(system, args.site, on=not args.off)
 
 
+def _expired_page(args, system):
+    from harbor.sites import expiry
+    if expiry.page(system, args.site, on=not args.off, stop=args.stop):
+        print(expiry.RESTS)
+
+
+def _expiry(args, system):
+    import json
+    from harbor.sites import expiry
+    if args.off:
+        expiry.clear(system, args.site, args.env)
+    elif args.last_day:
+        try:
+            databases = json.loads(args.databases)
+        except ValueError:
+            raise Stop("The databases are given as JSON.") from None
+        expiry.save(system, args.site, args.last_day, args.then, args.certificates, databases, args.by, args.env, args.note)
+    else:
+        print(json.dumps(expiry.read(system, args.site, args.env)))
+
+
+def _server_expiry(args, system):
+    from harbor.sites import expiry
+    if args.state == "install":
+        expiry.install(system)
+        return 0
+    return expiry.run(system, args.dry_run)
+
+
 def _hardware(args, system):
     """Hardware given to the server while it runs, taken in use (harbor/server/hardware.py)"""
     import json
@@ -1163,6 +1192,10 @@ def parser():
     command.add_argument("--dry-run", action="store_true", help="with run: only say which sites")
     command.add_argument("--package", default="", help="with run: this package alone, also when it has no Auto update")
     command.set_defaults(handler=_server_auto_packages)
+    command = server.add_parser("expiry", help="the sites with a last day (harbor site expiry), one of Harbor's own jobs: install it, run: what it does each hour")
+    command.add_argument("state", choices=("install", "run"))
+    command.add_argument("--dry-run", action="store_true", help="with run: only say what would be done")
+    command.set_defaults(handler=_server_expiry)
     command = server.add_parser("follow-package", help="VNS.Harbor in every site's project brought up to the one that came with this Harbor; "
                                                        "nothing is published, and a locked site is left out")
     command.add_argument("--dry-run", action="store_true", help="only say which sites")
@@ -1388,6 +1421,23 @@ def parser():
     command.add_argument("site")
     command.add_argument("--off", action="store_true", help="the lines taken away: the site no longer has rules")
     command.set_defaults(handler=_gate)
+    command = site.add_parser("expiry", help="a site's last day, and what happens after it: visitors see that it has expired, or it is stopped, deleted or only reminded of; without options: as JSON")
+    command.add_argument("site")
+    command.add_argument("--env", default="", metavar="ID", help="one of its environments alone, by its id")
+    command.add_argument("--last-day", default="", metavar="YYYY-MM-DD", help="the last day it is up")
+    command.add_argument("--then", default="page", choices=("page", "stop", "delete", "remind"),
+                         help="page (the default): visitors see that it has expired; stop: its service is stopped, without that, and started again when the date is moved or taken away; delete: it is deleted with its environments; remind: nothing is changed, only mailed (all there is on Windows)")
+    command.add_argument("--note", default="", help="a note to oneself, in the mails and under Needs attention, never shown to visitors")
+    command.add_argument("--certificates", action="store_true", help="with delete: the certificates revoked and removed too")
+    command.add_argument("--databases", default="[]", help="with delete: the databases deleted too, as the admin gives them (JSON, no passwords)")
+    command.add_argument("--by", default="", help="who set it")
+    command.add_argument("--off", action="store_true", help="the date taken away: the site is up again")
+    command.set_defaults(handler=_expiry)
+    command = site.add_parser("expired-page", help="the page that says a site has expired, shown for one site or environment on this server")
+    command.add_argument("site")
+    command.add_argument("--off", action="store_true", help="not shown any more")
+    command.add_argument("--stop", action="store_true", help="its service stopped instead, without the page, and started again with --off")
+    command.set_defaults(handler=_expired_page)
     command = site.add_parser("rollback", help="a site published from a machine: the build before its last publish put back")
     command.add_argument("site")
     command.set_defaults(handler=_rollback_build)

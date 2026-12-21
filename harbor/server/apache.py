@@ -115,6 +115,8 @@ def install_server_wide(system, available, source):
         install_file(Path(source) / "lib/app_offline.htm", system.path("/var/lib/vns/offline/app_offline.htm"))
         # The No access page a site kept to its Blocking rules may show those it keeps out
         install_file(Path(source) / "lib/no_access.htm", system.path("/var/lib/vns/offline/no-access.html"))
+        # The page of a site past its last day (Expiry on its page)
+        install_file(Path(source) / "lib/site_expired.htm", system.path("/var/lib/vns/offline/expired.html"))
         system.run("a2enmod", "-q", "headers", capture=True)
         # The HarborGate macro of a site kept to its Blocking rules (vns-gate.conf)
         system.run("a2enmod", "-q", "macro", capture=True)

@@ -22,7 +22,7 @@ FUNCTIONS = {"fs_full_path", "target_folder", "target_ids", "target_scope", "tar
              # Publish all goes the way the work goes
              "environment_order",
              # A locked site (1.0.189): left out of a multi action, its tasks refused
-             "site_lock", "env_lock", "env_locks", "read_lock"}
+             "site_lock", "env_lock", "env_locks", "read_lock", "site_expiry"}
 CONSTANTS = {"TARGET_RE", "TARGET_SCRIPTS", "MANAGED_DIR", "HARBOR_SCRIPTS", "HARBOR_TARGET_SCRIPTS", "HARBOR_WRAPPERS", "ENVIRONMENT_ORDER",
              "PREVIEW_TYPES", "SITE_NAME_RE", "LOCK_FILE", "ENV_LOCK_RE"}
 

@@ -57,7 +57,7 @@ class SiteLockTests(unittest.TestCase):
         self.app.add_url_rule("/api/sites/<name>/lock", view_func=self.ns["api_site_lock"], methods=["POST"])
         self.app.before_request(self.ns["refuse_changing_locked_site"])
         # The routes a locked site's changes come through, each answering OK when let through
-        for rule in ("/api/sites/<name>/blocking", "/api/sites/<name>/service", "/api/sites/<name>/config/<kind>", "/api/publish/<name>",
+        for rule in ("/api/sites/<name>/blocking", "/api/sites/<name>/expiry", "/api/sites/<name>/service", "/api/sites/<name>/config/<kind>", "/api/publish/<name>",
                      "/api/sites/<name>/changes", "/api/sites/<name>/changes/<what>", "/api/history-sites", "/api/history-sites/<what>", "/api/usage/limit"):
             self.app.add_url_rule(rule, endpoint=rule, view_func=lambda **_: jsonify(ok=True), methods=["GET", "POST", "PUT"])
         self.app.errorhandler(HTTPException)(lambda exc: (jsonify(error=exc.description), exc.code))
@@ -79,7 +79,7 @@ class SiteLockTests(unittest.TestCase):
 
     def test_a_change_is_refused_and_looking_is_not(self):
         self.lock(True)
-        for path in ("/api/sites/shop.dk/blocking", "/api/sites/shop.dk/service", "/api/sites/shop.dk/config/conf", "/api/publish/shop.dk"):
+        for path in ("/api/sites/shop.dk/blocking", "/api/sites/shop.dk/expiry", "/api/sites/shop.dk/service", "/api/sites/shop.dk/config/conf", "/api/publish/shop.dk"):
             self.assertEqual(self.client.post(path, json={}).status_code, 423, path)
             self.assertEqual(self.client.get(path).status_code, 200, path)
         # Another site is not

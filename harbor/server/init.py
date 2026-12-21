@@ -132,6 +132,8 @@ def init(system):
     system.run("python3", str(BIN), "server", "fix-permissions", "install")
     # The packages with Auto update looked for each night; none has it until it is turned on
     system.run("python3", str(BIN), "server", "auto-packages", "install")
+    # The sites with a last day looked at each hour; none has one until it is set on its page
+    system.run("python3", str(BIN), "server", "expiry", "install")
     system.run("systemctl", "enable", "--now", "cron")
     marker = system.path(INITIALIZED)
     marker.parent.mkdir(parents=True, exist_ok=True)

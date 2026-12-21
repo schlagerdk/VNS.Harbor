@@ -4459,6 +4459,14 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .site-attention-row:last-child { border-bottom: 0; }
 .site-attention-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
 .site-attention-row.warn .site-attention-dot { background: #d29922; }
+.site-attention-row.info .site-attention-dot { background: var(--blue); }
+/* Nothing but last days (Expiry…): amber when one is near, else only told */
+.site-attention.warn { border-color: rgba(210, 153, 34, .35); background: linear-gradient(110deg, rgba(210, 153, 34, .07), transparent 60%), var(--panel); }
+.site-attention.warn .site-attention-head { color: #e3b341; }
+.site-attention.warn .site-attention-count { background: rgba(210, 153, 34, .18); }
+.site-attention.info { border-color: rgba(88, 166, 255, .3); background: linear-gradient(110deg, rgba(88, 166, 255, .06), transparent 60%), var(--panel); }
+.site-attention.info .site-attention-head { color: #79c0ff; }
+.site-attention.info .site-attention-count { background: rgba(88, 166, 255, .16); }
 .site-attention-site, .site-attention-why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-attention-env { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 .site-attention-row .badge { font-size: 10px; }
@@ -5431,6 +5439,7 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 /* How a mail domain takes mail: cards two by two, each its icon in its own colour, its name and what it does, a check
    on the chosen one */
 .mail-relay-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 6px; }
+.mail-relay-cards.expiry-choices > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (max-width: 640px) { .mail-relay-cards { grid-template-columns: minmax(0, 1fr); } }
 .mail-relay-card { --tone: var(--blue); position: relative; display: flex; flex-direction: row; align-items: flex-start; gap: 12px; margin: 0; padding: 13px 14px; border: 1px solid var(--line);
 	border-radius: 12px; background: rgba(255, 255, 255, .02); cursor: pointer; transition: border-color .15s, background .15s; }
@@ -5468,6 +5477,84 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
    Harbor's other dialogs have their options */
 .root-file-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 4px; }
 .root-file-cards .mail-relay-card { align-items: center; padding: 11px 14px; }
+/* A site's last day (Expiry…): the badge amber when it is near, red once it has passed */
+.badge.expiry { white-space: nowrap; }
+.badge.expiry.soon { background: rgba(88, 166, 255, .14); color: #79c0ff; }
+.badge.expiry.near { background: rgba(210, 153, 34, .14); color: #e3b341; }
+.badge.expiry.past { background: rgba(248, 81, 73, .14); color: #ff7b72; }
+.expiry-delete, .expiry-databases { display: grid; gap: 8px; }
+.expiry-delete[hidden], .expiry-databases:empty { display: none; }
+.expiry-delete .ns-section { margin: 8px 0 0; }
+.expiry-delete .sync-option { margin: 0; }
+/* A date: typed, or chosen in Harbor's own calendar, which opens over the dialog under its field */
+.date-card { position: relative; display: flex; align-items: center; gap: 14px; margin-bottom: 18px; padding: 12px 14px 12px 12px; border: 1px solid var(--line); border-radius: 14px;
+	background: linear-gradient(135deg, rgba(102, 126, 234, .1), rgba(118, 75, 162, .06)); cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.date-card:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(163, 113, 247, .5); }
+.date-card:has(.calendar:popover-open), .date-card:has(> .date-text > input:focus) { border-color: rgba(163, 113, 247, .75); box-shadow: 0 0 0 3px rgba(163, 113, 247, .14); }
+.date-card.wrong { border-color: var(--red); }
+.date-card > .date-leaf { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; width: 54px; height: 58px; margin: 0; padding: 0; border: 1px solid rgba(163, 113, 247, .4);
+	border-radius: 12px; background: rgba(163, 113, 247, .1); color: #d2a8ff; overflow: hidden; }
+.date-card > .date-leaf:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.date-leaf .ico { width: 24px; height: 24px; margin: 0; }
+.date-card.set > .date-leaf { justify-content: flex-start; background: var(--panel2); color: var(--text); }
+.date-leaf span { align-self: stretch; padding: 3px 0; background: var(--gradient); color: #fff; font-size: 10px; font-weight: 700; line-height: 13px; letter-spacing: .08em; text-align: center; text-transform: uppercase; }
+.date-leaf strong { display: grid; flex: 1; place-items: center; font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.date-text { display: grid; flex: 1 1 150px; gap: 3px; min-width: 0; }
+#form-dialog .date-text > input { width: 100%; height: 26px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 19px; font-weight: 600;
+	font-variant-numeric: tabular-nums; cursor: pointer; }
+#form-dialog .date-text > input:focus { cursor: text; }
+.date-text > input::placeholder { color: var(--text); opacity: 1; }
+.date-text > small { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+.date-card.wrong .date-text > small { color: #ffa198; }
+.date-shortcuts { display: flex; flex: none; gap: 6px; }
+.date-shortcuts button { margin: 0; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.date-shortcuts button:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(163, 113, 247, .6); color: var(--text); }
+.date-shortcuts button.active { border-color: rgba(163, 113, 247, .75); background: rgba(163, 113, 247, .16); color: #d2a8ff; }
+@media (max-width: 620px) {
+	.date-card { flex-wrap: wrap; }
+	.date-shortcuts { flex: 1 0 100%; }
+	.date-shortcuts button { flex: 1 1 auto; padding: 7px 4px; }
+}
+.expiry-note { display: block; width: 100%; height: 64px; }
+/* The same air over it as over the other sections, whatever stands before it */
+#form-dialog-fields > .expiry-note-title { margin-top: 16px; }
+#form-dialog-fields > .expiry-delete:not([hidden]) ~ .expiry-note-title { margin-top: 12px; }
+#form-dialog-fields > .expiry-delete:not([hidden]):has(.expiry-databases > .hint:last-child) ~ .expiry-note-title { margin-top: 26px; }
+#form-dialog-fields > .date-card + .expiry-note-title { margin-top: 4px; }
+#form-dialog-fields > .expiry-delete > .ns-section { margin-top: 20px; }
+#form-dialog-fields > .hint + .ns-section:has(+ .expiry-days) { margin-top: 18px; }
+#form-dialog-fields > .expiry-when-title { margin-top: 18px; }
+.expiry-when { display: grid; gap: 1px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--line); overflow: hidden; list-style: none; }
+.expiry-when li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--panel2); }
+.expiry-when .ico { flex: none; width: 16px; height: 16px; margin: 0; color: var(--muted); }
+.expiry-when div { display: grid; gap: 1px; min-width: 0; }
+.expiry-when strong { font-size: 13px; font-weight: 600; }
+.expiry-when small { color: var(--muted); font-size: 12.5px; }
+/* What happens and who is mailed, under the choices */
+.expiry-says { display: flex; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .03); color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.expiry-says .ico { flex: none; width: 15px; height: 15px; margin: 2px 0 0; }
+.calendar { cursor: default; position: fixed; inset: auto; width: 292px; max-width: calc(100vw - 16px); margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px;
+	background: var(--panel2); color: var(--text); box-shadow: 0 18px 48px rgba(0, 0, 0, .55); }
+.calendar:popover-open { animation: calendar-in .14s ease-out; }
+@keyframes calendar-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .calendar:popover-open { animation: none; } }
+.calendar button { margin: 0; border: 0; background: transparent; color: var(--text); font-weight: 500; }
+.calendar button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.calendar-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.calendar-head strong { font-size: 14px; }
+.calendar .calendar-nav { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 8px; color: var(--muted); }
+.calendar .calendar-nav:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); color: var(--text); }
+.calendar .calendar-nav:disabled { opacity: .28; cursor: default; }
+.calendar-nav .ico { width: 16px; height: 16px; margin: 0; }
+.calendar-nav.back .ico { transform: rotate(180deg); }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.calendar-week { margin-bottom: 4px; color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; }
+.calendar .calendar-day { display: grid; place-items: center; width: 100%; height: 34px; padding: 0; border-radius: 9px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.calendar .calendar-day.other { color: var(--muted); opacity: .6; }
+.calendar .calendar-day.today { color: #d2a8ff; font-weight: 700; box-shadow: inset 0 0 0 1px rgba(163, 113, 247, .5); }
+.calendar .calendar-day:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+.calendar .calendar-day.chosen, .calendar .calendar-day.chosen:hover:not(:where(:disabled, .disabled, .off)) { background: var(--gradient); color: #fff; font-weight: 700; opacity: 1; }
+.calendar .calendar-day:disabled { opacity: .28; cursor: default; }
 /* The files in the folder's root, by name */
 .root-file-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .root-file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;

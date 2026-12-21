@@ -34,7 +34,7 @@ def lifted(state, update=None, auto=None, servers=None, release="1.0.123-abc"):
 				 "_health": health, "_cron_watch": jobs, "_keep_alive_module": keep_alive,
 				 "system_update_status": lambda: update or {"status": "current"}, "os": __import__("os"),
 				 "servers_status_kept": lambda: servers, "this_release": lambda: release, "time": __import__("time"), "json": json,
-				 "ATTENTION_DISMISSED": str(state / "data" / "attention-dismissed.json")}
+				 "HARBOR_SITES": str(state / "sites"), "ATTENTION_DISMISSED": str(state / "data" / "attention-dismissed.json")}
 	exec(compile(ast.Module(body=nodes, type_ignores=[]), "attention", "exec"), namespace)
 
 	# Each part as its badge says it; items: what is in it, each with Clear (raw: with them)

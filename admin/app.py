@@ -7,6 +7,7 @@ import base64
 import glob
 import gzip
 import collections
+import datetime
 import pwd
 import hashlib
 import hmac
@@ -5754,7 +5755,7 @@ LOCK_FILE = "locked.json"
 # An environment locked alone: locked.<main or its id>.json beside the site's
 ENV_LOCK_RE = re.compile(r"main|[a-z0-9][a-z0-9-]{0,62}")
 # What a locked site may still have done: only looking at it
-LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+|changes/(?:rollback|accept))|publish/([^/]+))$")
+LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|expiry|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+|changes/(?:rollback|accept))|publish/([^/]+))$")
 # Settings, Changes: turned on or off, cleared or its exclusions set, the site in what is sent
 LOCKED_HISTORY = re.compile(r"/api/history-sites(?:/(?:clear|clear-files|excludes))?")
 
@@ -6790,6 +6791,8 @@ def site_info(name, states):
         if isinstance(moved, dict):
             environment["windows_move"] = {"from": moved.get("windows", ""), "server": moved.get("server", "")}
     for environment in environments:
+        if "target" in environment:
+            environment["expiry"] = site_expiry(name, environment["target"])
         environment["display_binding"] = display_dns_name(environment.get("binding", ""))
         environment["display_aliases"] = [display_dns_name(alias) for alias in environment.get("aliases", [])]
     # A folder put in /var/www by hand: no Apache config and no service. Apache's own default site is not one.
@@ -6840,6 +6843,8 @@ def site_info(name, states):
         "admin": name == ADMIN_SITE,
         # Locked: Harbor changes nothing of it until it is unlocked
         "locked": site_lock(name), "env_locks": env_locks(name),
+        # Its last day, and what happens after it (Expiry on its page)
+        "expiry": site_expiry(name),
         "answers_any_name": default_site_name() == name,
         "not_set_up": not_set_up,
         "setup_kind": setup_kind(root) if not_set_up else "",
@@ -8059,7 +8064,9 @@ def api_sites():
                 shown = {**site, "environments": environments, "adopt_into": [], "managed_by": site.get("managed_by"),
                          "has_all": len(environments) == len(site["environments"]),
                          # A lock is the administrators': those the site is given to work on it as before
-                         "locked": None, "env_locks": {}}
+                         "locked": None, "env_locks": {}, "expiry": None}
+                # A last day too, with the administrators' note to themselves
+                shown["environments"] = [{**env, "expiry": None} for env in environments]
                 # The NuGet packages only to those who may see them
                 if not access.can(user, site["name"], "main", "packages_view"):
                     shown.update(packages=[], local_packages=[], package_updates=[], package_errors=[], updates="", packages_hidden=True)
@@ -8253,6 +8260,98 @@ def api_site_lock(name):
             pass
     audit(f"{'Locked' if locked else 'Unlocked'} {what}")
     return jsonify(locked=site_lock(site) if env is None else env_lock(site, env))
+
+
+def site_expiry(name, target="", path=""):
+    """A site's last day, or that of one of its environments alone (harbor/sites/expiry.py): {last_day, days left (below 0: it has passed), then, certificates,
+    databases, by, error}, or None without one"""
+    try:
+        with open(path or os.path.join(HARBOR_SITES, name, f"expiry.{target}.json" if target else "expiry.json"), encoding="utf-8") as stream:
+            found = json.load(stream)
+        days = (datetime.date.fromisoformat(found["last_day"]) - datetime.date.today()).days
+        return {"last_day": found["last_day"], "days": days, "then": found["then"], "certificates": found.get("certificates") is True,
+                "databases": [item["database"] for item in found.get("databases") or []], "by": found.get("by") or "", "error": found.get("error") or "",
+                "note": str(found.get("note") or ""), "stopped": found["then"] == "stop" and found.get("shown") is True}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+@app.route("/api/sites/<name>/expiry", methods=["PUT", "DELETE"])
+def api_site_expiry(name):
+    """A site's last day, for a customer who has cancelled (an administrator's): from the day after it visitors see that
+    it has expired, or it is stopped, only reminded of, or deleted with its environments and the certificates and databases chosen, its name typed to
+    confirm that. With ?target= one of its environments alone, its binding typed. DELETE takes the date away, and the
+    page with it"""
+    require_admin()
+    site = site_arg({"site": name})
+    if site == ADMIN_SITE:
+        abort(400, "The admin site is Harbor itself: it does not expire.")
+    if managed_by(site):
+        abort(400, f"{site} is an environment managed from another server: set it on its main site there.")
+    argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "expiry", site]
+    target, what, binding, windows = "", site, site, False
+    if request.args.get("target"):
+        target = target_arg(site, {"target": request.args["target"]})
+        prod = parse_prod(os.path.join(WEB_ROOT, site), target) or {}
+        windows = prod.get("PROD_TARGET") == "windows"
+        what, binding = f"{site} · {target}", prod.get("PROD_BINDING") or target
+        argv += ["--env", target]
+    if request.method == "DELETE":
+        argv.append("--off")
+        said = f"Took away {what}'s last day"
+    else:
+        data = request.get_json(silent=True) or {}
+        then = data.get("then")
+        try:
+            last_day = datetime.date.fromisoformat(data.get("last_day"))
+        except (TypeError, ValueError):
+            return error("Choose its last day.")
+        # On Windows nothing is changed (IIS shows what visitors see): only reminded of
+        if then not in (("remind",) if windows else ("remind", "page", "stop", "delete")):
+            return error("On a Windows server it can only be reminded of." if windows else "Choose what happens after its last day.")
+        note = data.get("note") or ""
+        if not isinstance(note, str) or len(note.strip()) > 500:
+            return error("The note is at most 500 characters.")
+        if then == "delete" and data.get("confirmation") != binding:
+            abort(400, f"Type {binding} to confirm.")
+        argv += ["--last-day", last_day.isoformat(), "--then", then, f"--by={(me() or {}).get('username') or ''}", f"--note={note.strip()}"]
+        if then == "delete":
+            if data.get("certificates") is True:
+                argv.append("--certificates")
+            # Those Delete site offers alone, each by its connection's id: no password is kept with the date
+            wanted = delete_databases_env({"databases": data.get("databases"), **({"scope": "prod", "target": target} if target else {"scope": "all"})}, site) or {}
+            kept = [{"engine": item["engine"], "database": item["database"], "connection": item["connection"]["id"], "host": item["connection"]["host"]}
+                    for item in json.loads(wanted.get("VNS_DELETE_DATABASES") or "[]")]
+            argv += ["--databases", json.dumps(kept)]
+        said = f"Set {what}'s last day to {last_day.isoformat()}, then " + {"delete": "deleted", "page": "visitors see that it has expired", "stop": "stopped", "remind": "reminded of"}[then]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=180, cwd=HARBOR_DIR)
+    except (OSError, subprocess.SubprocessError) as exc:
+        app.logger.error("harbor site expiry: %s", exc)
+        return error("The last day could not be saved.", 502)
+    if result.returncode:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        return error(lines[-1] if lines else "The last day could not be saved.", 502)
+    audit(said)
+    return jsonify(expiry=site_expiry(site, target))
+
+
+EXPIRED_SITES = "/var/lib/harbor/expired-sites.json"
+
+
+def forget_expired_sites():
+    """Sites the Expiry job deleted since the last look: who made them is forgotten and the users' groups follow, as when
+    one is deleted here, so a new site of the same name is nobody's from before"""
+    try:
+        with open(EXPIRED_SITES, encoding="utf-8") as stream:
+            names = json.load(stream)
+        os.unlink(EXPIRED_SITES)
+    except FileNotFoundError:
+        return
+    for name in names:
+        if isinstance(name, str) and not os.path.isdir(os.path.join(WEB_ROOT, name)):
+            forget_made_by("sites", name)
+    linux_users_changed()
 
 
 # A site's history (phase 19, lib/site_history.py): Changes on each environment here, for those with Files on it
@@ -8642,6 +8741,10 @@ def history_nightly():
             site_history.watch([folder for site, folder in history_tracked()])
         except Exception:  # noqa: BLE001 - tried again at the next look
             app.logger.exception("History snapshots")
+        try:
+            forget_expired_sites()
+        except Exception:  # noqa: BLE001 - tried again at the next look
+            app.logger.exception("Expired sites")
         now = time.localtime()
         stamp = time.strftime("%Y-%m-%d", now)
         if now.tm_hour != 3 or getattr(history_nightly, "done", "") == stamp:
@@ -9914,6 +10017,52 @@ def save_health_alerts(data):
     return settings
 
 
+@app.route("/api/expiry/alerts", methods=["GET", "PUT"])
+def api_expiry_alerts():
+    """Site expiry under Notifications: who is mailed about a site's last day (harbor/sites/expiry.py), and how many
+    days before it; to: those it goes to now"""
+    require_admin()
+    from harbor.core.system import System
+    from harbor.sites import expiry
+    system = System()
+    settings = expiry.alerts(system)
+    if request.method == "PUT":
+        try:
+            settings = save_expiry_alerts(request.get_json(silent=True))
+        except ValueError as exc:
+            return error(str(exc))
+        except OSError:
+            app.logger.exception("Could not save the expiry alerts")
+            return error("Site expiry could not be saved. Inspect the admin app log.", 500)
+        audit("Changed who is mailed about sites that expire")
+    report = _keep_alive_module.report
+    mail = report.load_mail()
+    return jsonify(**settings, mail=bool(mail.get("host")), to=report.recipients(settings["emails"], mail),
+                   mail_error=mail_error_shown(report.read_json(system.path(expiry.MAILED), {}).get("mail_error")),
+                   **(pushed_notification("expiry") if request.method == "PUT" else {}))
+
+
+def save_expiry_alerts(data):
+    from harbor.core.system import System
+    from harbor.sites import expiry
+    return expiry.save_alerts(System(), data)
+
+
+@app.route("/api/expiry/alerts/test", methods=["POST"])
+def api_expiry_alerts_test():
+    """A test of Site expiry's mail, about a made-up site, to the addresses typed"""
+    require_admin()
+    emails = (request.get_json(silent=True) or {}).get("emails")
+    if not isinstance(emails, list) or not emails or not all(isinstance(item, str) for item in emails):
+        return error("Enter the address to send the test to.")
+    from harbor.core.system import System
+    from harbor.sites import expiry
+    try:
+        return jsonify(expiry.test_mail(System(), emails))
+    except ValueError as exc:
+        return error(str(exc))
+
+
 @app.route("/api/health/alerts/test", methods=["POST"])
 def api_health_alerts_test():
     """A test of the health alerts: how the server is now, by the limits saved, mailed to the addresses typed"""
@@ -10042,12 +10191,13 @@ def api_attention():
     if over:
         note("usage", "amber", plural(len(over), "site or database") + " over its limit", len(over), ["usage"], key="over", seen=" ".join(sorted(over)))
     report = saved(_keep_alive_module.report.read_json, _keep_alive_module.STATE / "report.json")
+    expiring = saved(_keep_alive_module.report.read_json, Path(HARBOR_SITES).parent / "expiry-mail.json")
     unsent = [(name, key) for name, key, state in (("Site problems", "site", report), ("Usage alerts", "usage", usage), ("Health alerts", "health", health),
-                                                   ("Job alerts", "jobs", jobs)) if mail_error_shown(state.get("mail_error"), state.get("mail_error_at"))]
+                                                   ("Job alerts", "jobs", jobs), ("Site expiry", "expiry", expiring)) if mail_error_shown(state.get("mail_error"), state.get("mail_error_at"))]
     if unsent:
         note("notifications", "red", "Could not be mailed: " + ", ".join(name for name, _ in unsent), len(unsent), ["notify:" + key for _, key in unsent],
              key="unsent", seen=" ".join(f"{key}@{(state.get('mail_error') or {}).get('at', '') if isinstance(state.get('mail_error'), dict) else state.get('mail_error_at', '')}"
-                                         for key, state in (("site", report), ("usage", usage), ("health", health), ("jobs", jobs))
+                                         for key, state in (("site", report), ("usage", usage), ("health", health), ("jobs", jobs), ("expiry", expiring))
                                          if key in {each for _, each in unsent}))
     return jsonify({tab: {"count": item["count"], "tone": item["tone"], "title": "\n".join(item["titles"]), "focus": item["focus"], "items": item["items"],
                           **({"os": item["os"]} if item["os"] else {})}
@@ -10105,9 +10255,9 @@ def save_job_alerts(data):
 
 
 # ---------------------------------------------------------------- notifications from the master
-# A master's notifications (its mail server, the site report, the usage, health and job alerts) are its members' too:
+# A master's notifications (its mail server, the site report, the usage, health, job and expiry alerts) are its members' too:
 # sent to each when changed and when it joins. A member may keep any of them its own instead (overridden there)
-NOTIFICATION_KINDS = ("mail", "report", "usage", "health", "jobs")
+NOTIFICATION_KINDS = ("mail", "report", "usage", "health", "jobs", "expiry")
 NOTIFICATIONS_OWN = os.path.join(DATA, "notifications-own.json")
 
 
@@ -10138,6 +10288,9 @@ def notification_settings():
     found["usage"] = _usage.load_settings(DATA)
     found["health"] = _health.load_settings()
     found["jobs"] = _cron_watch.load_settings()
+    from harbor.core.system import System
+    from harbor.sites import expiry
+    found["expiry"] = expiry.alerts(System())
     return found
 
 
@@ -10182,7 +10335,7 @@ def api_notifications_inherit():
     if not isinstance(sent, dict):
         return error("Expected the master's notifications")
     own = notifications_own()
-    save = {"mail": save_mail_server, "usage": save_usage_alerts, "health": save_health_alerts, "jobs": save_job_alerts}
+    save = {"mail": save_mail_server, "usage": save_usage_alerts, "health": save_health_alerts, "jobs": save_job_alerts, "expiry": save_expiry_alerts}
     taken = []
     try:
         for kind, value in sent.items():
@@ -18589,6 +18742,8 @@ WINDOWS_SITES_NOTES = os.path.join(DATA, "windows-sites.json")
 # What each server listed last: {server: (until, answer)}, read again after two minutes or when asked
 WINDOWS_SITES_SEEN = {}
 WINDOWS_SITES_LOCK = threading.Lock()
+# The last day of each (harbor/sites/expiry.py)
+WINDOWS_EXPIRY = "/var/lib/harbor/windows-expiry"
 
 
 def windows_folder_ok(folder):
@@ -18653,6 +18808,7 @@ def api_windows_sites():
                                  **{key: item.get(key, "") for key in ("kind", "umbraco_version", "dotnet", "framework")},
                                  "binding": (mine.get(item["folder"]) or {}).get("binding", ""),
                                  "keep_alive": states.get(f"windows/{name}/{item['folder']}"),
+                                 "expiry": site_expiry("", path=os.path.join(WINDOWS_EXPIRY, name, item["folder"] + ".json")),
                                  "backend": (mine.get(item["folder"]) or {}).get("backend", "")} for item in sites]})
     return jsonify(servers=found)
 
@@ -18698,6 +18854,35 @@ def api_windows_site_note(name, folder):
         os.replace(temporary, WINDOWS_SITES_NOTES)
     audit(f"Windows site {folder} on {name}: binding {binding or 'none'}, backend {backend or 'none'}")
     return jsonify(binding=binding, backend=backend)
+
+
+@app.route("/api/windows-expiry/<name>/<path:folder>", methods=["PUT", "DELETE"])
+def api_windows_site_expiry(name, folder):
+    """The last day of a listed Windows site: only reminded of, with a note, as nothing on Windows is changed"""
+    require_admin()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name) or not windows_folder_ok(folder):
+        abort(404)
+    argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "expiry", f"windows:{name}/{folder}"]
+    if request.method == "DELETE":
+        argv.append("--off")
+        said = f"Took away the last day of the Windows site {folder} on {name}"
+    else:
+        data = request.get_json(silent=True) or {}
+        try:
+            last_day = datetime.date.fromisoformat(data.get("last_day"))
+        except (TypeError, ValueError):
+            return error("Choose its last day.")
+        note = data.get("note") or ""
+        if not isinstance(note, str) or len(note.strip()) > 500:
+            return error("The note is at most 500 characters.")
+        argv += ["--last-day", last_day.isoformat(), "--then", "remind", f"--by={(me() or {}).get('username') or ''}", f"--note={note.strip()}"]
+        said = f"Set the last day of the Windows site {folder} on {name} to {last_day.isoformat()}"
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=HARBOR_DIR)
+    if result.returncode:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        return error(lines[-1] if lines else "The last day could not be saved.", 502)
+    audit(said)
+    return jsonify(expiry=site_expiry("", path=os.path.join(WINDOWS_EXPIRY, name, folder + ".json")))
 
 
 @app.route("/api/windows-fs/<name>/<path:folder>/<action>", methods=["GET", "POST"])

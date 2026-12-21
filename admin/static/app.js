@@ -108,7 +108,7 @@ async function toggleEnvLock(site, env, locked, server = "") {
 	const what = isTarget(env) ? "environment" : "main site";
 	const confirmed = await ask({ title: `${locked ? "Unlock" : "Lock"} ${name}?`, match: name, ok: locked ? "Unlock" : "Lock",
 		message: locked
-			? `Administrators may then change this ${what} again, by hand, by Publish all and by the multi actions. Type ${name} to confirm.`
+			? `${env.expiry?.days < 0 ? `${expiryText(env.expiry, true)}. Harbor does so within the hour once it is unlocked. ` : ""}Administrators may then change this ${what} again, by hand, by Publish all and by the multi actions. Type ${name} to confirm.`
 			: `Administrators then change nothing of this ${what} until it is unlocked: no publish, sync, bindings, certificate, service or config changes; Publish all and the multi actions pass it over, and its logs, files, shell and service are closed. The rest of the site is not locked, and those it is given to work on it as before. Type ${name} to confirm.` });
 	if (!confirmed) return false;
 	await api(viaPath(server, `/api/sites/${encodeURIComponent(site.name)}/lock`), { json: { locked: !locked, env: key, confirmation: name } });
@@ -122,7 +122,7 @@ async function toggleSiteLock(site, locked, server = "") {
 	const name = site.name;
 	const confirmed = await ask({ title: locked ? `Unlock ${siteLabel(site)}?` : `Lock ${siteLabel(site)}?`, match: name, ok: locked ? "Unlock" : "Lock",
 		message: locked
-			? `Administrators may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
+			? `${site.expiry?.days < 0 ? `${expiryText(site.expiry)}. Harbor does so within the hour once it is unlocked. ` : ""}Administrators may then change it again: publish, sync, bindings, certificates, packages, its service and configs, and the multi actions take it again. Type ${name} to confirm.`
 			: `Administrators then change nothing of it, by hand or by a multi action, until it is unlocked: no publish, sync, bindings, certificates, packages, environments, service or config changes, and its logs, files, shell and service are closed. Those it is given to work on it as before. Type ${name} to confirm.` });
 	if (!confirmed) return false;
 	await api(viaPath(server, `/api/sites/${encodeURIComponent(name)}/lock`), { json: { locked: !locked, confirmation: name } });
@@ -148,6 +148,278 @@ function siteLockControl(site) {
 	button.classList.add("small", "toned-action", "site-lock", "detail-title-action");
 	button.title = "Click to lock the site, so Harbor changes nothing of it until it is unlocked";
 	return button;
+}
+
+// ---- a date, typed as 14.01.2027 or chosen in Harbor's own calendar (the browser's looks different in each)
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const daysAway = (day, today = isoDay(new Date())) => {
+	const left = Math.round((dayOf(day) - dayOf(today)) / 86400000);
+	return left === 0 ? "today" : left === 1 ? "tomorrow" : left > 0 ? `in ${left} days` : left === -1 ? "yesterday" : `${-left} days ago`;
+};
+const isoDay = (date) => `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const dayOf = (iso) => new Date(iso + "T12:00");
+// What was typed as 2027-01-14, or "" when it is no date (31.02.2027)
+function typedDay(text) {
+	const found = /^\s*(\d{1,2})[.\/ -](\d{1,2})[.\/ -](\d{4})\s*$/.exec(text);
+	if (!found) return "";
+	const date = new Date(Number(found[3]), Number(found[2]) - 1, Number(found[1]), 12);
+	return date.getMonth() === Number(found[2]) - 1 && date.getDate() === Number(found[1]) ? isoDay(date) : "";
+}
+// The six weeks a month is shown in, from a Monday
+function monthDays(year, month) {
+	const lead = (new Date(year, month, 1, 12).getDay() + 6) % 7;
+	return Array.from({ length: 42 }, (_, index) => new Date(year, month, 1 - lead + index, 12));
+}
+// { box, value() } with the date as 2027-01-14 or "". min(): the first day that can be chosen, or "";
+// kept(): one before it that can stay, as it was set already. The dialog's
+// button waits for a date that can be (data-blocked). onChange when it is another
+function dateField({ name, label, value = "", min = () => "", kept = () => "", shortcuts = [], onChange = () => {} }) {
+	let shown = value ? dayOf(value) : new Date(), focused = null;
+	// On a phone the calendar is what the day is chosen in: no keyboard over it
+	const input = el("input", { type: "text", name, inputMode: matchMedia("(pointer: coarse)").matches ? "none" : "numeric", maxLength: 10, placeholder: "Choose a day", ariaLabel: `${label} (dd.mm.yyyy)`, value: value ? formatDay(dayOf(value)) : "" });
+	input.dataset.noFocus = "1";
+	const panel = el("div", { className: "calendar", popover: "auto", role: "dialog", ariaLabel: "Choose " + label.toLowerCase() });
+	const leaf = el("button", { type: "button", className: "date-leaf", title: "Open the calendar", ariaLabel: "Open the calendar" });
+	const says = el("small", { ariaLive: "polite" });
+	// In December the end of the month is the end of the year: only the last of the two is offered
+	const offered = shortcuts.filter(([, make], index) => !shortcuts.slice(index + 1).some(([, later]) => isoDay(later()) === isoDay(make())));
+	const chips = offered.map(([title, make]) => { const chip = el("button", { type: "button", textContent: title, onclick: () => pick(isoDay(make())) }); chip.dataset.day = isoDay(make()); return chip; });
+	const field = el("div", { className: "date-card" }, leaf, el("div", { className: "date-text" }, input, says),
+		...(chips.length ? [el("div", { className: "date-shortcuts" }, ...chips)] : []), panel);
+	const chosen = () => { const day = typedDay(input.value); return day && !(min() && day < min() && day !== kept()) ? day : ""; };
+	const check = () => {
+		const day = chosen(), typed = typedDay(input.value), wrong = !day && (Boolean(typed) || input.value.trim().length >= 10);
+		if (day) delete input.dataset.blocked; else input.dataset.blocked = "1";
+		field.classList.toggle("wrong", wrong);
+		field.classList.toggle("set", Boolean(day));
+		// The day as a leaf of a calendar, and in words
+		leaf.replaceChildren(...(day ? [el("span", { textContent: MONTH_NAMES[dayOf(day).getMonth()].slice(0, 3) }), el("strong", { textContent: String(dayOf(day).getDate()) })] : [svgIcon("calendar")]));
+		says.textContent = day ? `${WEEKDAY_NAMES[dayOf(day).getDay()]}, ${daysAway(day)}` : typed ? "That day has passed" : wrong ? "Not a day: dd.mm.yyyy" : "Or type it: dd.mm.yyyy";
+		for (const chip of chips) chip.classList.toggle("active", chip.dataset.day === day);
+	};
+	const changed = () => {
+		check();
+		onChange();
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	};
+	const pick = (day) => {
+		input.value = formatDay(dayOf(day));
+		if (panel.matches(":popover-open")) panel.hidePopover();
+		changed();
+	};
+	const move = (months) => { shown = new Date(shown.getFullYear(), shown.getMonth() + months, 1, 12); focused = null; draw(); };
+	const draw = () => {
+		const today = isoDay(new Date()), picked = typedDay(input.value), first = min();
+		const nav = (icon, says, months, disabled = false) => el("button", { type: "button", className: "calendar-nav " + icon, title: says, ariaLabel: says, disabled, onclick: () => move(months) }, svgIcon("chevron"));
+		const days = monthDays(shown.getFullYear(), shown.getMonth());
+		const inMonth = (iso) => dayOf(iso).getMonth() === shown.getMonth();
+		// One day is reached with Tab, the others with the arrows
+		const reached = focused || (picked && inMonth(picked) ? picked : inMonth(today) ? today : isoDay(new Date(shown.getFullYear(), shown.getMonth(), 1, 12)));
+		panel.replaceChildren(
+			el("div", { className: "calendar-head" }, nav("back", "The month before", -1, Boolean(first && isoDay(new Date(shown.getFullYear(), shown.getMonth(), 0, 12)) < first)),
+				el("strong", { ariaLive: "polite", textContent: `${MONTH_NAMES[shown.getMonth()]} ${shown.getFullYear()}` }), nav("next", "The month after", 1)),
+			el("div", { className: "calendar-grid calendar-week", ariaHidden: "true" }, ...["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((day) => el("span", { textContent: day }))),
+			el("div", { className: "calendar-grid" }, ...days.map((date) => {
+				const iso = isoDay(date);
+				const day = el("button", { type: "button", className: "calendar-day" + (inMonth(iso) ? "" : " other") + (iso === today ? " today" : "") + (iso === picked ? " chosen" : ""),
+					textContent: String(date.getDate()), title: iso === today ? "Today" : "", ariaLabel: `${date.getDate()} ${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`,
+					ariaPressed: String(iso === picked), disabled: Boolean(first && iso < first), tabIndex: iso === reached ? 0 : -1, onclick: () => pick(iso) });
+				day.dataset.day = iso;
+				return day;
+			})));
+	};
+	const place = () => {
+		const at = field.getBoundingClientRect(), height = panel.offsetHeight, width = panel.offsetWidth;
+		const below = at.bottom + 6 + height <= innerHeight - 8, above = at.top - 6 - height >= 8;
+		// Room neither under nor over it: at its right end, so the date stays in sight
+		panel.style.left = Math.max(8, Math.min(below || above ? at.left : at.right - width, innerWidth - width - 8)) + "px";
+		panel.style.top = Math.max(8, below ? at.bottom + 6 : above ? at.top - 6 - height : Math.min(at.top, innerHeight - height - 8)) + "px";
+	};
+	const open = () => {
+		if (panel.matches(":popover-open")) return;
+		const picked = typedDay(input.value);
+		shown = picked ? dayOf(picked) : new Date();
+		focused = null;
+		draw();
+		panel.showPopover();
+		place();
+	};
+	// The dialog moves under it, as when a phone's keyboard closes: it follows its field while it is open
+	panel.addEventListener("toggle", (event) => {
+		const change = event.newState === "open" ? addEventListener : removeEventListener;
+		change("resize", place);
+		change("scroll", place, true);
+	});
+	// The whole card opens it. A click beside it closes it, also one on the card: that one then only closes
+	let wasOpen = false;
+	field.addEventListener("pointerdown", () => { wasOpen = panel.matches(":popover-open"); }, true);
+	field.addEventListener("click", (event) => {
+		// By its path: the arrows of the calendar draw it anew, and are then no longer in it themselves
+		if (event.composedPath().includes(panel) || event.target.closest(".date-shortcuts")) return;
+		if (wasOpen) { wasOpen = false; if (panel.matches(":popover-open")) panel.hidePopover(); return; }
+		open();
+		// From the date itself it can still be typed; from the leaf, by keyboard too, the arrows choose the day
+		if (event.target.closest(".date-leaf")) panel.querySelector(".calendar-day[tabindex='0']")?.focus();
+		else input.focus();
+	});
+	input.addEventListener("keydown", (event) => {
+		if (event.key !== "ArrowDown") return;
+		event.preventDefault();
+		open();
+		panel.querySelector(".calendar-day[tabindex='0']")?.focus();
+	});
+	panel.addEventListener("keydown", (event) => {
+		const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+		const from = event.target.dataset?.day;
+		if (!step || !from) return;
+		event.preventDefault();
+		const next = dayOf(from);
+		next.setDate(next.getDate() + step);
+		if (min() && isoDay(next) < min()) return;
+		focused = isoDay(next);
+		shown = next;
+		draw();
+		panel.querySelector(`[data-day="${focused}"]`)?.focus();
+	});
+	input.addEventListener("input", () => {
+		// The calendar follows what is typed
+		const typed = typedDay(input.value);
+		if (typed && panel.matches(":popover-open")) { shown = dayOf(typed); focused = null; draw(); }
+		changed();
+	});
+	check();
+	return { box: field, value: chosen, check };
+}
+
+// ---- Expiry: a site's last day, for a customer who has cancelled but has paid until then (harbor/sites/expiry.py)
+const expiryDay = (expiry, after = 0) => { const day = new Date(expiry.last_day + "T12:00"); day.setDate(day.getDate() + after); return formatDay(day); };
+// In how many days: always counted to its last day, the day chosen, as the date field does. What happens to it does so
+// the night after that day
+const expiryIn = (days) => days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+const expiryWhen = (days) => days <= 0 ? "tonight" : expiryIn(days);
+// Only something to know of until it is near; wrong from the day before its last, and once it has passed
+const EXPIRY_SOON = 14, EXPIRY_NEAR = 4, EXPIRY_LAST = 1;
+const expiryTone = (expiry) => expiry.error || expiry.days <= EXPIRY_LAST ? "bad" : expiry.days <= EXPIRY_NEAR ? "warn" : "info";
+// What a cleared one said: said again each time it is nearer, and once it is past
+const expirySeen = (expiry) => `${expiry.last_day}|${expiry.then}|${expiry.days < 0 ? "past" : expiry.days <= EXPIRY_LAST ? "last" : expiry.days <= EXPIRY_NEAR ? "near" : "soon"}|${expiry.error || ""}`;
+const expiryDoes = (expiry) => expiry.then === "delete" ? "Deleted" : expiry.then === "stop" ? "Stopped" : "Expires";
+function expiryText(expiry, alone = false) {
+	const last = expiryDay(expiry), when = `${expiryWhen(expiry.days)}, after ${last}`;
+	if (expiry.then === "remind") return expiry.days < 0 ? `Its last day was ${last}: it is yours to take down` : `Expires ${when}: Harbor only reminds you of it`;
+	if (expiry.days < 0) return `Its last day was ${last}: ` + (expiry.then === "delete" ? "it is to be deleted" : expiry.then === "stop" ? "it is stopped" : "visitors see that it has expired");
+	return expiry.then === "delete" ? `Deleted ${when}${alone ? "" : ", with its environments"}`
+		: expiry.then === "stop" ? `Stopped ${when}` : `Expires ${when}: visitors then see that it has expired`;
+}
+// Beside its kind, on its card and its page: only said, changed with Expiry… on its page
+function expiryBadge(expiry, alone = false) {
+	const past = expiry.days < 0;
+	return el("span", { className: "badge expiry" + (expiry.days <= EXPIRY_LAST ? " past" : expiry.days <= EXPIRY_NEAR ? " near" : expiry.days <= EXPIRY_SOON ? " soon" : ""), title: expiryText(expiry, alone) + (expiry.by ? ` (set by ${expiry.by})` : "") + (expiry.note ? `\nNote: ${expiry.note}` : ""),
+		// Near, in how many days; else by its date
+		textContent: past ? "Expired" : expiry.days > EXPIRY_SOON ? `${expiryDoes(expiry)} after ${expiryDay(expiry)}` : `${expiryDoes(expiry)} ${expiryWhen(expiry.days)}` });
+}
+// An environment's own, beside its badge. Not said where the whole site's comes first (or the same day), which takes it along
+const envExpiryMark = (site, env) => env.expiry && currentUser.admin && !(site.expiry && site.expiry.last_day <= env.expiry.last_day) ? expiryBadge(env.expiry, true) : null;
+// By the site's title, an administrator's. An environment managed from another server has its main site's there
+function siteExpiryControl(site) {
+	if (!currentUser.admin || site.admin || site.managed_by || site.locked) return null;
+	const button = tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(site)));
+	button.classList.add("small", "toned-action", "detail-title-action");
+	button.title = site.expiry ? expiryText(site.expiry) + ". Click to change it" : "Set the site's last day, and what happens after it";
+	return button;
+}
+const EXPIRY_CHOICES = [["remind", "Keep working", "The site stays up. You are only reminded of its last day", "check", "green"],
+	["page", "Show a message", "Visitors see that the website has expired. Nothing is deleted", "globe", "blue"],
+	["stop", "Stop the site", "Visitors see what any stopped site shows. Nothing is deleted", "stop", "red"],
+	["delete", "Delete the site", "Deleted for good, with all its environments", "trash", "red"]];
+// With env, that environment alone: the site and its others go on. With server, a site of that Windows server's list
+function askExpiry(site, env = null, server = null) {
+	const current = env ? env.expiry : site.expiry;
+	// On Windows nothing is changed, as IIS shows what visitors see: only the date, the note and the mails
+	const remind = Boolean(server) || env?.mode === "windows";
+	const target = env ? env.target || "prod" : "";
+	const label = server ? site.binding || site.folder : env ? bindingLabel(env) || envFolderName(env) : siteLabel(site);
+	const typed = env ? env.binding || target : site.name;
+	const url = server ? `/api/windows-expiry/${encodeURIComponent(server.name)}/${encodeURIComponent(site.folder)}` : `/api/sites/${encodeURIComponent(site.name)}/expiry${env ? `?target=${encodeURIComponent(target)}` : ""}`;
+	const today = () => isoDay(new Date());
+	// Who is mailed about it, as set on the server the site is on
+	let mailed = null;
+	// It can be stopped where one of them has a service
+	const serviced = !remind && (env ? [env] : site.environments).some((item) => item.unit || (item.mode === "remote" && item.state && item.state !== "unknown"));
+	const cards = el("div", { className: "mail-relay-cards expiry-choices", role: "radiogroup", ariaLabel: "After its last day" },
+		...EXPIRY_CHOICES.filter(([value]) => value !== "stop" || serviced || current?.then === "stop").map(([value, title, text, icon, tone]) => el("label", { className: "mail-relay-card tone-" + tone },
+			el("input", { type: "radio", name: "then", value, required: true, checked: current?.then === value }),
+			el("span", { className: "mail-relay-icon", ariaHidden: "true" }, svgIcon(icon)),
+			el("span", { className: "mail-relay-text" }, el("strong", { textContent: env ? title.replace("the site", "the environment") : title }), el("small", { textContent: env && value === "delete" ? "Deleted for good. The main site and the other environments are kept" : env ? text.replace("The site", "It") : text })),
+			el("span", { className: "mail-relay-check", ariaHidden: "true" }, svgIcon("check")))));
+	const says = el("span");
+	// What goes with a deletion, as Delete everything offers it; its databases read once it is chosen
+	const databases = el("div", { className: "expiry-databases" });
+	const extra = el("div", { className: "expiry-delete", hidden: true }, el("div", { className: "ns-section", textContent: "Deleted with it" }),
+		checkOption("certificates", "Its certificates", "Revoked and removed for the names deleted", current?.certificates === true, "shield", "amber"), databases);
+	let offered = [], read = null;
+	const readDatabases = () => read ||= api(`/api/sites/${encodeURIComponent(site.name)}/databases?${new URLSearchParams(env ? { scope: "prod", target } : { scope: "all" })}`).then(({ databases: found }) => {
+		const where = (item) => `${DATABASE_ENGINES[item.engine]} on ${item.host}${item.port ? ":" + item.port : ""}`;
+		offered = found.filter((item) => item.connection && item.reachable && !item.shared.length);
+		databases.replaceChildren(...found.map((item) => offered.includes(item)
+			? checkOption("drop_" + item.database, `The database ${item.database}`, `${where(item)}. Left unticked, it is kept`, current?.databases.includes(item.database) === true, "database", "red")
+			: el("p", { className: "hint", textContent: `${item.database} is kept: ` + (item.shared.length ? `${item.shared.join(", ")} uses it too` : !item.reachable ? `it is on ${item.host}'s own SQL Server` : `no connection to ${where(item)} here`) })));
+	});
+	const note = el("textarea", { name: "note", className: "expiry-note", maxLength: 500, rows: 2, value: current?.note || "", placeholder: "Remember to send the customer their data" });
+	note.dataset.noFocus = "1";
+	const reload = () => server ? refreshWindowsSites(false, true) : loadSites();
+	const windows = env || server ? [] : site.environments.filter((env) => env.mode === "windows").map((env) => bindingLabel(env) || env.folder);
+	const chosen = () => remind ? "remind" : cards.querySelector("input:checked")?.value || "";
+	// Today is the first last day there can be. One already past stays while something else is changed, but never for a
+	// deletion: that would delete it at once
+	const day = dateField({ name: "last_day", label: "Last day", value: current?.last_day || "", min: today, kept: () => chosen() === "delete" ? "" : current?.last_day || "", onChange: () => update(),
+		shortcuts: [["End of month", () => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() + 1, 0, 12); }],
+			["End of year", () => new Date(new Date().getFullYear(), 11, 31, 12)]] });
+	const update = () => {
+		const deleting = chosen() === "delete", left = day.value() ? Math.round((dayOf(day.value()) - dayOf(today())) / 86400000) : null;
+		extra.hidden = !deleting;
+		// Taken down by Harbor itself: told of before it, and what was done after it
+		const acts = deleting || chosen() === "stop";
+		// Before the dialog reads whether its button can be used: another choice can make the date one that cannot be
+		day.check();
+		if (deleting) readDatabases().catch((failure) => { read = null; databases.replaceChildren(el("p", { className: "error", textContent: failure.message })); });
+		says.textContent = (day.value() && chosen() ? `${env ? "The environment" : "The site"} is up all of ${expiryDay({ last_day: day.value() })}. ` + (remind ? "Harbor changes nothing on Windows: it reminds you. " : chosen() === "remind" ? "It stays up after that too: Harbor only reminds you. " : deleting ? "It is deleted the night after. " : chosen() === "stop" ? "It is stopped the night after, until the date is moved or removed. " : "The message is shown from the night after, until the date is moved or removed. ") : "")
+			+ (!mailed ? "" : !mailed.enabled || !mailed.mail || !mailed.to.length ? `Nobody is mailed about it: ${!mailed.enabled ? "Site expiry is off" : !mailed.mail ? "no mail server is set up" : "Site expiry has no recipient"} under Settings, Notifications.`
+				// What is nearer than that already is not mailed: whoever sets it now knows it
+				: `${mailed.to.join(", ")} ${mailed.to.length > 1 ? "are" : "is"} mailed ${!acts ? (left !== null && left <= 0 ? "only if it could not be done" : "on its last day")
+					: [...(mailed.days && (left === null || left > mailed.days) ? [`${mailed.days} days before`] : []), ...(left === null || left > 1 ? ["the day before"] : []), "when it is done"].join(", ").replace(/, ([^,]*)$/, " and $1")}: Site expiry under Settings, Notifications.`)
+			+ (windows.length ? ` Not on Windows: ${windows.join(", ")} ${windows.length > 1 ? "are" : "is"} left as ${windows.length > 1 ? "they are" : "it is"} there.` : "");
+	};
+	cards.addEventListener("change", update);
+	const remove = tonedButton("Cancel expiry", "x", "gray", () => run(async () => {
+		await api(url, { method: "DELETE" });
+		formDialog.close();
+		toast(`${label} no longer has a last day.`, "ok");
+		await reload();
+	}));
+	openFormDialog({ icon: "clock", title: `Expiry of ${label}`, text: server ? `On ${server.name}, Windows` : env ? `This environment alone, not the rest of ${siteLabel(site)}` : site.environments.length > 1 ? "The whole site, with all its environments" : "For a customer who has cancelled", ok: "Save", extra: current ? [remove] : [],
+		fields: [el("div", { className: "ns-section", textContent: "Last day" }), day.box, ...(remind ? [] : [el("div", { className: "ns-section", textContent: "After it" }), cards, extra]),
+			el("div", { className: "ns-section expiry-note-title", textContent: "Note to yourself" }), note,
+			el("p", { className: "hint", textContent: "Comes with the mails before it and on its last day, and under Needs attention. Visitors never see it." }),
+			el("div", { className: "expiry-says" }, svgIcon("bell"), says)],
+		submit: async (form) => {
+			const then = chosen();
+			const json = { last_day: day.value(), then, note: note.value.trim() };
+			if (then === "delete") {
+				await readDatabases();
+				json.certificates = form.elements.certificates.checked;
+				json.databases = offered.filter((item) => form.elements["drop_" + item.database]?.checked).map((item) => item.database);
+				const what = [env ? `the environment ${label}` : "the site and all its environments", ...(json.certificates ? ["its certificates"] : []), ...json.databases.map((name) => `the database ${name}`)].join(", ");
+				if (!(await ask({ title: `Delete ${label} after ${expiryDay({ last_day: day.value() })}?`, danger: true, ok: "Delete after its last day", match: typed,
+					message: `Harbor then deletes ${what}, without asking again. Until then it can be changed here. Type ${typed} to confirm.` }))) return false;
+				json.confirmation = typed;
+			}
+			await api(url, { method: "PUT", json });
+			toast(`${label}: last day ${expiryDay({ last_day: day.value() })}.`, "ok");
+			await reload();
+		} });
+	update();
+	api("/api/expiry/alerts", server ? { server: "" } : site.harbor_server ? { server: site.harbor_server } : {}).then((found) => { mailed = found; update(); }).catch(() => {});
 }
 
 // Leave out the buttons in a part of the page the user cannot use, and rows that are empty then
@@ -884,7 +1156,7 @@ const namesServers = () => Boolean(currentUser?.admin) || (currentUser?.create_o
 // Cloudflare's own (/api/dns/…) is the master's; a name's DNS checked for a site (/api/dns?name=) is the server's own
 // /api/attention: the master's own, beside each member's (asked of it by its via path), as the server picker shows them
 const MASTER_PATHS = ["/api/me", "/api/attention", "/api/domains", "/api/master/", "/api/via/", "/api/users", "/api/user-templates", "/api/dns/", "/api/profile", "/api/preferences",
-	"/api/sign-in", "/api/your-address", "/api/windows-sites", "/api/windows-fs/", "/api/servers-fs", "/api/mail/"];
+	"/api/sign-in", "/api/your-address", "/api/windows-sites", "/api/windows-expiry/", "/api/windows-fs/", "/api/servers-fs", "/api/mail/"];
 // The SQL connection and engine chosen, kept a server each: one of a member's is not this server's
 // A user's are one list, kept as one: their connections on every server are theirs alike
 const sqlKey = (part, server = "") => `vns-sql-${part}` + (server ? `@${server}` : "");
@@ -2005,7 +2277,7 @@ function renderStats(one = false) {
 		["all", "All", total],
 		["running", "Running", count((s) => siteState(s) === "active")],
 		["stopped", "Stopped", count((s) => siteState(s) === "inactive")],
-		["problem", "Needs attention", count((s) => siteProblems(s).length > 0)],
+		["problem", "Needs attention", count(needsAttention)],
 		["prod", "With environments", count(hasProd)],
 		// Environments of sites on another server (managed from there), and the sites that are this server's own
 		["managed", "Managed elsewhere", count((s) => !!s.managed_by)],
@@ -2135,7 +2407,7 @@ function matches(site) {
 	const state = siteState(site);
 	if (filter === "running" && state !== "active") return false;
 	if (filter === "stopped" && state !== "inactive") return false;
-	if (filter === "problem" && !siteProblems(site).length) return false;
+	if (filter === "problem" && !needsAttention(site)) return false;
 	if (filter === "prod" && !hasProd(site)) return false;
 	if (filter === "managed" && !site.managed_by) return false;
 	if (filter === "own" && site.managed_by) return false;
@@ -2209,6 +2481,7 @@ const iconPaths = {
 	shield: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM9 12l2 2 4-4",
 	sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4",
 	activity: "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
+	calendar: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
 	clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM12 6v6l4 2",
 	history: "M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2",
 	image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21",
@@ -2234,7 +2507,7 @@ const ACTION_TONES = [
 	["amber", /^(Lock|Lock site|Hold|Trust new key…|Make new codes|Let in|Let all in)$/],
 	["teal", /^(Check|Test|Measure|Send test|Send a test|Verify)(?!\w)/],
 	// Settings changed: gray for now, not purple (1.0.194, tried as fewer colours on a page)
-	["gray", /^(Change(?!s$)|Edit|Rename|Sync setup|Umbraco access|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
+	["gray", /^(Change(?!s$)|Expiry|Edit|Rename|Sync setup|Umbraco access|Preferences|Fix permissions|Settings|Names|Accounts|Jobs to watch|Notifications|Relay|Use for Mail|Use the master's|Make them root's|Override|Keep…|Set limit|Set$|Make member)/],
 	// Moves or copies data: purple (1.0.194; pink before)
 	// Copy (a text, a guide, DNS records to send on) too; Copy link stays gray, above
 	["purple", /^(Sync|Copy|Import|Export|Migrate|Convert|Move|Refresh from Windows|Restore|Roll back|Upload|Backup|Use on every server|Send to every server)/],
@@ -2271,7 +2544,7 @@ const buttonStyles = {
 	"SQL Server": ["server", "purple"], "Web server": ["globe", "blue"], "Preferences…": ["sliders", "purple"], "Server tools…": ["package", "purple"], "Tools…": ["package", "purple"], "Umbraco access…": ["users", "purple"], "Change bindings…": ["globe", "blue"], "Move out…": ["undo", "amber"], "Servers…": ["server", "blue"], "Import from Windows…": ["download", "blue"], "Copy from Windows…": ["download", "purple"], "Import sites…": ["download", "blue"], "Copy sites…": ["download", "purple"], "Edit conf": ["pencil", "amber"], "Refresh from Windows…": ["download", "blue"], "Take over…": ["shield", "green"], "Files (/)": ["folder", "blue"],
 	"Test config": ["activity", "teal"], "Error logs": ["file", "teal"],
 	"Apache error logs": ["file", "teal"],
-	"Copy site": ["file", "blue"], "Convert to environment…": ["sync", "purple"], "Convert to main site…": ["sync", "purple"], "Lock": ["lock", "amber"], "Lock site": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
+	"Expiry…": ["clock", "gray"], "Copy site": ["file", "blue"], "Convert to environment…": ["sync", "purple"], "Convert to main site…": ["sync", "purple"], "Lock": ["lock", "amber"], "Lock site": ["lock", "amber"], "Unlock": ["unlock", "green"], "Rename…": ["pencil", "teal"],
 	"Publish from your machine…": ["upload", "green"],
 	"Issue certificate": ["shield", "teal"], "Change environment": ["sliders", "purple"], "Sync setup…": ["sliders", "teal"], "Sync data…": ["sync", "pink"], "Change bindings": ["globe", "blue"], "Blocking…": ["shield", "red"],
 	"Check service": ["activity", "teal"], "Test Apache config": ["activity", "teal"], "Admin site": ["manage", "gray"],
@@ -2704,7 +2977,8 @@ function windowsSiteCard(server, site, list = false) {
 		: el("span", { className: "muted", textContent: "No binding noted" }));
 	// Its files by Files, not by a click anywhere on the card
 	const actions = [Object.assign(tonedButton("Files", "folder", "blue", files), { title: `The files of ${site.folder}` }),
-		Object.assign(tonedButton("Edit…", "pencil", "amber", () => editWindowsSite(server, site)), { title: "Its binding and backend, as noted here" })];
+		Object.assign(tonedButton("Edit…", "pencil", "amber", () => editWindowsSite(server, site)), { title: "Its binding and backend, as noted here" }),
+		Object.assign(tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(site, null, server))), { title: site.expiry ? expiryText(site.expiry) + ". Click to change it" : "Set its last day, to be reminded of it" })];
 	return el("article", { className: "site winlist-site" },
 		el("div", { className: "site-head" }, emblem,
 			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: site.folder, title: site.folder }),
@@ -2729,6 +3003,7 @@ function windowsSiteBadges(site) {
 	// .NET Framework (classic ASP.NET, Umbraco 7 and older): its version as it is, in the colour of an old .NET
 	if (site.framework && !site.dotnet) badges.append(el("span", { className: "badge dotnet", textContent: `.NET Framework ${site.framework}`, title: "Runs on Windows only" }));
 	badges.append(el("span", { className: "badge windows", textContent: "Windows" }));
+	if (site.expiry) badges.append(expiryBadge(site.expiry, true));
 	return badges;
 }
 // Where a Windows site is reached, noted here only: its binding and its backend's address (nothing on Windows changes)
@@ -3308,6 +3583,7 @@ function kindBadges(site) {
 	if (site.not_set_up) badges.append(el("span", { className: "badge not-set-up", textContent: "Not set up", title: "A folder without a service, or a site whose setup was not finished. Open it and choose Set up site." }));
 	if (site.managed_by) badges.append(el("span", { className: "badge", textContent: "Managed from " + (site.managed_by.host || "another server"), title: `Environment of ${site.managed_by.site} on ${site.managed_by.host}. Publish and copy it from there.` }));
 	if (site.updates === "available") badges.append(el("span", { className: "badge updates-available", textContent: "Updates available", title: "NuGet updates were found. Install package updates, then publish the site." }));
+	if (site.expiry && currentUser.admin) badges.append(expiryBadge(site.expiry));
 	if (site.updates === "error") badges.append(el("span", { className: "badge updates-error", textContent: "Update check failed", title: "Run Check for updates again. See server logs for details." }));
 	return badges;
 }
@@ -3455,6 +3731,8 @@ function compactEnvironmentRow(site, env, environment) {
 	// Locked alone (the whole site's is said once, by its name)
 	const locked = site.locked ? null : envLockedMark(site, env);
 	if (locked) head.append(locked);
+	const expiry = envExpiryMark(site, env);
+	if (expiry) head.append(expiry);
 	if (isRemoteEnv(env)) head.append(remoteIcon(env));
 	row.append(head);
 	// On a card beside the environment's badge; in the list in a column of its own
@@ -3516,6 +3794,8 @@ function problemEnvironment(site, name) {
 // What is wrong with a site now, each with the environment it is in: keep-alive's problems, a service that failed, an
 // environment gone from its server. A certificate soon is a warning; the rest is wrong.
 function siteProblems(site) {
+	// Stopped with its last day (Expiry…), behind the message: as it is to be
+	const restsExpired = (env) => Boolean(site.expiry?.stopped || env.expiry?.stopped);
 	const found = [];
 	// Each server's problems are of its own sites: a site of the same name on another is not meant
 	const here = (item) => (item.server || "") === (site.harbor_server || "");
@@ -3528,6 +3808,7 @@ function siteProblems(site) {
 		if (!env) continue;
 		// Started since keep-alive last looked: not said as stopped any more (it clears it at its next run)
 		if (problem.check === "stopped" && env.state === "active") continue;
+		if (problem.check === "stopped" && restsExpired(env)) continue;
 		found.push({ env, tone: problem.check === "certificate_soon" ? "warn" : "bad", why: `${KEEP_ALIVE_WORDS[problem.check] || problem.check}: ${problem.message}`,
 			since: problem.since, check: problem.check, key: `site:${problem.server || ""}|${problem.name}|${problem.check}`, seen: String(problem.since || "") });
 	}
@@ -3553,18 +3834,29 @@ function siteProblems(site) {
 			+ (env.disk_limit.kind === "user" ? ": its user's limit" : ""),
 			key: `site-usage-near:${site.harbor_server || ""}|${site.name}|${envKeyOf(env)}`, seen: String(limit), nearLimit: env.disk_limit.kind !== "user" });
 	}
+	// Its last day near or past (Expiry), or something of it that could not be done
+	// The site's, on its main site, and each environment's own
+	const main = site.environments.find((other) => !isTarget(other)) || site.environments[0];
+	for (const [env, expiry, alone] of currentUser.admin ? [[main, site.expiry, false], ...site.environments.filter(isTarget).map((other) => [other, other.expiry, true])] : []) {
+		if (!env || !expiry || !(expiry.error || expiry.days <= EXPIRY_SOON)) continue;
+		found.push({ env, tone: expiryTone(expiry), check: "expiry", alone, why: expiryText(expiry, alone) + (expiry.error ? `. ${expiry.error}` : "") + (expiry.note ? `. Note: ${expiry.note}` : ""),
+			key: `site-expiry:${site.harbor_server || ""}|${site.name}${alone ? `|${envKeyOf(env)}` : ""}`, seen: expirySeen(expiry) });
+	}
 	// As the list reads it now, said once more when keep-alive finds it again later (its since)
 	const state = (env, kind) => ({ key: `site-state:${site.harbor_server || ""}|${site.name}|${envKeyOf(env)}|${kind}`,
 		seen: String(keepAliveProblems.find((problem) => here(problem) && problemEnvironment(site, problem.name) === env && problem.check === kind)?.since || kind) });
 	for (const env of site.environments) {
 		if (env.state === "failed" && !found.some((item) => item.env === env && item.check === "service")) found.push({ env, tone: "bad", why: "Its service has failed", ...state(env, "service") });
 		// Stopped as the list of sites reads it now: said at once, not first at keep-alive's next run
-		if (env.state === "inactive" && !found.some((item) => item.env === env && item.check === "stopped")) found.push({ env, tone: "bad", check: "stopped", why: `${KEEP_ALIVE_WORDS.stopped}: its service is stopped`, ...state(env, "stopped") });
+		if (env.state === "inactive" && !restsExpired(env) && !found.some((item) => item.env === env && item.check === "stopped")) found.push({ env, tone: "bad", check: "stopped", why: `${KEEP_ALIVE_WORDS.stopped}: its service is stopped`, ...state(env, "stopped") });
 		if (isMissingEnv(env)) found.push({ env, tone: "bad", why: `Not found on ${env.host || "its server"}`, ...state(env, "missing") });
 	}
 	// One cleared (Clear in Needs attention) is not said while it says the same
 	return found.filter((item) => !item.key || attentionDismissed[item.key] !== item.seen);
 }
+
+// Whether something is wrong with it, or soon is: a last day some time ahead is only told
+const needsAttention = (site) => siteProblems(site).some((problem) => problem.tone !== "info");
 
 // Needs attention, above the cards: each problem of the sites shown, the worst first, with a way straight to it
 function renderSiteAttention(sites) {
@@ -3572,19 +3864,35 @@ function renderSiteAttention(sites) {
 	withoutShift("site-attention", () => $("#site-attention").nextElementSibling, () => drawSiteAttention(sites));
 }
 function drawSiteAttention(sites) {
-	const box = $("#site-attention");
+	const box = $("#site-attention"), order = { bad: 0, warn: 1, info: 2 };
 	const rows = [];
 	for (const site of sites) for (const problem of siteProblems(site)) rows.push({ site, ...problem });
-	rows.sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1) || (a.since || 0) - (b.since || 0));
-	box.hidden = !rows.length;
-	if (!rows.length) return box.replaceChildren();
+	rows.sort((a, b) => order[a.tone] - order[b.tone] || (a.since || 0) - (b.since || 0));
+	// A Windows server's listed sites have their last day alone
+	const windowsRows = windowsSearched().flatMap((server) => server.sites.filter((site) => site.expiry && site.expiry.days <= EXPIRY_SOON)
+		.map((site) => ({ server, site, key: `windows-expiry:${server.name}|${site.folder}`, tone: expiryTone(site.expiry), seen: expirySeen(site.expiry) })))
+		.filter((row) => attentionDismissed[row.key] !== row.seen);
+	const total = rows.length + windowsRows.length;
+	box.hidden = !total;
+	if (!total) return box.replaceChildren();
+	// Last days alone are no fault: told in blue, and in amber once one is near
+	const all = [...rows, ...windowsRows], calm = all.every((row) => row.tone === "info");
+	box.classList.toggle("info", calm);
+	box.classList.toggle("warn", !calm && all.every((row) => row.tone !== "bad" && (row.check === "expiry" || row.server)));
 	const clear = async (cleared) => {
 		await clearAttention(cleared.filter((row) => row.key).map((row) => ({ key: row.key, seen: row.seen })));
 		renderSites();
 	};
-	box.replaceChildren(el("div", { className: "site-attention-head" }, svgIcon("alert"), el("strong", { textContent: "Needs attention" }),
-		el("span", { className: "site-attention-count", textContent: String(rows.length) }),
-		el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(rows))))),
+	box.replaceChildren(el("div", { className: "site-attention-head" }, svgIcon(calm ? "clock" : "alert"), el("strong", { textContent: calm ? "Coming up" : "Needs attention" }),
+		el("span", { className: "site-attention-count", textContent: String(total) }),
+		el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(all))))),
+		...windowsRows.map((row) => { const why = expiryText(row.site.expiry) + (row.site.expiry.note ? `. Note: ${row.site.expiry.note}` : ""); return el("div", { className: "site-attention-row " + row.tone },
+			el("i", { className: "site-attention-dot" }),
+			el("strong", { className: "site-attention-site", textContent: row.site.binding || row.site.folder, title: `${row.site.folder} on ${row.server.name}` }),
+			el("span", { className: "site-attention-env" }, el("span", { className: "badge windows", textContent: "Windows" })),
+			el("span", { className: "site-attention-why", textContent: why, title: why }),
+			el("span", { className: "site-attention-actions" }, tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(row.site, null, row.server))),
+				tonedButton("Clear", "x", "red", () => run(() => clear([row]))))); }),
 		...rows.slice(0, 8).map((row) => {
 			const label = environmentLabel(row.site, row.env);
 			const open = () => { siteEnvFocus = { site: row.site.name, env: envKeyOf(row.env) }; go(siteLink(row.site.name)); };
@@ -3596,15 +3904,18 @@ function drawSiteAttention(sites) {
 				el("span", { className: "site-attention-env" }, el("span", { className: "badge env-" + label.toLowerCase(), textContent: label }), ...listedLockMarks(row.site, row.env)),
 				el("span", { className: "site-attention-why", textContent: row.why, title: row.why }),
 				...(row.since ? [el("small", { textContent: "since " + formatDate(row.since * 1000) })] : []),
+				// Open first: what changes it and Clear then stand in the same place on each row, also one without a page to open
 				el("span", { className: "site-attention-actions" },
+					tonedButton("Open", "chevron", "blue", open),
 					...(row.usage ? [tonedButton("Change limit…", "sliders", "amber", () => changeUsageLimit(row.usage))]
 						// Near its limit: changed as from its Disk meter (an administrator's; a user's limit is changed on the user)
 						: row.nearLimit && currentUser.admin && !row.site.managed_by ? [tonedButton("Change limit…", "sliders", "amber", () => run(() => askEnvironmentLimit(row.site, row.env)))] : []),
-					tonedButton("Open", "chevron", "blue", open),
+					// Its last day, changed from here as a Windows site's is; not while it is locked
+					...(row.check === "expiry" && !row.site.managed_by && !listedLockMarks(row.site, row.env).length ? [tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(row.site, row.alone ? row.env : null)))] : []),
 					// Taken off the list and its badges while it says the same: back when something new happens
 					...(row.key ? [tonedButton("Clear", "x", "red", () => run(() => clear([row])))] : [])));
 		}),
-		...(rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${rows.length - 8} more: the Problem filter shows the sites` })] : []));
+		...(rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${rows.length - 8} more` + (rows.slice(8).some((row) => row.tone !== "info") ? ": the Problem filter shows the sites" : "") })] : []));
 }
 
 function siteCard(site) {
@@ -4038,6 +4349,8 @@ function renderSite(name) {
 	// The limit on the whole solution, at the right: its environments' folders together against it
 	const limitMeter = siteLimitMeter(site);
 	if (limitMeter) title.append(limitMeter);
+	const expiry = siteExpiryControl(site);
+	if (expiry) title.append(expiry);
 	// The padlock at the right: open until the site is locked, and Harbor then changes nothing of it
 	const lock = siteLockControl(site);
 	if (lock) title.append(lock);
@@ -4570,6 +4883,8 @@ function envPanel(site, env) {
 	// Locked alone: said in its head, as a locked site's name is
 	const envLocked = site.env_locks?.[envKeyOf(env)];
 	if (envLocked && !site.locked) heading.append(envLockedMark(site, env));
+	const expiry = envExpiryMark(site, env);
+	if (expiry) heading.append(expiry);
 	heading.append(httpsLock(env.https));
 	if (isRemoteEnv(env)) heading.append(remoteIcon(env));
 	// Kept to its own Blocking rules: what they keep out (or the few addresses it is open to), at a glance
@@ -4864,6 +5179,11 @@ function envPanel(site, env) {
 	if (currentUser.admin && !isTarget(env) && !site.locked && (site.to_environment || site.to_main)) {
 		const back = !site.to_environment;
 		addManage(back ? "Convert to main site…" : "Convert to environment…", () => askToEnvironment(site, back));
+	}
+	// Its own last day (the site's is set by its title). On Windows, where IIS shows what visitors see, only reminded of
+	if (currentUser.admin && isTarget(env) && !site.admin && !site.managed_by && !site.locked && !envLocked && !missing) {
+		addManage("Expiry…", () => askExpiry(site, env));
+		manage.lastElementChild.title = env.expiry ? expiryText(env.expiry, true) + ". Click to change it" : "Set this environment's last day, and what happens after it";
 	}
 	// Lock one environment alone (an administrator's): not while the whole site is locked, which Lock site by its title
 	// undoes, and not on the main site, which Lock site locks (alone, in Settings' lists). Locked, a button that says so and unlocks it: Locked,
@@ -14950,8 +15270,9 @@ function openFormDialog({ icon, title, text = "", fields, ok = "", okIcon = "che
 	// then looks chosen before anything is done
 	// (one that is off, in a part not shown until a card is chosen, cannot have it: then nothing has)
 	// A field marked to be typed in first (data-focus) has it before the first one
+	// (nor one that opens something when clicked, data-no-focus)
 	const typed = form.querySelector("[data-focus]:not(:disabled)")
-		|| form.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not(:disabled), textarea:not(:disabled)");
+		|| form.querySelector("input:not([data-no-focus]):not([type=checkbox]):not([type=radio]):not([type=hidden]):not(:disabled), textarea:not([data-no-focus]):not(:disabled)");
 	if (typed) {
 		typed.focus();
 		// A value to change: the cursor after it, not before
@@ -16042,6 +16363,54 @@ function alertMailError(alerts, test) {
 		...(alerts.mail ? [button] : []));
 }
 
+// Site expiry under Notifications: who is mailed about a site's last day (Expiry… on its page), and how long before it
+const EXPIRY_DAYS = [[7, "7 days"], [14, "14 days"], [30, "30 days"]];
+function expiryAlertsCard(alerts) {
+	const card = toolCard({ icon: "calendar", tone: "teal", attention: "notify:expiry", title: "Site expiry",
+		detail: alerts.enabled ? `Mailed to ${toWhom(alerts.emails)} · ${alerts.days ? `${alerts.days} days before` : "the day before"}` + (alerts.mail ? "" : " · no mail server yet") : "Off" + (alerts.emails.length ? ` · set up for ${alerts.emails.join(", ")}` : ""),
+		state: alerts.enabled ? "On" : "Off", stateClass: alerts.enabled ? "ok" : "",
+		text: "A site that is deleted or stopped after its last day: a mail before it, the day before, and a report of what was done. Any other: one on its last day. The last day is set with Expiry… on the site's page.",
+		actions: alerts.enabled
+			? [tonedButton("Edit…", "pencil", "amber", () => askExpiryAlerts(alerts)), tonedButton("Turn off", "stop", "red", async () => {
+				await api("/api/expiry/alerts", { method: "PUT", json: { enabled: false, emails: alerts.emails, days: alerts.days } });
+				toast("Nobody is mailed about sites that expire.", "ok");
+				await refreshNotifications();
+			})]
+			: [tonedButton("Turn on…", "bell", "teal", () => askExpiryAlerts(alerts))] });
+	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
+	if (alerts.enabled && alerts.mail_error) card.append(alertMailError({ ...alerts, emails: alerts.to }, "/api/expiry/alerts/test"));
+	return card;
+}
+function askExpiryAlerts(alerts) {
+	let days = alerts.days;
+	// One set by hand is offered too
+	const choices = [...EXPIRY_DAYS, ...(!days || EXPIRY_DAYS.some(([value]) => value === days) ? [] : [[days, `${days} days`]]), [0, "Off"]];
+	const segments = choices.map(([value, label]) => Object.assign(el("button", { type: "button", className: "crontab-seg", ariaPressed: String(value === days) }, svgIcon(value ? "clock" : "eye-off"), label), { onclick: () => {
+		days = value;
+		for (const other of segments) other.setAttribute("aria-pressed", String(other.textContent === label));
+	} }));
+	openFormDialog({ icon: "calendar", title: "Site expiry", text: "Who is mailed about the last day of a site or an environment", ok: "Save",
+		fields: [toField(alerts.emails),
+			toHint("Saved, the mails are on: Turn off on the card stops them."),
+			el("div", { className: "ns-section", textContent: "First mail before the last day" }),
+			el("div", { className: "crontab-output health-updates-choice expiry-days", role: "group", ariaLabel: "First mail before the last day" }, ...segments),
+			el("p", { className: "hint", textContent: "For sites that are deleted or stopped after their last day. Off, only the one the day before comes." }),
+			el("div", { className: "ns-section expiry-when-title", textContent: "Always mailed" }),
+			el("ul", { className: "expiry-when" }, ...[["trash", "Deleted or stopped", "The day before with your note, then a report of what was done"], ["globe", "Only a message, or on Windows", "On its last day, with your note"], ["alert", "Something could not be done", "At once, whatever it is"]]
+				.map(([icon, title, text]) => el("li", {}, svgIcon(icon), el("div", {}, el("strong", { textContent: title }), el("small", { textContent: text }))))),
+			...(alerts.mail ? [] : [el("p", { className: "server-action-note", textContent: "No mail server is set up yet: the mails are sent once one is (Mail server, under Notifications)." })])],
+		extra: alerts.mail ? [Object.assign(tonedButton("Send test", "send", "purple", async () => {
+			const emails = testRecipients(typedEmails($("#form-dialog")));
+			if (!emails.length) return toast("Enter the address to send the test to.", "error");
+			showMailPreview(await api("/api/expiry/alerts/test", { method: "POST", json: { emails } }), "The test is sent.");
+		}), { title: "Mail a test about a made-up site to the addresses above: nothing is saved" })] : [],
+		submit: async (form) => {
+			await api("/api/expiry/alerts", { method: "PUT", json: { enabled: true, emails: typedEmails(form), days } });
+			toast("Site expiry is on.", "ok");
+			await refreshNotifications();
+		} });
+}
+
 function askHealthAlerts(alerts) {
 	const percent = (name, label, value, hint) => el("div", { className: "health-limit-field" },
 		el("label", {}, label, el("span", { className: "health-percent" }, el("input", { type: "number", name, min: 0, max: 99, value, required: true }), el("span", { textContent: "%" }))),
@@ -16104,8 +16473,9 @@ async function openNotifications() {
 	list.setAttribute("aria-busy", "true");
 	if (!list.childElementCount) list.replaceChildren(loadingState("Reading the notifications…"));
 	try {
-		const [keepAlive, usage, crontab, alerts, health, own] = await Promise.all([api("/api/keep-alive").catch(() => null), api("/api/usage").catch(() => null),
+		const [keepAlive, usage, crontab, alerts, health, expiry, own] = await Promise.all([api("/api/keep-alive").catch(() => null), api("/api/usage").catch(() => null),
 			api("/api/server/crontab").catch(() => null), api("/api/server/cron-alerts").catch(() => null), api("/api/health/alerts").catch(() => null),
+			api("/api/expiry/alerts").catch(() => null),
 			// On a member: which it keeps its own, the rest the master's
 			pickedServer || currentUser?.member_of ? api("/api/notifications/own").catch(() => null) : null]);
 		if (crontab) crontabEntries = crontab.entries || [];
@@ -16122,7 +16492,8 @@ async function openNotifications() {
 			usage.members = joinedMembers();
 		}
 		const cards = [[await mailCard(), "mail"], ...(keepAlive?.installed ? [[siteReportCard(keepAlive), "report"]] : []),
-			...(usage ? [[usageCard(usage), "usage"]] : []), ...(alerts && crontab ? [[cronAlertsCard(), "jobs"]] : []), ...(health ? [[healthAlertsCard(health), "health"]] : [])];
+			...(usage ? [[usageCard(usage), "usage"]] : []), ...(alerts && crontab ? [[cronAlertsCard(), "jobs"]] : []), ...(health ? [[healthAlertsCard(health), "health"]] : []),
+			...(expiry ? [[expiryAlertsCard(expiry), "expiry"]] : [])];
 		// On the master's own: they are its members' too, said once above them
 		const note = masterSettings() && joinedMembers().length ? [el("div", { className: "tool-card tool-card-wide tone-purple notifications-inherit-note" },
 			el("span", { className: "tool-icon" }, svgIcon("link")),
@@ -17119,7 +17490,7 @@ function askMail(mail) {
 			el("div", { className: "ns-grid" },
 				el("label", {}, "From", el("input", { name: "sender", type: "email", autocapitalize: "off", value: (mail.sender || "").toLowerCase(), placeholder: "harbor@example.com", required: true })),
 				el("label", {}, "Default recipients", el("input", { name: "default_to", inputMode: "email", autocapitalize: "off", value: (mail.to || []).join(", ").toLowerCase(), placeholder: "ops@example.com", autocomplete: "off", spellcheck: false }))),
-			el("p", { className: "hint", textContent: "Mailed by every notification that names no one of its own: Site problems, Usage, Job and Server health alerts. Commas between more." }),
+			el("p", { className: "hint", textContent: "Mailed by every notification that names no one of its own: Site problems, Usage, Job and Server health alerts, and Site expiry. Commas between more." }),
 			// A test with what is typed, before it is saved
 			el("div", { className: "ns-section", textContent: "Try it" }),
 			el("div", { className: "mail-test-row" }, testTo, testButton),

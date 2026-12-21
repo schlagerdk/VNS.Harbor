@@ -15,7 +15,7 @@ from harbor.core.system import Stop
 
 BACKUP_FOLDER = "/root"
 # NuGet's source goes before its folder: one that names a missing folder stops every restore on the server
-GONE = ("/etc/opt/NuGet/Config/harbor.config", "/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/etc/cron.d/vns-auto-packages", "/etc/cron.d/vns-geoip", "/etc/profile.d/harbor-shell.sh", "/usr/local/sbin/harbor-gate", "/etc/systemd/system/harbor-wake.service", "/etc/systemd/system/multi-user.target.wants/harbor-wake.service", "/var/lib/vns", "/etc/vns")
+GONE = ("/etc/opt/NuGet/Config/harbor.config", "/opt/harbor", "/var/lib/harbor", "/etc/harbor", "/etc/cron.d/vns-keep-alive", "/etc/cron.d/vns-fix-permissions", "/etc/cron.d/vns-auto-packages", "/etc/cron.d/vns-expiry", "/etc/cron.d/vns-geoip", "/etc/profile.d/harbor-shell.sh", "/usr/local/sbin/harbor-gate", "/etc/systemd/system/harbor-wake.service", "/etc/systemd/system/multi-user.target.wants/harbor-wake.service", "/var/lib/vns", "/etc/vns")
 
 
 def uninstall(system, assume_yes=False):
@@ -62,12 +62,13 @@ def uninstall(system, assume_yes=False):
 
     system.step("Remove Harbor")
     # A site kept to its Blocking rules asks Harbor about each request: it is let be, as the rest of it
-    from harbor.sites import gate
+    # and one past its last day shows a page of Harbor's, which goes with it
+    from harbor.sites import expiry, gate
     loosened = False
     for config in sorted(system.path("/etc/apache2/sites-available").glob("*.conf")):
         text = config.read_text()
-        if gate.BLOCK.search(text):
-            config.write_text(gate.without_gate(text))
+        if gate.BLOCK.search(text) or expiry.BLOCK.search(text):
+            config.write_text(expiry.without_page(gate.without_gate(text)))
             loosened = True
     if loosened and system.run("systemctl", "is-active", "--quiet", "apache2", check=False).ok:
         system.run("systemctl", "reload", "apache2", check=False)

@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.48] - 2026-12-21
+
+### Added
+- Expiry… on a site's page, and on each of its environments for that one alone: its last day, for a customer who has cancelled but has paid until then, and what happens after it. The site stays up and you are only reminded of it; visitors of the site and its environments see that the website has expired; the site is stopped, without that message; or it is deleted with its environments, and the certificates and databases chosen. Unless it is deleted, moving or removing the date brings the site back. The date stands as a badge on the site's card and page; from 14 days before it says in how many days the site is deleted, stopped or expires, also above the sites: in blue as something coming up, in amber under Needs attention with fewer than 5 days left, and in red from the day before its last day and once it has passed. A locked site is left as it is until it is unlocked. A stopped site starts again when the date is moved or removed.
+- Expiry… on sites on a Windows server too, both those listed on Web Server and environments there: Harbor changes nothing on Windows, but shows the date and reminds of it.
+- Expiry… takes a note to yourself, such as to send the customer their data or to delete the site from the Windows server. It comes with the mails before the site is taken down, or on its last day, and under Needs attention, and is never shown to visitors or to users who are not administrators.
+- Settings, Notifications: Site expiry says who is mailed about a site's last day (the mail server's default recipients, unless others are typed). For a site that is deleted or stopped, a mail comes 7, 14 or 30 days before its last day (or not at all) and the day before, each with the note, and then a report of what was done. For one that is only reminded of, only shows the message, or is on Windows, a mail comes on its last day, with the note. Whatever it is, a mail says when something could not be done. A test can be sent, it can be turned off, and a master's is its members' too.
+
 ## [1.6.47] - 2026-12-21
 
 ### Changed

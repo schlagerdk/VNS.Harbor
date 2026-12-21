@@ -182,6 +182,8 @@ def after_update(system):
         worked.append(attempt(system, "The Fix permissions job was not installed.", "python3", harbor, "server", "fix-permissions", "install"))
         # The packages with Auto update looked for each night (1.6.23). None has it until it is turned on
         worked.append(attempt(system, "The Auto update job was not installed.", "python3", harbor, "server", "auto-packages", "install"))
+        # The sites with a last day looked at each hour (1.6.48). None has one until it is set on its page
+        worked.append(attempt(system, "The Expiry job was not installed.", "python3", harbor, "server", "expiry", "install"))
     # The packages that belong to this release (VNS.Harbor), a NuGet source of this server's own
     from harbor.install import packages
     try:

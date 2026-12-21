@@ -21,6 +21,7 @@ done
 mkdir -p /var/lib/vns/offline
 install -m 644 -- lib/app_offline.htm /var/lib/vns/offline/app_offline.htm
 install -m 644 -- lib/no_access.htm /var/lib/vns/offline/no-access.html
+install -m 644 -- lib/site_expired.htm /var/lib/vns/offline/expired.html
 a2enmod -q headers >/dev/null
 a2enmod -q macro >/dev/null
 for _name in "${_names[@]}"; do

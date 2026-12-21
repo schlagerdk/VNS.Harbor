@@ -104,6 +104,9 @@ def local_request(name, command, configs):
     return request, config
 
 
+EXPIRY_STOPPED = Path("/var/lib/harbor/expiry-stopped")
+
+
 def starting(unit, clock=time.monotonic):
     """Whether a service was started a moment ago (a restart, the server's own start), and not again by itself as one that
     keeps failing is: that one is a problem"""
@@ -137,7 +140,10 @@ def warm_sites(web_root=Path("/var/www"), services=Path("/etc/systemd/system"),
                 # Failed by itself, or stopped while Apache still serves it (visitors see the page that says it is
                 # updating): each a problem of its own, so the report can leave out a site stopped on purpose
                 if results is not None:
-                    if working.busy(service_name(folder.name)):
+                    if (EXPIRY_STOPPED / service_name(folder.name)).is_file():
+                        # Stopped with its last day (Expiry): as it is to be
+                        results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": {}})
+                    elif working.busy(service_name(folder.name)):
                         results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": {}, "busy": True})
                     elif state.stdout.strip() == "failed":
                         results.append({"name": folder.name, "url": site_url(folder.name, configs), "problems": {"service": f"{unit} has failed"}})
@@ -287,6 +293,20 @@ def answer(opener, url, hops=5):
     return ""
 
 
+def expired(name, error="HTTP 410", sites=Path("/var/lib/harbor/sites")):
+    """Whether an environment (site/target) shows that it or its site has expired (harbor/sites/expiry.py): its 410 is meant,
+    and its 503 where it is only stopped"""
+    site, _, target = name.partition("/")
+    for file in ("expiry.json", f"expiry.{target}.json"):
+        try:
+            entry = json.loads((sites / site / file).read_text(encoding="utf-8"))
+            if entry.get("shown") is True and error.startswith("HTTP 503" if entry.get("then") == "stop" else "HTTP 410"):
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
 def warm_environments(web_root=Path("/var/www"), opener=None, results=None, found=None, certificates=None):
     """Request the public address of environments on other servers, Linux and Windows alike.
     How each one answered is saved in results, as site/id: {state, checked, error}, so the admin can show
@@ -301,6 +321,8 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
         # Where a visitor lands: a site whose address only sends on (elements.example.com to an IIS name) is down when
         # the page it sends to is
         error = answer(opener, url)
+        if error.startswith(("HTTP 410", "HTTP 503")) and expired(name, error):
+            error = ""
         # Published, restarted and the like from here: what it answered before stands until that is done
         busy = bool(error) and working.busy(name)
         if busy:

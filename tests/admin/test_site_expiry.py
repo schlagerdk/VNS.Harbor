@@ -1,0 +1,240 @@
+"""A site's last day in the admin (Expiry… on its page): who may set it, what harbor is told, and what the page says"""
+import ast
+import datetime
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import types
+import unittest
+from unittest import mock
+import urllib.error
+
+from flask import Flask, abort, jsonify, request
+from werkzeug.exceptions import HTTPException
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("vns_expiry_keep_alive", ROOT / "lib/keep_alive.py")
+keep_alive = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(keep_alive)
+
+APP_JS = ROOT / "admin/static/app.js"
+SITE = "shop.example.com"
+
+
+def day(offset):
+	return (datetime.date.today() + datetime.timedelta(days=offset)).isoformat()
+
+
+class RouteTests(unittest.TestCase):
+	def setUp(self):
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		self.root = Path(folder.name)
+		(self.root / SITE).mkdir()
+		self.audited, self.ran, self.forgotten, self.managed, self.admin = [], [], [], None, True
+		tree = ast.parse((ROOT / "admin/app.py").read_text())
+		nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("site_expiry", "api_site_expiry", "forget_expired_sites")]
+		for node in nodes:
+			node.decorator_list = []
+		self.app = Flask(__name__)
+
+		def run(argv, **_):
+			self.ran.append(argv)
+			return self.result
+		self.result = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+		connection = {"id": "one", "host": "sql.example.com", "password": "secret"}
+		self.ns = dict(os=os, json=json, datetime=datetime, abort=abort, jsonify=jsonify, request=request, app=self.app, HARBOR_SITES=str(self.root),
+		               WEB_ROOT=str(self.root), EXPIRED_SITES=str(self.root / "expired-sites.json"), HARBOR_COMMAND="harbor", HARBOR_DIR="/", ADMIN_SITE="admin.example.com",
+		               subprocess=types.SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError), audit=self.audited.append,
+		               me=lambda: {"username": "martin"}, require_admin=lambda: None if self.admin else abort(403), site_arg=lambda data: data["site"],
+		               managed_by=lambda site: self.managed, target_arg=lambda site, data: data["target"] if data["target"] in ("staging", "iis") else abort(400),
+		               parse_prod=lambda root, target: {"PROD_BINDING": "staging.example.com", **({"PROD_TARGET": "windows"} if target == "iis" else {})}, error=lambda message, status=400: (jsonify(error=message), status),
+		               forget_made_by=lambda kind, name: self.forgotten.append(name), linux_users_changed=lambda: None,
+		               delete_databases_env=lambda data, site: {"VNS_DELETE_DATABASES": json.dumps([{"engine": "mssql", "database": name, "connection": connection, "unit": site}
+		                                                                                      for name in data["databases"]])} if data["databases"] else None)
+		exec(compile(ast.Module(body=nodes, type_ignores=[]), "site expiry", "exec"), self.ns)
+		self.app.add_url_rule("/api/sites/<name>/expiry", view_func=self.ns["api_site_expiry"], methods=["PUT", "DELETE"])
+		self.app.errorhandler(HTTPException)(lambda exc: (jsonify(error=exc.description), exc.code))
+		self.client = self.app.test_client()
+
+	def put(self, site=SITE, **data):
+		return self.client.put(f"/api/sites/{site}/expiry", json=data).status_code
+
+	def test_a_deletion_needs_the_name_typed_and_keeps_no_password(self):
+		self.assertEqual(self.put(last_day=day(9), then="delete", databases=["shop"]), 400)
+		self.assertEqual(self.ran, [])
+		self.assertEqual(self.put(last_day=day(9), then="delete", databases=["shop"], certificates=True, confirmation=SITE), 200)
+		argv = self.ran[0]
+		self.assertIn("--certificates", argv)
+		self.assertEqual(json.loads(argv[argv.index("--databases") + 1]), [{"engine": "mssql", "database": "shop", "connection": "one", "host": "sql.example.com"}])
+		self.assertNotIn("secret", " ".join(argv))
+
+	def test_a_message_and_no_date_any_more(self):
+		self.assertEqual(self.put(last_day=day(9), then="page"), 200)
+		self.assertNotIn("--databases", self.ran[0])
+		self.assertEqual(self.client.delete(f"/api/sites/{SITE}/expiry").status_code, 200)
+		self.assertEqual(self.ran[1][-1], "--off")
+		self.assertEqual(len(self.audited), 2)
+
+	def test_an_environment_alone_by_its_binding(self):
+		put = lambda target, **data: self.client.put(f"/api/sites/{SITE}/expiry?target={target}", json={"last_day": day(9), "then": "delete", "databases": [], **data}).status_code
+		self.assertEqual(put("staging", confirmation=SITE), 400)
+		self.assertEqual(put("iis", confirmation="staging.example.com"), 400)
+		self.assertEqual(put("other", confirmation="staging.example.com"), 400)
+		self.assertEqual(self.ran, [])
+		self.assertEqual(put("staging", confirmation="staging.example.com"), 200)
+		self.assertEqual(self.ran[0][5:7], ["--env", "staging"])
+		self.assertIn("staging", self.audited[0])
+
+	def test_an_environment_on_windows_is_only_reminded_of_with_the_note(self):
+		put = lambda **data: self.client.put(f"/api/sites/{SITE}/expiry?target=iis", json={"last_day": day(9), **data}).status_code
+		self.assertEqual(put(then="page"), 400)
+		self.assertEqual(put(then="remind", note="x" * 501), 400)
+		self.assertEqual(self.ran, [])
+		self.assertEqual(put(then="remind", note=" Delete it on Windows "), 200)
+		self.assertIn("--note=Delete it on Windows", self.ran[0])
+
+	def test_a_site_can_be_stopped_without_the_message_or_only_reminded_of(self):
+		for then in ("stop", "remind"):
+			self.assertEqual(self.put(last_day=day(9), then=then), 200)
+			self.assertEqual(self.ran[-1][self.ran[-1].index("--then") + 1], then)
+		(self.root / SITE / "expiry.json").write_text(json.dumps({"last_day": day(-1), "then": "stop", "shown": True}))
+		self.assertTrue(self.ns["site_expiry"](SITE)["stopped"], "so it is no problem that it is")
+
+	def test_a_user_is_not_sent_the_last_day_nor_its_note(self):
+		source = (ROOT / "admin/app.py").read_text()
+		self.assertIn('"locked": None, "env_locks": {}, "expiry": None}', source)
+		self.assertIn('[{**env, "expiry": None} for env in environments]', source)
+
+	def test_what_is_refused(self):
+		for data in ({}, {"last_day": "soon", "then": "page"}, {"last_day": day(1)}, {"last_day": 5, "then": "page"}):
+			self.assertEqual(self.put(**data), 400, data)
+		self.assertEqual(self.put("admin.example.com", last_day=day(9), then="page"), 400)
+		self.managed = {"host": "x"}
+		self.assertEqual(self.put(last_day=day(9), then="page"), 400)
+		self.managed, self.admin = None, False
+		self.assertEqual(self.put(last_day=day(9), then="page"), 403)
+		self.assertEqual(self.ran, [])
+
+	def test_the_days_left_and_a_file_that_cannot_be_read(self):
+		path = self.root / SITE / "expiry.json"
+		self.assertIsNone(self.ns["site_expiry"](SITE))
+		path.write_text(json.dumps({"last_day": day(-1), "then": "page", "databases": [{"database": "shop"}]}))
+		found = self.ns["site_expiry"](SITE)
+		self.assertEqual((found["days"], found["databases"]), (-1, ["shop"]))
+		path.write_text("[]")
+		self.assertIsNone(self.ns["site_expiry"](SITE))
+
+	def test_sites_the_job_deleted_are_forgotten_not_one_made_again(self):
+		(self.root / "expired-sites.json").write_text(json.dumps([SITE, "gone.example.com"]))
+		self.ns["forget_expired_sites"]()
+		self.assertEqual(self.forgotten, ["gone.example.com"])
+		self.assertFalse((self.root / "expired-sites.json").exists())
+
+
+class KeepAliveTests(unittest.TestCase):
+	def test_the_page_of_a_site_past_its_last_day_is_no_problem(self):
+		with tempfile.TemporaryDirectory() as folder:
+			(Path(folder) / SITE).mkdir()
+			self.assertFalse(keep_alive.expired(SITE + "/prod", sites=Path(folder)))
+			(Path(folder) / SITE / "expiry.json").write_text(json.dumps({"shown": True}))
+			self.assertTrue(keep_alive.expired(SITE + "/prod", sites=Path(folder)))
+			(Path(folder) / SITE / "expiry.json").rename(Path(folder) / SITE / "expiry.staging.json")
+			self.assertTrue(keep_alive.expired(SITE + "/staging", sites=Path(folder)))
+			self.assertFalse(keep_alive.expired(SITE + "/prod", sites=Path(folder)))
+			# Only stopped: its 503 is meant, and no 503 behind the message is
+			self.assertFalse(keep_alive.expired(SITE + "/staging", "HTTP 503", Path(folder)))
+			(Path(folder) / SITE / "expiry.staging.json").write_text(json.dumps({"shown": True, "then": "stop"}))
+			self.assertTrue(keep_alive.expired(SITE + "/staging", "HTTP 503", Path(folder)))
+		for shown, works in ((True, True), (False, False)):
+			opener = mock.Mock()
+			opener.open.side_effect = lambda request, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(request.full_url, 410, "Gone", {}, None))
+			with mock.patch.object(keep_alive, "environment_urls", return_value=[(SITE + "/prod", "http://www.example.com/")]), \
+					mock.patch.object(keep_alive, "windows_urls", return_value=[]), mock.patch.object(keep_alive, "expired", return_value=shown), \
+					mock.patch.object(keep_alive.working, "busy", return_value=False):
+				self.assertEqual(keep_alive.warm_environments(opener=opener), works)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is needed")
+class PageTests(unittest.TestCase):
+	def test_a_date_typed_and_the_weeks_of_a_month(self):
+		text = APP_JS.read_text()
+		code = text[text.index("const isoDay ="):text.index("// { box, value() }")]
+		harness = code + """
+const weeks = (year, month) => { const days = monthDays(year, month); return [isoDay(days[0]), isoDay(days[41]), days[0].getDay()]; };
+console.log(JSON.stringify({ typed: ["14.01.2027", "1/2/2027", "29.02.2028", "31.02.2027", "29.02.2027", "14.13.2027", "14.01.27", ""].map(typedDay),
+	february: weeks(2027, 1), august: weeks(2027, 7) }));
+"""
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		found = json.loads(result.stdout)
+		self.assertEqual(found["typed"], ["2027-01-14", "2027-02-01", "2028-02-29", "", "", "", "", ""])
+		self.assertEqual(found["february"], ["2027-02-01", "2027-03-14", 1], "one that starts on a Monday")
+		self.assertEqual(found["august"], ["2027-07-26", "2027-09-05", 1], "one that starts on a Sunday")
+
+	def test_a_date_already_set_can_be_opened(self):
+		# The date field reads the choice as it is made, when it has a date: the choice is there before it
+		text = APP_JS.read_text()
+		body = text[text.index("function askExpiry("):]
+		body = body[:body.index("\n}\n")]
+		self.assertLess(body.index("const cards ="), body.index("dateField("))
+		self.assertLess(body.index("const chosen ="), body.index("dateField("))
+
+	def test_a_click_in_the_date_opens_the_calendar_and_it_has_no_focus_before(self):
+		text = APP_JS.read_text()
+		body = text[text.index("function dateField("):]
+		body = body[:body.index("\n}\n")]
+		self.assertRegex(body, r'field\.addEventListener\("click"[^}]*?\n(?:.*\n)*?\t\topen\(\);')
+		self.assertIn('input.dataset.noFocus = "1"', body)
+		self.assertIn("input:not([data-no-focus])", text)
+		# Its arrows draw it anew: a click on one is still a click in it, and does not close it
+		self.assertIn("event.composedPath().includes(panel)", body)
+		# Never a day before today, but for the one a site past its last day has
+		self.assertIn("day < min() && day !== kept()", body)
+		self.assertIn('min: today, kept: () => chosen() === "delete" ? "" : current?.last_day || ""', text)
+
+	def test_the_badge_and_who_has_the_button(self):
+		text = APP_JS.read_text()
+		code = text[text.index("const daysAway ="):text.index("// What was typed as")] + text[text.index("const expiryDay ="):text.index("const EXPIRY_CHOICES")]
+		days = text[text.index("function formatDay("):]
+		harness = """
+const el = (tag, props) => ({ tag, ...props });
+let currentUser = { admin: true };
+const tonedButton = (label) => ({ label, classList: { add() {} } });
+%s
+%s
+const badge = (days, then) => { const made = expiryBadge({ last_day: "2027-12-31", days, then }); return [made.className, made.textContent, made.title]; };
+const isolated = (site, env) => { const mark = envExpiryMark({ expiry: site && { last_day: site } }, { expiry: { last_day: env, days: 5, then: "delete" } }); return mark && mark.title; };
+const has = (site) => Boolean(siteExpiryControl(site));
+const found = { far: badge(40, "page"), near: badge(9, "delete"), stops: badge(9, "stop"), last: badge(0, "delete"), windows: badge(1, "remind"), past: badge(-1, "page"), alone: [isolated(null, "2027-12-31"), isolated("2028-01-31", "2027-12-31") !== null, isolated("2027-11-30", "2027-12-31")],
+	tones: [[14, "delete"], [5, "page"], [4, "delete"], [2, "remind"], [1, "page"], [0, "stop"], [-1, "page"], [-1, "remind"], [9, "page", "failed"]].map(([days, then, error]) => expiryTone({ days, then, error })),
+	counted: [daysAway("2027-12-31", "2027-12-22"), expiryWhen(9)],
+	open: has({}), locked: has({ locked: {} }), managed: has({ managed_by: {} }), harbor: has({ admin: true }) };
+currentUser = { admin: false };
+found.user = has({});
+console.log(JSON.stringify(found));
+""" % (days[:days.index("\n}\n") + 3], code)
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		found = json.loads(result.stdout)
+		self.assertEqual(found["far"][:2], ["badge expiry", "Expires after 31.12.2027"])
+		self.assertIn("Expires in 40 days, after 31.12.2027", found["far"][2])
+		self.assertEqual(found["near"][:2], ["badge expiry soon", "Deleted in 9 days"])
+		self.assertIn("Deleted in 9 days, after 31.12.2027, with its environments", found["near"][2])
+		self.assertEqual([found[key][1] for key in ("stops", "last", "windows")], ["Stopped in 9 days", "Deleted tonight", "Expires tomorrow"])
+		self.assertEqual(found["last"][0], "badge expiry past", "red when it is there")
+		self.assertEqual(found["tones"], ["info", "info", "warn", "warn", "bad", "bad", "bad", "bad", "bad"])
+		self.assertEqual(found["counted"], [found["near"][1].split(" ", 1)[1]] * 2, "the same number of days as the date field says")
+		self.assertEqual(found["past"][:2], ["badge expiry past", "Expired"])
+		self.assertNotIn("environments", found["alone"][0])
+		self.assertEqual(found["alone"][1:], [True, None], "not said where the site's comes first")
+		self.assertEqual([found[key] for key in ("open", "locked", "managed", "harbor", "user")], [True, False, False, False, False])
+
+
+if __name__ == "__main__":
+	unittest.main()
