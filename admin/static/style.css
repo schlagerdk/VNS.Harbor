@@ -780,6 +780,8 @@ dialog.newsite .copy-connection-toggle + .hint { margin-top: 12px; }
 	.site-targets-head .site-targets-right > button > .ico { display: none; }
 }
 .site-danger { display: flex; justify-content: flex-end; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+/* On a phone as wide as the buttons of the cards above it */
+@media (max-width: 800px) { .site-danger > button { flex: 1 1 auto; justify-content: center; } }
 /* A header bar in the style of the panels, so the section reads as one block with its cards */
 .site-targets-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; padding: 14px 20px; background: linear-gradient(110deg, rgba(163, 113, 247, .1), transparent), var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 .site-targets-title { display: flex; align-items: center; gap: 10px; }

@@ -352,6 +352,14 @@ console.log(JSON.stringify([same, other, server]));
         # Buttons in a card's head go on a line of their own, so nothing is wider than the screen
         self.assertIn(".tool-head > .tool-actions { flex: 1 1 100%; }", phone)
 
+    def test_a_site_can_be_deleted_from_a_phone(self):
+        source = (APP / "static/app.js").read_text()
+        # Delete everything, for a site with environments, and Delete site, for one without
+        self.assertIn('textContent: "Delete everything", className: "danger", onclick', source)
+        kept = source[source.index("// A phone keeps what is used on the go"):]
+        kept = kept[:kept.index('node.classList.add("desktop-only")')]
+        self.assertRegex(kept, r"/\^\([^)]*\|Delete site\)\$/")
+
     def test_save_keeps_the_user_window_where_it_was(self):
         source = (APP / "static/app.js").read_text()
         save = source[source.index("function saveUserForm(close) {"):source.index("function saveTemplateForm(close) {")]

@@ -4027,7 +4027,7 @@ function renderSite(name) {
 	danger.replaceChildren();
 	// The main site and every environment: only for those who have all of it (an administrator always does)
 	danger.hidden = site.admin || !hasProd(site) || (!currentUser.admin && !site.has_all);
-	if (!danger.hidden) danger.append(el("button", { textContent: "Delete everything", className: "danger desktop-only", onclick: () => run(() => deleteSite(site, "all")) }));
+	if (!danger.hidden) danger.append(el("button", { textContent: "Delete everything", className: "danger", onclick: () => run(() => deleteSite(site, "all")) }));
 	const title = el("div", { className: "detail-title" }, el("h2", { textContent: siteTitle(site) }), kindBadges(site));
 	// An administrator sees who made the site and who it is given to
 	const who = currentUser.admin ? whoChips(site.made_by, site.given_to || []) : null;
@@ -4950,12 +4950,12 @@ function envPanel(site, env) {
 		}
 	}
 	// A phone keeps what is used on the go: publish, the syncs, start or stop, restart, logs, clearing them, checking the
-	// service, a certificate, the environment's kind, Remove environment, what changed in it and its AI (Changes and Ask
-	// AI, by their class: Changes' count is added to its label). A site is not deleted from a phone. The rest is on the
+	// service, a certificate, the environment's kind, Remove environment, Delete site, what changed in it and its AI (Changes
+	// and Ask AI, by their class: Changes' count is added to its label). The rest is on the
 	// desktop; rows left without buttons are hidden by the stylesheet.
 	for (const node of panel.querySelectorAll(".actions > *")) {
 		if (node.matches(".changes-button, .ai-button")) continue;
-		if (!/^(Publish|Sync setup…|Sync data…|Sync settings…|Start|Stop|Restart|Logs|Clear logs|Check service|Issue certificate|Change environment|Remove…)$/.test(node.textContent.trim())) node.classList.add("desktop-only");
+		if (!/^(Publish|Sync setup…|Sync data…|Sync settings…|Start|Stop|Restart|Logs|Clear logs|Check service|Issue certificate|Change environment|Remove…|Delete site)$/.test(node.textContent.trim())) node.classList.add("desktop-only");
 	}
 	// Locked alone: an amber edge, and only what looks at it left (and its padlock)
 	if (envLocked) {

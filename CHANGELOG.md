@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.47] - 2026-12-21
+
+### Changed
+- A site can be deleted from a phone: its page now shows Delete site there, and Delete everything for a site with environments, with the same confirmation as on the desktop.
+
 ## [1.6.46] - 2026-12-19
 
 ### Fixed
