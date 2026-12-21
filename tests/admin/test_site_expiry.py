@@ -198,6 +198,17 @@ console.log(JSON.stringify({ typed: ["14.01.2027", "1/2/2027", "29.02.2028", "31
 		self.assertIn("day < min() && day !== kept()", body)
 		self.assertIn('min: today, kept: () => chosen() === "delete" ? "" : current?.last_day || ""', text)
 
+	def test_an_environments_last_day_has_a_place_of_its_own_in_the_list(self):
+		# It stood in the environment's head, a column too narrow for it, and lay over its state
+		text = APP_JS.read_text()
+		body = text[text.index("function compactEnvironmentRow("):text.index("// ---- Needs attention on the overview")]
+		self.assertNotIn("if (expiry) head.append(expiry)", body)
+		self.assertIn('el("span", { className: "env-where" }, ...(folder ? [folder] : []), expiry)', body)
+		self.assertIn('if (expiry && siteLayout !== "list") head.append(el("span", { className: expiry.className.replace("badge expiry", "expiry-icon")', body)
+		self.assertIn("(where || row).append(badge)", body)
+		css = (ROOT / "admin/static/style.css").read_text()
+		self.assertIn(".cards.list .site-link-group.compact > .env-folder, .cards.list .site-link-group.compact > .env-where { grid-column: 3;", css)
+
 	def test_the_badge_and_who_has_the_button(self):
 		text = APP_JS.read_text()
 		code = text[text.index("const daysAway ="):text.index("// What was typed as")] + text[text.index("const expiryDay ="):text.index("const EXPIRY_CHOICES")]

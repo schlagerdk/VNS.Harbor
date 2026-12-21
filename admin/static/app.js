@@ -3731,13 +3731,16 @@ function compactEnvironmentRow(site, env, environment) {
 	// Locked alone (the whole site's is said once, by its name)
 	const locked = site.locked ? null : envLockedMark(site, env);
 	if (locked) head.append(locked);
+	// Its own last day: in words beside its folder in the list; a card has little room, there it is a clock in its colour
 	const expiry = envExpiryMark(site, env);
-	if (expiry) head.append(expiry);
+	if (expiry && siteLayout !== "list") head.append(el("span", { className: expiry.className.replace("badge expiry", "expiry-icon"), title: expiry.title, ariaLabel: expiry.textContent }, svgIcon("clock")));
 	if (isRemoteEnv(env)) head.append(remoteIcon(env));
 	row.append(head);
 	// On a card beside the environment's badge; in the list in a column of its own
 	const folder = envFolderLabel(site, env);
-	if (folder) (siteLayout === "list" ? row : head).append(folder);
+	const where = expiry && siteLayout === "list" ? el("span", { className: "env-where" }, ...(folder ? [folder] : []), expiry) : null;
+	if (where) row.append(where);
+	else if (folder) (siteLayout === "list" ? row : head).append(folder);
 	// The list has room for each environment's state, as its card on the site page shows it; a card says it only where
 	// one is not running, so it is seen which of them is stopped
 	const known = env.unit || (env.mode === "windows" && env.state) || (env.mode === "remote" && env.state && env.state !== "unknown");
@@ -3756,7 +3759,8 @@ function compactEnvironmentRow(site, env, environment) {
 	else if (env.publish_status === "pending") {
 		// A card has little room: there it is an icon, with the words as its title. The list has room for them.
 		const badge = publishBadge(env);
-		if (siteLayout === "list") row.append(badge);
+		// Beside its last day, where it has one: the two never run into each other
+		if (siteLayout === "list") (where || row).append(badge);
 		else head.append(el("span", { className: "publish-pending-icon", title: "Publish pending: " + badge.title, ariaLabel: "Publish pending" }, svgIcon("upload")));
 	}
 	// Gone from its server: a card has no room for Frontend and Backend beside its badge. The list has, and shows them

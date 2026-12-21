@@ -1821,9 +1821,12 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 .cards.list .site-link-group.compact > .env-state { grid-column: 2; display: inline-flex; align-items: center; gap: 8px; }
 .cards.list .site-link-group.compact > .env-state .badge { font-size: 10px; }
 .cards.list .site-link-group.compact > .badge, .cards.list .site-link-group.compact > .publish-status { grid-column: 3; justify-self: start; }
-.cards.list .site-link-group.compact > .env-folder { grid-column: 3; grid-row: 1; justify-self: start; }
+.cards.list .site-link-group.compact > .env-folder, .cards.list .site-link-group.compact > .env-where { grid-column: 3; grid-row: 1; justify-self: start; }
+/* With its last day (Expiry…) beside it: the folder gives way first */
+.env-where { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
+.env-where .badge { flex: none; font-size: 10px; }
 /* Beside a folder label, a pending publish stands at the end of its column */
-.cards.list .site-link-group.compact > .env-folder ~ .badge, .cards.list .site-link-group.compact > .env-folder ~ .publish-status { grid-row: 1; justify-self: end; }
+.cards.list .site-link-group.compact > :is(.env-folder, .env-where) ~ .badge, .cards.list .site-link-group.compact > :is(.env-folder, .env-where) ~ .publish-status { grid-row: 1; justify-self: end; }
 /* Plain text, not a button or a badge: it is not clicked, and it is not a state */
 .env-folder { display: inline-block; min-width: 0; max-width: 100%; color: var(--text); opacity: .85; font-size: 13px; font-weight: 500; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* On a card the label gives way first, so the badge and the buttons keep their room */
@@ -1846,7 +1849,7 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 	.cards.list > .site .site-head > .dot { order: 0; margin: 7px 0 0 auto; align-self: flex-start; }
 	.cards.list .site-link-group.compact { grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 8px; }
 	.cards.list .site-link-group.compact > .site-environment-head { grid-column: 1; grid-row: 1; }
-	.cards.list .site-link-group.compact > .env-folder { grid-column: 2; grid-row: 1; align-self: center; justify-self: start; max-width: 100%; }
+	.cards.list .site-link-group.compact > :is(.env-folder, .env-where) { grid-column: 2; grid-row: 1; align-self: center; justify-self: start; max-width: 100%; }
 	/* The second line is the whole row's width, the state at its left and the links at its right, so neither is
 	   held to the width of the environment's badge above */
 	.cards.list .site-link-group.compact > .env-state { grid-column: 1 / -1; grid-row: 2; align-self: center; justify-self: start; }
@@ -1854,7 +1857,7 @@ dialog.logs-dialog[open] { display: flex; flex-direction: column; }
 	/* The dot as wide as the lock above it, so it stands under the lock and the state's badge under the environment's */
 	.cards.list .site-link-group.compact > .env-state .dot { margin: 0 2.5px; }
 	.cards.list .site-link-group.compact > .badge, .cards.list .site-link-group.compact > .publish-status,
-	.cards.list .site-link-group.compact > .env-folder ~ .badge, .cards.list .site-link-group.compact > .env-folder ~ .publish-status { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
+	.cards.list .site-link-group.compact > :is(.env-folder, .env-where) ~ .badge, .cards.list .site-link-group.compact > :is(.env-folder, .env-where) ~ .publish-status { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
 }
 .site.selectable { user-select: none; }
 .site.selectable:hover:not(:where(:disabled, .disabled, .off)) { border-color: var(--blue); }
@@ -5479,6 +5482,11 @@ dialog.newsite .mail-limits:not([hidden]) + label.sync-option.action-option { ma
 .root-file-cards .mail-relay-card { align-items: center; padding: 11px 14px; }
 /* A site's last day (Expiry…): the badge amber when it is near, red once it has passed */
 .badge.expiry { white-space: nowrap; }
+.expiry-icon { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); background: rgba(139, 148, 158, .14); }
+.expiry-icon .ico { width: 13px; height: 13px; margin: 0; }
+.expiry-icon.soon { background: rgba(88, 166, 255, .14); color: #79c0ff; }
+.expiry-icon.near { background: rgba(210, 153, 34, .14); color: #e3b341; }
+.expiry-icon.past { background: rgba(248, 81, 73, .14); color: #ff7b72; }
 .badge.expiry.soon { background: rgba(88, 166, 255, .14); color: #79c0ff; }
 .badge.expiry.near { background: rgba(210, 153, 34, .14); color: #e3b341; }
 .badge.expiry.past { background: rgba(248, 81, 73, .14); color: #ff7b72; }

@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.49] - Unreleased
+
+### Fixed
+- Web Server as a list: an environment's own last day (Expiry…) lay over its state (Active). It now stands beside the environment's address, with Publish pending after it; on a card, which has little room, it is a clock in its colour, its words in its tooltip.
+
 ## [1.6.48] - 2026-12-21
 
 ### Added
