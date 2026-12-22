@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.51] - Unreleased
+
+### Changed
+- Needs attention above the sites is now split into boxes of their own instead of headings in one red box: Needs attention in red for what is wrong now, Warnings in amber for what soon is, and Coming up in blue for last days some time ahead, each with its own count and Clear all.
+
 ## [1.6.50] - 2026-12-22
 
 ### Changed

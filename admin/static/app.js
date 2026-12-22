@@ -3879,10 +3879,6 @@ function drawSiteAttention(sites) {
 	const all = [...rows, ...windowsRows].sort((a, b) => order[a.tone] - order[b.tone] || (a.since || 0) - (b.since || 0));
 	box.hidden = !all.length;
 	if (!all.length) return box.replaceChildren();
-	// The box in the colour of the worst in it; last days alone are no fault: told in blue
-	const worst = all[0].tone, calm = worst === "info";
-	box.classList.toggle("info", calm);
-	box.classList.toggle("warn", worst === "warn");
 	const clear = async (cleared) => {
 		await clearAttention(cleared.filter((row) => row.key).map((row) => ({ key: row.key, seen: row.seen })));
 		renderSites();
@@ -3919,20 +3915,17 @@ function drawSiteAttention(sites) {
 				// Taken off the list and its badges while it says the same: back when something new happens
 				...(row.key ? [tonedButton("Clear", "x", "red", () => run(() => clear([row])))] : [])));
 	};
-	// Each kind under its own heading when there is more than one: what is wrong apart from what is only told
+	// Each kind a box of its own in its colour, the worst first: what is wrong apart from what is only told
 	const groups = ATTENTION_GROUPS.map((group) => ({ ...group, rows: all.filter((row) => row.tone === group.tone) })).filter((group) => group.rows.length);
-	const parts = groups.flatMap((group) => [
-		...(groups.length > 1 ? [el("div", { className: "site-attention-group " + group.tone }, el("i", { className: "site-attention-dot" }),
-			el("span", { textContent: group.label }), el("span", { className: "site-attention-count", textContent: String(group.rows.length) }))] : []),
+	box.replaceChildren(...groups.map((group) => el("section", { className: "site-attention " + group.tone, ariaLabel: group.label },
+		el("div", { className: "site-attention-head" }, svgIcon(group.icon), el("strong", { textContent: group.label }),
+			el("span", { className: "site-attention-count", textContent: String(group.rows.length) }),
+			el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(group.rows))))),
 		...group.rows.slice(0, 8).map((row) => row.server ? windowsRow(row) : siteRow(row)),
-		...(group.rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${group.rows.length - 8} more` + (group.tone !== "info" && group.rows.slice(8).some((row) => !row.server) ? ": the Problem filter shows the sites" : "") })] : [])]);
-	box.replaceChildren(el("div", { className: "site-attention-head" }, svgIcon(calm ? "clock" : "alert"), el("strong", { textContent: calm ? "Coming up" : "Needs attention" }),
-		el("span", { className: "site-attention-count", textContent: String(all.length) }),
-		el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(all))))),
-		...parts);
+		...(group.rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${group.rows.length - 8} more` + (group.tone !== "info" && group.rows.slice(8).some((row) => !row.server) ? ": the Problem filter shows the sites" : "") })] : []))));
 }
 // Needs attention's kinds, the worst first: wrong now, soon wrong, only told
-const ATTENTION_GROUPS = [{ tone: "bad", label: "Problems" }, { tone: "warn", label: "Warnings" }, { tone: "info", label: "Coming up" }];
+const ATTENTION_GROUPS = [{ tone: "bad", label: "Needs attention", icon: "alert" }, { tone: "warn", label: "Warnings", icon: "alert" }, { tone: "info", label: "Coming up", icon: "clock" }];
 
 function siteCard(site) {
 	const state = siteState(site);

@@ -4463,23 +4463,15 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .site-attention-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
 .site-attention-row.warn .site-attention-dot { background: #d29922; }
 .site-attention-row.info .site-attention-dot { background: var(--blue); }
-/* Each kind apart: a line in its colour on the left, and a heading when there is more than one kind */
+/* Each row a line in its colour on the left */
 .site-attention-row { box-shadow: inset 3px 0 0 var(--attention-tone, var(--red)); }
 .site-attention-row.bad { --attention-tone: var(--red); background: rgba(248, 81, 73, .05); }
 .site-attention-row.warn { --attention-tone: #d29922; background: rgba(210, 153, 34, .04); }
 .site-attention-row.info { --attention-tone: var(--blue); }
-.site-attention-group { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--line);
-	background: rgba(255, 255, 255, .02); color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-.site-attention-group .site-attention-dot { width: 7px; height: 7px; margin-left: 1px; }
-.site-attention-group .site-attention-count { letter-spacing: 0; }
-.site-attention-group.bad { color: #ff7b72; }
-.site-attention-group.warn { color: #e3b341; }
-.site-attention-group.warn .site-attention-dot { background: #d29922; }
-.site-attention-group.warn .site-attention-count { background: rgba(210, 153, 34, .18); }
-.site-attention-group.info { color: #79c0ff; }
-.site-attention-group.info .site-attention-dot { background: var(--blue); }
-.site-attention-group.info .site-attention-count { background: rgba(88, 166, 255, .16); }
-/* The worst in it amber, or only last days some time ahead: told in blue */
+/* Each kind a box of its own, above one another: red what is wrong, amber what soon is, blue what is only coming up */
+.site-attention-stack { display: grid; gap: 10px; margin: 0 0 14px; }
+.site-attention-stack[hidden] { display: none; }
+.site-attention-stack > .site-attention { margin: 0; }
 .site-attention.warn { border-color: rgba(210, 153, 34, .35); background: linear-gradient(110deg, rgba(210, 153, 34, .07), transparent 60%), var(--panel); }
 .site-attention.warn .site-attention-head { color: #e3b341; }
 .site-attention.warn .site-attention-count { background: rgba(210, 153, 34, .18); }
