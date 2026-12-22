@@ -3871,56 +3871,68 @@ function drawSiteAttention(sites) {
 	const box = $("#site-attention"), order = { bad: 0, warn: 1, info: 2 };
 	const rows = [];
 	for (const site of sites) for (const problem of siteProblems(site)) rows.push({ site, ...problem });
-	rows.sort((a, b) => order[a.tone] - order[b.tone] || (a.since || 0) - (b.since || 0));
 	// A Windows server's listed sites have their last day alone
 	const windowsRows = windowsSearched().flatMap((server) => server.sites.filter((site) => site.expiry && site.expiry.days <= EXPIRY_SOON)
 		.map((site) => ({ server, site, key: `windows-expiry:${server.name}|${site.folder}`, tone: expiryTone(site.expiry), seen: expirySeen(site.expiry) })))
 		.filter((row) => attentionDismissed[row.key] !== row.seen);
-	const total = rows.length + windowsRows.length;
-	box.hidden = !total;
-	if (!total) return box.replaceChildren();
-	// Last days alone are no fault: told in blue, and in amber once one is near
-	const all = [...rows, ...windowsRows], calm = all.every((row) => row.tone === "info");
+	// One list, the worst first: what is wrong, then what soon is, then what is only told
+	const all = [...rows, ...windowsRows].sort((a, b) => order[a.tone] - order[b.tone] || (a.since || 0) - (b.since || 0));
+	box.hidden = !all.length;
+	if (!all.length) return box.replaceChildren();
+	// The box in the colour of the worst in it; last days alone are no fault: told in blue
+	const worst = all[0].tone, calm = worst === "info";
 	box.classList.toggle("info", calm);
-	box.classList.toggle("warn", !calm && all.every((row) => row.tone !== "bad" && (row.check === "expiry" || row.server)));
+	box.classList.toggle("warn", worst === "warn");
 	const clear = async (cleared) => {
 		await clearAttention(cleared.filter((row) => row.key).map((row) => ({ key: row.key, seen: row.seen })));
 		renderSites();
 	};
-	box.replaceChildren(el("div", { className: "site-attention-head" }, svgIcon(calm ? "clock" : "alert"), el("strong", { textContent: calm ? "Coming up" : "Needs attention" }),
-		el("span", { className: "site-attention-count", textContent: String(total) }),
-		el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(all))))),
-		...windowsRows.map((row) => { const why = expiryText(row.site.expiry) + (row.site.expiry.note ? `. Note: ${row.site.expiry.note}` : ""); return el("div", { className: "site-attention-row " + row.tone },
+	const windowsRow = (row) => {
+		const why = expiryText(row.site.expiry) + (row.site.expiry.note ? `. Note: ${row.site.expiry.note}` : "");
+		return el("div", { className: "site-attention-row " + row.tone },
 			el("i", { className: "site-attention-dot" }),
 			el("strong", { className: "site-attention-site", textContent: row.site.binding || row.site.folder, title: `${row.site.folder} on ${row.server.name}` }),
 			el("span", { className: "site-attention-env" }, el("span", { className: "badge windows", textContent: "Windows" })),
 			el("span", { className: "site-attention-why", textContent: why, title: why }),
 			el("span", { className: "site-attention-actions" }, tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(row.site, null, row.server))),
-				tonedButton("Clear", "x", "red", () => run(() => clear([row]))))); }),
-		...rows.slice(0, 8).map((row) => {
-			const label = environmentLabel(row.site, row.env);
-			const open = () => { siteEnvFocus = { site: row.site.name, env: envKeyOf(row.env) }; go(siteLink(row.site.name)); };
-			return el("div", { className: "site-attention-row " + row.tone, ...(row.site.harbor_server ? { "data-harbor-server": row.site.harbor_server } : {}) },
-				el("i", { className: "site-attention-dot" }),
-				// The address of the environment that is wrong (account.example.com, not its site test.account.example.com)
-				el("strong", { className: "site-attention-site", textContent: bindingLabel(row.env) || siteTitle(row.site), title: `${row.site.name} · ${label}` }),
-				// Its environment, and Locked beside it when the site or that environment is
-				el("span", { className: "site-attention-env" }, el("span", { className: "badge env-" + label.toLowerCase(), textContent: label }), ...listedLockMarks(row.site, row.env)),
-				el("span", { className: "site-attention-why", textContent: row.why, title: row.why }),
-				...(row.since ? [el("small", { textContent: "since " + formatDate(row.since * 1000) })] : []),
-				// Open first: what changes it and Clear then stand in the same place on each row, also one without a page to open
-				el("span", { className: "site-attention-actions" },
-					tonedButton("Open", "chevron", "blue", open),
-					...(row.usage ? [tonedButton("Change limit…", "sliders", "amber", () => changeUsageLimit(row.usage))]
-						// Near its limit: changed as from its Disk meter (an administrator's; a user's limit is changed on the user)
-						: row.nearLimit && currentUser.admin && !row.site.managed_by ? [tonedButton("Change limit…", "sliders", "amber", () => run(() => askEnvironmentLimit(row.site, row.env)))] : []),
-					// Its last day, changed from here as a Windows site's is; not while it is locked
-					...(row.check === "expiry" && !row.site.managed_by && !listedLockMarks(row.site, row.env).length ? [tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(row.site, row.alone ? row.env : null)))] : []),
-					// Taken off the list and its badges while it says the same: back when something new happens
-					...(row.key ? [tonedButton("Clear", "x", "red", () => run(() => clear([row])))] : [])));
-		}),
-		...(rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${rows.length - 8} more` + (rows.slice(8).some((row) => row.tone !== "info") ? ": the Problem filter shows the sites" : "") })] : []));
+				tonedButton("Clear", "x", "red", () => run(() => clear([row])))));
+	};
+	const siteRow = (row) => {
+		const label = environmentLabel(row.site, row.env);
+		const open = () => { siteEnvFocus = { site: row.site.name, env: envKeyOf(row.env) }; go(siteLink(row.site.name)); };
+		return el("div", { className: "site-attention-row " + row.tone, ...(row.site.harbor_server ? { "data-harbor-server": row.site.harbor_server } : {}) },
+			el("i", { className: "site-attention-dot" }),
+			// The address of the environment that is wrong (account.example.com, not its site test.account.example.com)
+			el("strong", { className: "site-attention-site", textContent: bindingLabel(row.env) || siteTitle(row.site), title: `${row.site.name} · ${label}` }),
+			// Its environment, and Locked beside it when the site or that environment is
+			el("span", { className: "site-attention-env" }, el("span", { className: "badge env-" + label.toLowerCase(), textContent: label }), ...listedLockMarks(row.site, row.env)),
+			el("span", { className: "site-attention-why", textContent: row.why, title: row.why }),
+			...(row.since ? [el("small", { textContent: "since " + formatDate(row.since * 1000) })] : []),
+			// Open first: what changes it and Clear then stand in the same place on each row, also one without a page to open
+			el("span", { className: "site-attention-actions" },
+				tonedButton("Open", "chevron", "blue", open),
+				...(row.usage ? [tonedButton("Change limit…", "sliders", "amber", () => changeUsageLimit(row.usage))]
+					// Near its limit: changed as from its Disk meter (an administrator's; a user's limit is changed on the user)
+					: row.nearLimit && currentUser.admin && !row.site.managed_by ? [tonedButton("Change limit…", "sliders", "amber", () => run(() => askEnvironmentLimit(row.site, row.env)))] : []),
+				// Its last day, changed from here as a Windows site's is; not while it is locked
+				...(row.check === "expiry" && !row.site.managed_by && !listedLockMarks(row.site, row.env).length ? [tonedButton("Expiry…", "clock", "gray", () => run(() => askExpiry(row.site, row.alone ? row.env : null)))] : []),
+				// Taken off the list and its badges while it says the same: back when something new happens
+				...(row.key ? [tonedButton("Clear", "x", "red", () => run(() => clear([row])))] : [])));
+	};
+	// Each kind under its own heading when there is more than one: what is wrong apart from what is only told
+	const groups = ATTENTION_GROUPS.map((group) => ({ ...group, rows: all.filter((row) => row.tone === group.tone) })).filter((group) => group.rows.length);
+	const parts = groups.flatMap((group) => [
+		...(groups.length > 1 ? [el("div", { className: "site-attention-group " + group.tone }, el("i", { className: "site-attention-dot" }),
+			el("span", { textContent: group.label }), el("span", { className: "site-attention-count", textContent: String(group.rows.length) }))] : []),
+		...group.rows.slice(0, 8).map((row) => row.server ? windowsRow(row) : siteRow(row)),
+		...(group.rows.length > 8 ? [el("p", { className: "site-attention-more", textContent: `${group.rows.length - 8} more` + (group.tone !== "info" && group.rows.slice(8).some((row) => !row.server) ? ": the Problem filter shows the sites" : "") })] : [])]);
+	box.replaceChildren(el("div", { className: "site-attention-head" }, svgIcon(calm ? "clock" : "alert"), el("strong", { textContent: calm ? "Coming up" : "Needs attention" }),
+		el("span", { className: "site-attention-count", textContent: String(all.length) }),
+		el("span", { className: "site-attention-actions attention-clear-all" }, tonedButton("Clear all", "x", "red", () => run(() => clear(all))))),
+		...parts);
 }
+// Needs attention's kinds, the worst first: wrong now, soon wrong, only told
+const ATTENTION_GROUPS = [{ tone: "bad", label: "Problems" }, { tone: "warn", label: "Warnings" }, { tone: "info", label: "Coming up" }];
 
 function siteCard(site) {
 	const state = siteState(site);

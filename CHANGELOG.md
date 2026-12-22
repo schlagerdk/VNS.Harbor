@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.50] - Unreleased
+
+### Changed
+- Needs attention is set apart by kind: what is wrong now, what soon is, and what is only coming up, each under its own heading in its colour (red, amber, blue) with the worst first, and each row with a line in its colour. A Windows site's last day stands among the others by its colour, no longer always at the top. The box takes the colour of the worst in it.
+
 ## [1.6.49] - 2026-12-21
 
 ### Fixed
