@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.54] - Unreleased
+## [1.6.54] - 2026-12-22
 
 ### Added
 - Settings, AI chats (under Sites): every chat kept with Claude on each server, of every user, by its site (Solution AI's together), each with what was first asked, whose it is, how many questions, the room it takes (Harbor's copy, Claude's own transcript and its images) and when it was last used. Delete deletes one, Delete all a site's, as Delete chat does in the window: one still answering is stopped first. Open opens one of your own in its window, to go on with it (an earlier one is put in the window's place, as its Chats does); another user's is opened in the same window read only, with nothing to write in, its images too. On a master every member's are shown, a section each.
