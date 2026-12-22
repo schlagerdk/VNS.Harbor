@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.53] - Unreleased
+## [1.6.53] - 2026-12-22
 
 ### Fixed
 - Needs attention said a site's environment on another server twice when it did not answer, each time with its own message and time ("timed out" and "The read operation timed out"): it is looked at by two keep-alives, its own server's and the one it is managed from, by its address there. It is now said once, by the latest of them, and Clear clears it for both; it comes again when either finds it again.
