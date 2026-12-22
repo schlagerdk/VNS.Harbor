@@ -16,7 +16,7 @@ import unittest
 APP = Path(__file__).resolve().parents[2] / "admin/app.py"
 NAMES = ("AI_CHAT_KEPT", "AI_EARLIER_KEPT", "AI_SESSION_FOLDERS", "AI_IMAGE_RE", "AI_IMAGE_UNSENT_KEPT", "ai_chat_file", "ai_earlier_dir",
 		 "ai_chat_title", "ai_earlier", "AiChat", "ai_forget_earlier", "ai_forget_session", "ai_chat_images", "ai_chat_file_images",
-		 "ai_images_prune", "ai_users_kept", "ai_end_chats", "ai_session_size", "ai_every_chat", "ai_delete_kept", "AI_KEPT_REF", "ai_kept_read")
+		 "ai_images_prune", "ai_users_kept", "ai_end_chats", "ai_session_size", "ai_every_chat", "ai_delete_kept", "AI_KEPT_REF", "ai_kept_read", "ai_project_name", "ai_memory_dir", "ai_memory_notes")
 
 
 def lifted(**namespace):
@@ -52,7 +52,14 @@ class AiKeptTests(unittest.TestCase):
 		now, now_transcript = self.chat("u_abc123", "shop.example.com", "/var/www/shop.example.com", "aaaaaaaa-1111", "Fix the header")
 		old, old_transcript = self.chat("u_abc123", "shop.example.com", "/var/www/shop.example.com", "bbbbbbbb-2222", "Add a page", earlier="1700000000000")
 		self.chat("u_gone99", "blog.example.com", "/var/www/blog.example.com", "cccccccc-3333", "Hello")
+		# What Claude remembers of the shop's folder: said with each of its chats, to be deleted with them
+		memory = Path(self.ns["ai_memory_dir"]("u_abc123", "/var/www/shop.example.com"))
+		memory.mkdir(parents=True)
+		(memory / "MEMORY.md").write_text("- [Header](header.md)")
+		(memory / "header.md").write_text("The header is in a partial")
+		self.assertEqual(memory.parent.name, "-var-www-shop-example-com")
 		found = self.ns["ai_every_chat"]()
+		self.assertEqual(sorted((chat["site"], chat["memory"]) for chat in found), [("blog.example.com", 0), ("shop.example.com", 2), ("shop.example.com", 2)])
 		self.assertEqual(sorted((chat["user"], chat["site"], chat["title"], chat["earlier"]) for chat in found),
 						 [("", "blog.example.com", "Hello", False), ("Ann", "shop.example.com", "Add a page", True), ("Ann", "shop.example.com", "Fix the header", False)])
 		# Harbor's copy and Claude Code's transcript together

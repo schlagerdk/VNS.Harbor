@@ -6707,6 +6707,10 @@ button.ai-crumb { min-height: 0; padding: 2px 6px; border: 0; border-radius: 6px
 button.ai-crumb:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
 .ai-picker-sep { color: var(--muted); }
 .ai-picker-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Add…: one button in the window's row as its neighbours are (green, outlined), its menu a file or an image */
+.ai-dialog .ai-add > .script-menu-trigger { min-height: 0; color: var(--tone); border-color: color-mix(in srgb, var(--tone) 35%, var(--line)); background: transparent; }
+.ai-dialog .ai-add > .script-menu-trigger:hover:not(:where(:disabled, .disabled, .off)), .ai-dialog .ai-add > .script-menu-trigger[aria-expanded="true"] { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 20%, var(--panel2)); }
+.ai-dialog .ai-add > .script-menu-trigger .ico { color: var(--tone); }
 .ai-pick-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 button.ai-pick { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 0; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
 	background: none; color: var(--text); font-size: 13px; text-align: left; }

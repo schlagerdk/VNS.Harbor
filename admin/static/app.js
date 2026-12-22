@@ -14653,8 +14653,13 @@ function applyAiChatsFilter() {
 async function deleteAiChats(server, chats, title) {
 	const running = chats.filter((chat) => chat.busy).length;
 	const message = `Harbor's copy, Claude's own and their images are deleted, as Delete chat does in the window${running ? `. ${countOf(running, "chat")} still answering ${running === 1 ? "is" : "are"} stopped first` : ""}. They cannot be opened again.`;
-	if (!(await ask({ title, message, input: false, danger: true, ok: chats.length === 1 ? "Delete chat" : "Delete chats" }))) return;
-	const done = await api(viaPath(server, "/api/ai/kept"), { method: "DELETE", json: { chats: chats.map((chat) => ({ uid: chat.uid, ref: chat.ref })) } });
+	// What Claude remembers of their folders (its memory notes, one set for each user and folder): deleted too where chosen
+	const notes = [...new Map(chats.map((chat) => [`${chat.uid}|${chat.folder}`, chat.memory || 0])).values()].reduce((sum, count) => sum + count, 0);
+	const label = chats[0].solution ? "Solution AI" : chats[0].site;
+	const checkbox = notes ? { title: "Also delete what Claude remembers", sub: `${countOf(notes, "note")} Claude keeps of ${label}: it starts without them next time`, icon: "eraser", tone: "red" } : null;
+	const answer = await ask({ title, message, input: false, danger: true, ok: chats.length === 1 ? "Delete chat" : "Delete chats", checkbox });
+	if (!answer) return;
+	const done = await api(viaPath(server, "/api/ai/kept"), { method: "DELETE", json: { chats: chats.map((chat) => ({ uid: chat.uid, ref: chat.ref })), memory: Boolean(answer.checked) } });
 	toast(done.deleted === 1 ? "The chat is deleted." : `${done.deleted} chats are deleted.`, "ok");
 	if (serverTabOpen("aichats")) await keepingScroll($("#server-aichats-list"), () => openAiChatsSettings());
 }
@@ -14723,7 +14728,8 @@ async function openAiChatsSettings(server = "", list = $("#server-aichats-list")
 		const row = (chat) => {
 			// Another folder than the site's own: an environment of it, said by its folder
 			const folder = chat.site && chat.folder && chat.folder !== `/var/www/${chat.site}` ? chat.folder : "";
-			const meta = [chat.user || "A user no longer here", countOf(chat.asked, "question"), bytesText(chat.size), formatDate(chat.at * 1000)];
+			const meta = [chat.mine ? "You" : chat.user || "A user no longer here", countOf(chat.asked, "question"), bytesText(chat.size), formatDate(chat.at * 1000),
+				...(chat.memory ? [`Claude remembers ${countOf(chat.memory, "note")}`] : [])];
 			return el("li", { className: "aichat-row" },
 				el("span", { className: "aichat-icon" + (chat.earlier ? " earlier" : "") , title: chat.earlier ? "An earlier chat: New chat put it away" : "The chat its window shows" }, svgIcon(chat.earlier ? "history" : "sparkle")),
 				el("span", { className: "aichat-text" },
@@ -14746,18 +14752,22 @@ async function openAiChatsSettings(server = "", list = $("#server-aichats-list")
 					site ? el("button", { type: "button", className: "usage-open convert-site-link", textContent: label, title: `Open ${label}`, onclick: () => go(siteLink(site.name)) })
 						: el("strong", { className: "convert-site-link", textContent: label, title: name && !site ? `${name} is not a site here any longer` : "" }),
 					el("small", { className: "aichat-total", textContent: `${countOf(items.length, "chat")} · ${size(items)}` }),
-					el("span", { className: "export-site-action" }, tonedButton(items.length === 1 ? "Delete" : "Delete all", "trash", "red",
-						() => run(() => deleteAiChats(server, items, items.length === 1 ? `Delete the chat "${items[0].title}"?` : `Delete the ${items.length} chats of ${label}?`))))),
+					// One chat alone: its own Delete is the one, not a second beside its site
+					...(items.length > 1 ? [el("span", { className: "export-site-action" }, tonedButton("Delete all", "trash", "red",
+						() => run(() => deleteAiChats(server, items, `Delete the ${items.length} chats of ${label}?`))))] : [])),
 				el("ul", { className: "aichat-rows" }, ...items.map(row)));
 			node.dataset.search = [label, ...users, ...items.flatMap((chat) => [chat.title, chat.folder])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
 		const all = [...groups.entries()];
-		list.replaceChildren(el("section", { className: "tool-card tool-card-wide tone-blue convert-card" },
+		// None kept: said as the other empty pages say it, not a card with a line in it
+		list.replaceChildren(!all.length ? panelEmpty({ icon: "sparkle", title: "No AI chats here",
+			text: "When someone asks Claude on a site, or in Solution AI, the chat is kept here, to open or delete." })
+			: el("section", { className: "tool-card tool-card-wide tone-blue convert-card" },
 			el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("sparkle")),
 				el("div", { className: "tool-title" }, el("strong", { textContent: "Chats" }),
-					el("small", { textContent: chats.length ? `${countOf(chats.length, "chat")} kept, ${size(chats)} with Claude's own copies and their images` : "What each user asked Claude on the sites here" }))),
-			all.length ? el("ul", { className: "convert-groups" }, ...all.map(group)) : el("p", { className: "tool-text", textContent: "No chat is kept here." })));
+					el("small", { textContent: `${countOf(chats.length, "chat")} kept, ${size(chats)} with Claude's own copies and their images` }))),
+			el("ul", { className: "convert-groups" }, ...all.map(group))));
 		if (section) applyAiChatsFilter();
 		if (server || section) return;
 		$("#aichats-filter-box").hidden = all.length <= 2;
@@ -27513,15 +27523,15 @@ function aiDraw(chat) {
 	const send = tonedButton("Send", "send", "green", () => run(() => aiSend(chat)));
 	send.classList.add("primary");
 	send.disabled = !ready || chat.busy || !input.value.trim();
-	$("#ai-actions").replaceChildren(
-		el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
-		// Images from this computer or phone (on a phone, where nothing is dropped, the way to add them)
-		...(ready ? [el("li", {}, tonedButton("Add an image…", "image", "green", () => aiChooseImages(chat)))] : []),
-		// Not on a phone: its lines are pointed at with a pointer, and there is no room for them there
-		...(ready ? [el("li", { className: "desktop-only" }, tonedButton("Add a file…", "file", "blue", () => run(() => aiPickFolder(chat, chat.top ? "" : chat.path || chat.site))))] : []),
-		...(chat.busy ? [el("li", {}, tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat))))] : []),
-		el("li", {}, send));
-	aiDialog.sendButton = ready ? send : null;
+	// Add a file… or an image: its own buttons while it is open (aiPickerActions), not the chat's
+	if ($("#ai-picker").hidden) {
+		$("#ai-actions").replaceChildren(
+			el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
+			...(ready ? [el("li", {}, aiAddMenu(chat))] : []),
+			...(chat.busy ? [el("li", {}, tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat))))] : []),
+			el("li", {}, send));
+		aiDialog.sendButton = ready ? send : null;
+	}
 	aiDrawHead(chat);
 }
 // Out of the way at the top: the chats before New chat, to go back to or delete one by one, deleting the one shown,
@@ -27804,15 +27814,41 @@ function aiChooseImages(chat) {
 	aiImageInput.click();
 }
 // Add a file…: the site's folders (Solution AI: every site's), as Files shows them, in the chat's own window
+// Add…: a file of the site (its lines, or the whole of it) or an image, one button with a menu. A phone has the image
+// alone: a file's lines are pointed at with a pointer, and there is no room for them there
+function aiAddMenu(chat) {
+	const image = tonedButton(phoneWidth.matches ? "Add an image…" : "An image…", "image", "green", () => aiChooseImages(chat));
+	if (phoneWidth.matches) return image;
+	const file = tonedButton("A file…", "file", "blue", () => run(() => aiPickFolder(chat, chat.top ? "" : chat.path || chat.site)));
+	const menu = moreMenu([file, image]);
+	menu.classList.add("ai-add");
+	const trigger = menu.querySelector(".script-menu-trigger");
+	trigger.classList.remove("small");
+	trigger.dataset.tone = "green";
+	trigger.replaceChildren(svgIcon("plus"), el("span", { textContent: "Add…" }), el("span", { className: "script-menu-chevron", ariaHidden: "true" }));
+	trigger.title = "Add a file of the site, or an image, to what you ask";
+	menu.querySelector(".script-menu-panel").setAttribute("aria-label", "Add");
+	return menu;
+}
 function aiPickerShow(...parts) {
 	$("#ai-messages").hidden = true;
 	const picker = $("#ai-picker");
 	picker.hidden = false;
 	picker.replaceChildren(...parts);
+	aiPickerActions();
+}
+// The window's buttons while a file is chosen: Close, and in a file what adds it, where Send stands in the chat (the
+// path above has the room to itself, so it does not wrap when they change)
+function aiPickerActions(...buttons) {
+	$("#ai-actions").replaceChildren(
+		el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
+		...buttons.map((button) => el("li", {}, button)));
+	aiDialog.sendButton = null;
 }
 function aiPickerClose() {
 	$("#ai-picker").hidden = true;
 	$("#ai-messages").hidden = false;
+	if (aiChat) aiDraw(aiChat);
 	$("#ai-input").focus();
 }
 // Back: from a file to its folder, from a folder to the chat (Esc does the same)
@@ -27867,7 +27903,9 @@ async function aiPickFile(chat, path) {
 		aiPickerClose();
 	});
 	add.classList.add("primary");
-	add.disabled = true;
+	// Only once lines are marked: before that the whole file is the one choice. Its room is kept, so nothing moves when
+	// it comes
+	add.style.visibility = "hidden";
 	const whole = tonedButton("Add the whole file", "file", "green", () => {
 		chat.refs.push({ path, from: 0, to: 0 });
 		aiDrawRefs(chat);
@@ -27875,7 +27913,7 @@ async function aiPickFile(chat, path) {
 	});
 	const mark = () => {
 		for (const row of view.children) row.classList.toggle("marked", from > 0 && +row.dataset.line >= from && +row.dataset.line <= to);
-		add.disabled = !from;
+		add.style.visibility = from ? "" : "hidden";
 		add.lastChild.textContent = !from ? "Add the lines" : from === to ? `Add line ${from}` : `Add lines ${from}–${to}`;
 	};
 	const choose = (line, extend) => {
@@ -27899,7 +27937,8 @@ async function aiPickFile(chat, path) {
 		if (drawing && row) choose(+row.dataset.line, true);
 	});
 	window.addEventListener("mouseup", () => { drawing = false; }, { once: false });
-	aiPickerShow(aiPickerHead(chat, path, whole, add), el("p", { className: "ai-file-hint", textContent: "Mark the lines to talk about: press on a line and draw, or Shift and click another." }), view);
+	aiPickerShow(aiPickerHead(chat, path), el("p", { className: "ai-file-hint", textContent: "Mark the lines to talk about: press on a line and draw, or Shift and click another." }), view);
+	aiPickerActions(add, whole);
 	aiColorize(view, path, data.content.replace(/\n$/, ""));
 }
 // Its code in colour, as Files' editor shows it (Monaco's own colours, by the same language); plain text where Monaco

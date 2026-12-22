@@ -15326,6 +15326,19 @@ def ai_session_size(uid, session):
     return size
 
 
+def ai_memory_dir(uid, folder):
+    """What Claude remembers of a folder for a user (its memory notes), kept beside its conversations there"""
+    return os.path.join(AI_DIR, uid, "projects", ai_project_name(folder), "memory")
+
+
+def ai_memory_notes(uid, folder):
+    """How many notes Claude remembers of a folder for a user"""
+    try:
+        return sum(1 for entry in os.scandir(ai_memory_dir(uid, folder)) if entry.is_file(follow_symlinks=False) and entry.name.endswith(".md"))
+    except OSError:
+        return 0
+
+
 def ai_every_chat(mine=""):
     """Every chat kept on this server, of every user: the one each site's window shows and its earlier ones, and
     Solution AI's. Each with whose it is (mine: the one asking's own, opened to go on with), its site and folder, what
@@ -15361,6 +15374,7 @@ def ai_every_chat(mine=""):
             images = sum(os.path.getsize(os.path.join(AI_IMAGES, uid, name)) for name in ai_chat_images(events)
                          if os.path.isfile(os.path.join(AI_IMAGES, uid, name)))
             found.append({"uid": uid, "ref": ref, "user": names.get(uid, ""), "mine": uid == mine, "site": site, "folder": folder,
+                          "memory": ai_memory_notes(uid, folder) if folder else 0,
                           "solution": folder == os.path.join(AI_DIR, uid, "workspace"), "earlier": earlier,
                           "title": ai_chat_title(events) or "A chat", "asked": sum(1 for event in events if event.get("kind") == "user"),
                           "at": int(os.path.getmtime(path)), "busy": not earlier and (uid, site, folder) in busy,
@@ -15419,7 +15433,8 @@ def ai_kept_read(uid, ref):
 def api_ai_kept():
     """Settings, AI chats: GET every chat kept on this server, of every user; GET ?uid&ref one of them to read (another
     user's is only read), ?uid&image an image of its; POST {uid, ref} one of the asker's own earlier chats put in its
-    window's place, to go on with; DELETE {chats: [{uid, ref}]} deletes those. An administrator's alone"""
+    window's place, to go on with; DELETE {chats: [{uid, ref}], memory} deletes those, with memory what Claude remembers
+    of their folders too. An administrator's alone"""
     require_admin()
     uid, ref = str(request.values.get("uid") or ""), str(request.values.get("ref") or "")
     if request.method == "GET" and request.args.get("image"):
@@ -15464,13 +15479,21 @@ def api_ai_kept():
             AI_CHATS.pop(key, None)
         return jsonify(ok=True)
     deleted = 0
+    memories = set()
     for item in (data.get("chats") or [])[:2000]:
         if not isinstance(item, dict):
             continue
         uid, ref = str(item.get("uid") or ""), str(item.get("ref") or "")
         if uid not in ai_users_kept() or not AI_KEPT_REF.fullmatch(ref):
             continue
+        folder = str((ai_kept_read(uid, ref) or {}).get("folder") or "")
         deleted += ai_delete_kept(uid, ref)
+        if data.get("memory") and folder:
+            memories.add(ai_memory_dir(uid, folder))
+    # What Claude remembers of their folders: the notes alone, never through a link
+    for memory in memories:
+        if os.path.isdir(memory) and not os.path.islink(memory):
+            shutil.rmtree(memory, ignore_errors=True)
     return jsonify(ok=True, deleted=deleted)
 
 

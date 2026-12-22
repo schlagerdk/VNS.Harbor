@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.55] - Unreleased
+
+### Changed
+- Settings, AI chats: deleting a chat can delete what Claude remembers of the site's folder too (its memory notes), as a choice in the confirmation where there are any; each chat says how many notes Claude keeps. A site with one chat has its own Delete alone, not Delete all beside it. Your own chats say You, not "A user no longer here". A server with no chat says so as the other empty pages do.
+- The AI window: Add a file… and Add an image… are one Add… button, with A file… and An image… in its menu (on a phone, where a file is not added, Add an image… alone). In a file, Add the lines and Add the whole file stand at the bottom where Send does, so the path above no longer wraps when they change; Add the lines comes first and is shown once lines are marked, its room kept until then so nothing moves.
+
 ## [1.6.54] - 2026-12-22
 
 ### Added

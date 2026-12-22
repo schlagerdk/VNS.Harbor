@@ -117,6 +117,9 @@ const list = { scrollHeight: 400, scrollTop: 0, clientHeight: 300, children: 0,
 const $ = () => list;
 const aiEvent = () => ({});
 let aiChat = { after: 0, follow: true };
+// The list kept at its end when it is made lower (1.6.54): its observer, called as the browser would
+let resized = null;
+class ResizeObserver { constructor(callback) { resized = callback; } observe() {} }
 """ + source[start:end] + r"""
 aiShow(aiChat, [{ kind: "tool", seq: 1 }]);
 if (list.scrollTop !== list.scrollHeight) throw new Error("not at its end: " + list.scrollTop);
@@ -127,6 +130,9 @@ if (list.scrollTop !== 0) throw new Error("pulled down while read");
 // A message sent: followed again
 aiShow(aiChat, [{ kind: "user", seq: 3 }]);
 if (list.scrollTop !== list.scrollHeight) throw new Error("a sent message not followed");
+// Made lower after that (the head's buttons came): still at its end
+list.scrollTop = 120; resized();
+if (list.scrollTop !== list.scrollHeight) throw new Error("not kept at its end when made lower");
 """
 		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
@@ -147,6 +153,7 @@ const $ = (id) => nodes[id] ||= node({ hidden: id === "#ai-picker" });
 const el = (tag, props, ...children) => ({ tag, ...props, children });
 const tonedButton = (text) => ({ ...node(), textContent: text });
 const aiFollow = () => {}, aiDrawHead = () => {}, run = () => {}, svgIcon = () => "";
+const aiAddMenu = () => tonedButton("Add…");
 const currentUser = { server_me: "web-01", ai_harbor: false };
 const actions = () => nodes["#ai-actions"].children.map((item) => item.children[0].textContent);
 const chat = { title: "Solution AI: web-01", server: "", top: true, read: false };
@@ -384,11 +391,33 @@ function openTerminal(id) {
 				with self.assertRaises(RuntimeError):
 					names["ai_refs"]([{"image": given}])
 
+	def test_one_add_and_the_lines_only_once_marked_without_moving_anything(self):
+		"""Add a file… and Add an image… are one Add… with a menu (a file first, the image alone on a phone). In a file Add
+		the lines and Add the whole file stand where Send does, so the path above keeps its room, and Add the lines keeps
+		its own room until lines are marked (1.6.55)"""
+		source = (APP.parent / "static/app.js").read_text()
+		draw = source[source.index("function aiDraw(chat) {"):source.index("function aiDrawHead(chat) {")]
+		self.assertIn("aiAddMenu(chat)", draw)
+		self.assertNotIn('"Add a file…"', draw)
+		menu = source[source.index("function aiAddMenu(chat) {"):source.index("function aiPickerShow(")]
+		self.assertIn("moreMenu([file, image])", menu)
+		self.assertIn("if (phoneWidth.matches) return image;", menu)
+		pick = source[source.index("async function aiPickFile(chat, path) {"):]
+		pick = pick[:pick.index("\n}\n")]
+		self.assertIn("aiPickerShow(aiPickerHead(chat, path), ", pick)
+		self.assertIn("aiPickerActions(add, whole);", pick)
+		self.assertIn('add.style.visibility = "hidden";', pick)
+		self.assertIn('add.style.visibility = from ? "" : "hidden";', pick)
+		# Closed, the chat's own buttons come back; and they are not drawn over the picker's while it is open
+		close = source[source.index("function aiPickerClose() {"):]
+		self.assertIn("if (aiChat) aiDraw(aiChat);", close[:close.index("\n}\n")])
+		self.assertIn('if ($("#ai-picker").hidden) {', draw)
+
 	@unittest.skipUnless(__import__("shutil").which("node"), "Needs node")
 	def test_images_are_chosen_from_the_computer_also_on_a_phone(self):
 		"""Harbor AI in Umbraco could choose images, the chat in Harbor only take them pasted or dropped"""
 		source = (APP.parent / "static/app.js").read_text()
-		self.assertIn('el("li", {}, tonedButton("Add an image…"', source)
+		self.assertIn('tonedButton(phoneWidth.matches ? "Add an image…" : "An image…", "image", "green", () => aiChooseImages(chat))', source)
 		choose = source[source.index("const aiImageInput = "):source.index("// Add a file…: the site's folders (Solution AI")]
 		script = """
 const el = (tag, options) => ({ ...options, click() { this.clicks = (this.clicks || 0) + 1; } });
