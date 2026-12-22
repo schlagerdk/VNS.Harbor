@@ -15309,6 +15309,171 @@ def api_ai_chats():
     return jsonify(ok=True)
 
 
+
+def ai_session_size(uid, session):
+    """What Claude Code keeps of a conversation, in bytes: its transcript and the folders beside it"""
+    if not re.fullmatch(r"[0-9a-f-]{8,64}", str(session or "")):
+        return 0
+    size = 0
+    found = [*glob.glob(os.path.join(AI_DIR, uid, "projects", "*", session + ".jsonl")), *glob.glob(os.path.join(AI_DIR, uid, "projects", "*", session)),
+             *(os.path.join(AI_DIR, uid, kept, session) for kept in AI_SESSION_FOLDERS)]
+    for path in found:
+        if os.path.isfile(path) and not os.path.islink(path):
+            size += os.path.getsize(path)
+        elif os.path.isdir(path) and not os.path.islink(path):
+            for root, _dirs, files in os.walk(path):
+                size += sum(os.path.getsize(os.path.join(root, name)) for name in files if not os.path.islink(os.path.join(root, name)))
+    return size
+
+
+def ai_every_chat(mine=""):
+    """Every chat kept on this server, of every user: the one each site's window shows and its earlier ones, and
+    Solution AI's. Each with whose it is (mine: the one asking's own, opened to go on with), its site and folder, what
+    was first asked, how much, when and the room it takes (Harbor's copy, Claude Code's and its images). The newest
+    first"""
+    names = {re.sub(r"[^A-Za-z0-9_-]", "", str(user.get("id") or "")): user.get("name") or user.get("username") or ""
+             for user in list(cfg.get("users", [])) if isinstance(user, dict)}
+    with AI_CHATS_LOCK:
+        busy = {key for key, chat in AI_CHATS.items() if chat.busy and chat.running()}
+    found = []
+    for uid in ai_users_kept():
+        root = os.path.join(AI_DIR, uid, "harbor-chats")
+        for path in [*glob.glob(os.path.join(root, "*.json")), *glob.glob(os.path.join(root, "*", "*.json"))]:
+            ref = os.path.relpath(path, root)
+            if not re.fullmatch(r"[0-9a-f]{24}(?:/\d{1,16})?\.json", ref):
+                continue
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    kept = json.load(stream)
+                events = [event for event in kept.get("events") or [] if isinstance(event, dict)]
+            except (OSError, ValueError, AttributeError):
+                continue
+            site, folder, session = str(kept.get("site") or ""), str(kept.get("folder") or ""), str(kept.get("session") or "")
+            earlier = "/" in ref
+            # Earlier ones keep only theirs: the site and folder are the file beside their folder's
+            if earlier and not folder:
+                try:
+                    with open(os.path.join(root, ref.split("/")[0] + ".json"), encoding="utf-8") as stream:
+                        beside = json.load(stream)
+                    site, folder = str(beside.get("site") or ""), str(beside.get("folder") or "")
+                except (OSError, ValueError, AttributeError):
+                    pass
+            images = sum(os.path.getsize(os.path.join(AI_IMAGES, uid, name)) for name in ai_chat_images(events)
+                         if os.path.isfile(os.path.join(AI_IMAGES, uid, name)))
+            found.append({"uid": uid, "ref": ref, "user": names.get(uid, ""), "mine": uid == mine, "site": site, "folder": folder,
+                          "solution": folder == os.path.join(AI_DIR, uid, "workspace"), "earlier": earlier,
+                          "title": ai_chat_title(events) or "A chat", "asked": sum(1 for event in events if event.get("kind") == "user"),
+                          "at": int(os.path.getmtime(path)), "busy": not earlier and (uid, site, folder) in busy,
+                          "size": os.path.getsize(path) + ai_session_size(uid, session) + images})
+    return sorted(found, key=lambda chat: -chat["at"])
+
+
+def ai_delete_kept(uid, ref):
+    """One chat of Settings, AI chats deleted, as Delete chat in its window does: Harbor's copy, Claude Code's and its
+    images; the one a window shows stopped first. Whether it was there"""
+    root = os.path.join(AI_DIR, uid, "harbor-chats")
+    path = os.path.join(root, ref)
+    try:
+        with open(path, encoding="utf-8") as stream:
+            kept = json.load(stream)
+    except (OSError, ValueError, AttributeError):
+        return False
+    if "/" in ref:
+        folder = os.path.join(root, ref.split("/")[0])
+        session = str(kept.get("session") or "")
+        ai_forget_session(uid, session)
+        images = ai_chat_file_images(path)
+        try:
+            os.remove(path)
+        except OSError:
+            return False
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+        ai_images_prune(uid, images)
+        return True
+    key = (uid, str(kept.get("site") or ""), str(kept.get("folder") or ""))
+    ai_end_chats(lambda chat: (chat.uid, chat.site, chat.cwd) == key)
+    chat = AiChat(*key)
+    chat.forget()
+    return True
+
+
+AI_KEPT_REF = re.compile(r"[0-9a-f]{24}(?:/\d{1,16})?\.json")
+
+
+def ai_kept_read(uid, ref):
+    """A kept chat as its file has it, or None"""
+    if uid not in ai_users_kept() or not AI_KEPT_REF.fullmatch(ref):
+        return None
+    try:
+        with open(os.path.join(AI_DIR, uid, "harbor-chats", ref), encoding="utf-8") as stream:
+            kept = json.load(stream)
+        return kept if isinstance(kept, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+@app.route("/api/ai/kept", methods=["GET", "POST", "DELETE"])
+def api_ai_kept():
+    """Settings, AI chats: GET every chat kept on this server, of every user; GET ?uid&ref one of them to read (another
+    user's is only read), ?uid&image an image of its; POST {uid, ref} one of the asker's own earlier chats put in its
+    window's place, to go on with; DELETE {chats: [{uid, ref}]} deletes those. An administrator's alone"""
+    require_admin()
+    uid, ref = str(request.values.get("uid") or ""), str(request.values.get("ref") or "")
+    if request.method == "GET" and request.args.get("image"):
+        image = request.args["image"]
+        path = ai_image_path(uid, image) if uid in ai_users_kept() else None
+        if not path:
+            abort(404)
+        response = send_file(path, mimetype=AI_IMAGE_TYPES[image.rsplit(".", 1)[1]], max_age=86400 * 30)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'none'"
+        return response
+    if request.method == "GET" and uid:
+        kept = ai_kept_read(uid, ref)
+        if kept is None:
+            return error("That chat is not kept any longer.", 404)
+        events = [event for event in kept.get("events") or [] if isinstance(event, dict)]
+        return jsonify(events=events, title=ai_chat_title(events) or "A chat", mine=uid == ai_uid())
+    if request.method == "GET":
+        return jsonify(chats=ai_every_chat(ai_uid()))
+    data = request.get_json(silent=True) or {}
+    if request.method == "POST":
+        uid, ref = str(data.get("uid") or ""), str(data.get("ref") or "")
+        kept = ai_kept_read(uid, ref)
+        if kept is None or uid != ai_uid():
+            return error("Only a chat of your own is opened to go on with.", 403 if kept is not None else 404)
+        if "/" not in ref:
+            return jsonify(ok=True)
+        key = (uid, str(kept.get("site") or ""), str(kept.get("folder") or ""))
+        with AI_CHATS_LOCK:
+            chat = AI_CHATS.get(key)
+        if chat and chat.busy and chat.running():
+            return error("Claude is still answering in that window: wait for it, or stop it.", 409)
+        if chat:
+            chat.stop()
+        # The one its window shows now goes among the earlier, as when one is opened from the window's Chats
+        AiChat(*key).put_away()
+        try:
+            os.replace(os.path.join(AI_DIR, uid, "harbor-chats", ref), ai_chat_file(*key))
+        except OSError:
+            return error("The chat could not be opened again.", 500)
+        with AI_CHATS_LOCK:
+            AI_CHATS.pop(key, None)
+        return jsonify(ok=True)
+    deleted = 0
+    for item in (data.get("chats") or [])[:2000]:
+        if not isinstance(item, dict):
+            continue
+        uid, ref = str(item.get("uid") or ""), str(item.get("ref") or "")
+        if uid not in ai_users_kept() or not AI_KEPT_REF.fullmatch(ref):
+            continue
+        deleted += ai_delete_kept(uid, ref)
+    return jsonify(ok=True, deleted=deleted)
+
+
 def ai_account():
     """The administrator's Claude login, as Claude Code says it (claude auth status): for Profile's AI. On Harbor's
     Claude: that it is used, and whether this server has it, nothing of the token"""

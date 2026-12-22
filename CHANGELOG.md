@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.54] - Unreleased
+
+### Added
+- Settings, AI chats (under Sites): every chat kept with Claude on each server, of every user, by its site (Solution AI's together), each with what was first asked, whose it is, how many questions, the room it takes (Harbor's copy, Claude's own transcript and its images) and when it was last used. Delete deletes one, Delete all a site's, as Delete chat does in the window: one still answering is stopped first. Open opens one of your own in its window, to go on with it (an earlier one is put in the window's place, as its Chats does); another user's is opened in the same window read only, with nothing to write in, its images too. On a master every member's are shown, a section each.
+
+### Fixed
+- An AI chat opened did not stand at its end: it was scrolled there, then the buttons at its top came (New chat, Chats, Terminal) and its title took two lines, so the list was made lower and the last of it was cut off. It now stays at its end whenever the list is made lower, unless it was scrolled up to read.
+
 ## [1.6.53] - 2026-12-22
 
 ### Fixed

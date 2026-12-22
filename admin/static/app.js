@@ -14644,6 +14644,134 @@ $("#umbraco-filter").addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyUmbracoFilter(); }
 });
 $("#umbraco-filter-clear").onclick = () => { $("#umbraco-filter").value = ""; applyUmbracoFilter(); $("#umbraco-filter").focus(); };
+// ---- Settings, AI chats: every chat kept on each server, of every user, by its site, to be deleted so none lies there
+// taking room: the one a site's window shows and its earlier ones, and Solution AI's
+function applyAiChatsFilter() {
+	applySitesFilter($("#server-aichats-list"), $("#aichats-filter").value, "aichats-filter-none");
+}
+// Chats deleted on their server, after a confirmation that says how many and what goes with them
+async function deleteAiChats(server, chats, title) {
+	const running = chats.filter((chat) => chat.busy).length;
+	const message = `Harbor's copy, Claude's own and their images are deleted, as Delete chat does in the window${running ? `. ${countOf(running, "chat")} still answering ${running === 1 ? "is" : "are"} stopped first` : ""}. They cannot be opened again.`;
+	if (!(await ask({ title, message, input: false, danger: true, ok: chats.length === 1 ? "Delete chat" : "Delete chats" }))) return;
+	const done = await api(viaPath(server, "/api/ai/kept"), { method: "DELETE", json: { chats: chats.map((chat) => ({ uid: chat.uid, ref: chat.ref })) } });
+	toast(done.deleted === 1 ? "The chat is deleted." : `${done.deleted} chats are deleted.`, "ok");
+	if (serverTabOpen("aichats")) await keepingScroll($("#server-aichats-list"), () => openAiChatsSettings());
+}
+// A chat of Settings, AI chats opened: one's own in its window, to go on with (an earlier one put in the window's place
+// first, as the window's Chats does); another user's only read, in the same window with nothing to write in. The list
+// is read again when the window closes
+async function openKeptChat(server, chat) {
+	if (!chat.mine) {
+		const data = await api(viaPath(server, `/api/ai/kept?uid=${encodeURIComponent(chat.uid)}&ref=${encodeURIComponent(chat.ref)}`));
+		aiOpenReadOnly(server, chat, data.events || []);
+	} else {
+		if (chat.earlier) await api(viaPath(server, "/api/ai/kept"), { json: { uid: chat.uid, ref: chat.ref } });
+		if (chat.solution) openAiTop(server);
+		else {
+			const main = `/var/www/${chat.site}`;
+			const site = listedSite(chat.site, server) || { name: chat.site, kind: "", environments: [] };
+			const env = (site.environments || []).find((item) => (item.path || main) === chat.folder) || site.environments?.find((item) => !isTarget(item)) || { key: "main" };
+			openAi(site, { ...env, path: chat.folder === main ? "" : chat.folder }, server);
+		}
+	}
+	aiDialog.addEventListener("close", () => { if (serverTabOpen("aichats")) run(() => keepingScroll($("#server-aichats-list"), () => openAiChatsSettings())); }, { once: true });
+}
+// Another user's chat, as its window shows it, read only: no field, no buttons but Close
+function aiOpenReadOnly(server, chat, events) {
+	aiChat = { readonly: true, uid: chat.uid, site: chat.site, env: { key: "main" }, path: "", server, top: false, busy: false, after: 0, follow: true };
+	aiDialog.classList.remove("signin");
+	$("#ai-signin").hidden = $("#ai-picker").hidden = true;
+	$(".ai-compose").hidden = true;
+	const list = $("#ai-messages");
+	list.hidden = false;
+	list.replaceChildren(...events.map(aiEvent).filter(Boolean));
+	if (!list.childElementCount) list.append(el("div", { className: "ai-empty" }, el("span", { className: "ai-empty-icon" }, svgIcon("sparkle")), el("strong", { textContent: "Nothing was said in it" })));
+	$("#ai-title").textContent = `${chat.user || "A user"}'s chat: ${chat.solution ? "Solution AI" : chat.site}`;
+	$("#ai-status").textContent = `Read only: it is ${chat.user || "another user"}'s · ${formatDate(chat.at * 1000)}`;
+	$("#ai-head-tools").replaceChildren();
+	$("#ai-actions").replaceChildren(el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })));
+	aiDialog.sendButton = null;
+	aiDialog.showModal();
+	list.scrollTop = list.scrollHeight;
+}
+async function openAiChatsSettings(server = "", list = $("#server-aichats-list"), section = false) {
+	if (!server && !section && masterSettings()) {
+		const parts = await openOnMembers(list, "#aichats-count", (name, into) => openAiChatsSettings(name, into, true), true);
+		const many = parts.reduce((all, part) => all + (Number(part.dataset.count) || 0), 0) > 2;
+		$("#aichats-filter-box").hidden = !many;
+		if (!many) $("#aichats-filter").value = "";
+		applyAiChatsFilter();
+		return;
+	}
+	list.setAttribute("aria-busy", "true");
+	if (!list.childElementCount && !section) list.replaceChildren(loadingState("Reading the chats…"));
+	try {
+		const [data] = await Promise.all([api(viaPath(server, "/api/ai/kept")), sitesRead(server)]);
+		const chats = data.chats || [];
+		// By its site (Solution AI's together): the newest first, as the chats are
+		const groups = new Map();
+		for (const chat of chats) {
+			const key = chat.solution ? "" : chat.site;
+			if (!groups.has(key)) groups.set(key, []);
+			groups.get(key).push(chat);
+		}
+		list.dataset.count = String(chats.length);
+		list.dataset.sites = JSON.stringify([...groups.keys()].filter((name) => name && listedSite(name, server)));
+		if (!server && !section) $("#aichats-count").textContent = chats.length ? String(chats.length) : "";
+		const size = (items) => bytesText(items.reduce((sum, chat) => sum + (chat.size || 0), 0));
+		const row = (chat) => {
+			// Another folder than the site's own: an environment of it, said by its folder
+			const folder = chat.site && chat.folder && chat.folder !== `/var/www/${chat.site}` ? chat.folder : "";
+			const meta = [chat.user || "A user no longer here", countOf(chat.asked, "question"), bytesText(chat.size), formatDate(chat.at * 1000)];
+			return el("li", { className: "aichat-row" },
+				el("span", { className: "aichat-icon" + (chat.earlier ? " earlier" : "") , title: chat.earlier ? "An earlier chat: New chat put it away" : "The chat its window shows" }, svgIcon(chat.earlier ? "history" : "sparkle")),
+				el("span", { className: "aichat-text" },
+					el("strong", { className: "aichat-title", textContent: chat.title, title: chat.title }),
+					el("small", { textContent: meta.join(" · ") }),
+					...(folder ? [el("small", { className: "aichat-folder", textContent: folder, title: folder })] : [])),
+				...(chat.busy ? [el("span", { className: "badge aichat-busy", textContent: "Answering" })] : []),
+				el("span", { className: "aichat-actions" },
+					Object.assign(tonedButton("Open", chat.mine ? "sparkle" : "eye", "blue", () => run(() => openKeptChat(server, chat))),
+						{ title: chat.mine ? "Open it in its window, to go on with it" : `Read it: it is ${chat.user || "another user"}'s, so it is only shown` }),
+					tonedButton("Delete", "trash", "red", () => run(() => deleteAiChats(server, [chat], `Delete the chat "${chat.title}"?`)))));
+		};
+		const group = ([name, items]) => {
+			const site = name ? listedSite(name, server) : null;
+			const label = name || "Solution AI";
+			const users = [...new Set(items.map((chat) => chat.user).filter(Boolean))];
+			const node = el("li", { className: "convert-group aichat-group" + (site ? " kind-" + site.kind : "") },
+				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon(name ? "globe" : "sparkle")),
+					// A site that is gone: its name alone, not a way to it
+					site ? el("button", { type: "button", className: "usage-open convert-site-link", textContent: label, title: `Open ${label}`, onclick: () => go(siteLink(site.name)) })
+						: el("strong", { className: "convert-site-link", textContent: label, title: name && !site ? `${name} is not a site here any longer` : "" }),
+					el("small", { className: "aichat-total", textContent: `${countOf(items.length, "chat")} · ${size(items)}` }),
+					el("span", { className: "export-site-action" }, tonedButton(items.length === 1 ? "Delete" : "Delete all", "trash", "red",
+						() => run(() => deleteAiChats(server, items, items.length === 1 ? `Delete the chat "${items[0].title}"?` : `Delete the ${items.length} chats of ${label}?`))))),
+				el("ul", { className: "aichat-rows" }, ...items.map(row)));
+			node.dataset.search = [label, ...users, ...items.flatMap((chat) => [chat.title, chat.folder])].filter(Boolean).join(" ").toLowerCase();
+			return node;
+		};
+		const all = [...groups.entries()];
+		list.replaceChildren(el("section", { className: "tool-card tool-card-wide tone-blue convert-card" },
+			el("div", { className: "tool-head" }, el("span", { className: "tool-icon" }, svgIcon("sparkle")),
+				el("div", { className: "tool-title" }, el("strong", { textContent: "Chats" }),
+					el("small", { textContent: chats.length ? `${countOf(chats.length, "chat")} kept, ${size(chats)} with Claude's own copies and their images` : "What each user asked Claude on the sites here" }))),
+			all.length ? el("ul", { className: "convert-groups" }, ...all.map(group)) : el("p", { className: "tool-text", textContent: "No chat is kept here." })));
+		if (section) applyAiChatsFilter();
+		if (server || section) return;
+		$("#aichats-filter-box").hidden = all.length <= 2;
+		if (all.length <= 2) $("#aichats-filter").value = "";
+		applyAiChatsFilter();
+	} finally {
+		list.removeAttribute("aria-busy");
+	}
+}
+$("#aichats-filter").addEventListener("input", applyAiChatsFilter);
+$("#aichats-filter").addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyAiChatsFilter(); }
+});
+$("#aichats-filter-clear").onclick = () => { $("#aichats-filter").value = ""; applyAiChatsFilter(); $("#aichats-filter").focus(); };
 // As Convert DB's filter: every word typed is in the site's name, kind, environments or exports
 function applyExportFilter() {
 	applySitesFilter($("#server-export-list"), $("#export-filter").value, "export-filter-none");
@@ -25115,7 +25243,7 @@ $("#audit-clear").onclick = () => run(async () => {
 // Each tool is a part of its own in the side menu; they share one pane, drawn from one look at the server
 // SSH and Samba are one part, Access: how the server itself is reached
 const TOOL_TABS = ["sql", "dotnet", "node", "access"];
-const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu", "packages"];
+const SERVER_TABS = [...TOOL_TABS, "apache", "jobs", "convert", "export", "changes", "umbraco", "aichats", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu", "packages"];
 const TOOL_OF_CARD = { "Microsoft SQL Server": "sql", "Microsoft SQL Server tools": "sql", "sa password": "sql", PostgreSQL: "sql", "PostgreSQL tools": "sql", "postgres password": "sql", Backups: "sql", "Node.js": "node", SSH: "access", Samba: "access" };
 // Settings opens on General: what most often is looked for
 let serverTab = "settings";
@@ -25126,7 +25254,7 @@ let toolsDrawn = false;
 // templates): not a member's tab, so a member chosen there opens on General
 // The network too: the master's is its members'. Servers too: each member's card there has what a member's own Servers
 // had (Roll back…), and servers are added on the master
-const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "umbraco", "dns", "mail", "menu", "users", "templates", "network", "servers", "packages"];
+const MASTER_WIDE_TABS = ["health", "usage", "convert", "export", "changes", "umbraco", "aichats", "dns", "mail", "menu", "users", "templates", "network", "servers", "packages"];
 // On a master: the software still installed from before it became one (.NET, Node.js, SQL Server), each a part of
 // Software until it is removed; null until read
 let masterLeftovers = null;
@@ -25167,7 +25295,7 @@ async function showServerTab(tab) {
 		$("#server-tab-" + name).setAttribute("aria-selected", String(name === tab));
 		$("#server-tab-" + name).classList.toggle("active", name === tab);
 	}
-	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "umbraco", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu", "packages"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
+	for (const pane of ["tools", "apache", "jobs", "convert", "export", "changes", "umbraco", "aichats", "settings", "dns", "mail", "notifications", "health", "servers", "network", "users", "templates", "usage", "windows", "updates", "menu", "packages"]) $("#server-pane-" + pane).hidden = pane !== paneOf(tab);
 	// The admin site's page, when it was open here, is not
 	$("#server-pane-admin").hidden = true;
 	$("#server-tab-admin").classList.remove("active");
@@ -25181,10 +25309,10 @@ async function showServerTab(tab) {
 		// Another tool is shown from what was read already; Refresh, or coming from another part, reads again
 		if (toolsDrawn && before === "tools") return;
 	}
-	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, umbraco: openUmbracoSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings, packages: openPackages }[paneOf(tab)]);
+	await run({ tools: openServerTools, jobs: openCrontab, convert: openConvertSettings, export: openExportSettings, changes: openChangesSettings, umbraco: openUmbracoSettings, aichats: openAiChatsSettings, servers: openServers, network: openNetwork, dns: openDnsSettings, mail: openMailSettings, users: openUsers, templates: openUsers, usage: openUsageSettings, settings: openServerSettings, notifications: openNotifications, health: openHealth, menu: openMenuSettings, apache: openApacheSettings, windows: openWindowsSettings, updates: openUpdatesSettings, packages: openPackages }[paneOf(tab)]);
 	// Users, Templates, Convert, Export, Changes, Umbraco access, Usage, Health and Packages: the filter has the focus, where there is enough for one
 	// (opened from the menu only, never when a list is drawn again after a task)
-	const filterOf = { users: "people", templates: "templates", convert: "convert", export: "export", changes: "changes", umbraco: "umbraco", usage: "usage", health: "health", packages: "packages" }[tab];
+	const filterOf = { users: "people", templates: "templates", convert: "convert", export: "export", changes: "changes", umbraco: "umbraco", aichats: "aichats", usage: "usage", health: "health", packages: "packages" }[tab];
 	// Usage shows its filter when its list has changed (a frame later): told now, so it is there to be given the focus
 	if (tab === "usage") applyUsageFilter();
 	if (filterOf && !$(`#${filterOf}-filter-box`).hidden && !document.querySelector("dialog[open]")) $(`#${filterOf}-filter`).focus({ preventScroll: true });
@@ -27495,6 +27623,9 @@ function aiFollow() {
 }
 $("#ai-messages").addEventListener("scroll", (event) => { if (aiChat) aiChat.follow = aiAtEnd(event.currentTarget); });
 $("#ai-messages").addEventListener("load", aiFollow, true);
+// The list made lower after it was scrolled to its end (the head's New chat, Chats and Terminal come once the chat is
+// read, and its title then takes two lines; the field below grows): kept at its end, else what came last is cut off
+new ResizeObserver(aiFollow).observe($("#ai-messages"));
 function aiShow(chat, events) {
 	const list = $("#ai-messages");
 	for (const event of events) {
@@ -27580,9 +27711,9 @@ function openAi(site, env, server = "") {
 }
 // Solution AI: Claude over every site (on a master, its members' too), with Harbor's own actions (harbor-ai): check
 // and update packages, publish, clear logs, as the buttons do, each shown under Processes
-function openAiTop() {
-	const server = headerServer();
-	const chat = { top: true, site: "", env: null, path: "", label: server || currentUser.server_me || "this server", server, reopen: openAiTop };
+// On the server chosen in the header, or the one given (Settings, AI chats: a chat of one's own there)
+function openAiTop(server = headerServer()) {
+	const chat = { top: true, site: "", env: null, path: "", label: server || currentUser.server_me || "this server", server, reopen: () => openAiTop(server) };
 	aiOpen(chat, `Solution AI: ${chat.label}`, "Ask Claude about all your sites",
 		"Check for package updates, update them and publish all, clear logs, compare sites: Claude uses Harbor's own actions, and asks before it publishes.");
 }
@@ -27634,7 +27765,8 @@ function aiDrawRefs(chat) {
 	box.replaceChildren(...(chat.refs || []).map((ref, index) => aiRefChip(ref, () => { chat.refs.splice(index, 1); aiDrawRefs(chat); })));
 }
 // An image of the chat's, from the server its chat is on
-const aiImageUrl = (image) => viaPath(aiChat?.server || "", `/api/ai/image?image=${encodeURIComponent(image)}`);
+const aiImageUrl = (image) => aiChat?.readonly ? viaPath(aiChat.server || "", `/api/ai/kept?uid=${encodeURIComponent(aiChat.uid)}&image=${encodeURIComponent(image)}`)
+	: viaPath(aiChat?.server || "", `/api/ai/image?image=${encodeURIComponent(image)}`);
 // Images pasted or dropped in: each kept on the server once, the message holding only its name (no image in the history)
 async function aiAddImages(chat, files) {
 	const images = [...files].filter((file) => file.type.startsWith("image/"));
@@ -27786,18 +27918,18 @@ async function aiColorize(view, path, text) {
 	if (lines.length < rows.length) return;
 	rows.forEach((row, index) => { row.lastChild.innerHTML = lines[index] || " "; });
 }
-$("#ai-input").addEventListener("input", () => aiChat && aiDraw(aiChat));
-$("#btn-ai-top").onclick = () => run(openAiTop);
+$("#ai-input").addEventListener("input", () => aiChat && !aiChat.readonly && aiDraw(aiChat));
+$("#btn-ai-top").onclick = () => run(() => openAiTop());
 // An image from the clipboard (a screenshot) goes with the message; text is pasted as it always is
 $("#ai-input").addEventListener("paste", (event) => {
 	const files = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith("image/"));
-	if (!files.length || !aiChat) return;
+	if (!files.length || !aiChat || aiChat.readonly) return;
 	event.preventDefault();
 	run(() => aiAddImages(aiChat, files));
 });
 // Images dragged onto the window: it says so while they are over it
 aiDialog.addEventListener("dragover", (event) => {
-	if (!aiChat || !event.dataTransfer?.types.includes("Files")) return;
+	if (!aiChat || aiChat.readonly || !event.dataTransfer?.types.includes("Files")) return;
 	event.preventDefault();
 	// Nothing to add it to before Claude is signed in
 	event.dataTransfer.dropEffect = aiDialog.classList.contains("signin") ? "none" : "copy";
@@ -27809,7 +27941,7 @@ aiDialog.addEventListener("dragleave", (event) => {
 });
 aiDialog.addEventListener("drop", (event) => {
 	aiDialog.classList.remove("drop-over");
-	if (!aiChat || !event.dataTransfer?.files.length) return;
+	if (!aiChat || aiChat.readonly || !event.dataTransfer?.files.length) return;
 	event.preventDefault();
 	if (aiDialog.classList.contains("signin")) return;
 	run(() => aiAddImages(aiChat, event.dataTransfer.files));

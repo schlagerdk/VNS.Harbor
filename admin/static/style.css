@@ -3951,8 +3951,31 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .preview-image:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; background: #000; cursor: zoom-out; }
 
 /* Settings, Convert: a site with its environments under it, each with its database, what it kept, and Convert… */
-#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list { grid-template-columns: minmax(0, 1fr); }
-#server-convert-list > .tool-card, #server-export-list > .tool-card, #server-changes-list > .tool-card, #server-umbraco-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
+#server-convert-list, #server-export-list, #server-changes-list, #server-umbraco-list, #server-aichats-list { grid-template-columns: minmax(0, 1fr); }
+#server-convert-list > .tool-card, #server-export-list > .tool-card, #server-changes-list > .tool-card, #server-umbraco-list > .tool-card, #server-aichats-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
+/* AI chats: a site's chats in a well under its name, each with what was first asked, whose, how much and when, and Delete */
+.aichat-group .aichat-total { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.aichat-group:not([class*="kind-"]) { --k: var(--blue); }
+.aichat-rows { display: grid; gap: 0; margin: 0 -6px 2px; padding: 4px 6px; list-style: none; border-radius: 10px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 1px 0 rgba(0, 0, 0, .25); }
+.aichat-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 12px; border-radius: 9px; font-size: 12.5px; }
+.aichat-row + .aichat-row { border-top: 1px solid rgba(255, 255, 255, .05); }
+.aichat-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, transparent); }
+.aichat-icon.earlier { color: var(--muted); background: rgba(255, 255, 255, .06); }
+.aichat-icon .ico { width: 14px; height: 14px; margin: 0; }
+.aichat-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 3px; min-width: 0; }
+.aichat-text > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aichat-title { color: var(--text); font-weight: 600; }
+.aichat-text small { color: var(--muted); font-size: 11.5px; }
+.aichat-folder { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.badge.aichat-busy { flex: none; color: var(--blue); background: color-mix(in srgb, var(--blue) 16%, transparent); }
+.aichat-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+	.aichat-row { flex-wrap: wrap; }
+	.aichat-text { flex-basis: calc(100% - 38px); }
+	.aichat-actions { flex: 1 1 100%; }
+	.aichat-actions > button { flex: 1; justify-content: center; }
+	.aichat-group .aichat-total { white-space: normal; }
+}
 /* Export Site's rows have Convert DB's first columns: the folder, the environment, the database and what it is */
 #server-export-list .convert-entry { grid-template-columns: minmax(160px, 1fr) 172px 172px minmax(0, 1.6fr); }
 /* Changes: its state and size are short, its name and its buttons are not */
@@ -5174,7 +5197,7 @@ body.on-member #server-group-users,
 /* Nor what the master shows of every member at once (Health, Usage, Convert DB, Export Site): a member's Settings have
    only what is its own, and what it may override (Notifications) */
 body.on-member #server-tab-network, body.on-member #server-tab-packages,
-body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export, body.on-member #server-tab-changes, body.on-member #server-tab-umbraco,
+body.on-member #server-tab-health, body.on-member #server-tab-usage, body.on-member #server-tab-convert, body.on-member #server-tab-export, body.on-member #server-tab-changes, body.on-member #server-tab-umbraco, body.on-member #server-tab-aichats,
 body.on-member #server-group-sites,
 body.on-member #server-tab-servers { display: none; }
 /* The heading too, unless Windows (a member's imports) stands under it */
