@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.52] - Unreleased
+## [1.6.52] - 2026-12-22
 
 ### Added
 - Export Site: Include DNS records. When a site's domains have their DNS where Harbor keeps it (Cloudflare or Simply.com), each domain's records go in the zip as a zone file in dns/, as DNS's own Export makes it, to import at the new provider; the README says how. The card says which domains and where they are, and cannot be chosen when Harbor keeps none of them. It is read on the server with the DNS accounts (the master) for a site on any of its members.
