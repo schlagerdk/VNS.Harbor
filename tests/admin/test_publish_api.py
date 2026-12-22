@@ -151,11 +151,23 @@ class LoginCsrfTests(unittest.TestCase):
         app.add_url_rule("/forgot", "forgot", lambda: "link mailed", methods=["GET", "POST"])
         app.add_url_rule("/reset", "reset", lambda: "password set", methods=["GET", "POST"])
         app.add_url_rule("/api/sites", "sites", lambda: "sites", methods=["POST"])
+        app.add_url_rule("/login/passkey/options", "passkey_options", lambda: "options", methods=["POST"])
+        app.add_url_rule("/login/passkey", "passkey", lambda: "passkey signed in", methods=["POST"])
+        app.add_url_rule("/login/second", "second", lambda: "second step", methods=["POST"])
         self.client = app.test_client()
 
     def test_a_stale_sign_in_page_from_this_site_signs_in(self):
         sent = self.client.post("/login", data={"csrf": "old"}, headers={"Sec-Fetch-Site": "same-origin"})
         self.assertEqual(sent.get_data(as_text=True), "signed in")
+
+    def test_a_passkey_from_a_stale_sign_in_page_of_this_site_signs_in(self):
+        """It said the sign-in page had expired and asked for a reload: the page's passkey call had an old token"""
+        for path, said in (("/login/passkey/options", "options"), ("/login/passkey", "passkey signed in")):
+            sent = self.client.post(path, json={}, headers={"X-CSRF-Token": "old", "Sec-Fetch-Site": "same-origin"})
+            self.assertEqual(sent.get_data(as_text=True), said)
+        # From elsewhere, or the second step without the session it was given: the sign-in starts again
+        self.assertEqual(self.client.post("/login/passkey", json={}, headers={"X-CSRF-Token": "old", "Sec-Fetch-Site": "cross-site"}).status_code, 401)
+        self.assertEqual(self.client.post("/login/second", data={"csrf": "old"}, headers={"Sec-Fetch-Site": "same-origin"}).get_data(as_text=True), "redirect /login")
 
     def test_a_sign_in_from_another_site_gets_a_fresh_page(self):
         for site in ("cross-site", "same-site", None):

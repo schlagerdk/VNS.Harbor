@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.56] - 2026-12-22
+
+### Changed
+- The AI window: a phone has Add… with A file… and An image… as a computer has, not Add an image… alone. In a file, a tap marks a line and the next tap marks the lines to it (drawing over them scrolls there).
+- The AI window: while Claude works, Stop stands where Send does, in its place. A message is not queued, so Send was shown beside Stop without it being of any use.
+- A site's page on a phone: its size, Expiry… and Lock site start from the left on the lines below the title, not pushed right with a gap before them; an environment's blocking badge says it short there (Blocks 7 regions · 2 exceptions, the exceptions named in full on a computer), with its shield by its first line when it still takes two.
+
+### Fixed
+- Signing in with a passkey from a sign-in page left open (or one from before a sign-in in another tab) said the sign-in page had expired and asked for it to be reloaded. A passkey needs nothing of the session the page had, so it now signs in, as the page's own form already did.
+
 ## [1.6.55] - 2026-12-22
 
 ### Changed

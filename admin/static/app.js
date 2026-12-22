@@ -4998,8 +4998,12 @@ function envPanel(site, env) {
 		const except = only ? [] : [counted.exempt && `${counted.exempt} countr${counted.exempt === 1 ? "y" : "ies"}`,
 			counted.allow && `${counted.allow} address${counted.allow === 1 ? "" : "es"}`].filter(Boolean);
 		const text = only ? `Allows only ${counted.only} address${counted.only === 1 ? "" : "es"}` : `Blocks ${parts.join(" · ")}${except.length ? ` except ${except.join(" · ")}` : ""}`;
+		// On a phone what is let in all the same is counted, not named, so it stays on one line
+		const exceptions = (counted.exempt || 0) + (counted.allow || 0);
+		const short = only ? text : `Blocks ${parts.join(" · ")}${exceptions ? ` · ${exceptions} exception${exceptions === 1 ? "" : "s"}` : ""}`;
 		if (only || parts.length) heading.append(el("span", { className: "badge env-blocking", title: only ? "Reached from these addresses only"
-			: `Kept out: ${parts.join(", ")}${except.length ? `; let in all the same: ${except.join(", ")}` : ""}` }, svgIcon("shield"), text));
+			: `Kept out: ${parts.join(", ")}${except.length ? `; let in all the same: ${except.join(", ")}` : ""}` }, svgIcon("shield"),
+			el("span", { className: "env-blocking-long", textContent: text }), el("span", { className: "env-blocking-short", textContent: short })));
 	}
 	if (missing) heading.append(el("span", { className: "badge env-missing", textContent: "Not found on server" }));
 	const pending = publishBadge(env);
@@ -27520,17 +27524,18 @@ function aiDraw(chat) {
 		chat.focusInput = false;
 		input.focus();
 	}
-	const send = tonedButton("Send", "send", "green", () => run(() => aiSend(chat)));
+	// Send, or Stop in its place while Claude works: a message is not queued, so only one of them can be used at a time
+	const send = chat.busy ? tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat)))
+		: tonedButton("Send", "send", "green", () => run(() => aiSend(chat)));
 	send.classList.add("primary");
-	send.disabled = !ready || chat.busy || !input.value.trim();
+	if (!chat.busy) send.disabled = !ready || !input.value.trim();
 	// Add a file… or an image: its own buttons while it is open (aiPickerActions), not the chat's
 	if ($("#ai-picker").hidden) {
 		$("#ai-actions").replaceChildren(
 			el("li", { className: "cancel-action" }, el("button", { type: "button", className: "cancel-link", textContent: "Close", onclick: () => aiDialog.close() })),
 			...(ready ? [el("li", {}, aiAddMenu(chat))] : []),
-			...(chat.busy ? [el("li", {}, tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat))))] : []),
 			el("li", {}, send));
-		aiDialog.sendButton = ready ? send : null;
+		aiDialog.sendButton = ready && !chat.busy ? send : null;
 	}
 	aiDrawHead(chat);
 }
@@ -27814,11 +27819,9 @@ function aiChooseImages(chat) {
 	aiImageInput.click();
 }
 // Add a file…: the site's folders (Solution AI: every site's), as Files shows them, in the chat's own window
-// Add…: a file of the site (its lines, or the whole of it) or an image, one button with a menu. A phone has the image
-// alone: a file's lines are pointed at with a pointer, and there is no room for them there
+// Add…: a file of the site (its lines, or the whole of it) or an image, one button with a menu, also on a phone
 function aiAddMenu(chat) {
-	const image = tonedButton(phoneWidth.matches ? "Add an image…" : "An image…", "image", "green", () => aiChooseImages(chat));
-	if (phoneWidth.matches) return image;
+	const image = tonedButton("An image…", "image", "green", () => aiChooseImages(chat));
 	const file = tonedButton("A file…", "file", "blue", () => run(() => aiPickFolder(chat, chat.top ? "" : chat.path || chat.site)));
 	const menu = moreMenu([file, image]);
 	menu.classList.add("ai-add");
@@ -27889,7 +27892,7 @@ async function aiPickFolder(chat, path) {
 			...(rows.length ? rows : [el("p", { className: "muted ai-pick-none", textContent: "No files here that can be read as text." })])));
 }
 // A file shown by its lines: the lines to talk about marked with the pointer (pressed and drawn over, or a line, then
-// Shift and another), or the whole file
+// Shift and another), on a touch screen by tapping a line and then another (drawing there scrolls), or the whole file
 async function aiPickFile(chat, path) {
 	$("#ai-picker").dataset.view = "file";
 	aiPickerShow(aiPickerHead(chat, path), loadingState("Opening the file…"));
@@ -27897,6 +27900,7 @@ async function aiPickFile(chat, path) {
 	if (aiChat !== chat) return;
 	const lines = data.content.replace(/\n$/, "").split("\n");
 	let from = 0, to = 0, anchor = 0, drawing = false;
+	const touch = matchMedia("(pointer: coarse)").matches;
 	const add = tonedButton("Add the lines", "plus", "green", () => {
 		chat.refs.push({ path, from, to, excerpt: lines.slice(from - 1, to).join("\n") });
 		aiDrawRefs(chat);
@@ -27929,6 +27933,8 @@ async function aiPickFile(chat, path) {
 		const row = event.target.closest(".ai-line");
 		if (!row || event.button !== 0) return;
 		event.preventDefault();
+		// A tap: one line marked, the next tap marks to it; with lines marked, a tap starts again
+		if (touch) return choose(+row.dataset.line, from > 0 && from === to);
 		drawing = true;
 		choose(+row.dataset.line, event.shiftKey);
 	});
@@ -27937,7 +27943,8 @@ async function aiPickFile(chat, path) {
 		if (drawing && row) choose(+row.dataset.line, true);
 	});
 	window.addEventListener("mouseup", () => { drawing = false; }, { once: false });
-	aiPickerShow(aiPickerHead(chat, path), el("p", { className: "ai-file-hint", textContent: "Mark the lines to talk about: press on a line and draw, or Shift and click another." }), view);
+	aiPickerShow(aiPickerHead(chat, path), el("p", { className: "ai-file-hint", textContent: touch ? "Mark the lines to talk about: tap the first line, then the last."
+		: "Mark the lines to talk about: press on a line and draw, or Shift and click another." }), view);
 	aiPickerActions(add, whole);
 	aiColorize(view, path, data.content.replace(/\n$/, ""));
 }

@@ -392,7 +392,7 @@ function openTerminal(id) {
 					names["ai_refs"]([{"image": given}])
 
 	def test_one_add_and_the_lines_only_once_marked_without_moving_anything(self):
-		"""Add a file… and Add an image… are one Add… with a menu (a file first, the image alone on a phone). In a file Add
+		"""Add a file… and Add an image… are one Add… with a menu (a file first, also on a phone). In a file Add
 		the lines and Add the whole file stand where Send does, so the path above keeps its room, and Add the lines keeps
 		its own room until lines are marked (1.6.55)"""
 		source = (APP.parent / "static/app.js").read_text()
@@ -401,7 +401,7 @@ function openTerminal(id) {
 		self.assertNotIn('"Add a file…"', draw)
 		menu = source[source.index("function aiAddMenu(chat) {"):source.index("function aiPickerShow(")]
 		self.assertIn("moreMenu([file, image])", menu)
-		self.assertIn("if (phoneWidth.matches) return image;", menu)
+		self.assertNotIn("phoneWidth", menu)
 		pick = source[source.index("async function aiPickFile(chat, path) {"):]
 		pick = pick[:pick.index("\n}\n")]
 		self.assertIn("aiPickerShow(aiPickerHead(chat, path), ", pick)
@@ -413,11 +413,28 @@ function openTerminal(id) {
 		self.assertIn("if (aiChat) aiDraw(aiChat);", close[:close.index("\n}\n")])
 		self.assertIn('if ($("#ai-picker").hidden) {', draw)
 
+	def test_stop_stands_in_place_of_send_while_claude_works(self):
+		"""A message is not queued: while Claude works Send was shown disabled beside Stop. Now Stop is in its place, and
+		Enter sends nothing then (1.6.56)"""
+		source = (APP.parent / "static/app.js").read_text()
+		draw = source[source.index("function aiDraw(chat) {"):source.index("function aiDrawHead(chat) {")]
+		self.assertIn('const send = chat.busy ? tonedButton("Stop", "stop", "red", () => run(() => aiStop(chat)))', draw)
+		self.assertEqual(draw.count('tonedButton("Stop"'), 1)
+		self.assertIn("aiDialog.sendButton = ready && !chat.busy ? send : null;", draw)
+
+	def test_lines_of_a_file_are_marked_by_taps_on_a_touch_screen(self):
+		"""A phone gets Add a file… too: a tap marks a line, the next tap marks to it (1.6.56)"""
+		source = (APP.parent / "static/app.js").read_text()
+		pick = source[source.index("async function aiPickFile(chat, path) {"):]
+		pick = pick[:pick.index("\n}\n")]
+		self.assertIn('const touch = matchMedia("(pointer: coarse)").matches;', pick)
+		self.assertIn("if (touch) return choose(+row.dataset.line, from > 0 && from === to);", pick)
+
 	@unittest.skipUnless(__import__("shutil").which("node"), "Needs node")
 	def test_images_are_chosen_from_the_computer_also_on_a_phone(self):
 		"""Harbor AI in Umbraco could choose images, the chat in Harbor only take them pasted or dropped"""
 		source = (APP.parent / "static/app.js").read_text()
-		self.assertIn('tonedButton(phoneWidth.matches ? "Add an image…" : "An image…", "image", "green", () => aiChooseImages(chat))', source)
+		self.assertIn('tonedButton("An image…", "image", "green", () => aiChooseImages(chat))', source)
 		choose = source[source.index("const aiImageInput = "):source.index("// Add a file…: the site's folders (Solution AI")]
 		script = """
 const el = (tag, options) => ({ ...options, click() { this.clicks = (this.clicks || 0) + 1; } });

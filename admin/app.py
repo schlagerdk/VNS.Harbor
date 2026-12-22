@@ -4465,6 +4465,11 @@ def protect():
                 if request.headers.get("Sec-Fetch-Site") != "same-origin":
                     session.clear()
                     return render_template("login.html", csrf=csrf_token(), error="The sign-in page had expired. Sign in again.", **sign_in_page()), 400
+            elif request.path in ("/login/passkey/options", "/login/passkey") and request.headers.get("Sec-Fetch-Site") == "same-origin":
+                # A passkey asked for from a sign-in page left open (or one from before a sign-in in another tab): it
+                # needs nothing of the session it had (the challenge is made by the call before it), so it goes on, as
+                # the page's own form does, instead of asking for the page to be reloaded
+                pass
             elif request.path.startswith("/login/"):
                 # The second step's page (or a passkey's call from a sign-in page) left open past its session: the
                 # sign-in starts again; never a step given without the password before it in the same session

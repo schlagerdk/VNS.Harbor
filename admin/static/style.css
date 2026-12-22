@@ -327,6 +327,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .badge.env-missing { background: rgba(248, 81, 73, .18); color: #f85149; }
 .badge.env-blocking { display: inline-flex; align-items: center; gap: 4px; background: rgba(248, 81, 73, .12); color: var(--red); }
 .badge.env-blocking .ico { width: 12px; height: 12px; margin: 0; }
+.badge.env-blocking .env-blocking-short { display: none; }
 .badge.publish-pending { background: rgba(210, 153, 34, .2); color: #d29922; }
 .badge.publish-unknown { display: inline-flex; align-items: center; gap: 2px; padding-inline: 6px; background: rgba(139, 148, 158, .14); color: var(--muted); }
 .badge.publish-unknown .ico { width: 12px; height: 12px; margin: 0; }
@@ -2746,6 +2747,13 @@ button.primary.danger-primary:disabled { opacity: .5; }
 	.site { padding: 14px; gap: 14px; }
 	/* The name on a line of its own, so every site's badges and Publish all stand on the line below it, however long the name */
 	.detail-title h2 { font-size: 21px; flex-basis: 100%; }
+	/* Its size, Expiry… and Lock site from the left on the lines below, not pushed right with a gap before them */
+	.detail-title .detail-title-action { margin-left: 0; }
+	/* Kept out, said short: what is let in all the same counted, not named. Over two lines all the same, its shield by the first */
+	.badge.env-blocking .env-blocking-long { display: none; }
+	.badge.env-blocking .env-blocking-short { display: inline; }
+	.badge.env-blocking { align-items: flex-start; line-height: 1.45; }
+	.badge.env-blocking .ico { margin-top: 2px; }
 	/* No files or shell on a phone: the header's group shows only while something runs, or with Solution AI */
 	#header-files, #btn-dock { display: none !important; }
 	.page-header .header-tools:not(:has(#btn-processes:not([hidden]), #btn-ai-top:not([hidden]), #btn-attention:not([hidden]))) { display: none; }
@@ -6725,7 +6733,7 @@ button.ai-pick small { flex: none; color: var(--muted); font-size: 11.5px; }
 .ai-file { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .25);
 	font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; user-select: none; cursor: pointer; }
 .ai-line { display: flex; min-width: max-content; }
-.ai-line:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); }
+@media (hover: hover) { .ai-line:hover:not(:where(:disabled, .disabled, .off)) { background: var(--hover); } }
 .ai-line.marked { background: rgba(139, 92, 246, .22); }
 .ai-line-no { position: sticky; left: 0; flex: none; width: 42px; padding: 0 8px 0 0; background: var(--panel); color: var(--muted); text-align: right; }
 .ai-line.marked .ai-line-no { background: #3a2c5e; color: var(--text); }
