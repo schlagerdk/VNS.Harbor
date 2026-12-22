@@ -3840,8 +3840,15 @@ function siteProblems(site) {
 		// Started since keep-alive last looked: not said as stopped any more (it clears it at its next run)
 		if (problem.check === "stopped" && env.state === "active") continue;
 		if (problem.check === "stopped" && restsExpired(env)) continue;
-		found.push({ env, tone: problem.check === "certificate_soon" ? "warn" : "bad", why: `${KEEP_ALIVE_WORDS[problem.check] || problem.check}: ${problem.message}`,
-			since: problem.since, check: problem.check, key: `site:${problem.server || ""}|${problem.name}|${problem.check}`, seen: String(problem.since || "") });
+		const item = { env, tone: problem.check === "certificate_soon" ? "warn" : "bad", why: `${KEEP_ALIVE_WORDS[problem.check] || problem.check}: ${problem.message}`,
+			since: problem.since, check: problem.check, key: `site:${problem.server || ""}|${problem.name}|${problem.check}`, seen: String(problem.since || "") };
+		// The same environment found by two keep-alives (its own server's, and the one it is managed from, by its
+		// address there): said once, by the latest of them, and cleared for both
+		const same = found.find((other) => other.env === env && other.check === problem.check);
+		if (!same) { found.push(item); continue; }
+		const [latest, other] = (item.since || 0) > (same.since || 0) ? [item, same] : [same, item];
+		const also = [...(same.also || []), { key: other.key, seen: other.seen }];
+		Object.assign(same, { why: latest.why, since: latest.since, key: latest.key, seen: latest.seen, also });
 	}
 	// Past a size limit (Usage): the site's, an environment's, or its user's
 	// A part past its own share is what is wrong: the site past its limit then is not said as well
@@ -3883,7 +3890,7 @@ function siteProblems(site) {
 		if (isMissingEnv(env)) found.push({ env, tone: "bad", why: `Not found on ${env.host || "its server"}`, ...state(env, "missing") });
 	}
 	// One cleared (Clear in Needs attention) is not said while it says the same
-	return found.filter((item) => !item.key || attentionDismissed[item.key] !== item.seen);
+	return found.filter((item) => !item.key || [item, ...(item.also || [])].some((one) => attentionDismissed[one.key] !== one.seen));
 }
 
 // Whether something is wrong with it, or soon is: a last day some time ahead is only told
@@ -3965,7 +3972,7 @@ function drawSiteAttention(sites, windows) {
 	const all = attentionRows(sites, windows);
 	if (!all.length) return box.replaceChildren();
 	const clear = async (cleared) => {
-		await clearAttention(cleared.filter((row) => row.key).map((row) => ({ key: row.key, seen: row.seen })));
+		await clearAttention(cleared.filter((row) => row.key).flatMap((row) => [{ key: row.key, seen: row.seen }, ...(row.also || [])]));
 		renderSites();
 	};
 	const windowsRow = (row) => {

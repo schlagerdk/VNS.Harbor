@@ -4503,9 +4503,9 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .attention-menu .site-attention-row > .site-attention-actions > button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; }
 .attention-menu .site-attention-go { display: inline-flex; align-items: center; justify-content: center; width: 18px; color: var(--muted); }
 .attention-menu .site-attention-go .ico { width: 16px; height: 16px; margin: 0; }
-.attention-menu .site-attention-row.opens:hover .site-attention-go { color: var(--text); }
+.attention-menu .site-attention-row.opens:hover:not(:where(:disabled, .disabled, .off)) .site-attention-go { color: var(--text); }
 .attention-menu .site-attention-row.opens { cursor: pointer; }
-.attention-menu .site-attention-row.opens:hover { background-color: color-mix(in srgb, var(--attention-tone) 9%, transparent); }
+.attention-menu .site-attention-row.opens:hover:not(:where(:disabled, .disabled, .off)) { background-color: color-mix(in srgb, var(--attention-tone) 9%, transparent); }
 @media (max-width: 800px) {
 	.attention-menu .site-attention-row { grid-template-columns: 10px minmax(0, 1fr); grid-template-areas: "dot site" ". env" ". why" ". since" ". actions"; }
 }

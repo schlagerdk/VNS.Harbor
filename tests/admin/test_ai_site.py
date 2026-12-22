@@ -190,7 +190,7 @@ const terminals = {}, terminalInput = {}, currentUser = {};
 const userServerOf = () => "", showDock = () => {}, markProcess = () => {}, showTaskWindow = () => {}, closeTaskWindow = () => {};
 const document = { querySelectorAll: () => [], querySelector: () => null }, requestAnimationFrame = () => {}, fitActive = () => {};
 const run = (f) => f(), updateSiteActivity = () => {}, updateTerminalState = () => {}, activate = () => {}, terminalTabs = () => [];
-const api = async () => ({ id: "one", process: false });
+const api = async () => ({ id: "one", process: false }), terminalLibraryReady = async () => {};
 const term = { dispose() {} }, tab = { remove() {} }, pane = { remove() {} };
 function openTerminal(id) {
 	const t = terminals[id] = { id, taskWindow: false };

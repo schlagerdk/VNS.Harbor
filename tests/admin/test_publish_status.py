@@ -203,7 +203,7 @@ class PublishStatusTests(unittest.TestCase):
 
     def test_badges_and_template_tracking_hooks(self):
         source = (APP / "static/app.js").read_text()
-        badge = source[source.index("function publishBadge("):source.index("function siteCard(")]
+        badge = source[source.index("function publishBadge("):source.index("\nconst maxCardEnvironments")]
         harness = """
 const assert = require("node:assert/strict");
 const el = (tag, properties) => properties;
