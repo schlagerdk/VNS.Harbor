@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.55] - Unreleased
+## [1.6.55] - 2026-12-22
 
 ### Changed
 - Settings, AI chats: deleting a chat can delete what Claude remembers of the site's folder too (its memory notes), as a choice in the confirmation where there are any; each chat says how many notes Claude keeps. A site with one chat has its own Delete alone, not Delete all beside it. Your own chats say You, not "A user no longer here". A server with no chat says so as the other empty pages do.
