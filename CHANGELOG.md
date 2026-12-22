@@ -2,6 +2,23 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.52] - Unreleased
+
+### Added
+- Export Site: Include DNS records. When a site's domains have their DNS where Harbor keeps it (Cloudflare or Simply.com), each domain's records go in the zip as a zone file in dns/, as DNS's own Export makes it, to import at the new provider; the README says how. The card says which domains and where they are, and cannot be chosen when Harbor keeps none of them. It is read on the server with the DNS accounts (the master) for a site on any of its members.
+
+### Changed
+- Expiry…: Now beside End of month and End of year, to have a site expire at once: its last day is yesterday, and the message is shown, or it is stopped, the moment it is saved (nobody is mailed of it, as whoever sets it knows). Not for a deletion, which Delete does at once.
+- Expiry… on Windows can show the message, not only remind you: past its last day, a .NET site on Windows (a listed Windows server's site, or a site's environment there) gets the page that says it has expired as app_offline.htm in its IIS folder, which IIS shows in place of the app, and it is taken away with the date moved or removed. Only Harbor's own app_offline.htm is taken away, never an update page or one put there by hand, and a publish to it puts the message back when it is done. A site of HTML files alone is still only reminded of, and on Windows nothing is stopped or deleted by its date.
+- A lock no longer holds a last day back: once a site, or environment, has one, it works as on an unlocked one (Expiry… on its page and under Needs attention changes it or takes it away, and on the day the message is shown, the site stopped or deleted), while all else of it stays locked and Locked is shown as before. A new last day is not set while it is locked, and Expiry… is not shown on a locked one without a date. Its last day is not faded with the rest of a locked site's page.
+- Needs attention is no longer a box above the sites: it is a button in the top bar, on every page, its icon in the colour of the worst of it, with a count of each kind in its own colour (one problem and four coming up are a red 1 and a blue 4), and its tooltip says what they are. Clicked, it opens a menu with the same boxes (Needs attention, Warnings, Coming up), every row in it. The box above the sites came in parts after the page (the members' sites and keep-alive, the Windows servers'), and each pushed the cards down as they were about to be clicked; the button moves nothing on the page.
+- In that menu a row has its address and badges then why and since when, with its buttons close together at its end in the middle of its height, Clear last and what changes it (Expiry…, Change limit…) before it, the words stopping short of them. A click on the row opens it, as its chevron at the end says: there is no Open button.
+
+### Fixed
+- A task started while the page had not got its terminal (xterm.js) ran on its server without a window, and the dialog said "Can't find variable: Terminal": the terminal is fetched again first, and nothing is started when it cannot be had. Its files have the admin's version in their address, so a new one is never taken from an old cache.
+- A server rebooted (also from outside Harbor, as from Proxmox) still said it asked to be rebooted, under Needs attention and on OS updates, for up to an hour: that was kept with the updates, which are read from apt's lists once an hour. It is now looked at every 5 minutes, at each sample, and a reboot asked for after an update in between is said as soon.
+- What Needs attention is read of (keep-alive here and on each member, what was cleared, the Windows servers' sites) is asked beside the sites instead of one after another after them, so it comes about a second after the page instead of three or four.
+
 ## [1.6.51] - 2026-12-22
 
 ### Changed

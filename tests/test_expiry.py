@@ -100,18 +100,42 @@ class ExpiryTests(unittest.TestCase):
 		self.assertIn("Deleted shop.example.com", (self.root / "var/www/admin.example.com/app/audit.log").read_text())
 		self.assertEqual(self.mails[-1], "deleted")
 
-	def test_a_locked_site_is_left_as_it_is(self):
+	def test_a_locked_sites_date_works_as_on_any_site(self):
+		"""Once a locked site has a last day, it works as on an unlocked one: the lock held what the date does back
+		until it was unlocked (1.6.52)"""
 		for lock in ("locked.json", "locked.prod.json"):
-			for then in ("page", "delete"):
-				self.set(-1, then)
-				(self.entry.parent / lock).write_text("{}")
-				self.assertEqual(expiry.run(self.system), 1)
-				self.assertTrue((self.root / "var/www/shop.example.com").is_dir())
-				self.assertNotIn(expiry.START, self.config.read_text())
-				self.assertIn("locked", self.kept()["error"])
-				with self.assertRaises(Stop):
-					expiry.save(self.system, "shop.example.com", day(9), "page")
+			self.set(-1, "page")
+			(self.entry.parent / lock).write_text("{}")
+			self.assertEqual(expiry.run(self.system), 0)
+			self.assertIn(expiry.START, self.config.read_text())
+			self.assertNotIn("error", self.kept())
+			expiry.clear(self.system, "shop.example.com")
+			self.assertNotIn(expiry.START, self.config.read_text())
 			(self.entry.parent / lock).unlink()
+		self.set(-1, "delete")
+		(self.entry.parent / "locked.json").write_text("{}")
+		self.assertEqual(expiry.run(self.system), 0)
+		self.assertFalse((self.root / "var/www/shop.example.com").exists())
+
+	def test_a_locked_sites_date_is_changed_and_a_new_one_not_set(self):
+		"""Expiry… was gone from a locked site, and changing its date meant unlocking it: a date it has is changed and
+		taken away on it too, with its page. A new one is not set while it is locked (1.6.52)"""
+		before = self.config.read_text()
+		(self.entry.parent).mkdir(parents=True, exist_ok=True)
+		(self.entry.parent / "locked.json").write_text("{}")
+		with self.assertRaises(Stop):
+			expiry.save(self.system, "shop.example.com", day(9), "page")
+		self.set(20)
+		expiry.save(self.system, "shop.example.com", day(9), "page", note="Send them their data")
+		self.assertEqual(self.kept()["last_day"], day(9))
+		self.set(-1)
+		expiry.run(self.system)
+		self.assertIn(expiry.START, self.config.read_text())
+		# Moved on: its page goes at once, locked or not
+		expiry.save(self.system, "shop.example.com", day(30), "page")
+		self.assertEqual(self.config.read_text(), before)
+		expiry.clear(self.system, "shop.example.com")
+		self.assertFalse(self.entry.exists())
 
 	def test_one_that_could_not_be_deleted_shows_the_page_and_is_tried_again(self):
 		self.set(-1, "delete")
@@ -127,6 +151,7 @@ class ExpiryTests(unittest.TestCase):
 		for last_day in (day(-1), "", "2027-13-40", "14.01.2027"):
 			with self.assertRaises(Stop):
 				expiry.save(self.system, "shop.example.com", last_day, "delete")
+		for last_day in (day(-2), "", "2027-13-40", "14.01.2027"):
 			with self.assertRaises(Stop):
 				expiry.save(self.system, "shop.example.com", last_day, "page")
 		self.assertFalse(self.entry.exists())
@@ -141,6 +166,18 @@ class ExpiryTests(unittest.TestCase):
 		self.entry.write_text(self.entry.read_text().replace(day(-1), "soon"))
 		expiry.run(self.system)
 		self.assertTrue((self.root / "var/www/shop.example.com").is_dir(), "a date that cannot be read")
+
+	def test_now_is_yesterday_done_at_once_and_never_a_deletion(self):
+		"""Now in the dialog: expired from the moment it is saved, its page at once and nobody mailed of it (1.6.52)"""
+		expiry.save(self.system, "shop.example.com", day(-1), "page")
+		self.assertIn(expiry.START, self.config.read_text())
+		self.assertTrue(self.kept()["shown"])
+		self.assertEqual(expiry.run(self.system), 0)
+		self.assertEqual(self.mails, [])
+		expiry.clear(self.system, "shop.example.com")
+		self.assertNotIn(expiry.START, self.config.read_text())
+		with self.assertRaises(Stop):
+			expiry.save(self.system, "shop.example.com", day(-1), "delete")
 
 	def test_a_site_put_back_after_its_deletion_is_not_deleted_again(self):
 		self.set(-1, "delete")
@@ -201,15 +238,15 @@ class ExpiryTests(unittest.TestCase):
 		expiry.save(self.system, "shop.example.com", day(-1), "stop")
 		self.assertNotIn("systemctl stop shop.example.com", ran)
 
-	def test_on_windows_it_is_only_reminded_of(self):
+	def test_on_windows_it_is_never_stopped_or_deleted(self):
 		(self.root / "var/lib/harbor/servers.json").write_text(json.dumps({"iis": {"kind": "windows", "share": "x"}, "linux": {"host": "x"}}))
 		name = "windows:iis/Old Shop"
-		for wrong in ((name, "page"), (name, "delete"), ("windows:other/Shop", "remind"), ("windows:linux/Shop", "remind"), ("windows:iis/../x", "remind"), ("windows:iis/", "remind")):
+		for wrong in ((name, "stop"), (name, "delete"), ("windows:other/Shop", "remind"), ("windows:linux/Shop", "remind"), ("windows:iis/../x", "remind"), ("windows:iis/", "remind")):
 			with self.assertRaises(Stop, msg=wrong):
 				expiry.save(self.system, wrong[0], day(5), wrong[1])
 		with mock.patch.object(expiry, "environment_ids", return_value=["iis"]), mock.patch.object(expiry, "places", return_value=[("iis", "x", "windows")]):
 			with self.assertRaises(Stop):
-				expiry.save(self.system, "shop.example.com", day(5), "page", env="iis")
+				expiry.save(self.system, "shop.example.com", day(5), "delete", env="iis")
 			expiry.save(self.system, "shop.example.com", day(5), "remind", env="iis")
 			expiry.clear(self.system, "shop.example.com", "iis")
 		expiry.save(self.system, name, day(20), "remind", note="Remember to delete it from the Windows server")
@@ -228,6 +265,32 @@ class ExpiryTests(unittest.TestCase):
 		expiry.run(self.system)
 		self.assertEqual(expiry.windows_refs(self.system), [])
 
+	def test_on_windows_the_message_is_app_offline(self):
+		"""Windows sites were only reminded of: IIS shows app_offline.htm in place of a .NET app (1.6.52)"""
+		(self.root / "var/lib/harbor/servers.json").write_text(json.dumps({"iis": {"kind": "windows", "share": "x"}}))
+		name = "windows:iis/Old Shop"
+		shown = []
+		share = mock.Mock(expired_page=lambda text: shown.append(text) or bool(text))
+		with mock.patch.object(expiry, "windows_share", return_value=share) as opened:
+			expiry.save(self.system, name, day(20), "page")
+			self.assertEqual(shown, [], "nothing before its last day")
+			expiry.run(self.system, today=TODAY + timedelta(days=21))
+			self.assertIn("This website has expired", shown[-1])
+			self.assertTrue(expiry.read(self.system, name)["shown"])
+			self.assertEqual(opened.call_args.args[1], name)
+			expiry.clear(self.system, name)
+			self.assertEqual(shown[-1], "")
+			# An environment on Windows: the message, never stopped
+			with mock.patch.object(expiry, "environment_ids", return_value=["iis"]), mock.patch.object(expiry, "places", return_value=[("iis", "x", "windows")]):
+				self.own(self.entry.with_name("expiry.iis.json"), -1)
+				expiry.run(self.system)
+				self.assertEqual(opened.call_args.args[1:], ("shop.example.com", "iis"))
+				self.assertIn("This website has expired", shown[-1])
+				expiry.clear(self.system, "shop.example.com", "iis")
+				self.assertEqual(shown[-1], "")
+				self.assertEqual(expiry.pages(self.system, "shop.example.com", True, "iis", stop=True), [])
+				self.assertEqual(shown[-1], "")
+
 	def test_databases_go_by_the_connection_as_it_is_now_and_shared_ones_stay(self):
 		connection = {"id": "one", "name": "SQL", "host": "sql.example.com", "port": 1433, "username": "sa", "password": "secret",
 		              "backup_directory": "/b", "trust_certificate": True}
@@ -245,7 +308,8 @@ class ExpiryTests(unittest.TestCase):
 		where = mock.Mock(IP="192.0.2.5")
 		self.set(-1)
 		with mock.patch.object(expiry, "places", return_value=[("main", "shop.example.com", ""), ("prod", "www.example.com", where), ("iis", "x", "windows")]), \
-				mock.patch("harbor.sites.convert._remote_run", return_value=Result(1, "", "invalid choice: 'expired-page'")) as asked:
+				mock.patch("harbor.sites.convert._remote_run", return_value=Result(1, "", "invalid choice: 'expired-page'")) as asked, \
+				mock.patch.object(expiry, "windows_page"):
 			self.assertEqual(expiry.run(self.system), 1)
 			self.assertEqual(asked.call_args.args[2], ("site", "expired-page", "www.example.com"))
 			self.assertIn("192.0.2.5", self.kept()["error"])
@@ -299,13 +363,10 @@ class ExpiryTests(unittest.TestCase):
 		expiry.clear(self.system, "shop.example.com")
 		self.assertNotIn(expiry.START, config.read_text())
 
-	def test_a_lock_stops_its_own_environment_and_not_another(self):
+	def test_a_locked_environment_is_deleted_on_its_own_last_day(self):
 		folder, _, entry = self.environment("staging", "staging.example.com")
 		self.own(entry, -1, "delete")
 		(entry.parent / "locked.staging.json").write_text("{}")
-		self.assertEqual(expiry.run(self.system), 1)
-		self.assertTrue(folder.is_dir())
-		(entry.parent / "locked.staging.json").rename(entry.parent / "locked.test.json")
 		self.assertEqual(expiry.run(self.system), 0)
 		self.assertFalse(folder.exists())
 

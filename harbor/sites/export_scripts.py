@@ -280,8 +280,9 @@ SCRIPT_TEXTS = {
 }
 
 
-def readme(site, os_name, environments, databases, framework="", built=True):
-	"""README.txt for the export: environments [(folder, environment name)], databases [file names] in databases/"""
+def readme(site, os_name, environments, databases, framework="", built=True, dns=()):
+	"""README.txt for the export: environments [(folder, environment name)], databases [file names] in databases/, dns
+	[domains] with a zone file in dns/"""
 	windows = os_name == "windows"
 	run = (lambda name: f"powershell -File scripts\\{name}.ps1") if windows else (lambda name: f"bash scripts/{name}.sh")
 	# net10.0 is .NET 10
@@ -354,6 +355,15 @@ def readme(site, os_name, environments, databases, framework="", built=True):
 		if databases:
 			lines_da.append("databases/ indeholder backup af miljøernes databaser.")
 			lines_en.append("databases/ holds backups of the environments' databases.")
+	if dns:
+		lines_da += ["", "DNS:", f"  dns/ indeholder domænernes DNS-records ({', '.join(dns)}) som zonefiler (BIND-format), som de fleste",
+		             "  DNS-udbydere kan importere (fx Cloudflare: DNS, Records, Import). Navneservere og SOA er udeladt: de er",
+		             "  den nye udbyders egne. Ret de records, der peger på den server, sitet kørte på (A og AAAA, og CNAME til",
+		             "  dens navn), til den server, det kommer til at køre på."]
+		lines_en += ["", "DNS:", f"  dns/ holds the domains' DNS records ({', '.join(dns)}) as zone files (BIND format), which most DNS",
+		             "  providers import (such as Cloudflare: DNS, Records, Import). The name servers and SOA are left out: they are",
+		             "  the new provider's. Change the records that point at the server the site ran on (A and AAAA, and CNAME to",
+		             "  its name) to the server it is to run on."]
 	lines_da += ["", "Lavet af VNS · vns.dk", "", ""]
 	lines_en += ["", "Made by VNS · vns.dk", ""]
 	text = "\n".join(lines_da + lines_en)

@@ -697,9 +697,9 @@ button.lock-toggle:hover:not(:where(:disabled, .disabled, .off)) .lock-open, but
 /* Locked, the same on a site's page (the whole site, or one environment alone) and in every list of sites: what is only
    shown is faded, and what can still be used never is: an address, a name that opens, a limit, what unfolds, the lock
    itself. So a part with something to use in it is not faded as a whole, only what stands beside it there (but for
-   the label of its line) */
-:is(:is(.env, .detail-title, #site-layout, #site-targets).is-locked, .convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row) > :not(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info), :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)), dt:has(+ dd :is(button:not(:disabled), a[href], input:not(:disabled), .lock-info))),
-:is(:is(.env, .detail-title, #site-layout, #site-targets).is-locked, .convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row) :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)) > :not(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info), :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)), dt:has(+ dd :is(button:not(:disabled), a[href], input:not(:disabled), .lock-info))) { opacity: .55; filter: saturate(.25); }
+   the label of its line). Its last day (Expiry) neither: it is set and changed on a locked site too */
+:is(:is(.env, .detail-title, #site-layout, #site-targets).is-locked, .convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row) > :not(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry), :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry)), dt:has(+ dd :is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry))),
+:is(:is(.env, .detail-title, #site-layout, #site-targets).is-locked, .convert-group.is-locked > .convert-group-head, .convert-entry.is-locked > .convert-row) :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry)) > :not(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry), :has(:is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry)), dt:has(+ dd :is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry))) { opacity: .55; filter: saturate(.25); }
 /* A locked site's card: faded and grey as set aside, all but its padlocks (the one for its globe, and Locked by its
    name), which keep their colour; a little clearer under the pointer */
 .site.is-locked { border-color: var(--line); }
@@ -2748,11 +2748,13 @@ button.primary.danger-primary:disabled { opacity: .5; }
 	.detail-title h2 { font-size: 21px; flex-basis: 100%; }
 	/* No files or shell on a phone: the header's group shows only while something runs, or with Solution AI */
 	#header-files, #btn-dock { display: none !important; }
-	.page-header .header-tools:not(:has(#btn-processes:not([hidden]), #btn-ai-top:not([hidden]))) { display: none; }
+	.page-header .header-tools:not(:has(#btn-processes:not([hidden]), #btn-ai-top:not([hidden]), #btn-attention:not([hidden]))) { display: none; }
+	/* Needs attention's menu the width of the screen, below the header, wherever its button stands */
+	.header-tools .attention-menu { position: fixed; top: 64px; left: 12px; right: 12px; width: auto; }
 	/* A server's head: its name and count on one line each, its states below them when there is no room */
 	.site-server-head { flex-wrap: wrap; row-gap: 6px; }
 	/* Solution AI: a button of the header's own size, not a small one in a frame */
-	.page-header .header-tools:not(:has(#btn-processes:not([hidden]))) { padding: 0; border: 0; background: none; }
+	.page-header .header-tools:not(:has(#btn-processes:not([hidden]), #btn-attention:not([hidden]))) { padding: 0; border: 0; background: none; }
 	.page-header .header-tools button.header-ai { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 10px; }
 	.page-header .header-tools button.header-ai .ico { width: 17px; height: 17px; }
 	.site-server-head strong, .site-server-count { white-space: nowrap; }
@@ -3078,10 +3080,10 @@ dialog label.env-choice:has(input:checked) { border-color: var(--env-tone); back
 .header-version { opacity: .75; }
 /* Shell, Files and the terminals open: one group at the top, as the sections' switch */
 .header-tools { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 10px; background: rgba(255, 255, 255, .08); }
-.header-tools button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 0; border-radius: 7px; background: transparent;
+.header-tools button:not(.attention-menu *) { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 0; border-radius: 7px; background: transparent;
 	color: rgba(255, 255, 255, .85); font-size: 13px; font-weight: 600; }
-.header-tools button:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .16); color: #fff; }
-.header-tools button .ico { width: 15px; height: 15px; margin: 0; }
+.header-tools button:not(.attention-menu *):hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .16); color: #fff; }
+.header-tools button:not(.attention-menu *) .ico { width: 15px; height: 15px; margin: 0; }
 .header-tools .count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: #fff; color: #4b3a8c; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; }
 .header-tools .count[hidden] { display: none; }
 /* Processes in the group too, while something runs: its button as the group's */
@@ -3090,13 +3092,13 @@ dialog label.env-choice:has(input:checked) { border-color: var(--env-tone); back
 .header-tools #btn-processes[hidden] { display: none; }
 .dock-new { min-width: 28px; margin-left: 6px; font-size: 16px; font-weight: 700; line-height: 1; }
 /* A user who only has the terminals sees none of it until one is open */
-.header-tools:not(:has(> button:not([hidden]), .processes > button:not([hidden]))) { display: none; }
+.header-tools:not(:has(> button:not([hidden]), .processes > button:not([hidden]), .attention > button:not([hidden]))) { display: none; }
 body:not([data-role="user"]) .header-tools { display: inline-flex; }
-@media (max-width: 1600px) { .header-tools .btn-label { display: none; } .header-tools button { padding: 6px 9px; } }
+@media (max-width: 1600px) { .header-tools .btn-label { display: none; } .header-tools button:not(.attention-menu *) { padding: 6px 9px; } }
 /* A header that does not fit (fitHeader): made smaller a step at a time, what is least missed first, until it does.
    The page itself never scrolls sideways for it */
 .page-header.fit-1 .header-tools .btn-label { display: none; }
-.page-header.fit-1 .header-tools button { padding: 6px 9px; }
+.page-header.fit-1 .header-tools button:not(.attention-menu *) { padding: 6px 9px; }
 .page-header.fit-2 .search-box { flex-basis: 220px; min-width: 150px; }
 .page-header.fit-3 .brand .host { display: none; }
 .page-header.fit-4 .view-switch button > span:not(.switch-badge) { display: none; }
@@ -4469,9 +4471,44 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .site-attention-row.warn { --attention-tone: #d29922; background: rgba(210, 153, 34, .04); }
 .site-attention-row.info { --attention-tone: var(--blue); }
 /* Each kind a box of its own, above one another: red what is wrong, amber what soon is, blue what is only coming up */
-.site-attention-stack { display: grid; gap: 10px; margin: 0 0 14px; }
-.site-attention-stack[hidden] { display: none; }
+.site-attention-stack { display: grid; gap: 10px; }
 .site-attention-stack > .site-attention { margin: 0; }
+/* Needs attention in the top bar: its icon and count in the colour of the worst, its list in a menu below it (the
+   header's own button looks kept off what is in it) */
+.header-tools .attention { position: relative; display: inline-flex; }
+.header-tools #btn-attention[hidden] { display: none; }
+.header-tools #btn-attention { --attention-tone: var(--red); }
+.header-tools #btn-attention.warn { --attention-tone: #e3b341; }
+.header-tools #btn-attention.info { --attention-tone: #79c0ff; }
+.header-tools #btn-attention .ico { color: var(--attention-tone); }
+.header-tools #btn-attention .attention-counts { display: inline-flex; gap: 4px; }
+.header-tools #btn-attention .count.bad { background: var(--red); color: #fff; }
+.header-tools #btn-attention .count.warn { background: #e3b341; color: #0d1117; }
+.header-tools #btn-attention .count.info { background: #79c0ff; color: #0d1117; }
+.header-tools #btn-attention[aria-expanded="true"] { background: rgba(255, 255, 255, .16); color: #fff; }
+/* A menu's place and frame, not its buttons: Open, Expiry… and Clear are the page's own, outlined in their colours */
+.attention-menu { position: absolute; right: 0; top: 46px; z-index: 30; width: min(720px, calc(100vw - 24px)); max-height: min(70vh, 640px); overflow: hidden auto;
+	padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); overscroll-behavior: contain; }
+.attention-menu[hidden] { display: none; }
+/* A row: its address and badges, then why, then since when; its buttons close together at its end (Clear last), in the
+   middle of the row's height, the words stopping short of them. A click on the row opens it too */
+.attention-menu .site-attention-row { grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px;
+	grid-template-areas: "dot site env actions" ". why why actions" ". since since actions"; }
+.attention-menu .site-attention-dot { grid-area: dot; }
+.attention-menu .site-attention-site { grid-area: site; }
+.attention-menu .site-attention-env { grid-area: env; justify-self: start; min-width: 0; }
+.attention-menu .site-attention-why { grid-area: why; white-space: normal; color: var(--muted); }
+.attention-menu .site-attention-row small { grid-area: since; font-size: 12px; }
+.attention-menu .site-attention-row > .site-attention-actions { grid-area: actions; align-self: center; display: flex; align-items: center; gap: 6px; justify-content: flex-end; margin-left: 8px; }
+.attention-menu .site-attention-row > .site-attention-actions > button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; }
+.attention-menu .site-attention-go { display: inline-flex; align-items: center; justify-content: center; width: 18px; color: var(--muted); }
+.attention-menu .site-attention-go .ico { width: 16px; height: 16px; margin: 0; }
+.attention-menu .site-attention-row.opens:hover .site-attention-go { color: var(--text); }
+.attention-menu .site-attention-row.opens { cursor: pointer; }
+.attention-menu .site-attention-row.opens:hover { background-color: color-mix(in srgb, var(--attention-tone) 9%, transparent); }
+@media (max-width: 800px) {
+	.attention-menu .site-attention-row { grid-template-columns: 10px minmax(0, 1fr); grid-template-areas: "dot site" ". env" ". why" ". since" ". actions"; }
+}
 .site-attention.warn { border-color: rgba(210, 153, 34, .35); background: linear-gradient(110deg, rgba(210, 153, 34, .07), transparent 60%), var(--panel); }
 .site-attention.warn .site-attention-head { color: #e3b341; }
 .site-attention.warn .site-attention-count { background: rgba(210, 153, 34, .18); }
@@ -4486,12 +4523,11 @@ button.usage-chip:hover:not(:where(:disabled, .disabled, .off)) { border-color: 
 .site-attention-row button { padding: 4px 11px; font-size: 12.5px; }
 /* Clear all at the end of the head; a part's own list (Settings): dot, whose, what, Clear */
 .attention-clear-all { margin-left: auto; }
-.site-attention-head .attention-clear-all button { padding: 4px 11px; font-size: 12.5px; }
+.site-attention-head .attention-clear-all button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; font-size: 12.5px; }
 .attention-strip-row { grid-template-columns: 10px auto minmax(0, 1fr) auto; }
 .site-attention-server { justify-self: start; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--server-tone, var(--muted)) 16%, transparent);
 	color: var(--server-tone, var(--muted)); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .site-attention-server:empty { display: none; }
-.site-attention-more { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 12px; }
 @media (max-width: 700px) {
 	.site-attention-row { grid-template-columns: 10px minmax(0, 1fr) auto auto; row-gap: 4px; }
 	.site-attention-env { grid-row: 1; grid-column: 3; }

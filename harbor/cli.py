@@ -1426,7 +1426,7 @@ def parser():
     command.add_argument("--env", default="", metavar="ID", help="one of its environments alone, by its id")
     command.add_argument("--last-day", default="", metavar="YYYY-MM-DD", help="the last day it is up")
     command.add_argument("--then", default="page", choices=("page", "stop", "delete", "remind"),
-                         help="page (the default): visitors see that it has expired; stop: its service is stopped, without that, and started again when the date is moved or taken away; delete: it is deleted with its environments; remind: nothing is changed, only mailed (all there is on Windows)")
+                         help="page (the default): visitors see that it has expired; stop: its service is stopped, without that, and started again when the date is moved or taken away; delete: it is deleted with its environments; remind: nothing is changed, only mailed. On Windows page or remind")
     command.add_argument("--note", default="", help="a note to oneself, in the mails and under Needs attention, never shown to visitors")
     command.add_argument("--certificates", action="store_true", help="with delete: the certificates revoked and removed too")
     command.add_argument("--databases", default="[]", help="with delete: the databases deleted too, as the admin gives them (JSON, no passwords)")

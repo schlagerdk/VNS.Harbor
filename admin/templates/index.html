@@ -11,7 +11,7 @@
 <meta name="role" content="{{ role }}">
 <title>{# The server named Harbor is the master, in the tab too #}{{ 'Harbor Master' if hostname|lower == 'harbor' else hostname ~ ' · Harbor' }}</title>
 <link rel="icon" href="/static/harbor-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/vendor/xterm.css">
+<link rel="stylesheet" href="/static/vendor/xterm.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
 </head>
 <body data-role="{{ role }}">
@@ -55,6 +55,11 @@
   <div id="server-ips" class="server-ips" role="group" aria-label="Server addresses" hidden></div>
   <!-- The server's shell and files, and the terminals open, at hand from any page: one group, as the sections are -->
   <div class="header-tools" role="group" aria-label="Server">
+    <!-- Needs attention: in the colour of the worst, its count beside it; what it is in its menu, from any page -->
+    <div class="attention">
+      <button id="btn-attention" type="button" class="attention-button" aria-haspopup="true" aria-expanded="false" aria-controls="attention-menu" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="attention-count" class="attention-counts"></span></button>
+      <div id="attention-menu" class="attention-menu" role="region" aria-label="Needs attention" hidden><div id="attention-list" class="site-attention-stack"></div></div>
+    </div>
     <div class="processes">
       <button id="btn-processes" class="ghost" title="Processes" aria-haspopup="true" aria-expanded="false" hidden><span class="process-indicator" aria-hidden="true"></span><span class="btn-label">Processes</span> <span id="process-count" class="count"></span></button>
       <div id="processes-menu" class="menu processes-menu" hidden>
@@ -502,7 +507,6 @@
       <button id="btn-multi-cancel" type="button" hidden>Cancel selection</button>
       <button id="btn-new-site" class="primary" hidden>New site</button>
     </div>
-    <div id="site-attention" class="site-attention-stack" hidden></div>
     <div id="sites" class="cards"></div>
     <!-- On a master: each member's sites, as its own admin lists them -->
     <div id="member-sites" class="member-sites" hidden></div>
@@ -1530,8 +1534,8 @@
   <menu><span id="logs-count" class="muted logs-count"></span><button type="button" id="logs-refresh">Refresh</button><button type="button" id="logs-close">Close</button></menu>
 </dialog>
 
-<script src="/static/vendor/xterm.js"></script>
-<script src="/static/vendor/xterm-addon-fit.js"></script>
+<script src="/static/vendor/xterm.js?v={{ asset_version }}"></script>
+<script src="/static/vendor/xterm-addon-fit.js?v={{ asset_version }}"></script>
 <script src="/static/passkey.js?v={{ asset_version }}"></script>
 <script src="/static/app.js?v={{ asset_version }}"></script>
 </body>

@@ -445,13 +445,17 @@ def updates(now=None):
 		found = re.match(r"^Inst (\S+) (?:\[[^\]]*\] )?\((\S+) (.*?)\)", line)
 		if found:
 			packages.append({"name": found.group(1), "version": found.group(2), "security": "-security" in found.group(3)})
-	reboot = REBOOT.exists()
+	return {"count": len(packages), "security": sum(1 for item in packages if item["security"]), "packages": packages[:300],
+			**reboot_state(), "unattended": unattended(), "checked": int(now or time.time())}
+
+
+def reboot_state():
+	"""Whether the server asks to be rebooted, and after which packages: {reboot, reboot_packages}"""
 	try:
 		reboot_packages = sorted(set(Path(str(REBOOT) + ".pkgs").read_text().split()))
 	except OSError:
 		reboot_packages = []
-	return {"count": len(packages), "security": sum(1 for item in packages if item["security"]), "packages": packages[:300],
-			"reboot": reboot, "reboot_packages": reboot_packages, "unattended": unattended(), "checked": int(now or time.time())}
+	return {"reboot": REBOOT.exists(), "reboot_packages": reboot_packages}
 
 
 # ---- what is wrong
@@ -517,6 +521,11 @@ def run(state=STATE, now=None, settings=None, sender=None, current=None, read_up
 				write_json(Path(state) / "updates.json", found)
 			except (OSError, subprocess.SubprocessError) as exc:
 				print(f"The updates could not be read: {exc}", file=sys.stderr)
+		# Rebooted since they were read (or asked to be by an update meanwhile): said at the next sample, not up to an
+		# hour later at the next reading of apt's lists
+		elif bool(found.get("reboot")) != REBOOT.exists():
+			found = {**found, **reboot_state()}
+			write_json(Path(state) / "updates.json", found)
 		settings = settings or load_settings()
 		saved = read_json(Path(state) / "alerts.json", {})
 		opened = saved.get("open") if isinstance(saved.get("open"), dict) else {}

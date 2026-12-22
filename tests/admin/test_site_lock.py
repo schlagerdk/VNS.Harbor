@@ -79,7 +79,9 @@ class SiteLockTests(unittest.TestCase):
 
     def test_a_change_is_refused_and_looking_is_not(self):
         self.lock(True)
-        for path in ("/api/sites/shop.dk/blocking", "/api/sites/shop.dk/expiry", "/api/sites/shop.dk/service", "/api/sites/shop.dk/config/conf", "/api/publish/shop.dk"):
+        # Not its last day (Expiry…): set on a locked site too, which does nothing of it until it is unlocked (1.6.52)
+        self.assertEqual(self.client.post("/api/sites/shop.dk/expiry", json={}).status_code, 200)
+        for path in ("/api/sites/shop.dk/blocking", "/api/sites/shop.dk/service", "/api/sites/shop.dk/config/conf", "/api/publish/shop.dk"):
             self.assertEqual(self.client.post(path, json={}).status_code, 423, path)
             self.assertEqual(self.client.get(path).status_code, 200, path)
         # Another site is not

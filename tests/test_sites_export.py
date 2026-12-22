@@ -408,5 +408,25 @@ class ReadmeTests(unittest.TestCase):
 		self.assertNotIn("\r", linux)
 
 
+
+class DnsTests(unittest.TestCase):
+	"""Include DNS records: its domains' records, read where Harbor keeps them, as a zone file each in dns/ (1.6.52)"""
+
+	def test_the_zone_files_given_each_by_its_domain(self):
+		given = json.dumps([{"name": "example.com", "file": "$ORIGIN example.com.\n"}, {"name": "../etc/passwd", "file": "x"},
+		                    {"name": "example.net"}, "example.org"])
+		self.assertEqual(export.dns_zones(given), [{"name": "example.com", "file": "$ORIGIN example.com.\n"}])
+		self.assertEqual(export.dns_zones(""), [])
+		self.assertEqual(export.dns_zones("not json"), [])
+
+	def test_the_readme_says_how_to_import_them(self):
+		from harbor.sites import export_scripts
+		text = export_scripts.readme("example.com", "linux", [("_publish", "Production")], [], "net10.0", dns=["example.com"]).decode()
+		self.assertIn("dns/", text)
+		self.assertIn("example.com", text)
+		self.assertIn("BIND", text)
+		self.assertNotIn("dns/", export_scripts.readme("example.com", "linux", [("_publish", "Production")], [], "net10.0").decode())
+
+
 if __name__ == "__main__":
 	unittest.main()

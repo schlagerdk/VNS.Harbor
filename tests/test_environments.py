@@ -218,7 +218,8 @@ class WindowsTests(unittest.TestCase):
         share.take_offline("https://shop.dk")
         share.bring_online()
         legacy = [split_call(line) for line in self.fake.calls() if not line.startswith("sleep")]
-        ours = [(command.split(" ")[0], command.split(" ")[1:], env) for command, env in zip(system.commands, system.environments)]
+        # Ours also looks for an expired page to put back (1.6.52)
+        ours = [(command.split(" ")[0], command.split(" ")[1:], env) for command, env in zip(system.commands, system.environments) if not command.startswith("rclone cat ")]
         self.assertEqual(len(ours), len(legacy))
         for (name, args, env), (their_name, their_args, their_env) in zip(ours, legacy):
             self.assertEqual((name, same_temporary(args)), (their_name, same_temporary(their_args)))
@@ -227,6 +228,29 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual(system.said, [line for line in output.splitlines()])
         self.assertEqual(share.env["RCLONE_SMB_PASS"], "obscured:p 'a$")
         self.assertEqual(share.target, ":smb:D$/WEB/shop")
+
+    def test_an_expired_page_is_put_back_after_a_publish_and_only_ours_taken_away(self):
+        """A Windows site past its last day shows that it has expired by app_offline.htm: a publish took it away (1.6.52)"""
+        from harbor.environments.windows import EXPIRED_MARK
+        shown = {"text": f"<html>Expired</html>\n{EXPIRED_MARK}\n"}
+        put = []
+        system = RecordingSystem(root="/", answers={"rclone obscure": self.answers, "curl": "503",
+                                                    "rclone cat": lambda argv: shown["text"],
+                                                    "rclone copyto": lambda argv: put.append(open(argv[2]).read()) or ""})
+        share = Share(system, self.environment).connect()
+        share.take_offline("https://shop.dk")
+        share.bring_online()
+        self.assertEqual(put[-1].strip(), shown["text"].strip())
+        self.assertFalse(any(command.startswith("rclone deletefile") for command in system.commands))
+        # Taken away: ours alone, never an update page or one put there by hand
+        shown["text"] = "<html>Updating</html>"
+        self.assertFalse(share.expired_page(""))
+        self.assertFalse(any(command.startswith("rclone deletefile") for command in system.commands))
+        shown["text"] = put[-1]
+        share.expired_page("")
+        self.assertTrue(system.commands[-1].startswith("rclone deletefile :smb:D$/WEB/shop/app_offline.htm"))
+        self.assertTrue(share.expired_page("<html>Expired</html>"))
+        self.assertIn(EXPIRED_MARK, put[-1])
 
 
 class DotnetTests(unittest.TestCase):

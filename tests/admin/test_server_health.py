@@ -106,6 +106,25 @@ class ServerHealthTests(unittest.TestCase):
 		samples = json.loads((self.state / "samples.json").read_text())
 		self.assertEqual([item["at"] for item in samples], [1000 + health.KEEP + 10])
 
+	def test_rebooted_it_is_fine_at_the_next_sample_not_an_hour_later(self):
+		"""Rebooted (from Proxmox) a few minutes after the updates were read, it still said it asked to be rebooted: the
+		updates are read once an hour, and their reboot was kept with them (1.6.52)"""
+		asked = self.state / "reboot-required"
+		asked.write_text("*** System restart required ***\n")
+		(self.state / "reboot-required.pkgs").write_text("linux-image-7.0\n")
+		original = health.REBOOT
+		health.REBOOT = asked
+		self.addCleanup(setattr, health, "REBOOT", original)
+		self.run_at(1000, updates={**UPDATES, "security": 0, **health.reboot_state()})
+		self.assertIn("reboot", json.loads((self.state / "alerts.json").read_text())["open"])
+		asked.unlink()
+		(self.state / "reboot-required.pkgs").unlink()
+		# Five minutes later, the updates' hour not over
+		self.run_at(1300, updates={**UPDATES, "security": 0, "reboot": True})
+		self.assertNotIn("reboot", json.loads((self.state / "alerts.json").read_text())["open"])
+		self.assertFalse(json.loads((self.state / "updates.json").read_text())["reboot"])
+		self.assertIn("fine again", self.sent[-1][1].lower() + self.sent[-1][2].lower())
+
 	def test_a_restart_asked_for_and_the_settings_checked(self):
 		self.run_at(1000, updates={**UPDATES, "security": 0, "reboot": True, "reboot_packages": ["linux-image-6.8"]})
 		self.assertIn("The server asks to be rebooted after updating linux-image-6.8", self.sent[0][2])

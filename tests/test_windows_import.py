@@ -57,7 +57,8 @@ class FakeShare:
                 names.append(item.name + ("/" if item.is_dir() else ""))
             return Result(0, "".join(name + "\n" for name in names))
         if command == "cat":
-            return Result(0, self.path(plain[0]).read_text())
+            found = self.path(plain[0])
+            return Result(0, found.read_text()) if found.is_file() else Result(3, "", "object not found")
         if command == "copy":
             source, target = self.path(plain[0]), Path(plain[1])
             for item in sorted(source.rglob("*")):

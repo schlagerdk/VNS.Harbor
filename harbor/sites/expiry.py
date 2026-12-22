@@ -3,20 +3,20 @@ it, what was chosen with the date:
 
   page     visitors of the site and its environments get the page that says it has expired (410 Gone), by a few lines in
            their Apache configs, as Blocking's are (harbor/sites/gate.py). Nothing is deleted or stopped: with the date
-           moved or taken away the site is back
+           moved or taken away the site is back. On Windows the same page as app_offline.htm in the IIS site's folder,
+           which IIS shows in place of a .NET app (not of a site of HTML files alone); put back after a publish
   delete   the site is deleted with its environments, as Delete everything does, and the certificates and databases
            chosen with it. What cannot be deleted then (its server does not answer) shows the page meanwhile, and is
            tried again
   stop     its service, and its environments', is stopped, without that page: visitors get what a stopped site shows
-  remind   nothing is changed: the site stays up, and it is only mailed. All there is for a site on Windows, where IIS
-           shows what visitors see
+  remind   nothing is changed: the site stays up, and it is only mailed. Stop and delete are not done on Windows
 
 With each a note to oneself (send the customer their data), in the mails and under Needs attention, never shown to
 visitors.
 
 One environment can have a last day of its own (ENV below), whatever the site has: the page on it alone, or it alone
-deleted. A locked site, or environment, is left as it is until it is unlocked. Those of Site expiry (Settings,
-Notifications) are mailed:
+deleted. A lock does not hold a last day back: once it has one, what the date does is done on a locked site, or
+environment, too. A new one is not set while it is locked. Those of Site expiry (Settings, Notifications) are mailed:
 
   deleted, or stopped                  some days before (SOON, unless set there; 0: not) and the day before its last
                                        day, with the note, then a report of what was done
@@ -237,6 +237,29 @@ def places(system, name):
 	return found
 
 
+def windows_share(system, name, key=""):
+	"""The IIS site's folder, logged in: a Windows server's listed site, or an environment of a site here"""
+	if name.startswith(WINDOWS):
+		from harbor.server import windows_sites
+		server, _, folder = name[len(WINDOWS):].partition("/")
+		return windows_sites.open_share(system, server, folder)
+	from harbor.environments import settings
+	from harbor.environments.windows import Share
+	try:
+		return Share(system, settings.load(system, f"/var/www/{name}", key)).connect()
+	except RuntimeError as error:
+		raise Stop(str(error)) from None
+
+
+def windows_page(system, name, on, key=""):
+	"""The page as app_offline.htm in the IIS site's folder, which IIS shows in place of a .NET app; or Harbor's taken
+	away again. A stop is never done on Windows"""
+	try:
+		windows_share(system, name, key).expired_page((LIB / "site_expired.htm").read_text(encoding="utf-8") if on else "")
+	except RuntimeError as error:
+		raise Stop(str(error)) from None
+
+
 def pages(system, name, on, env="", stop=False, done=None):
 	"""The page on the site and each of its environments (or env alone), or off them: what could not be changed, in
 	words. An environment past a last day of its own is left as that says; taken off one of those, it stays by the site's.
@@ -245,6 +268,13 @@ def pages(system, name, on, env="", stop=False, done=None):
 	problems = []
 	done = [] if done is None else done
 	shows = lambda other: bool((read(system, name, other) or {}).get("shown"))
+	if name.startswith(WINDOWS):
+		try:
+			windows_page(system, name, on and not stop)
+			done.append(f"{name[len(WINDOWS):]}: " + ("visitors see the message" if on and not stop else "the message is taken away"))
+		except (Stop, CommandFailed, OSError) as error:
+			problems.append(f"{name[len(WINDOWS):]}: {error}")
+		return problems
 	for key, unit, where in places(system, name):
 		if (env and key != env) or (not on and env and shows("")) or (not env and key != "main" and shows(key)):
 			continue
@@ -252,8 +282,12 @@ def pages(system, name, on, env="", stop=False, done=None):
 			if where == "":
 				rests = page(system, unit, on, stop)
 			elif where == "windows":
-				# IIS has none of Harbor's pages: said in the dialog, nothing to try again
-				done.append(f"{unit or key}: on Windows, not changed")
+				# IIS shows app_offline.htm in place of the app; a stop is not done there: said in the dialog
+				if stop:
+					done.append(f"{unit or key}: on Windows, not stopped")
+					continue
+				windows_page(system, name, on, key)
+				done.append(f"{unit or key}: " + ("visitors see the message" if on else "the message is taken away"))
 				continue
 			else:
 				result = convert._remote_run(system, where, ("site", "expired-page", unit, *(["--off"] if not on else ["--stop"] if stop else [])), progress=False, capture=True)
@@ -269,16 +303,17 @@ def pages(system, name, on, env="", stop=False, done=None):
 
 # ---- set on the site's page
 def save(system, name, last_day, then, certificates=False, databases=None, by="", env="", note=""):
-	"""databases: [{engine, database, connection (its id in the admin), host}], those chosen in the dialog"""
-	name = checked(system, name, env)
+	"""databases: [{engine, database, connection (its id in the admin), host}], those chosen in the dialog. On a locked
+	site, or environment, a last day it has works as on any other; a new one is not set while it is locked"""
+	name = checked(system, name, env, locked_too=True)
 	try:
 		day = date.fromisoformat(last_day)
 	except (TypeError, ValueError):
 		raise Stop("The last day is a date, such as 2027-01-14.") from None
 	if then not in THEN:
 		raise Stop("Then is page, stop, delete or remind.")
-	if then != "remind" and on_windows(system, name, env):
-		raise Stop("On Windows nothing is changed: IIS shows what visitors see. It can only be reminded of (remind).")
+	if then in ("stop", "delete") and on_windows(system, name, env):
+		raise Stop("On Windows a site is not stopped or deleted by its last day: it shows a message (page), or you are reminded of it (remind).")
 	note = "\n".join(line.rstrip() for line in note.strip().splitlines())
 	if len(note) > NOTE_MAX:
 		raise Stop(f"The note is at most {NOTE_MAX} characters.")
@@ -286,9 +321,12 @@ def save(system, name, last_day, then, certificates=False, databases=None, by=""
 	left = (day - today).days
 	with alone(system):
 		before = read(system, name, env) or {}
-		# A year typed wrong must not take a site down within the hour. One past already stays while something else is
-		# changed, but never for a deletion
-		if day < today and (then == "delete" or before.get("last_day") != day.isoformat()):
+		# Locked: a last day it has is changed, a new one is not set
+		if not before and locked(system, name, env):
+			raise Stop(f"{name}{' · ' + env if env else ''} is locked: its last day is set once it is unlocked.")
+		# A year typed wrong must not take a site down within the hour: yesterday alone is now (Now in the dialog), done at
+		# once. One past already stays while something else is changed, but never for a deletion
+		if day < today and (then == "delete" or (before.get("last_day") != day.isoformat() and day != today - timedelta(days=1))):
 			raise Stop("That day has passed: " + ("a site to be deleted at once is deleted with Delete." if then == "delete" else "its last day is today or later."))
 		entry = {"last_day": day.isoformat(), "then": then, "certificates": bool(certificates and then == "delete"),
 		         "databases": list(databases or []) if then == "delete" else [], "by": by, "at": int(time.time()), "shown": bool(before.get("shown")),
@@ -301,7 +339,7 @@ def save(system, name, last_day, then, certificates=False, databases=None, by=""
 
 
 def clear(system, name, env=""):
-	name = checked(system, name, env)
+	name = checked(system, name, env, locked_too=True)
 	with alone(system):
 		entry = read(system, name, env)
 		if entry and entry.get("shown"):
@@ -328,7 +366,7 @@ def windows_refs(system):
 	return [f"{WINDOWS}{path.parent.name}/{path.name[:-len('.json')]}" for path in sorted(root.glob("*/*.json")) if not path.name.startswith(".")] if root.is_dir() else []
 
 
-def checked(system, name, env=""):
+def checked(system, name, env="", locked_too=False):
 	if name.startswith(WINDOWS):
 		from harbor.server import windows_sites
 		server, _, folder = name[len(WINDOWS):].partition("/")
@@ -344,7 +382,8 @@ def checked(system, name, env=""):
 		raise Stop(f"There is no site {name} here.")
 	if env and env not in environment_ids(system, name):
 		raise Stop(f"{name} has no environment {env}.")
-	if locked(system, name, env):
+	# Its date works on a locked one too (save, clear, the job): the lock holds all else
+	if not locked_too and locked(system, name, env):
 		raise Stop(f"{name}{' · ' + env if env else ''} is locked: Harbor changes nothing of it until it is unlocked on its page.")
 	from harbor.install import admin
 	if name in admin.admin_sites(system):
@@ -393,7 +432,7 @@ def run(system, dry_run=False, today=None):
 			if not entry:
 				continue
 			if dry_run:
-				system.say(f"{name}: last day {entry['last_day']}, then only reminded of")
+				system.say(f"{name}: last day {entry['last_day']}, then {entry['then']}: " + ("nothing yet" if date.fromisoformat(entry["last_day"]) >= today else "now"))
 			elif there(system, name):
 				look(system, name, entry, today)
 			else:
@@ -415,7 +454,7 @@ def run(system, dry_run=False, today=None):
 				if dry_run:
 					gone = date.fromisoformat(entry["last_day"]) < today
 					system.say(f"{label}: last day {entry['last_day']}, then {entry['then']}: "
-					           + ("nothing yet" if not gone else "left, as it is locked" if locked(system, name, env) else "now"))
+					           + ("nothing yet" if not gone else "now"))
 					continue
 				try:
 					failed |= not look(system, name, entry, today, env)
@@ -438,7 +477,7 @@ def look(system, name, entry, today, env=""):
 	"""One site, or environment, now: whether all that was to be done is done"""
 	left = (date.fromisoformat(entry["last_day"]) - today).days
 	if left >= 0:
-		if entry.get("shown") and not locked(system, name, env):
+		if entry.get("shown"):
 			settle_page(system, name, entry, False, env)
 		if not acts(entry):
 			if left == 0:
@@ -451,11 +490,6 @@ def look(system, name, entry, today, env=""):
 	if entry["then"] == "remind":
 		late(system, name, entry, env)
 		return True
-	if locked(system, name, env):
-		entry["error"] = "It is locked, so nothing is done until it is unlocked" + (": it is then deleted within the hour" if entry["then"] == "delete" else "")
-		write(system, name, entry, env)
-		tell(system, name, entry, "failed", env=env)
-		return False
 	if entry["then"] in ("page", "stop"):
 		# Each time: a config written anew since (new bindings, a certificate) has the lines put in again
 		settle_page(system, name, entry, True, env)

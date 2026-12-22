@@ -9,6 +9,8 @@ on its server, so it can be put on another and built there to the folder wanted:
                                   _<environment>_external when a folder here has that name
   <site>/databases/<folder>.bak   (Microsoft SQL Server) or .dump (PostgreSQL), the environment's database
   <site>/scripts/publish.sh|.ps1  builds the project and publishes it to the environment chosen, keeping its own files
+  <site>/dns/<zone>.zone          its domains' DNS records as a BIND zone file, when chosen and Harbor keeps them
+                                  (Cloudflare or Simply.com): read by the admin, given in VNS_EXPORT_DNS
 
 The environments' settings have the database server and password in their connection strings blanked, and the mail
 server and sender as placeholders (example.com) the site starts with: the customer fills in their own.
@@ -647,6 +649,8 @@ def export_managed(system, name, note, os_name, by="", keep_hours=72):
 	server_name, entry = found
 	if os.environ.pop("VNS_EXPORT_DATABASES", ""):
 		system.warn(f"Its database on a database server is not in the export: export it from {server_name}'s Export Site to take it along.")
+	if os.environ.pop("VNS_EXPORT_DNS", ""):
+		system.warn(f"Its DNS records are not in the export: export it from {server_name}'s Export Site to take them along.")
 	from harbor.server import servers
 	command = ["site", "export", main, "--os", os_name, "--targets", f"unit:{name}", "--by", by or "", "--keep", str(int(keep_hours or 0))]
 	system.plan([f"Ask {server_name} to export {name}, where {main} is"])
@@ -685,6 +689,16 @@ def export_list(system, units):
 	print(json.dumps({"exports": found}))
 
 
+def dns_zones(given):
+	"""The zone files given for dns/ (VNS_EXPORT_DNS: [{name, file}]), each by a domain's name: [] when none"""
+	try:
+		found = json.loads(given or "[]")
+	except ValueError:
+		return []
+	return [{"name": item["name"], "file": item["file"]} for item in found if isinstance(found, list) and isinstance(item, dict)
+	        and isinstance(item.get("name"), str) and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", item["name"]) and isinstance(item.get("file"), str)]
+
+
 def export_site(system, name, os_name, targets, delete=False, by="", keep_hours=72):
 	"""harbor site export: the zip made (and the site deleted from Harbor when asked, a snapshot kept for Restore)"""
 	from harbor.sites import convert
@@ -700,6 +714,7 @@ def export_site(system, name, os_name, targets, delete=False, by="", keep_hours=
 		databases = json.loads(os.environ.pop("VNS_EXPORT_DATABASES", "") or "{}")
 	except ValueError:
 		databases = {}
+	dns = dns_zones(os.environ.pop("VNS_EXPORT_DNS", ""))
 	site, found = units(system, name, targets)
 	identifier = secrets.token_hex(8)
 	folder = folder_of(system, identifier)
@@ -714,7 +729,7 @@ def export_site(system, name, os_name, targets, delete=False, by="", keep_hours=
 	configurations = sorted({configuration_of(names[part[0]]) for part in found}) if has_project else []
 	steps = [*(["Copy the project without VNS Harbor", *[f"Build for {os_name.capitalize()} ({configuration})" for configuration in configurations]]
 	           if has_project else ["Copy the site"]),
-	         *[f"Export {part[0]} as {place}" for part, place in named], *(["Back up the databases"] if databases else []), "Make the zip",
+	         *[f"Export {part[0]} as {place}" for part, place in named], *(["Back up the databases"] if databases else []), *(["Put in its DNS records"] if dns else []), "Make the zip",
 	         *(["Keep a snapshot for Restore", f"Delete {name} from Harbor"] if delete else [])]
 	system.plan(steps)
 	# How long it lives once its link was first used: hours, or none (never deleted by itself)
@@ -783,6 +798,12 @@ def export_site(system, name, os_name, targets, delete=False, by="", keep_hours=
 					backup_database(system, entry["connection"], entry["database"], tree / "databases" / f"{places[label].lstrip('_')}{suffix}")
 				except (Stop, RuntimeError, ValueError, OSError) as error:
 					system.warn(f"{entry.get('database')} of {label} is not in the export: {error}")
+		if dns:
+			system.step("Put in its DNS records")
+			(tree / "dns").mkdir(exist_ok=True)
+			for zone in dns:
+				system.say(f"{zone['name']}: its records")
+				(tree / "dns" / f"{zone['name']}.zone").write_text(zone["file"], encoding="utf-8")
 		if built and project:
 			# publish, and clear-logs, sync-settings, sync-data, check-packages, add-package and remove-package with it
 			from harbor.sites.export_scripts import scripts as more_scripts
@@ -799,7 +820,7 @@ def export_site(system, name, os_name, targets, delete=False, by="", keep_hours=
 			framework = match[1].strip() if match else ""
 		(tree / "README.txt").write_bytes(readme(name, os_name, [(place, names[part[0]]) for part, place in named],
 		                                         sorted(path.name for path in (tree / "databases").glob("*")) if (tree / "databases").is_dir() else [],
-		                                         framework, built=bool(built)))
+		                                         framework, built=bool(built), dns=[zone["name"] for zone in dns]))
 		system.step("Make the zip")
 		archive = folder / (f"{name}.zip" if os_name == ANY else f"{name}-{os_name}.zip")
 		make_zip(tree, work, archive)

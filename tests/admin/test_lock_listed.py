@@ -180,7 +180,8 @@ console.log(JSON.stringify([...found, site(open), env(alone, test)]));
 		style = STYLE.read_text()
 		rules = [rule for rule in re.findall(r"([^{}]+)\{ opacity: \.55; filter: saturate\(\.25\); \}", style) if "is-locked" in rule]
 		self.assertEqual(len(rules), 1, "one rule (a site's card has its own, with a transition)")
-		usable = ":is(button:not(:disabled), a[href], input:not(:disabled), .lock-info)"
+		# Its last day too (1.6.52): set and changed on a locked site
+		usable = ":is(button:not(:disabled), a[href], input:not(:disabled), .lock-info, .badge.expiry)"
 		self.assertEqual(rules[0].count(f":not({usable}, :has({usable}), dt:has(+ dd {usable}))"), 2)
 		for part in (".env", ".detail-title", "#site-layout", "#site-targets", ".convert-group-head", ".convert-row"):
 			with self.subTest(part):

@@ -5755,7 +5755,8 @@ LOCK_FILE = "locked.json"
 # An environment locked alone: locked.<main or its id>.json beside the site's
 ENV_LOCK_RE = re.compile(r"main|[a-z0-9][a-z0-9-]{0,62}")
 # What a locked site may still have done: only looking at it
-LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|expiry|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+|changes/(?:rollback|accept))|publish/([^/]+))$")
+# Not its last day (Expiry…): set on a locked site too, which does nothing of it until it is unlocked
+LOCKED_PATHS = re.compile(r"/api/(?:sites/([^/]+)/(?:blocking|service|backoffice-user|umbraco-access|custom-scripts|data-sync|config/[a-z]+|changes/(?:rollback|accept))|publish/([^/]+))$")
 # Settings, Changes: turned on or off, cleared or its exclusions set, the site in what is sent
 LOCKED_HISTORY = re.compile(r"/api/history-sites(?:/(?:clear|clear-files|excludes))?")
 
@@ -8306,9 +8307,9 @@ def api_site_expiry(name):
             last_day = datetime.date.fromisoformat(data.get("last_day"))
         except (TypeError, ValueError):
             return error("Choose its last day.")
-        # On Windows nothing is changed (IIS shows what visitors see): only reminded of
-        if then not in (("remind",) if windows else ("remind", "page", "stop", "delete")):
-            return error("On a Windows server it can only be reminded of." if windows else "Choose what happens after its last day.")
+        # On Windows a site is not stopped or deleted by it: the message (app_offline.htm), or only reminded of
+        if then not in (("remind", "page") if windows else ("remind", "page", "stop", "delete")):
+            return error("On a Windows server it shows the message, or you are reminded of it." if windows else "Choose what happens after its last day.")
         note = data.get("note") or ""
         if not isinstance(note, str) or len(note.strip()) > 500:
             return error("The note is at most 500 characters.")
@@ -18507,6 +18508,54 @@ def export_databases_env(site, labels):
     return wanted
 
 
+@app.route("/api/dns/site-export")
+def api_dns_site_export():
+    """Export Site's DNS: the zones the names given (?names=a.example.com,example.com, the site's addresses) are in where
+    Harbor keeps DNS, Cloudflare or Simply.com: [{name, provider}], and with ?records=1 each one's records as a zone file
+    (file), as DNS's own Export makes it, which the export puts in dns/. Asked of this server (the master, which has the
+    accounts) for a site on any of them"""
+    require_admin()
+    names = []
+    for name in request.args.get("names", "").split(",")[:50]:
+        name = name.strip().lower().rstrip(".")
+        if re.fullmatch(r"(?=.{1,253}$)[^\s/,:@]+\.[^\s/,:@]+", name) and name not in names:
+            names.append(name)
+    zones = {}
+    for name in names:
+        settings, zone = mail_zone(name)
+        if zone and zone["name"] not in zones:
+            zones[zone["name"]] = (settings, zone)
+    found = []
+    try:
+        for name, (settings, zone) in sorted(zones.items()):
+            item = {"name": _mailcow.ascii_host(name), "provider": "Simply.com" if zone.get("simply") else "Cloudflare"}
+            if request.args.get("records") == "1":
+                item["file"] = dns_zone_file(dns_keeper(zone).records(settings, zone["id"]), name)["text"]
+            found.append(item)
+        if request.args.get("records") == "1" and found:
+            audit("DNS: exported " + ", ".join(item["name"] for item in found) + " for Export Site")
+    except _cloudflare.CloudflareError as exc:
+        return error(f"The DNS records could not be read: {exc}", 502)
+    return jsonify(zones=found)
+
+
+def export_dns(given):
+    """The zone files the page read for the export (api_dns_export), checked: [{name, file}], or None"""
+    if not given:
+        return None
+    if not isinstance(given, list) or len(given) > 20:
+        abort(400, "That is not DNS to export")
+    found = []
+    for item in given:
+        name, text = (item.get("name"), item.get("file")) if isinstance(item, dict) else (None, None)
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", name) or not isinstance(text, str) or len(text) > 100_000:
+            abort(400, "That is not DNS to export")
+        found.append({"name": name, "file": text})
+    if sum(len(item["file"]) for item in found) > 120_000:
+        abort(400, "Its DNS records are too many to export")
+    return found
+
+
 def export_command(data):
     """harbor site export (with the databases' connections in its environment), or export-restore"""
     harbor = ["/usr/bin/python3", HARBOR_COMMAND, "site"]
@@ -18543,6 +18592,10 @@ def export_command(data):
     labels = {known[target]["unit"] for target in targets}
     databases = export_databases_env(site, labels)
     env = {"VNS_EXPORT_DATABASES": json.dumps(databases)} if databases else {}
+    # Its DNS records, read by the page from where Harbor keeps them (the master's accounts): zone files in dns/
+    dns = export_dns(data.get("dns"))
+    if dns:
+        env["VNS_EXPORT_DNS"] = json.dumps(dns)
     # Deleted with it: the databases chosen too (kept for Restore first, as Delete site takes them)
     if data.get("delete") is True and data.get("databases"):
         env.update(delete_databases_env({"databases": data["databases"], "scope": "all"}, site) or {})
@@ -18858,7 +18911,8 @@ def api_windows_site_note(name, folder):
 
 @app.route("/api/windows-expiry/<name>/<path:folder>", methods=["PUT", "DELETE"])
 def api_windows_site_expiry(name, folder):
-    """The last day of a listed Windows site: only reminded of, with a note, as nothing on Windows is changed"""
+    """The last day of a listed Windows site, with a note: the message after it (app_offline.htm, which IIS shows in
+    place of a .NET app), or only reminded of. Never stopped or deleted"""
     require_admin()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name) or not windows_folder_ok(folder):
         abort(404)
@@ -18872,11 +18926,14 @@ def api_windows_site_expiry(name, folder):
             last_day = datetime.date.fromisoformat(data.get("last_day"))
         except (TypeError, ValueError):
             return error("Choose its last day.")
+        then = data.get("then") or "remind"
+        if then not in ("remind", "page"):
+            return error("On a Windows server it shows the message, or you are reminded of it.")
         note = data.get("note") or ""
         if not isinstance(note, str) or len(note.strip()) > 500:
             return error("The note is at most 500 characters.")
-        argv += ["--last-day", last_day.isoformat(), "--then", "remind", f"--by={(me() or {}).get('username') or ''}", f"--note={note.strip()}"]
-        said = f"Set the last day of the Windows site {folder} on {name} to {last_day.isoformat()}"
+        argv += ["--last-day", last_day.isoformat(), "--then", then, f"--by={(me() or {}).get('username') or ''}", f"--note={note.strip()}"]
+        said = f"Set the last day of the Windows site {folder} on {name} to {last_day.isoformat()}, then " + ("visitors see that it has expired" if then == "page" else "reminded of")
     result = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=HARBOR_DIR)
     if result.returncode:
         lines = (result.stderr or result.stdout).strip().splitlines()
