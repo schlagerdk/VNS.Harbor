@@ -3026,7 +3026,8 @@ function windowsSiteCard(server, site, list = false) {
 }
 // What a Windows site is, as the other sites' badges say it (read from its web.config or build), and Windows beside it
 function windowsSiteBadges(site) {
-	const badges = site.kind ? kindBadges(site) : el("div", { className: "badges" });
+	// Its last day is put last here, also on one whose kind is not known: not by kindBadges too, which said it twice
+	const badges = site.kind ? kindBadges({ ...site, expiry: null }) : el("div", { className: "badges" });
 	// .NET Framework (classic ASP.NET, Umbraco 7 and older): its version as it is, in the colour of an old .NET
 	if (site.framework && !site.dotnet) badges.append(el("span", { className: "badge dotnet", textContent: `.NET Framework ${site.framework}`, title: "Runs on Windows only" }));
 	badges.append(el("span", { className: "badge windows", textContent: "Windows" }));

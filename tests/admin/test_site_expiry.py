@@ -263,6 +263,23 @@ console.log(JSON.stringify(found));
 		# Locked (1.6.52): only with a last day, which is changed there; what it does waits until it is unlocked
 		self.assertEqual([found[key] for key in ("open", "locked", "lockedWith", "managed", "harbor", "user")], [True, False, True, False, False, False])
 
+	def test_a_windows_sites_card_says_its_last_day_once(self):
+		"""kindBadges and windowsSiteBadges each put it there, on every Windows site whose kind is known"""
+		text = APP_JS.read_text()
+		code = text[text.index("function kindBadges("):text.index("function httpsLock(")] + text[text.index("function windowsSiteBadges("):text.index("// Where a Windows site is reached")]
+		harness = """
+const el = (tag, props, ...children) => ({ tag, dataset: {}, ...props, children, append(...more) { this.children.push(...more); } });
+const currentUser = { admin: true }, kindLabel = { umbraco: "Umbraco" }, versionColors = 8;
+const dotnetBadge = () => el("span", { textContent: ".NET" }), expiryBadge = () => el("span", { textContent: "Expires" });
+%s
+const words = (site) => windowsSiteBadges(site).children.map((badge) => badge.textContent);
+const expiry = { last_day: "2027-03-01" };
+console.log(JSON.stringify([words({ kind: "umbraco", umbraco_version: "7.15.11", framework: "4.5.2", expiry }), words({ expiry }), words({ kind: "umbraco" })]));
+""" % code
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), [["Umbraco", "v7.15.11", ".NET Framework 4.5.2", "Windows", "Expires"], ["Windows", "Expires"], ["Umbraco", "Windows"]])
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class LockedPageTests(unittest.TestCase):

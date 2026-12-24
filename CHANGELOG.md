@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.57] - 2026-12-24
+
+### Fixed
+- A Windows site with a last day said it twice on its card (Expires after …), once in the middle of its badges and once last. It is said once, last.
+
 ## [1.6.56] - 2026-12-22
 
 ### Changed
