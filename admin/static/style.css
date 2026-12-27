@@ -2113,8 +2113,16 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-overview .usage-meter-head strong > .usage-limit-link { margin-left: 0; }
 /* Whose a site is: its name gives way inside the chip */
 .usage-overview .usage-meter-head .who-chip > span { flex: 0 1 auto; min-width: 0; }
-.usage-overview .usage-site-line > .usage-meter-head { min-width: 0; }
-.usage-overview .usage-meter-head .site-given { flex: 0 1 auto; }
+.usage-overview .usage-meter > .usage-meter-head { min-width: 0; }
+.usage-overview .usage-meter-head .who-chips { flex: 0 1 auto; max-width: 100%; }
+.usage-overview .usage-meter-head .who-chip { max-width: 100%; }
+/* The stripe and its legend, drawn again as the filter changes what is counted: in the card's own rhythm */
+.usage-summary { display: contents; }
+/* What the filter found takes together, over the servers */
+.usage-found { min-height: 0; margin-bottom: 16px; }
+.usage-found .usage-section-head { margin: 0; }
+.usage-found .usage-section-icon { flex: none; }
+.usage-found .usage-total { flex: none; }
 .usage-overview .usage-open { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .usage-overview, .usage-overview > *, .usage-site-group > *, .usage-site-envs > * { min-width: 0; }
 @media (max-width: 640px) {

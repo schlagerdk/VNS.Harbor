@@ -6737,17 +6737,42 @@ function usageMeter(label, used, limit, text, who = undefined, open = null, open
 		...(limit ? [el("div", { className: "usage-bar", role: "meter", ariaValueNow: String(Math.round(share * 100)), ariaValueMin: "0", ariaValueMax: "100", ariaLabel: label },
 			el("span", { style: `width: ${Math.min(100, Math.max(share * 100, used ? 2 : 0))}%` }))] : []));
 }
-// Whose a site is on its line in Usage, with the chip its card has: in place of Admin (made by an administrator), beside
-// the user who made it, whose name opens their limits, unless it is theirs alone. Given back: what the filter finds it by
-function usageOwnerChip(line, madeBy, site) {
-	const chip = siteOwnerChip(site);
-	const maker = line.querySelector(".usage-meter-head .usage-owner");
-	const theirs = madeBy && site.given_to?.length === 1 && site.given_to[0] === madeBy;
-	if (chip && maker && !theirs) {
-		if (madeBy) maker.before(chip);
-		else maker.replaceWith(chip);
-	}
-	return siteOwnerText(site);
+// Whose a site or a database is on its line in Usage, with the chip its card has: in place of Admin (made by an
+// administrator), beside the user who made it, whose name opens their limits, unless it is theirs alone. Drawn again
+// (a database's owner is known once its sites are read) from the line as it was made
+function usageOwnerChip(line, madeBy, chip, theirs) {
+	line.usageMaker ||= line.querySelector(".usage-meter-head .usage-owner");
+	const maker = line.usageMaker;
+	if (!maker) return;
+	const shown = line.querySelector(".usage-meter-head .who-chips");
+	if (maker.parentNode) shown?.remove();
+	else shown?.replaceWith(maker);
+	if (!chip || theirs) return;
+	if (madeBy) maker.before(chip);
+	else maker.replaceWith(chip);
+}
+// The sites that run on a connection's databases, as last read: whose each is shows at once when the page is drawn again
+const usageDatabaseSites = new Map();
+// Whose each database of a connection is, as the SQL Server page says it: the users it has, else whose the site it runs
+// under is, on a master any member's. A server that does not answer leaves what is known without it
+async function usageDatabaseOwners(part, connection, server) {
+	const lines = [...part.querySelectorAll(":scope > .usage-meter")];
+	const draw = (usage) => {
+		for (const line of lines) {
+			const { name, user, given_to: given } = line.usageItem;
+			const owner = sqlOwner({ name }, { given_to: { [name]: given || [] }, user_made: user ? [name] : [], made_by: { [name]: user } }, usage);
+			usageOwnerChip(line, user, sqlOwnerChip(owner, user), Boolean(user) && owner?.text === user);
+			line.dataset.owner = owner ? `${owner.text} ${owner.tone}`.toLowerCase() : "not set";
+		}
+	};
+	const key = `${server}|${connection.id}`;
+	draw(usageDatabaseSites.get(key) || {});
+	const [found] = await Promise.all([(currentUser.master && server && joinedMembers().length > 1
+		? api(`/api/master/sql-usage?server=${encodeURIComponent(server)}&connection=${encodeURIComponent(connection.id)}`)
+		: api(`/api/sql/usage?connection=${encodeURIComponent(connection.id)}`, { server })).catch(() => null), domainOwnersRead ? null : readDomainOwners()]);
+	if (found) usageDatabaseSites.set(key, found.usage || {});
+	draw(usageDatabaseSites.get(key) || {});
+	applyUsageFilter();
 }
 function usageSection(title, icon, counted, noun, part) {
 	const items = part.items;
@@ -13747,7 +13772,26 @@ async function openConvertFor(site, env) {
 	if (!item.convertible) return toast(item.reason || `${item.unit}'s database cannot be converted.`, "error");
 	askConvert(item, convertTargets(item, data.connections));
 }
-// As the SQL Server page's filter: every word typed is in the site's name, its environments or its databases
+// A server's part held open while its panel is filtered, whether it is folded or not: its chevron is away meanwhile, so
+// it is never there doing nothing
+function holdPaneOpen(pane, open) {
+	pane.classList.toggle("fold-open", open);
+	const head = pane.querySelector(":scope > .site-server-head");
+	const fold = head?.querySelector(":scope > .site-server-fold");
+	if (fold) fold.hidden = open;
+	head?.classList.toggle("foldable", Boolean(fold) && !open);
+}
+const usageSum = (kept) => usageSize(Math.round(kept.reduce((sum, { mb }) => sum + mb, 0) * 10) / 10);
+// What the filter found takes together, over the list: every server's sites and databases, so what a customer uses in all
+// is read at once
+function showUsageFound(kept) {
+	const box = $("#usage-found");
+	box.hidden = !kept.length;
+	if (!kept.length) return;
+	const parts = [["site", kept.filter(({ site }) => site)], ["database", kept.filter(({ item, site }) => item && !site)], ["other environment", kept.filter(({ item }) => !item)]];
+	$("#usage-found-parts").textContent = parts.filter(([, items]) => items.length).map(([noun, items]) => `${countOf(items.length, noun)}: ${usageSum(items)}`).join(" · ");
+	$("#usage-found-total").textContent = usageSum(kept);
+}
 // Usage's filter: a site with its environments, or a database, kept where it has every word typed; a card with nothing
 // kept is left out. Kept as the list is drawn again (measured anew, a member's part come in)
 const USAGE_UNITS = ".usage-site-group, .usage-overview > .usage-meter";
@@ -13760,40 +13804,52 @@ function applyUsageFilter() {
 	// Shown where there is more than one thing to look for in
 	$("#usage-filter-box").hidden = units.length < 2 && !words.length;
 	let kept = 0;
+	// What is kept in each card, and how much of it, for its total
+	const found = new Map();
 	const has = (text) => matchesWords(words, (word) => text.toLowerCase().includes(word));
 	for (const unit of units) {
 		// On Harbor Master every member's part is here: a customer is found on all of them at once, and a server's name
 		// keeps all of that server's
 		const server = unit.closest(".member-pane")?.dataset.harborServer || "";
-		let shown;
+		let shown, mb = unit.usageItem?.size_mb ?? unit.usageMb ?? 0;
 		if (unit.matches(".usage-site-group")) {
 			// A site: what its own line says (its name, whose it is and its kind, not the parts listed under its bar), and each of
 			// its environments kept where it, with the site's own words, has them all: searching production keeps the
 			// site and its production environment, not its test and staging
 			const own = [...unit.querySelectorAll(":scope > .usage-meter .usage-meter-head")].map((head) => head.textContent).join(" ") + " " + (unit.dataset.owner || "") + " " + server;
 			const envs = [...unit.querySelectorAll(".usage-site-envs > *")];
-			let envsKept = 0;
+			let envsKept = 0, envsMb = 0;
 			for (const env of envs) {
 				const keep = !words.length || has(own + " " + env.textContent);
 				env.classList.toggle("sql-filtered", !keep);
-				if (keep) envsKept += 1;
+				if (keep) {
+					envsKept += 1;
+					envsMb += env.usageMb || 0;
+				}
 			}
 			shown = !words.length || has(own) || envsKept > 0;
+			// Some of its environments alone: what those take
+			if (shown && envsKept < envs.length) mb = envsMb;
 		} else {
-			shown = !words.length || has(unit.textContent + " " + server);
+			shown = !words.length || has(unit.textContent + " " + (unit.dataset.owner || "") + " " + server);
 		}
 		unit.classList.toggle("sql-filtered", !shown);
-		if (shown) kept += 1;
+		if (!shown) continue;
+		kept += 1;
+		const card = unit.closest(".usage-overview");
+		found.set(card, [...(found.get(card) || []), { item: unit.usageItem, mb, site: unit.matches(".usage-site-group") }]);
 	}
 	const anyShown = (box) => box.querySelector(`:is(${USAGE_UNITS}):not(.sql-filtered)`);
 	for (const section of list.querySelectorAll(".usage-overview")) {
 		const any = section.querySelector(USAGE_UNITS);
 		section.classList.toggle("sql-filtered", Boolean(words.length && any && !anyShown(section)));
+		section.usageKept?.(words.length ? found.get(section) || [] : null);
 	}
+	showUsageFound(words.length ? [...found.values()].flat() : []);
 	// A server with nothing kept is left out, its heading with it
 	for (const pane of list.querySelectorAll(".member-pane")) {
 		pane.classList.toggle("sql-filtered", Boolean(words.length && !anyShown(pane)));
-		pane.classList.toggle("fold-open", words.length > 0 || pane.classList.contains("only-empty"));
+		holdPaneOpen(pane, words.length > 0 || pane.classList.contains("only-empty"));
 	}
 	$("#usage-filter-none").hidden = !words.length || kept > 0;
 }
@@ -13835,12 +13891,7 @@ function applySitesFilter(list, typed, noneId, chosen = null) {
 		pane.classList.toggle("sql-filtered", Boolean(filtering && !anyShown(pane)));
 		// A folded server's sites shown while words are typed or a chip is chosen, as the overview's search shows them
 		// (its chevron hidden then, as there): what the filter found is seen, not folded away under its server
-		const open = filtering || pane.classList.contains("only-empty");
-		pane.classList.toggle("fold-open", open);
-		const head = pane.querySelector(":scope > .site-server-head");
-		const fold = head?.querySelector(":scope > .site-server-fold");
-		if (fold) fold.hidden = open;
-		head?.classList.toggle("foldable", Boolean(fold) && !open);
+		holdPaneOpen(pane, filtering || pane.classList.contains("only-empty"));
 	}
 	for (const card of list.querySelectorAll(".tool-card:not(.convert-card)")) card.classList.toggle("sql-filtered", words.length > 0);
 	// Said when nothing is kept, under the filter
@@ -17291,29 +17342,38 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 			const sorted = [...items].sort((a, b) => b.size_mb - a.size_mb);
 			const databaseKey = (item) => { const at = sorted.indexOf(item); return at < 5 ? "database-" + at : "other"; };
 			const kindOfItem = (item) => icon === "globe" ? kindOf[item.name] || "other" : databaseKey(item);
-			const groups = new Map();
-			for (const item of sorted) {
-				const key = kindOfItem(item);
-				const label = icon === "globe" ? kindLabel[key] || "Other" : key === "other" ? "Other" : item.name;
-				const group = groups.get(key) || { key, label, mb: 0, names: [] };
-				group.mb += item.size_mb;
-				group.names.push(item.name);
-				groups.set(key, group);
-			}
-			const groupShare = (group) => sum ? group.mb / sum * 100 : 0;
-			const percent = (value) => value >= 10 ? `${Math.round(value)} %` : value >= 1 ? `${value.toFixed(1)} %` : "< 1 %";
-			const ordered = [...groups.values()].sort((a, b) => b.mb - a.mb);
-			const stack = el("div", { className: "usage-stack", role: "img", ariaLabel: ordered.map((group) => `${group.label} ${percent(groupShare(group))}`).join(", ") },
-				...ordered.filter((group) => group.mb > 0).map((group) => el("span", { className: "usage-seg kind-" + group.key, style: `width: ${groupShare(group)}%`,
-					title: `${group.label}: ${usageSize(Math.round(group.mb * 10) / 10)} · ${percent(groupShare(group))}` + (icon === "globe" ? `\n${group.names.join(", ")}` : "") })));
-			const legend = el("div", { className: "usage-legend" }, ...ordered.map((group) => el("span", { className: "usage-legend-item kind-" + group.key,
-				title: `${usageSize(Math.round(group.mb * 10) / 10)}` + (icon === "globe" ? ` · ${group.names.join(", ")}` : "") },
-				el("span", { className: "usage-legend-dot" }), el("span", { textContent: group.label }), el("span", { className: "usage-legend-share", textContent: percent(groupShare(group)) }))));
-			return el("section", { className: "tool-card tool-card-wide usage-overview" },
+			// Drawn of what is shown: everything, or what the filter keeps with what is kept of each
+			const summary = (kept) => {
+				const sum = kept.reduce((all, { mb }) => all + mb, 0);
+				const groups = new Map();
+				for (const { item, mb } of kept) {
+					const key = kindOfItem(item);
+					const label = icon === "globe" ? kindLabel[key] || "Other" : key === "other" ? "Other" : item.name;
+					const group = groups.get(key) || { key, label, mb: 0, names: [] };
+					group.mb += mb;
+					group.names.push(item.name);
+					groups.set(key, group);
+				}
+				const groupShare = (group) => sum ? group.mb / sum * 100 : 0;
+				const percent = (value) => value >= 10 ? `${Math.round(value)} %` : value >= 1 ? `${value.toFixed(1)} %` : "< 1 %";
+				const ordered = [...groups.values()].sort((a, b) => b.mb - a.mb);
+				const stack = el("div", { className: "usage-stack", role: "img", ariaLabel: ordered.map((group) => `${group.label} ${percent(groupShare(group))}`).join(", ") },
+					...ordered.filter((group) => group.mb > 0).map((group) => el("span", { className: "usage-seg kind-" + group.key, style: `width: ${groupShare(group)}%`,
+						title: `${group.label}: ${usageSize(Math.round(group.mb * 10) / 10)} · ${percent(groupShare(group))}` + (icon === "globe" ? `\n${group.names.join(", ")}` : "") })));
+				const legend = el("div", { className: "usage-legend" }, ...ordered.map((group) => el("span", { className: "usage-legend-item kind-" + group.key,
+					title: `${usageSize(Math.round(group.mb * 10) / 10)}` + (icon === "globe" ? ` · ${group.names.join(", ")}` : "") },
+					el("span", { className: "usage-legend-dot" }), el("span", { textContent: group.label }), el("span", { className: "usage-legend-share", textContent: percent(groupShare(group)) }))));
+				return sum ? [stack, legend] : [];
+			};
+			const noun = icon === "globe" ? "site" : "database";
+			const counted = el("small", { textContent: items.length ? countOf(items.length, noun) : "" });
+			const totalText = el("span", { className: "usage-total", textContent: items.length ? total(items) : "" });
+			const everything = sorted.map((item) => ({ item, mb: item.size_mb }));
+			const drawn = el("div", { className: "usage-summary" }, ...summary(everything));
+			const card = el("section", { className: "tool-card tool-card-wide usage-overview" },
 				el("div", { className: "usage-section-head" }, el("span", { className: "usage-section-icon" }, svgIcon(icon)),
-					el("div", { className: "usage-section-title" }, el("strong", { textContent: title }), el("small", { textContent: items.length ? `${items.length} ${icon === "globe" ? (items.length === 1 ? "site" : "sites") : (items.length === 1 ? "database" : "databases")}` : "" })),
-					el("span", { className: "usage-total", textContent: items.length ? total(items) : "" })),
-				...(items.length && sum ? [stack, legend] : []),
+					el("div", { className: "usage-section-title" }, el("strong", { textContent: title }), counted), totalText),
+				drawn,
 				...(items.length ? items.flatMap((item, index) => {
 					const line = meter(item, () => open(item), target(item));
 					const kind = kindOfItem(item);
@@ -17346,7 +17406,7 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 					if (!line.querySelector(".usage-bar")) line.append(el("div", { className: "usage-share-bar" }, el("span", { style: `width: ${Math.max(share(item), item.size_mb ? 1 : 0)}%` })));
 					// A site's environments under it, as Export and Convert DB list them: the site and they framed together,
 					// so one site is told from the next at a glance
-					if (icon !== "globe") return [line];
+					if (icon !== "globe") return [Object.assign(line, { usageItem: item })];
 					// The site's head: its icon in its kind's colour before its name, as its card on Web Server has it
 					line.classList.add("usage-site-line");
 					line.querySelector(".usage-meter-head strong")?.prepend(el("span", { className: "usage-site-icon", ariaHidden: "true" }, svgIcon("globe")));
@@ -17354,12 +17414,24 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 					const locked = icon === "globe" ? lockBadge(siteOf(item.name)) : null;
 					if (locked) (line.querySelector(".usage-kind") || line.querySelector(".usage-open"))?.after(locked);
 					const owned = siteOf(item.name) || { name: item.name, environments: [] };
-					const owner = usageOwnerChip(line, item.user, owned);
+					usageOwnerChip(line, item.user, siteOwnerChip(owned), Boolean(item.user) && owned.given_to?.length === 1 && owned.given_to[0] === item.user);
 					const envs = environmentLines(item, limitOf(item), item.server_limit_mb ?? null);
 					showSiteParts(line, item, limitOf(item), sum);
-					return [el("div", { className: "usage-site-group kind-" + kind + (envs.length ? " has-envs" : ""), "data-owner": owner }, line,
+					return [el("div", { className: "usage-site-group kind-" + kind + (envs.length ? " has-envs" : ""), "data-owner": siteOwnerText(owned), usageItem: item }, line,
 						...(envs.length ? [el("div", { className: "usage-site-envs" }, ...envs)] : []))];
 				}) : [el("p", { className: "muted usage-none", textContent: empty })]));
+			// The filter's: its total, count and stripe of what is kept ([{ item, mb }]), or of everything again (null). Only
+			// when that is another than what is drawn: the list is watched, and would be filtered again for ever
+			let shown = "";
+			card.usageKept = (kept) => {
+				const key = kept ? JSON.stringify(kept.map(({ item, mb }) => [item.name, mb])) : "";
+				if (key === shown) return;
+				shown = key;
+				counted.textContent = kept ? `${kept.length} of ${countOf(items.length, noun)}` : countOf(items.length, noun);
+				totalText.textContent = usageSum(kept || everything);
+				drawn.replaceChildren(...summary(kept || everything));
+			};
+			return card;
 		};
 		// A database opens the SQL page on its connection, its tab Databases
 		const openDatabase = (connection) => () => {
@@ -17393,6 +17465,7 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 				item.size_mb == null ? (item.windows ? "Not measured on IIS" : "Not reached now") : limit == null ? usageSize(item.size_mb) : `${exactSize(item.size_mb)} of ${usageSize(limit)}`,
 				undefined, () => { siteEnvFocus = { site: item.site, env: item.target }; go(siteLink(item.site)); });
 			line.classList.add("usage-env");
+			line.usageMb = item.size_mb || 0;
 			// Its size with its percent under it, as the site's: of its share when it has one, else of the whole site
 			const sizeText = line.querySelector(".usage-meter-head > span");
 			if (sizeText && item.size_mb != null) {
@@ -17455,6 +17528,7 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 				// The engine beside the name, a little apart from it
 				const name = part.querySelector(".usage-section-title strong");
 				if (name) name.replaceWith(el("span", { className: "usage-title-row" }, name.cloneNode(true), engineBadge(connection)));
+				usageDatabaseOwners(part, connection, server || serverContext || "").catch(() => {});
 				return part;
 			}), ...environmentsPart);
 		list.dataset.count = String(all.sites.length + orphans.length + all.connections.filter((connection) => connection.databases.length).length);

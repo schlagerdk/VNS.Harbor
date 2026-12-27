@@ -424,6 +424,10 @@ def api_usage_all():
             sync_usage_job(check_now=True)
         except (OSError, subprocess.SubprocessError):
             app.logger.exception("Could not start the usage check")
+    # The users each database is given to, for whose it is
+    for connection in result["connections"]:
+        for item in connection["databases"]:
+            item["given_to"] = database_given_to(connection["id"], item["name"])
     # A limit from another server can be changed here when Harbor here knows that server (Settings, Servers)
     sources = _usage.load_limit_sources(DATA)
     # A site that is an environment of a site on another server, with no limit now: said so, as its limit is a share there
@@ -7353,15 +7357,10 @@ def api_sql_status(connection_id):
             # Where a backup lies on the server is the administrator's: a user cannot reach the file whatever else they
             # may, and acts on it by its id
             backups = [{key: value for key, value in item.items() if key != "path"} for item in backups]
-        # An administrator sees who made each database
+        # An administrator sees who made each database, and the users each is given to by name: its owner chip shows them
         made = {item["name"]: maker("databases", item["name"], connection_id) for item in databases if item.get("id", 5) > 4} if is_admin() else {}
         # Who owns each, and those users made, to be kept apart
-        # The users each is given to by name (an administrator's): its owner chip shows them. One given every database on
-        # the connection (*) is not each one's
-        def named(person, name):
-            grant = (person.get("connections") or {}).get(connection_id)
-            return bool(person.get("sql")) and isinstance(grant, dict) and name in (grant.get("databases") or [])
-        given = {item["name"]: given_to(lambda person, name=item["name"]: named(person, name))
+        given = {item["name"]: database_given_to(connection_id, item["name"])
                  for item in databases if item.get("id", 5) > 4} if is_admin() else {}
         return jsonify(databases=databases, backups=backups, made_by={name: who["name"] for name, who in made.items() if who},
                        given_to={name: users for name, users in given.items() if users},
@@ -16883,6 +16882,14 @@ def given_to(allowed):
     """The users (not administrators, not locked) a thing is given to, by name, for an administrator to see"""
     return sorted((access.label(cfg, user.get("id")) for user in cfg.get("users", [])
                    if isinstance(user, dict) and not access.is_admin(user) and not user.get("disabled") and allowed(user)), key=str.lower)
+
+
+def database_given_to(connection, name):
+    """The users a database is given to by name. One given every database on the connection (*) is not each one's"""
+    def named(person):
+        grant = (person.get("connections") or {}).get(connection)
+        return bool(person.get("sql")) and isinstance(grant, dict) and name in (grant.get("databases") or [])
+    return given_to(named)
 
 
 def remember_maker(data):

@@ -159,26 +159,92 @@ for (const [name, server, wanted] of [["a.dk", "member", "jens user"], ["folder"
 		self.assertIn("...[owned && siteOwnerChip(owned)].filter(Boolean),", head[:head.index('className: "aichat-total"')])
 		self.assertIn('node.dataset.search = [label, owned ? siteOwnerText(owned) : "",', panel)
 
-	def test_usage_shows_and_finds_whose_a_site_is(self):
-		"""Usage: the chip in place of Admin, beside the user who made it, and not twice for one who has their own alone"""
+	def test_usage_shows_and_finds_whose_a_site_or_database_is(self):
+		"""Usage: the chip in place of Admin, beside the user who made it, and not twice for one who has their own alone;
+		a database's drawn again when its sites are read, as Harbor Master's sql server has none of its own"""
 		import subprocess
 		source = (ROOT_DIR / "admin/static/app.js").read_text()
-		self.assertIn("const owner = usageOwnerChip(line, item.user, owned);", source)
-		self.assertIn('"data-owner": owner }, line,', source)
-		self.assertIn('(unit.dataset.owner || "")', source[source.index("function applyUsageFilter("):source.index('$("#usage-filter").addEventListener("input"')])
-		code = source[source.index("function usageOwnerChip("):source.index("function usageSection(")]
+		self.assertIn('"data-owner": siteOwnerText(owned), usageItem: item }, line,', source)
+		self.assertEqual(source[source.index("function applyUsageFilter("):source.index('$("#usage-filter").addEventListener("input"')].count('(unit.dataset.owner || "")'), 2)
+		code = "".join(source[source.index(start):source.index(end)] for start, end in (
+			("function dnsOwnerOf(", "// Its name, and whose it is on a line under it"), ("function siteDomainOwner(", "// Whose a site is, beside its name"),
+			("function sqlOwner(", "function sqlOwnerChip("), ("function usageOwnerChip(", "function usageSection(")))
 		harness = """
-const siteOwnerChip = (site) => site.given_to || site.customer ? "chip" : null, siteOwnerText = () => "words";
-const drawn = (madeBy, site) => {
-	let found = "maker";
-	const maker = { before: () => { found = "chip maker"; }, replaceWith: () => { found = "chip"; } };
-	if (usageOwnerChip({ querySelector: () => maker }, madeBy, site) !== "words") throw new Error("words");
-	return found;
+const dnsAscii = (name) => new URL("http://" + name).hostname;
+let domainOwners = { "example.com": { owner: { kind: "customer", customer: "Arena" } } }, domainOwnersRead = true, filtered = 0;
+const currentUser = { master: true }, joinedMembers = () => ["one", "sql"], applyUsageFilter = () => { filtered += 1; };
+const allSites = [{ name: "shop.example.com", environments: [] }];
+const sqlOwnerChip = (owner) => owner && node("who-chips", owner.text);
+// A line's head: what stands in it, in order
+const heads = [];
+const node = (kind, text) => ({ kind, text, parentNode: null,
+	remove() { this.parentNode.splice(this.parentNode.indexOf(this), 1); this.parentNode = null; },
+	before(other) { this.parentNode.splice(this.parentNode.indexOf(this), 0, other); other.parentNode = this.parentNode; },
+	replaceWith(other) { other.parentNode = this.parentNode; this.parentNode[this.parentNode.indexOf(this)] = other; this.parentNode = null; } });
+const line = (item) => {
+	const head = [], maker = node("usage-owner", item.user || "Admin");
+	head.push(maker);
+	maker.parentNode = head;
+	return { head, dataset: {}, usageItem: item, querySelector: (selector) => head.find((part) => selector.endsWith(part.kind)) || null };
 };
-for (const [madeBy, site, wanted] of [["", { customer: "Arena" }, "chip"], ["", {}, "maker"], ["Jens", { given_to: ["Jens"] }, "maker"],
-	["Jens", { given_to: ["Jens", "Lise"] }, "chip maker"], ["Jens", { customer: "Arena" }, "chip maker"]]) {
-	if (drawn(madeBy, site) !== wanted) throw new Error(`${madeBy} ${JSON.stringify(site)}: ${drawn(madeBy, site)}`);
-}
+const asked = [];
+const api = async (url) => { asked.push(url); return { usage: { "shop": [{ site: "shop.example.com" }], "made": [{ site: "shop.example.com" }] } }; };
+(async () => {
+	const lines = [line({ name: "Shop" }), line({ name: "made", user: "Jens" }), line({ name: "given", given_to: ["Lise"] }), line({ name: "both", user: "Jens", given_to: ["Lise"] }), line({ name: "none" })];
+	const part = { querySelectorAll: () => lines };
+	const words = () => lines.map(({ head, dataset }) => head.map(({ text }) => text).join("+") + ":" + dataset.owner).join(" | ");
+	const wanted = "Arena:arena customer | Jens:jens user | Lise:lise user | Lise, Jens+Jens:lise, jens user | Admin:not set";
+	const reading = usageDatabaseOwners(part, { id: "c1" }, "sql");
+	if (!words().startsWith("Admin:not set | Jens:jens user | Lise")) throw new Error("before: " + words());
+	await reading;
+	if (words() !== wanted) throw new Error(words());
+	if (asked[0] !== "/api/master/sql-usage?server=sql&connection=c1" || filtered !== 1) throw new Error(asked[0] + filtered);
+	// Drawn again: the same, none twice
+	await usageDatabaseOwners(part, { id: "c1" }, "sql");
+	if (words() !== wanted) throw new Error("again: " + words());
+	const own = line({ name: "x", user: "Jens" });
+	usageOwnerChip(own, "Jens", node("who-chips", "Arena"), false);
+	if (own.head.map(({ text }) => text).join("+") !== "Arena+Jens") throw new Error("beside");
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_usage_totals_follow_the_filter(self):
+		"""A search sums what it shows: each card's total, and all of it over the servers; a site found by one of its
+		environments counts that one alone, and without a search everything is counted again"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		code = "".join(source[source.index(start):source.index(end)] for start, end in (
+			("const usageSize = ", "function usageLines("), ("const countOf = ", "function serverSiteCount("), ("function holdPaneOpen(", '$("#usage-filter").addEventListener("input"')))
+		harness = """
+const classes = () => ({ toggle() {}, contains: () => false });
+const env = (text, usageMb) => ({ textContent: text, usageMb, classList: classes() });
+const cards = [];
+const card = (...units) => {
+	const box = { units, classList: classes(), usageKept: (kept) => { box.kept = kept; }, querySelector: () => units[0] };
+	for (const unit of units) unit.closest = (selector) => selector === ".usage-overview" ? box : null;
+	cards.push(box);
+	return box;
+};
+const site = (text, owner, size, ...envs) => ({ usageItem: { name: text, size_mb: size }, dataset: { owner }, classList: classes(), matches: () => true,
+	querySelectorAll: (selector) => selector === ".usage-site-envs > *" ? envs : [{ textContent: text }] });
+const database = (text, owner, size) => ({ usageItem: { name: text, size_mb: size }, dataset: { owner }, textContent: text, classList: classes(), matches: () => false });
+const sites = card(site("shop.dk", "arena customer", 300, env("shop.dk Test", 100), env("shop.dk Production", 200)), site("other.dk", "own own", 50));
+const databases = card(database("shop", "arena customer", 40), database("other", "own own", 10));
+const shown = { "#usage-filter": { value: "" }, "#usage-filter-box": {}, "#usage-filter-none": {}, "#usage-found": {}, "#usage-found-parts": {}, "#usage-found-total": {},
+	"#server-usage-list": { querySelectorAll: (selector) => selector === ".usage-overview" ? cards : selector === ".member-pane" ? [] : cards.flatMap(({ units }) => units) } };
+const $ = (selector) => shown[selector];
+const searchWords = (typed) => typed.toLowerCase().split(/\\s+/).filter(Boolean), matchesWords = (words, has) => words.every(has);
+const search = (typed) => { $("#usage-filter").value = typed; applyUsageFilter(); return $("#usage-found").hidden ? "" : `${$("#usage-found-total").textContent} (${$("#usage-found-parts").textContent})`; };
+const mb = (box) => box.kept && box.kept.map((item) => item.mb).join();
+const check = (got, wanted) => { if (got !== wanted) throw new Error(`${got} is not ${wanted}`); };
+check(search("arena"), "340 MB (1 site: 300 MB · 1 database: 40 MB)");
+check(mb(sites) + "/" + mb(databases), "300/40");
+check(search("production"), "200 MB (1 site: 200 MB)");
+check(search("nothing"), "");
+check(search(""), "");
+check(sites.kept, null);
 """
 		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)

@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.61] - 2026-12-27
+
+### Changed
+- Usage: each database shows whose it is, as the SQL Server page does (the users it has, else whose the site it runs under is, also a site on another member), and the filter finds it by that.
+- Usage: a search sums what it finds. Each card's total, count and stripe are of what it shows, and Total found over the servers adds up all of it, sites and databases, so what a customer uses in all is read at once. A site found by one of its environments counts that one alone.
+
+### Fixed
+- Usage: while something was searched for, a server's chevron could still be clicked and turned, though nothing was folded. It is away until the search is cleared, as in the other lists.
+
 ## [1.6.60] - 2026-12-27
 
 ### Changed

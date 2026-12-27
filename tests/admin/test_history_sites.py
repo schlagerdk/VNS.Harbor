@@ -270,9 +270,14 @@ class ChangesChipsTests(unittest.TestCase):
 		self.assertIn("&& (!chosen || chosen(group))", sites)
 		# A chip chosen opens the servers it finds sites on, as typed words do (they stayed folded, what it found unseen);
 		# their chevron hidden then, so it is never there doing nothing
-		self.assertIn('const open = filtering || pane.classList.contains("only-empty");', sites)
-		self.assertIn('pane.classList.toggle("fold-open", open);', sites)
-		self.assertIn("if (fold) fold.hidden = open;", sites)
+		self.assertIn('holdPaneOpen(pane, filtering || pane.classList.contains("only-empty"));', sites)
+		# Usage too (1.6.61): its chevron turned under a search, and nothing folded
+		usage = text[text.index("function applyUsageFilter("):]
+		self.assertIn('holdPaneOpen(pane, words.length > 0 || pane.classList.contains("only-empty"));', usage[:usage.index("\n}\n")])
+		held = text[text.index("function holdPaneOpen("):]
+		held = held[:held.index("\n}\n")]
+		self.assertIn('pane.classList.toggle("fold-open", open);', held)
+		self.assertIn("if (fold) fold.hidden = open;", held)
 		fold = text[text.index("function serverFold("):]
 		self.assertIn('if (section.classList.contains("fold-open")) return;', fold[:fold.index("\n}\n")])
 		self.assertIn('id="changes-chips" class="stats changes-chips" hidden', (ROOT / "admin/templates/index.html").read_text())
