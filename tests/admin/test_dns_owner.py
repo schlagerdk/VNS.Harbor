@@ -149,6 +149,40 @@ for (const [name, server, wanted] of [["a.dk", "member", "jens user"], ["folder"
 				searched = panel[panel.index("const searchOf = " if start == "openConvertSettings" else "node.dataset.search = ["):]
 				self.assertIn(f"siteOwnerText({site})", searched.split("\n")[0])
 
+	def test_ai_chats_shows_and_finds_whose_a_site_is(self):
+		"""AI chats too, but for Solution AI, which is no site's: no chip, and not found as one with none set"""
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		panel = source[source.index("async function openAiChatsSettings("):]
+		panel = panel[:panel.index("\n}\n")]
+		self.assertIn("const owned = name ? ownedSite(name, server) : null;", panel)
+		head = panel[panel.index('className: "convert-group-head"'):]
+		self.assertIn("...[owned && siteOwnerChip(owned)].filter(Boolean),", head[:head.index('className: "aichat-total"')])
+		self.assertIn('node.dataset.search = [label, owned ? siteOwnerText(owned) : "",', panel)
+
+	def test_usage_shows_and_finds_whose_a_site_is(self):
+		"""Usage: the chip in place of Admin, beside the user who made it, and not twice for one who has their own alone"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		self.assertIn("const owner = usageOwnerChip(line, item.user, owned);", source)
+		self.assertIn('"data-owner": owner }, line,', source)
+		self.assertIn('(unit.dataset.owner || "")', source[source.index("function applyUsageFilter("):source.index('$("#usage-filter").addEventListener("input"')])
+		code = source[source.index("function usageOwnerChip("):source.index("function usageSection(")]
+		harness = """
+const siteOwnerChip = (site) => site.given_to || site.customer ? "chip" : null, siteOwnerText = () => "words";
+const drawn = (madeBy, site) => {
+	let found = "maker";
+	const maker = { before: () => { found = "chip maker"; }, replaceWith: () => { found = "chip"; } };
+	if (usageOwnerChip({ querySelector: () => maker }, madeBy, site) !== "words") throw new Error("words");
+	return found;
+};
+for (const [madeBy, site, wanted] of [["", { customer: "Arena" }, "chip"], ["", {}, "maker"], ["Jens", { given_to: ["Jens"] }, "maker"],
+	["Jens", { given_to: ["Jens", "Lise"] }, "chip maker"], ["Jens", { customer: "Arena" }, "chip maker"]]) {
+	if (drawn(madeBy, site) !== wanted) throw new Error(`${madeBy} ${JSON.stringify(site)}: ${drawn(madeBy, site)}`);
+}
+"""
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_mail_and_dns_search_finds_a_domain_by_its_owners_kind(self):
 		"""Typing user in Mail or DNS listed nothing, as own listed our own: user and customer find their domains too,
 		and not those with none set"""

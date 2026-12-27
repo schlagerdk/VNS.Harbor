@@ -2111,6 +2111,10 @@ body[data-role="user"] #settings-menu, body[data-role="user"] #btn-multi { displ
 .usage-overview .usage-meter-head strong { flex: 1 1 auto; flex-wrap: wrap; gap: 6px 8px; overflow: visible; white-space: normal; }
 .usage-overview .usage-meter-head strong > .badge, .usage-overview .usage-meter-head strong > .usage-owner,
 .usage-overview .usage-meter-head strong > .usage-limit-link { margin-left: 0; }
+/* Whose a site is: its name gives way inside the chip */
+.usage-overview .usage-meter-head .who-chip > span { flex: 0 1 auto; min-width: 0; }
+.usage-overview .usage-site-line > .usage-meter-head { min-width: 0; }
+.usage-overview .usage-meter-head .site-given { flex: 0 1 auto; }
 .usage-overview .usage-open { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .usage-overview, .usage-overview > *, .usage-site-group > *, .usage-site-envs > * { min-width: 0; }
 @media (max-width: 640px) {
@@ -4008,7 +4012,7 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .convert-group.kind-html { --k: #e8603c; }
 .convert-group-head { display: flex; align-items: center; gap: 8px 10px; min-width: 0; padding: 0 0 8px; }
 .convert-group-head .convert-site-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; }
-/* Whose it is (Convert DB, Export Site, Changes, Umbraco access): it gives way before the site's name does */
+/* Whose it is (Convert DB, Export Site, Changes, Umbraco access, AI chats): it gives way before the site's name does */
 .convert-group-head .site-given { flex: 0 100 auto; min-width: 64px; }
 .convert-group-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--k);
 	background: color-mix(in srgb, var(--k) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 30%, transparent); }

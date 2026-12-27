@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.60] - 2026-12-27
+
+### Changed
+- AI chats and Usage: each site shows whose it is, as the other lists of sites in Settings do, and the filter finds it by that (a name, or user, customer, own and not). On Usage it stands in place of Admin; a user who made the site is still named, and opens their limits.
+
 ## [1.6.59] - 2026-12-27
 
 ### Changed

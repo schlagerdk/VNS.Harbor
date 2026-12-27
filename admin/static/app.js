@@ -6737,6 +6737,18 @@ function usageMeter(label, used, limit, text, who = undefined, open = null, open
 		...(limit ? [el("div", { className: "usage-bar", role: "meter", ariaValueNow: String(Math.round(share * 100)), ariaValueMin: "0", ariaValueMax: "100", ariaLabel: label },
 			el("span", { style: `width: ${Math.min(100, Math.max(share * 100, used ? 2 : 0))}%` }))] : []));
 }
+// Whose a site is on its line in Usage, with the chip its card has: in place of Admin (made by an administrator), beside
+// the user who made it, whose name opens their limits, unless it is theirs alone. Given back: what the filter finds it by
+function usageOwnerChip(line, madeBy, site) {
+	const chip = siteOwnerChip(site);
+	const maker = line.querySelector(".usage-meter-head .usage-owner");
+	const theirs = madeBy && site.given_to?.length === 1 && site.given_to[0] === madeBy;
+	if (chip && maker && !theirs) {
+		if (madeBy) maker.before(chip);
+		else maker.replaceWith(chip);
+	}
+	return siteOwnerText(site);
+}
 function usageSection(title, icon, counted, noun, part) {
 	const items = part.items;
 	const count = items.length;
@@ -13755,10 +13767,10 @@ function applyUsageFilter() {
 		const server = unit.closest(".member-pane")?.dataset.harborServer || "";
 		let shown;
 		if (unit.matches(".usage-site-group")) {
-			// A site: what its own line says (its name, owner and kind, not the parts listed under its bar), and each of
+			// A site: what its own line says (its name, whose it is and its kind, not the parts listed under its bar), and each of
 			// its environments kept where it, with the site's own words, has them all: searching production keeps the
 			// site and its production environment, not its test and staging
-			const own = [...unit.querySelectorAll(":scope > .usage-meter .usage-meter-head")].map((head) => head.textContent).join(" ") + " " + server;
+			const own = [...unit.querySelectorAll(":scope > .usage-meter .usage-meter-head")].map((head) => head.textContent).join(" ") + " " + (unit.dataset.owner || "") + " " + server;
 			const envs = [...unit.querySelectorAll(".usage-site-envs > *")];
 			let envsKept = 0;
 			for (const env of envs) {
@@ -14762,6 +14774,7 @@ async function openAiChatsSettings(server = "", list = $("#server-aichats-list")
 		};
 		const group = ([name, items]) => {
 			const site = name ? listedSite(name, server) : null;
+			const owned = name ? ownedSite(name, server) : null;
 			const label = name || "Solution AI";
 			const users = [...new Set(items.map((chat) => chat.user).filter(Boolean))];
 			const node = el("li", { className: "convert-group aichat-group" + (site ? " kind-" + site.kind : "") },
@@ -14769,12 +14782,14 @@ async function openAiChatsSettings(server = "", list = $("#server-aichats-list")
 					// A site that is gone: its name alone, not a way to it
 					site ? el("button", { type: "button", className: "usage-open convert-site-link", textContent: label, title: `Open ${label}`, onclick: () => go(siteLink(site.name)) })
 						: el("strong", { className: "convert-site-link", textContent: label, title: name && !site ? `${name} is not a site here any longer` : "" }),
+					// Whose the site is, as its card shows it (Solution AI is no site's)
+					...[owned && siteOwnerChip(owned)].filter(Boolean),
 					el("small", { className: "aichat-total", textContent: `${countOf(items.length, "chat")} · ${size(items)}` }),
 					// One chat alone: its own Delete is the one, not a second beside its site
 					...(items.length > 1 ? [el("span", { className: "export-site-action" }, tonedButton("Delete all", "trash", "red",
 						() => run(() => deleteAiChats(server, items, `Delete the ${items.length} chats of ${label}?`))))] : [])),
 				el("ul", { className: "aichat-rows" }, ...items.map(row)));
-			node.dataset.search = [label, ...users, ...items.flatMap((chat) => [chat.title, chat.folder])].filter(Boolean).join(" ").toLowerCase();
+			node.dataset.search = [label, owned ? siteOwnerText(owned) : "", ...users, ...items.flatMap((chat) => [chat.title, chat.folder])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
 		const all = [...groups.entries()];
@@ -17338,9 +17353,11 @@ async function openUsageSettings(fresh = false, server = "", list = $("#server-u
 					// Locked is only said here, after its kind: a lock stops nothing on Usage, its limits are Harbor's own
 					const locked = icon === "globe" ? lockBadge(siteOf(item.name)) : null;
 					if (locked) (line.querySelector(".usage-kind") || line.querySelector(".usage-open"))?.after(locked);
+					const owned = siteOf(item.name) || { name: item.name, environments: [] };
+					const owner = usageOwnerChip(line, item.user, owned);
 					const envs = environmentLines(item, limitOf(item), item.server_limit_mb ?? null);
 					showSiteParts(line, item, limitOf(item), sum);
-					return [el("div", { className: "usage-site-group kind-" + kind + (envs.length ? " has-envs" : "") }, line,
+					return [el("div", { className: "usage-site-group kind-" + kind + (envs.length ? " has-envs" : ""), "data-owner": owner }, line,
 						...(envs.length ? [el("div", { className: "usage-site-envs" }, ...envs)] : []))];
 				}) : [el("p", { className: "muted usage-none", textContent: empty })]));
 		};
