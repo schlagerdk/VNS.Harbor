@@ -3745,6 +3745,9 @@ const envLockedMark = (site, env) => lockBadge(site, env);
 function listedSite(name, server = "") {
 	return allSites.find((site) => site.name === name && (site.harbor_server || "") === (server || "")) || null;
 }
+// The same for whose it is (siteOwnerChip, siteOwnerText): one the list does not know (managed from another server) by
+// its name's domain
+const ownedSite = (name, server = "") => listedSite(name, server) || { name, environments: [] };
 // Locked beside a site's name: the site's lock, else the environment's when the line is one environment of it
 function listedLockMarks(site, env = null) {
 	const mark = site?.locked ? lockBadge(site) : env ? lockBadge(site, env) : null;
@@ -13669,9 +13672,9 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 		// A site and its environments together: the site's name and kind once, its environments under it
 		const groups = new Map();
 		for (const item of withDatabase) groups.set(item.site, [...(groups.get(item.site) || []), item]);
-		// What the filter finds a site by: its name, its environments, and the databases it runs on and kept
+		// What the filter finds a site by: its name, whose it is, its environments, and the databases it runs on and kept
 		// (the server a database is on too, as its line says it: "on sql-01")
-		const searchOf = (site, items) => [site, ...items.flatMap((item) => [item.unit, item.label, item.file, item.database, item.server, item.database ? databaseServer(item) : "", item.database ? databaseServer(item, data.connections) : "",
+		const searchOf = (site, items) => [site, siteOwnerText(ownedSite(site, server)), ...items.flatMap((item) => [item.unit, item.label, item.file, item.database, item.server, item.database ? databaseServer(item) : "", item.database ? databaseServer(item, data.connections) : "",
 			item.where, item.managed, DATABASE_ENGINES[item.engine]]),
 			...data.kept.filter((kept) => items.some((item) => keyOf(item) === keyOf(kept))).flatMap((kept) => [kept.file, kept.database])].filter(Boolean).join(" ").toLowerCase();
 		const group = ([site, items]) => {
@@ -13682,6 +13685,8 @@ async function openConvertSettings(server = "", list = $("#server-convert-list")
 					// The site's name opens its page, as a site's name does on Usage
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site, title: `Open ${site}`, onclick: () => go(siteLink(site)) }),
 					...(items.some((item) => item.umbraco) ? [el("span", { className: "badge umbraco", textContent: "Umbraco" })] : []),
+					// Whose it is, as its card shows it
+					...[siteOwnerChip(ownedSite(site, server))].filter(Boolean),
 					// The whole site locked: one Locked for all of it, at the right of its name, not one on each row
 					el("span", { className: "export-site-action" }, ...listedSiteLock(listedSite(site, server), redraw))),
 				el("ul", { className: "convert-rows" }, ...items.map(row)));
@@ -14005,8 +14010,8 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 			// Locked: it is exported all the same (a customer moving away is given theirs), only not
 			// deleted with it until it is unlocked
 			const locked = Boolean(listedSite(site.site, server)?.locked);
-			// Whose it is, as its card shows it: one the list does not know (managed from another server) by its name's domain
-			const owned = listedSite(site.site, server) || { name: site.site, environments: [] };
+			// Whose it is, as its card shows it
+			const owned = ownedSite(site.site, server);
 			const node = el("li", { className: "convert-group kind-" + (site.kind || "other") + (locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.site, title: `Open ${site.site}`, onclick: () => go(siteLink(site.site)) }),
@@ -14434,6 +14439,8 @@ const heldAny = (listed) => Boolean(listed?.locked || Object.keys(listed?.env_lo
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: item.site, title: `Open ${item.site}`, onclick: () => go(siteLink(item.site)) }),
 					...(kind ? [el("span", { className: "badge " + kind, textContent: kindLabel[kind] || kind })] : []),
+					// Whose it is, as its card shows it
+					...[siteOwnerChip(ownedSite(item.site, server))].filter(Boolean),
 					// What its histories take together, beside the site's own On | Off: the two one part, a line of their own
 					// on a phone with the buttons sharing the line under it
 					el("span", { className: "export-site-action" }, ...(heldAny(listed) ? [changesState(total, onOff(siteOn, `Changes of ${item.site}`, null))]
@@ -14447,7 +14454,7 @@ const heldAny = (listed) => Boolean(listed?.locked || Object.keys(listed?.env_lo
 			const off = !siteOn || anyOff(item);
 			node.dataset.site = item.site;
 			Object.assign(node.dataset, { changed: changed ? "1" : "", kept: kept ? "1" : "", on: siteOn ? "1" : "", off: off ? "1" : "" });
-			node.dataset.search = [item.site, kindLabel[kind], ...(siteOn ? ["on"] : []), ...(off ? ["off"] : []), ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...(heldAny(listed) ? ["locked"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
+			node.dataset.search = [item.site, kindLabel[kind], siteOwnerText(ownedSite(item.site, server)), ...(siteOn ? ["on"] : []), ...(off ? ["off"] : []), ...(changed ? ["changes", "changed"] : []), ...(kept ? ["history"] : []), ...(heldAny(listed) ? ["locked"] : []), ...entries.flatMap((entry) => [entry.folder?.folder, nameOf(entry), envLabel(entry.env),
 				entry.env?.mode === "remote" ? serverNameOf(entry.env.host) || entry.env.host : ""])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
@@ -14623,14 +14630,16 @@ async function openUmbracoSettings(server = "", list = $("#server-umbraco-list")
 			const node = el("li", { className: "convert-group kind-umbraco" + (site.locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.name, title: `Open ${site.name}`, onclick: () => go(siteLink(site.name)) }),
+					// Whose it is, as its card shows it
+					...[siteOwnerChip(site)].filter(Boolean),
 					el("span", { className: "export-site-action" }, ...listedSiteLock(site, redraw))),
 				el("ul", { className: "convert-rows" }, ...envs.map(row)));
 			const all = envs.map(given);
 			const locked = Boolean(site.locked || Object.keys(site.env_locks || {}).length);
 			Object.assign(node.dataset, { site: site.name, given: all.some((env) => env.people.length) ? "1" : "", none: all.some((env) => !env.people.length) ? "1" : "",
 				nologin: all.some((env) => !env.login) ? "1" : "", locked: locked ? "1" : "" });
-			// Found by its name, its environments and their servers, its users, what they have, and the Backend button's user
-			node.dataset.search = [site.name, locked ? "locked" : "", ...envs.flatMap((env) => [env.binding, environmentLabel(site, env), env.mode === "remote" ? serverNameOf(env.host) || env.host : ""]),
+			// Found by its name, whose it is, its environments and their servers, its users, what they have, and the Backend button's user
+			node.dataset.search = [site.name, siteOwnerText(site), locked ? "locked" : "", ...envs.flatMap((env) => [env.binding, environmentLabel(site, env), env.mode === "remote" ? serverNameOf(env.host) || env.host : ""]),
 				...all.flatMap((env) => [env.login, ...env.people.flatMap((person) => [person.name, ...person.has])])].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};

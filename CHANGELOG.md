@@ -2,6 +2,11 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.59] - 2026-12-27
+
+### Changed
+- Convert DB, Changes and Umbraco access: each site shows whose it is, as Export Site does, and the filter finds sites by it (a name, or user, customer, own and not).
+
 ## [1.6.58] - 2026-12-27
 
 ### Changed

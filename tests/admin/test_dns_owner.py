@@ -118,7 +118,7 @@ check({ name: "other.dk", environments: [] }, "not set");
 		self.assertIn("...[siteOwnerChip(owned)].filter(Boolean),", head[:head.index("node.dataset.search")])
 		code = "".join(source[source.index(start):source.index(end)] for start, end in (
 			("function dnsOwnerOf(", "// Its name, and whose it is on a line under it"), ("function siteDomainOwner(", "// Whose a site is, beside its name"),
-			("function siteOwnerText(", "// What a site's badges say"), ("function listedSite(", "// Locked beside a site's name")))
+			("function siteOwnerText(", "// What a site's badges say"), ("function listedSite(", "// Locked beside a site's name: the")))
 		harness = """
 const dnsAscii = (name) => new URL("http://" + name).hostname;
 const currentUser = { admin: true }, kindLabel = { umbraco: "Umbraco" }, made = [];
@@ -136,6 +136,18 @@ for (const [name, server, wanted] of [["a.dk", "member", "jens user"], ["folder"
 """.replace("OWNED", head[:head.index("const node =")]).replace("SEARCH", head[head.index("node.dataset.search"):])
 		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
 		self.assertEqual(result.returncode, 0, result.stderr)
+
+	def test_every_settings_list_of_sites_shows_and_finds_whose_a_site_is(self):
+		"""Convert DB, Changes and Umbraco access have the chip in each site's head and its words in the filter, as Export Site"""
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		for start, site in (("openConvertSettings", "ownedSite(site, server)"), ("openChangesSettings", "ownedSite(item.site, server)"), ("openUmbracoSettings", "site")):
+			with self.subTest(start):
+				panel = source[source.index(f"async function {start}("):]
+				panel = panel[:panel.index("\n}\n")]
+				head = panel[panel.index('className: "convert-group-head"'):]
+				self.assertIn(f"...[siteOwnerChip({site})].filter(Boolean),", head[:head.index('className: "export-site-action"')])
+				searched = panel[panel.index("const searchOf = " if start == "openConvertSettings" else "node.dataset.search = ["):]
+				self.assertIn(f"siteOwnerText({site})", searched.split("\n")[0])
 
 	def test_mail_and_dns_search_finds_a_domain_by_its_owners_kind(self):
 		"""Typing user in Mail or DNS listed nothing, as own listed our own: user and customer find their domains too,
