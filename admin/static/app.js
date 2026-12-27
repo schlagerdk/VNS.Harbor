@@ -14005,11 +14005,14 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 			// Locked: it is exported all the same (a customer moving away is given theirs), only not
 			// deleted with it until it is unlocked
 			const locked = Boolean(listedSite(site.site, server)?.locked);
+			// Whose it is, as its card shows it: one the list does not know (managed from another server) by its name's domain
+			const owned = listedSite(site.site, server) || { name: site.site, environments: [] };
 			const node = el("li", { className: "convert-group kind-" + (site.kind || "other") + (locked ? " is-locked" : "") },
 				el("div", { className: "convert-group-head" }, el("span", { className: "convert-group-icon" }, svgIcon("globe")),
 					el("button", { type: "button", className: "usage-open convert-site-link", textContent: site.site, title: `Open ${site.site}`, onclick: () => go(siteLink(site.site)) }),
 					// What it is, in the colour its card has it: Umbraco, C# / .NET, Python or HTML
 					el("span", { className: "badge " + site.kind, textContent: kindLabel[site.kind] || site.kind }),
+					...[siteOwnerChip(owned)].filter(Boolean),
 					el("span", { className: "export-site-action" }, ...(toggle ? [toggle] : []),
 						// Managed from another server: exported by the Harbor there, which has its project. Without that server
 						// in Servers it cannot be reached: said, with the way to add it
@@ -14019,8 +14022,9 @@ async function openExportSettings(server = "", list = $("#server-export-list"), 
 							: [tonedButton("Export…", "download", "purple", () => askExport(site, locked, server))]), ...listedSiteLock(listedSite(site.site, server), redraw))),
 				// Its exports first, under the chip that unfolds them, then its environments
 				...(fold ? [fold] : []), el("ul", { className: "convert-rows" }, ...site.environments.map((env) => environmentRow(site, env))));
-			// What the filter finds it by: its name and kind, its environments and where they run, and its exports
-			node.dataset.search = [site.site, kindLabel[site.kind], ...site.environments.flatMap((env) => [env.unit, env.label, env.where]),
+			// What the filter finds it by: its name and kind, whose it is (as the overview's search does), its environments and
+			// where they run, and its exports
+			node.dataset.search = [site.site, kindLabel[site.kind], siteOwnerText(owned), ...site.environments.flatMap((env) => [env.unit, env.label, env.where]),
 				...made.map((item) => [item.os, item.file]).flat(), node.querySelector(".lock-toggle, .env-padlock.shut") ? "locked" : ""].filter(Boolean).join(" ").toLowerCase();
 			return node;
 		};
@@ -14787,7 +14791,7 @@ $("#aichats-filter").addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && event.target.value) { event.preventDefault(); event.stopPropagation(); event.target.value = ""; applyAiChatsFilter(); }
 });
 $("#aichats-filter-clear").onclick = () => { $("#aichats-filter").value = ""; applyAiChatsFilter(); $("#aichats-filter").focus(); };
-// As Convert DB's filter: every word typed is in the site's name, kind, environments or exports
+// As Convert DB's filter: every word typed is in the site's name, kind, owner, environments or exports
 function applyExportFilter() {
 	applySitesFilter($("#server-export-list"), $("#export-filter").value, "export-filter-none");
 }

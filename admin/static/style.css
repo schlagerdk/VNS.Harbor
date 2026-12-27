@@ -4008,6 +4008,8 @@ input.made-binding, input.made-binding:focus { border-style: dashed; border-colo
 .convert-group.kind-html { --k: #e8603c; }
 .convert-group-head { display: flex; align-items: center; gap: 8px 10px; min-width: 0; padding: 0 0 8px; }
 .convert-group-head .convert-site-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; }
+/* Whose it is (Export Site): it gives way before the site's name does */
+.convert-group-head .site-given { flex: 0 4 auto; min-width: 64px; }
 .convert-group-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--k);
 	background: color-mix(in srgb, var(--k) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 30%, transparent); }
 .convert-group-icon .ico { width: 16px; height: 16px; margin: 0; }

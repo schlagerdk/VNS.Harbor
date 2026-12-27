@@ -9516,6 +9516,10 @@ def via_response(answer):
     response = Response(content, status=answer.get("status") or 502, content_type=answer.get("type") or "application/json")
     if answer.get("disposition"):
         response.headers["Content-Disposition"] = answer["disposition"]
+        # A picture or PDF to show, as file_response gives it there: only its disposition and type come along, so it is
+        # marked anew, or headers() keeps it out of the preview's frame
+        if answer["disposition"].lower().startswith("inline") and response.status_code == 200 and response.mimetype in PREVIEW_TYPES.values():
+            response.headers["X-Harbor-Preview"] = "1"
     return response
 
 

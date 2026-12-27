@@ -2,6 +2,14 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.58] - 2026-12-27
+
+### Changed
+- Export Site: each site shows whose it is, with the chip its card has (its users, its domain's customer, Own), and the filter finds sites by it: by name, or by user, customer, own and not (none set), as the search at the top does.
+
+### Fixed
+- Files on Harbor Master: a PDF on a member's site opened as an empty window, as the browser refused to show it. It is shown, as on the member's own page.
+
 ## [1.6.57] - 2026-12-24
 
 ### Fixed

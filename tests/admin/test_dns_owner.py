@@ -109,6 +109,34 @@ check({ name: "other.dk", environments: [] }, "not set");
 		self.assertEqual(result.returncode, 0, result.stderr)
 
 
+	def test_export_site_shows_and_finds_whose_a_site_is(self):
+		"""Settings, Export Site: the chip of the site's card in its head, and the filter finds it by what the chip says"""
+		import subprocess
+		source = (ROOT_DIR / "admin/static/app.js").read_text()
+		panel = source[source.index("async function openExportSettings("):source.index("async function openChangesSettings(")]
+		head = panel[panel.index("const owned = "):panel.index("return node;")]
+		self.assertIn("...[siteOwnerChip(owned)].filter(Boolean),", head[:head.index("node.dataset.search")])
+		code = "".join(source[source.index(start):source.index(end)] for start, end in (
+			("function dnsOwnerOf(", "// Its name, and whose it is on a line under it"), ("function siteDomainOwner(", "// Whose a site is, beside its name"),
+			("function siteOwnerText(", "// What a site's badges say"), ("function listedSite(", "// Locked beside a site's name")))
+		harness = """
+const dnsAscii = (name) => new URL("http://" + name).hostname;
+const currentUser = { admin: true }, kindLabel = { umbraco: "Umbraco" }, made = [];
+const domainOwners = { "example.com": { owner: { kind: "customer", customer: "Arena" } }, "example.org": { owner: { kind: "own" } } };
+const allSites = [{ name: "a.dk", harbor_server: "member", given_to: ["Jens"], environments: [] }, { name: "folder", environments: [{ binding: "www.example.com" }] }];
+const search = (name, server) => {
+	const site = { site: name, kind: "umbraco", environments: [] }, node = { dataset: {}, querySelector: () => null };
+	OWNED
+	SEARCH
+	return node.dataset.search;
+};
+for (const [name, server, wanted] of [["a.dk", "member", "jens user"], ["folder", "", "arena customer"], ["shop.example.org", "member", "own own"], ["b.dk", "", "not set"]]) {
+	if (search(name, server) !== `${name} umbraco ${wanted}`) throw new Error(search(name, server));
+}
+""".replace("OWNED", head[:head.index("const node =")]).replace("SEARCH", head[head.index("node.dataset.search"):])
+		result = subprocess.run(["node", "-e", code + harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+
 	def test_mail_and_dns_search_finds_a_domain_by_its_owners_kind(self):
 		"""Typing user in Mail or DNS listed nothing, as own listed our own: user and customer find their domains too,
 		and not those with none set"""
