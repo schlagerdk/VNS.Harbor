@@ -4716,6 +4716,17 @@ button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-ac
 .dns-group-count { margin-left: auto; padding: 1px 9px; border-radius: 999px; background: rgba(255, 255, 255, .06); color: var(--muted); font-size: 12px; font-weight: 600; }
 .dns-record { display: grid; grid-template-columns: minmax(140px, 1fr) 18px minmax(0, 2fr) 230px 140px; align-items: center; gap: 12px; padding: 10px 16px; }
 .dns-record[hidden] { display: none; }
+/* The parts of a type (external and internal addresses, aliases by where they end), each under a slim head of its own */
+.dns-scope[hidden] { display: none; }
+.dns-scope + .dns-scope { border-top: 1px solid var(--line); }
+.dns-scope-head { --scope: #79b8ff; display: flex; align-items: center; gap: 8px; padding: 7px 16px; border-bottom: 1px solid rgba(255, 255, 255, .05);
+	background: color-mix(in srgb, var(--scope) 6%, transparent); box-shadow: inset 3px 0 0 var(--scope); }
+.dns-scope.internal > .dns-scope-head { --scope: #5fd4cb; }
+.dns-scope.alias > .dns-scope-head { --scope: #c9a7ff; }
+.dns-scope.alone > .dns-scope-head { --scope: #a8b1bb; }
+.dns-scope-head .ico { flex: none; width: 14px; height: 14px; margin: 0; color: var(--scope); }
+.dns-scope-head strong { min-width: 0; overflow-wrap: anywhere; color: var(--scope); font-size: 12.5px; }
+.dns-scope-head small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .dns-record + .dns-record { border-top: 1px solid rgba(255, 255, 255, .05); }
 .dns-record:hover:not(:where(:disabled, .disabled, .off)) { background: rgba(255, 255, 255, .025); }
 .dns-record-name { display: grid; min-width: 0; }
@@ -5081,6 +5092,7 @@ dialog .cf-page-on .switch:checked { border-color: var(--green); background: var
 	.dns-import-row.left small { grid-column: 2; }
 	.dns-group-head small { display: none; }
 	.dns-group-head { padding: 10px 12px; }
+	.dns-scope-head { padding: 7px 12px; }
 	.dns-record { padding: 10px 12px; }
 	.dns-record-chips { flex-direction: row; flex-wrap: wrap; }
 	.dns-panel { padding: 14px; }

@@ -22223,8 +22223,8 @@ $("#dns-import").onclick = () => importDnsZone();
 $("#dns-filter").addEventListener("input", () => {
 	const words = searchWords($("#dns-filter").value);
 	for (const row of document.querySelectorAll("#dns-records .dns-record[data-search]")) row.hidden = !matchesWords(words, (word) => row.dataset.search.includes(word));
-	// A group with nothing found goes with it
-	for (const group of document.querySelectorAll("#dns-records .dns-group")) group.hidden = !group.querySelector(".dns-record:not([hidden])");
+	// A group with nothing found goes with it, and so does a part of it (external, internal, an alias's end)
+	for (const group of document.querySelectorAll("#dns-records .dns-group, #dns-records .dns-scope")) group.hidden = !group.querySelector(".dns-record:not([hidden])");
 });
 // Nothing chosen yet: a welcome as Harbor's other empty pages, the account at a glance, and the domains opened last as
 // cards that open them
@@ -22684,7 +22684,7 @@ function drawDnsRecords() {
 		return el("section", { className: "dns-group dns-group-" + type.toLowerCase(), "data-type": type },
 			el("div", { className: "dns-group-head" }, el("span", { className: "badge dns-type dns-type-" + type.toLowerCase(), textContent: type }),
 				el("strong", { textContent: title }), el("small", { textContent: text }), el("span", { className: "dns-group-count", textContent: String(records.length) })),
-			el("div", { className: "dns-group-rows" }, ...records.map(dnsRecordRow)), ...(type === "NS" ? [nsMoveOption()] : []));
+			el("div", { className: "dns-group-rows" }, ...(type === "CNAME" ? dnsAliasParts(records, dnsRecords, dnsOpenName()) : dnsScopes(records)).map(([scope, found, head]) => scope ? dnsScopeRows(scope, found, head) : found.map(dnsRecordRow)).flat()), ...(type === "NS" ? [nsMoveOption()] : []));
 	}));
 	decorateDns();
 	// The filter as it was, kept to; when nothing it finds is left (the last of them deleted), all of them again
@@ -22695,6 +22695,57 @@ function drawDnsRecords() {
 			$("#dns-filter").dispatchEvent(new Event("input"));
 		}
 	}
+}
+// Whether an address record leads to an address on a network of one's own: "internal" or "external", "" for other types
+function dnsScope(record) {
+	if (record.type !== "A" && record.type !== "AAAA") return "";
+	const address = String(record.content || "").trim().toLowerCase();
+	const internal = record.type === "A" ? privateIPv4(address) || address.startsWith("169.254.") : /^(f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|::1$)/.test(address);
+	return internal ? "internal" : "external";
+}
+// A type's records in parts, [[scope, records]]: the external addresses, then the internal. Without an internal one there
+// is nothing to tell apart: one part with no scope, shown without a head
+function dnsScopes(records) {
+	if (!records.some((record) => dnsScope(record) === "internal")) return [["", records]];
+	return ["external", "internal"].map((scope) => [scope, records.filter((record) => dnsScope(record) === scope)]).filter(([, found]) => found.length);
+}
+// Where an alias ends: followed through the domain's own aliases (www to the domain itself, and that to a server's name)
+function dnsAliasEnd(record, all) {
+	const plain = (name) => String(name || "").toLowerCase().replace(/\.$/, "");
+	const seen = new Set([plain(record.name)]);
+	let end = plain(record.content);
+	while (!seen.has(end)) {
+		seen.add(end);
+		const next = all.find((other) => other.type === "CNAME" && plain(other.name) === end);
+		if (!next) break;
+		end = plain(next.content);
+	}
+	return end;
+}
+// The aliases in parts by where they end, [[scope, records, [icon, title, text]]]: the domain's own names A to Z (with
+// the address each has), then names elsewhere, and last those alone with theirs. A few, or all to one: no parts
+function dnsAliasParts(records, all, zone) {
+	const ends = new Map();
+	for (const record of records) {
+		const end = dnsAliasEnd(record, all);
+		ends.set(end, [...(ends.get(end) || []), record]);
+	}
+	const shared = [...ends].filter(([, found]) => found.length > 1);
+	if (records.length < 6 || ends.size < 2 || !shared.length) return [["", records]];
+	const own = (name) => name === zone || name.endsWith("." + zone);
+	const parts = shared.sort(([a], [b]) => own(b) - own(a) || a.localeCompare(b, "en", { numeric: true })).map(([end, found]) => {
+		const addresses = all.filter((record) => (record.type === "A" || record.type === "AAAA") && record.name.toLowerCase() === end).map((record) => record.content);
+		return [own(end) ? "alias" : "elsewhere", found, [own(end) ? "server" : "globe", end, own(end) ? addresses.join(", ") : `Outside ${zone}`]];
+	});
+	const alone = records.filter((record) => ends.get(dnsAliasEnd(record, all)).length === 1);
+	return alone.length ? [...parts, ["alone", alone, ["link", "Others", "The only alias to where it leads"]]] : parts;
+}
+function dnsScopeRows(scope, records, head = null) {
+	const [icon, title, text] = head || (scope === "internal" ? ["network", "Internal", "Reached only on your own network"] : ["globe", "External", "Reached from the internet"]);
+	return el("div", { className: "dns-scope " + scope },
+		el("div", { className: "dns-scope-head" }, svgIcon(icon), el("strong", { textContent: title }), el("small", { textContent: text }),
+			el("span", { className: "dns-group-count", textContent: String(records.length) })),
+		...records.map(dnsRecordRow));
 }
 // The order of a type's records: the domain itself (@) first, then its names A to Z and a wildcard last; under one name
 // an MX or SRV by priority (lower first), then by what it points to
@@ -22759,7 +22810,7 @@ function dnsRecordRow(record) {
 	const locked = record.locked && !dnsAdmin;
 	const content = record.type === "MX" ? record.content : record.content;
 	const short = dnsShortName(record.name);
-	return el("div", { className: "dns-record", "data-search": `${record.type} ${record.name} ${record.content}`.toLowerCase() },
+	return el("div", { className: "dns-record", "data-search": `${record.type} ${record.name} ${record.content} ${record.type === "CNAME" ? dnsAliasEnd(record, dnsRecords) : dnsScope(record)}`.toLowerCase() },
 		el("div", { className: "dns-record-name", title: record.name }, el("strong", { textContent: short }), ...(short !== record.name ? [el("small", { textContent: record.name })] : [])),
 		el("span", { className: "dns-record-arrow", ariaHidden: "true", textContent: "→" }),
 		record.type === "TXT" ? el("code", { className: "dns-record-content wraps", title: content }, el("span", { textContent: content }))

@@ -111,6 +111,22 @@ class PublicAddressTests(unittest.TestCase):
 			# Nothing from dig: the system's own lookup
 			self.assertEqual(mailcow.Resolver(lambda command, **kwargs: type("Done", (), {"stdout": ""})()).addresses("mail.example.com"), {"10.10.10.100"})
 
+	def test_an_inside_address_from_etc_hosts_is_not_the_servers(self):
+		"""systemd-resolved answers dig from /etc/hosts: the server's own ip4 in an SPF was taken for another sender's, and
+		kept beside the shared SPF record in what Copy gives"""
+		def run(command, **kwargs):
+			outside = "@" + mailcow.PUBLIC_RESOLVER in command
+			said = {("A", "mail.example.com"): "8.8.4.46\n" if outside else "10.10.10.100\n"}
+			return type("Done", (), {"stdout": said.get((command[-2], command[-1]), "")})()
+		self.assertEqual(mailcow.Resolver(run).addresses("mail.example.com"), {"8.8.4.46"})
+		item = mailcow.wanted_records("mail.example.com", "shop.dk", relay="all", include="_spf.example.com")[0]
+		record = '"v=spf1 include:spf.protection.outlook.com ip4:8.8.4.46 -all"'
+		checked = mailcow.check_records([item], [{"id": "r1", "type": "TXT", "name": "shop.dk", "content": record}], mailcow.Resolver(run))[0]
+		self.assertEqual((checked["state"], checked.get("better")), ("ok", "v=spf1 include:_spf.example.com include:spf.protection.outlook.com -all"))
+		# The public resolver out of reach: what this server's own said
+		inside = lambda command, **kwargs: type("Done", (), {"stdout": "" if command[4].startswith("@") or command[-2] != "A" else "10.10.10.100\n"})()
+		self.assertEqual(mailcow.Resolver(inside).addresses("mail.example.com"), {"10.10.10.100"})
+
 
 class SharedSpfTests(unittest.TestCase):
 	"""A shared SPF record beside the mail server (_spf.example.com) is what each domain includes, as the user's own

@@ -2,6 +2,15 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.62] - 2026-12-28
+
+### Added
+- DNS: a domain's address records (A and AAAA) are in two parts, External and Internal, each with its count, so it is seen at once which lead to the internet and which to a network of your own. The filter finds them by internal and external too. A domain with no internal addresses looks as before.
+- DNS: a domain's aliases (CNAME) are gathered by where they end, each server's name with its address at the head of its own, then names outside the domain, and last those alone with theirs. An alias of an alias (www to the domain itself, and that to a server) is with the server it ends at, and the filter finds it by that. Fewer than six, or all to one place, are a plain list as before.
+
+### Fixed
+- Mail, a domain's DNS: an SPF record that names the mail server by its address was said to differ where Harbor's server has the mail server's inside address in `/etc/hosts`, and Copy kept the address beside the shared SPF record that takes its place. The server's address is now asked for in public DNS: the record is right, and what is better (and copied) has the shared record in place of the address, every other sender kept.
+
 ## [1.6.61] - 2026-12-27
 
 ### Changed
