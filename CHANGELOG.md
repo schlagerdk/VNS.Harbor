@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.68] - Unreleased
+## [1.6.68] - 2026-12-29
 
 ### Fixed
 - Leave on a ZeroTier network that is in a ZeroTier Central connected to Harbor removes the server from the network's members there too. It stayed among them until it was removed by hand.
