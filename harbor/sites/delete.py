@@ -15,12 +15,12 @@ import shutil
 
 from harbor.core.bindings import validate_binding
 from harbor.core.names import normalize_site_name, service_name
-from harbor.core.site_config import ACME, ACME_FOLDERS, clean_stale_acme, default_site, DEFAULT_SITE_LINK
+from harbor.core.site_config import REVOKE_CERTIFICATE, clean_stale_acme, default_site, DEFAULT_SITE_LINK, revoke_certificate
 from harbor.core.system import Stop
 from harbor.core.templates import Site
 from harbor.environments import settings
 
-REMOVE_REMOTE = r'''set -euo pipefail
+REMOVE_REMOTE = REVOKE_CERTIFICATE + r'''set -euo pipefail
 source /opt/harbor/current/lib/common.sh 2>/dev/null || source /vns/apache/lib/common.sh
 validate_site_name "${SITE}"
 unit=$(normalize_dns_name "${SITE}" unit)
@@ -53,8 +53,7 @@ if [[ ${DELETE_CERTIFICATE} =~ ^([yY]|[yY][eE][sS])$ ]]; then
 		echo "Keep certificate for ${BINDING}; another enabled site uses it."
 	else
 		if [[ -x /etc/acmesh/acme.sh ]]; then
-			harbor_apache /etc/acmesh/acme.sh --revoke -d "${BINDING}" || true
-			harbor_apache /etc/acmesh/acme.sh --remove -d "${BINDING}" || true
+			revoke_certificate "${BINDING}"
 		fi
 		rm -rf -- "/etc/ssl/certs/${BINDING}" "/etc/ssl/certs/${BINDING}_ecc"
 		rm -rf -- "/root/.acme.sh/${BINDING}" "/root/.acme.sh/${BINDING}_ecc"
@@ -143,8 +142,7 @@ class Deletion:
             system.say(f"Keep certificate for {domain}; another enabled site uses it.")
             return
         system.step(f"Revoke and remove certificate for {domain}")
-        system.run(ACME, *ACME_FOLDERS, "--revoke", "-d", domain, check=False)
-        system.run(ACME, *ACME_FOLDERS, "--remove", "-d", domain, check=False)
+        revoke_certificate(system, domain)
         remove(system, directory)
         # acme.sh keeps its files in a folder named after the binding, and --remove does not delete them
         clean_stale_acme(system, self.site, domain)

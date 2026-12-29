@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.64] - 2026-12-29
+
+### Fixed
+- Deleting a site, or changing its binding, showed "Error revoking." though its certificate was revoked: acme.sh tries the server's Let's Encrypt account first, which is refused where another account got the certificate (the server was moved or set up again), and then does it with the certificate's own key. Harbor says what came of it in one line, and why when it could not be revoked.
+- An environment deleted on another server: its certificate was not revoked, as acme.sh there was asked without the folders Harbor keeps its certificates in.
+- A binding changed on a site whose old certificate could not be revoked was said to have failed, though it was changed.
+
 ## [1.6.63] - 2026-12-29
 
 ### Added

@@ -14,7 +14,7 @@ from harbor.core.system import RecordingSystem, Result  # noqa: E402
 from tests.test_actions import legacy_script  # noqa: E402
 from tests.test_core_bindings import NEEDS_BASH_4  # noqa: E402
 from tests.test_environments import Fake, split_call  # noqa: E402
-from tests.harness import sent_today, without_acme_folders  # noqa: E402
+from tests.harness import as_revoked_before, sent_today, without_acme_folders  # noqa: E402
 
 ALIASES = "www.shop.dk old.shop.dk"
 
@@ -76,7 +76,7 @@ class EnvironmentBindingTests(unittest.TestCase):
         for command, (name, argv, variables) in zip(system.commands, calls):
             self.assertEqual(command, sent_today(" ".join(["sshpass", "-e", name, *argv])), args)
         sent_now = next((sent for sent in system.inputs if sent), None)
-        self.assertEqual(sent_now and without_acme_folders(sent_now), sent and sent_today(sent), args)
+        self.assertEqual(sent_now and without_acme_folders(as_revoked_before(sent_now, '"${acme}"')), sent and sent_today(sent), args)
         return result, system
 
     def test_new_binding_and_aliases_are_sent_and_saved(self):

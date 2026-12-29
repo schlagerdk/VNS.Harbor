@@ -1,17 +1,17 @@
 """Change the binding and aliases of an environment on Linux, here or on another server. From change_binding_prod.sh.
 
-What runs where the environment is, is the script change_binding_prod.sh sent there, word for word: that server has the
+What runs where the environment is, is the script change_binding_prod.sh sent there (its certificate's end apart: REVOKE_CERTIFICATE): that server has the
 VNS version it has (see harbor/environments/actions.py). PROD_BINDING in the environment's settings follows.
 """
 from pathlib import Path
 
 from harbor.core.bindings import server_aliases, site_binding
-from harbor.core.site_config import ACME_SERVER
+from harbor.core.site_config import ACME_SERVER, REVOKE_CERTIFICATE
 from harbor.core.system import CommandFailed, Stop
 from harbor.environments import settings
 from harbor.environments.actions import environment_of, set_setting
 
-CHANGE_BINDING = r'''set -euo pipefail
+CHANGE_BINDING = REVOKE_CERTIFICATE + r'''set -euo pipefail
 source /opt/harbor/current/lib/common.sh 2>/dev/null || source /vns/apache/lib/common.sh
 unit=$(normalize_dns_name "${SITE}" unit)
 conf=/etc/apache2/sites-available/${SITE}.conf
@@ -124,8 +124,7 @@ if [[ ${OLD} != "${NEW}" && ${scheme} == https ]]; then
 		echo "Previous binding ${OLD} is still used; keeping its certificate."
 	else
 		echo "Revoke and remove certificate for ${OLD}"
-		harbor_apache "${acme}" "${acme_folders[@]}" --revoke -d "${OLD}" || true
-		harbor_apache "${acme}" "${acme_folders[@]}" --remove -d "${OLD}" || true
+		revoke_certificate "${OLD}"
 		rm -rf "/etc/ssl/certs/${OLD}" "${oldcert}"
 	fi
 fi

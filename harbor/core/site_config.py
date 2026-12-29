@@ -81,6 +81,40 @@ def configure_umbraco_https(system, path, binding, secure):
     return True
 
 
+def revoke_certificate(system, domain):
+    """A domain's certificate revoked and forgotten by acme.sh, and what came of it said in a line. acme.sh's own words are
+    kept back: it tries the account's key first, which Let's Encrypt refuses for a certificate another account got (the
+    server's before it was moved or set up again), says "Error revoking." and then does it with the certificate's own key.
+    A failure stops nothing: the certificate is deleted here all the same, and expires by itself."""
+    revoked = system.run(ACME, *ACME_FOLDERS, "--revoke", "-d", domain, check=False, capture=True)
+    said = f"{revoked.stdout}\n{revoked.stderr}"
+    if revoked.ok:
+        system.say(f"The certificate for {domain} is revoked")
+    elif "is not an issued domain" in said or "was not found, skipping" in said:
+        system.say(f"acme.sh has no certificate for {domain}: nothing to revoke")
+    else:
+        # Its times and the lines that only say what it tries left out: why it failed is in the last ones
+        lines = [re.sub(r"^\[[^\]]*\] *", "", line).strip() for line in said.splitlines() if line.strip()]
+        system.say(f"The certificate for {domain} could not be revoked. It is deleted here all the same, and expires by itself"
+                   + (f" ({' '.join(lines[-3:])[:300]})" if lines else ""))
+    system.run(ACME, *ACME_FOLDERS, "--remove", "-d", domain, check=False, capture=True)
+
+
+# The same on another server, for the scripts sent there: revoke_certificate <domain>
+REVOKE_CERTIFICATE = r'''revoke_certificate() {
+	local said folders=(--home /etc/acmesh --config-home /etc/ssl/data)
+	if said=$(harbor_apache /etc/acmesh/acme.sh "${folders[@]}" --revoke -d "$1" 2>&1); then
+		echo "The certificate for $1 is revoked"
+	elif [[ ${said} == *"is not an issued domain"* || ${said} == *"was not found, skipping"* ]]; then
+		echo "acme.sh has no certificate for $1: nothing to revoke"
+	else
+		echo "The certificate for $1 could not be revoked. It is deleted here all the same, and expires by itself ($(tail -n 1 <<<"${said}"))"
+	fi
+	harbor_apache /etc/acmesh/acme.sh "${folders[@]}" --remove -d "$1" >/dev/null 2>&1 || true
+}
+'''
+
+
 @apache_lock.change
 def enable_https_config(system, site, binding):
     """Turn an HTTP config into HTTPS with the site's certificate, behind a redirect from port 80. Restored when
@@ -166,7 +200,7 @@ def clean_stale_acme(system, site, domain):
                 return
     if system.path(f"/etc/ssl/certs/{domain}").is_dir() or system.path(f"/etc/ssl/certs/{domain}_ecc").is_dir():
         system.say(f"Remove leftover certificate data for {domain}")
-        system.run(ACME, *ACME_FOLDERS, "--remove", "-d", domain, check=False)
+        system.run(ACME, *ACME_FOLDERS, "--remove", "-d", domain, check=False, capture=True)
         config = system.path(site.config_path)
         in_use = config.is_file() and site.certificate_file in config.read_text(errors="replace")
         for folder in (f"/etc/ssl/certs/{domain}", f"/etc/ssl/certs/{domain}_ecc"):

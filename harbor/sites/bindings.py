@@ -14,7 +14,7 @@ import tempfile
 from harbor.core.bindings import certificate_domains, replace_server_aliases, server_aliases, server_aliases_from_config, site_binding
 from harbor.core.names import normalize_site_name
 from harbor.core.site_config import (ACME, ACME_FOLDERS, ACME_SERVER, DEFAULT_SITE_LINK, SSL_ON, clean_stale_acme, default_site,
-                                     make_default_site, read_template, require_acme)
+                                     make_default_site, read_template, require_acme, revoke_certificate)
 from harbor.core.system import CommandFailed, Stop
 from harbor.core.templates import Site, render
 from harbor.server.apache import own_name
@@ -234,8 +234,7 @@ def change_binding(system, name="", new_binding="", aliases=None, yes=False):
             system.say(f"Previous binding {old_binding} is still used; keeping its certificate.")
         else:
             system.step(f"Revoke and remove certificate for {old_binding}")
-            system.run(ACME, *ACME_FOLDERS, "--revoke", "-d", old_binding)
-            system.run(ACME, *ACME_FOLDERS, "--remove", "-d", old_binding)
+            revoke_certificate(system, old_binding)
             clean_stale_acme(system, site, old_binding)
 
     system.say(f"Bindings updated: {scheme}://{new_binding}/ (aliases: {' '.join(new_aliases) or 'none'}, folder: {name})")

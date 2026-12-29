@@ -206,6 +206,13 @@ def sent_today(script):
         .replace("Run apache/init.sh there first.", "Run harbor server init there first.")
 
 
+def as_revoked_before(script, acme):
+    """A script harbor sends, its certificate revoked as the frozen one did: two calls of acme.sh, in its own words"""
+    from harbor.core.site_config import REVOKE_CERTIFICATE
+    return re.sub(r'(?m)^(\t*)revoke_certificate ("\S+")$', lambda match: "\n".join(
+        f"{match[1]}{acme} {action} -d {match[2]} || true" for action in ("--revoke", "--remove")), script.replace(REVOKE_CERTIFICATE, ""))
+
+
 def as_frozen(script):
     """What harbor sent to another server, as the frozen script sent it: the other way of sent_today, for a script
     whose commands are compared as they ran (the start of a publish also sources common.sh now, for _apacheDir)"""

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from harbor.core import site_config  # noqa: E402
-from harbor.core.system import RecordingSystem  # noqa: E402
+from harbor.core.system import RecordingSystem, Result  # noqa: E402
 from harbor.core.templates import Site  # noqa: E402
 from tests.test_core_bindings import COMMON, NEEDS_BASH_4  # noqa: E402
 from tests.harness import without_acme_folders  # noqa: E402
@@ -180,6 +180,35 @@ class SiteConfigTests(unittest.TestCase):
                                                          "it@x.dk", umbraco == "1")
                 self.assertEqual(ours, config.read_text(), umbraco)
                 self.assertIsNone(site_config.production_tls_config(ours, service, "shop", "Shop.dk", "/var/www/shop", "x", "m", False))
+
+
+
+class RevokeTests(unittest.TestCase):
+    """acme.sh says "Error revoking." of a certificate it then revokes: Harbor says what came of it"""
+    ANOTHER_ACCOUNT = "[Tue] Trying account key first.\n[Tue] Error revoking.\n[Tue] Trying domain key.\n[Tue] Successfully revoked."
+    CASES = ((0, ANOTHER_ACCOUNT, "The certificate for shop.dk is revoked"),
+             (1, "[Tue] shop.dk is not an issued domain, skipping.", "acme.sh has no certificate for shop.dk: nothing to revoke"),
+             (1, "[Tue] Error revoking using domain key.\n[Tue] rate limited", "The certificate for shop.dk could not be revoked."))
+
+    def test_here(self):
+        for code, words, said in self.CASES:
+            with self.subTest(said), tempfile.TemporaryDirectory() as folder:
+                call = f"{site_config.ACME} --home /etc/acmesh --config-home /etc/ssl/data"
+                system = RecordingSystem(root=folder, answers={f"{call} --revoke": Result(code, words, "")})
+                site_config.revoke_certificate(system, "shop.dk")
+                self.assertEqual(len(system.said), 1)
+                self.assertTrue(system.said[0].startswith(said), system.said)
+                self.assertNotIn("Error revoking.", system.said[0])
+                self.assertEqual(system.commands, [f"{call} --revoke -d shop.dk", f"{call} --remove -d shop.dk"])
+
+    def test_on_another_server(self):
+        for code, words, said in self.CASES:
+            with self.subTest(said):
+                script = ('set -euo pipefail\nharbor_apache() { [[ "$*" == "/etc/acmesh/acme.sh --home /etc/acmesh --config-home /etc/ssl/data --re"* ]] || exit 9; '
+                          f'echo "$WORDS" >&2; return {code}; }}\n' + site_config.REVOKE_CERTIFICATE + "revoke_certificate shop.dk\necho went on\n")
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "WORDS": words})
+                self.assertTrue(result.stdout.startswith(said), result)
+                self.assertEqual((result.stdout.count("\n"), result.stderr), (2, ""))
 
 
 if __name__ == "__main__":
