@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.69] - Unreleased
+## [1.6.69] - 2026-12-29
 
 ### Added
 - Mail, Status: mailcow's release notes, beside Update mailcow: what every release after the one installed brings, or the installed one's own when it is the newest.
