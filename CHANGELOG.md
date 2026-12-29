@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.69] - Unreleased
+
+### Added
+- Mail, Status: mailcow's release notes, beside Update mailcow: what every release after the one installed brings, or the installed one's own when it is the newest.
+
+### Changed
+- ZeroTier Central and the NetBird account are shown on the server that has them alone, the master. With a member chosen at the top they looked like the member's own, and on the member's own page they were empty, with a Connect… of its own. Both now say that they are on the master, with the way there. Joining a network from a member is as before.
+
+### Fixed
+- The top menu stays as it is when another server is chosen in Settings. Web Server went from it on a server without sites, though it is every server's.
+- SQL Server's logins show the user who made them again, not "No owner noted".
+
 ## [1.6.68] - 2026-12-29
 
 ### Fixed

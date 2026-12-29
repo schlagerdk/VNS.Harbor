@@ -169,6 +169,19 @@ refuse = true; await leaveZerotier(me, accounts, { id: "n1" }); console.log(JSON
 		wanted = bytes([network[0] & 0xfe | 2, *(one ^ other for one, other in zip(node, network[1:]))]).hex(":")
 		self.assertEqual(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout.strip(), wanted)
 
+	def test_the_account_is_on_the_masters_page_alone(self):
+		"""With a member chosen at the top its page showed the master's Central as if it were the member's own"""
+		line = re.search(r"const vpnAccountHere = .*", SOURCE)[0]
+		script = "let serverContext, currentUser; " + line + """
+console.log(JSON.stringify([["", null, true], ["", null, false], ["two", {}, true], ["", {}, false], ["", {}, true]].map(([context, master, connected]) => {
+	serverContext = context; currentUser = { member_of: master }; return vpnAccountHere(connected); })));"""
+		self.assertEqual(json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout), [True, True, False, False, True])
+
+	def test_no_function_of_the_page_is_written_over_by_another(self):
+		"""Two of one name at the top of app.js: the last wins (a SQL login's owner was shown as a domain's)"""
+		names = re.findall(r"^(?:async )?function (\w+)", SOURCE, re.M)
+		self.assertEqual(sorted({name for name in names if names.count(name) > 1}), [])
+
 	def test_an_invitation_escapes_what_it_is_given(self):
 		spec = importlib.util.spec_from_file_location("site_report", ROOT / "lib/site_report.py")
 		report = importlib.util.module_from_spec(spec)

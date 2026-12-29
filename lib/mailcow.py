@@ -56,6 +56,29 @@ class RspamdPasswordError(MailcowError):
 	"""Rspamd did not take the password of its own UI"""
 
 
+# mailcow's own releases on GitHub (2026-12, 2026-12a, 2026-12b, which sort as they are written), kept ten minutes
+VERSION = re.compile(r"\d{4}-\d{2}[a-z]?")
+RELEASES = {"checked": 0.0, "found": []}
+
+
+def releases(installed, opener=urllib.request.urlopen):
+	"""What the releases after the one installed bring, newest first; that one's own when none is newer"""
+	if not RELEASES["found"] or time.monotonic() - RELEASES["checked"] > 600:
+		request = urllib.request.Request("https://api.github.com/repos/mailcow/mailcow-dockerized/releases?per_page=30",
+			headers={"User-Agent": "VNS-Admin", "Accept": "application/vnd.github+json"})
+		try:
+			with opener(request, timeout=10) as response:
+				data = json.loads(response.read(4 * 1024 * 1024).decode("utf-8", "replace"))
+		except (OSError, ValueError):
+			raise MailcowError("mailcow's releases could not be read from GitHub right now. Try again in a minute.") from None
+		found = [{"version": item["tag_name"], "name": str(item.get("name") or item["tag_name"])[:200], "notes": str(item.get("body") or "")[:20000],
+			"url": str(item.get("html_url") or ""), "date": str(item.get("published_at") or "")} for item in data if isinstance(item, dict)
+			and not item.get("draft") and not item.get("prerelease") and VERSION.fullmatch(str(item.get("tag_name") or ""))]
+		RELEASES.update(checked=time.monotonic(), found=sorted(found, key=lambda item: item["version"], reverse=True))
+	newer = [item for item in RELEASES["found"] if item["version"] > installed]
+	return newer or [item for item in RELEASES["found"] if item["version"] == installed]
+
+
 def load(path=SETTINGS):
 	try:
 		found = json.loads(Path(path).read_text(encoding="utf-8"))

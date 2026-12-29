@@ -982,6 +982,16 @@ def api_mail_update():
     return jsonify(server=settings["server"], **found)
 
 
+@app.route("/api/mail/releases")
+def api_mail_releases():
+    """What mailcow's releases after the one installed bring, read from GitHub"""
+    require_admin()
+    version = request.args.get("version") or ""
+    if not _mailcow.VERSION.fullmatch(version):
+        abort(400, "Not a mailcow version")
+    return mail_errors(lambda: jsonify(releases=_mailcow.releases(version)))
+
+
 @app.route("/api/mail/health")
 def api_mail_health():
     """How the server mailcow runs on is now (harbor servers mail-health), with this Harbor's health limits"""

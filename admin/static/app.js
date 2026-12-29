@@ -503,8 +503,6 @@ function showServerPicker() {
 		// Settings that are the master's (its Cloudflare account, top menu, users and templates) are not the member's
 		document.body.classList.add("on-member");
 		const via = `/api/via/${encodeURIComponent(pickedServer)}`;
-		// Its top menu as the member has it
-		api(`${via}/menu-shown`).then((menu) => { memberMenu = menu; }).catch(() => {});
 		// Its Sites group as the member has it: the page was drawn with the master's
 		api(`${via}/site-tools`).then((tools) => {
 			$("#server-tab-convert").hidden = !tools.convert;
@@ -525,8 +523,6 @@ function placeServerPicker(box = $("#server-picker")) {
 	else nav.prepend(box);
 }
 narrowSettings.addEventListener("change", () => placeServerPicker());
-// On a member: its own top menu (Web Server, SQL Server), as it would show it; the master's is for the master
-let memberMenu = null;
 function applyAccess() {
 	showServerPicker();
 	// A master hosts nothing itself: its own Settings have no software to install (a member's, chosen at the top, do)
@@ -536,7 +532,8 @@ function applyAccess() {
 	// Network is kept where there is no master above: a member's is its master's
 	$("#server-tab-network").hidden = !currentUser.admin || Boolean(currentUser.member_of);
 	// Web Server and SQL Server in the menu: for a user while they have them, for an administrator as set in Settings
-	const menu = serverContext ? memberMenu || { web: true, sql: true } : currentUser.menu;
+	// The same whichever server is chosen in Settings: each part is every server's, and opens on this one
+	const menu = currentUser.menu;
 	$("#switch-sites").hidden = !currentUser.web || menu?.web === false;
 	$("#switch-sql").hidden = !currentUser.sql || menu?.sql === false;
 	// DNS: where a Cloudflare account is set up (Settings, DNS), for an administrator and a user given domains
@@ -1300,7 +1297,6 @@ async function chooseServer(name, hash = "#sites", after = null) {
 	allSites = [];
 	sitesLoaded = false;
 	sqlConnections = [];
-	memberMenu = null;
 	serverAddress = null;
 	// Server tools were the other server's: read again, never shown from what that one had
 	toolsDrawn = false;
@@ -1365,7 +1361,7 @@ async function api(url, options = {}) {
 				members_no_web: mine.members_no_web, members_closed: mine.members_closed,
 				// The member's own: it is a member (Servers there makes no members)
 				member_of: there.member_of, server_home: mine.server_me,
-				header: mine.header, dns: mine.dns, dns_account: mine.dns_account, dns_domains: mine.dns_domains, cloudflare_parts: mine.cloudflare_parts,
+				header: mine.header, menu: mine.menu, menu_setting: mine.menu_setting, dns: mine.dns, dns_account: mine.dns_account, dns_domains: mine.dns_domains, cloudflare_parts: mine.cloudflare_parts,
 				simply: mine.simply, simply_parts: mine.simply_parts, cloudflare: mine.cloudflare,
 				mail: mine.mail, mail_server: mine.mail_server };
 		}
@@ -12026,7 +12022,7 @@ function usedByChip(users) {
 	return el("span", { className: "who-chips" }, el("button", { type: "button", className: "who-chip who-used", title, onclick: () => go(siteLink(first.site)) },
 		svgIcon("globe"), el("span", { textContent: first.unit + (users.length > 1 ? ` +${users.length - 1}` : "") })));
 }
-function ownerChip(name) {
+function loginOwnerChip(name) {
 	// A user's, in the users' tone everywhere (sites, Cloudflare, Mail): dns-owner-chip user
 	return el("span", { className: "who-chips" }, el("span", { className: "who-chip dns-owner-chip user fixed", title: `Made by ${name}, who owns it` },
 		svgIcon("user"), el("span", { className: "who-label", textContent: "Owner" }), el("span", { textContent: name })));
@@ -18298,7 +18294,7 @@ async function loadSqlLogins(connection) {
 		const item = el("div", { className: "sql-login" + (login.disabled ? " locked" : "") + (login.protected ? "" : " editable"),
 			onclick: login.protected ? null : (event) => { if (!event.target.closest("button, a, input") && !getSelection().toString()) askSqlLogin(connection, login); } },
 			el("span", { className: "sql-name-icon" }, svgIcon("user")),
-			el("span", { className: "access-line-text" }, el("span", { className: "login-name-row" }, el("strong", { textContent: login.name }), ...(login.made_by ? [ownerChip(login.made_by)] : [])), el("small", { textContent: where }),
+			el("span", { className: "access-line-text" }, el("span", { className: "login-name-row" }, el("strong", { textContent: login.name }), ...(login.made_by ? [loginOwnerChip(login.made_by)] : [])), el("small", { textContent: where }),
 				...(unlinked.length ? [el("small", { className: "sql-login-unlinked", textContent: `A user of its name in ${listed(unlinked)} is not linked to it` })] : [])),
 			...(login.sysadmin && !login.protected ? [el("span", { className: "tool-state warn", title: "It may do anything on the server, in every database", textContent: "Sysadmin" })] : []),
 			el("span", { className: "tool-state " + (login.disabled ? "bad" : login.protected ? "role admin" : "ok"), textContent: login.disabled ? "Locked" : login.protected ? "Kept elsewhere" : "Can log in" }),
@@ -19231,10 +19227,18 @@ function addressIn(address, item) {
 // Release notes are Markdown: headings, lists and paragraphs, built as text so nothing in them runs
 function markdownBlock(text) {
 	const box = el("div", { className: "release-notes" });
-	let list = null;
+	let list = null, code = null;
 	const plain = (line) => line.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
 	for (const raw of String(text || "").split("\n")) {
 		const line = raw.trimEnd();
+		// Code between ``` lines, as it is written: a config to copy keeps every character
+		if (/^\s*```/.test(line)) {
+			list = null;
+			if (code) code = null;
+			else box.append(code = el("pre"));
+			continue;
+		}
+		if (code) { code.append(line + "\n"); continue; }
 		const heading = line.match(/^#{1,6}\s+(.*)$/);
 		const item = line.match(/^(\s*)[-*]\s+(.*)$/);
 		if (item) {
@@ -19267,6 +19271,14 @@ function showWhatChanged(result) {
 		extra: result.compare_url ? [el("a", { className: "tool-open-admin", href: result.compare_url, target: "_blank", rel: "noopener noreferrer" }, svgIcon("external"), "Every change on GitHub")] : [] });
 }
 
+// mailcow's own release notes: those after the version here, or its own when it is the newest
+async function showMailcowNotes(version) {
+	const { releases } = await api(`/api/mail/releases?version=${encodeURIComponent(version)}`);
+	const newer = releases.length && releases[0].version !== version;
+	openFormDialog({ icon: "file", title: "mailcow's release notes", wide: true, text: newer ? `From ${version} to ${releases[0].version}` : `mailcow ${version}`,
+		fields: [el("div", { className: "system-update-notes what-changed" }, ...(releases.length ? releaseSections({ releases }) : [el("p", { className: "muted", textContent: "No release notes for this version." })]))],
+		extra: [el("a", { className: "tool-open-admin", href: "https://github.com/mailcow/mailcow-dockerized/releases", target: "_blank", rel: "noopener noreferrer" }, svgIcon("external"), "Every release on GitHub")] });
+}
 // What an update brings, before it starts: the versions, the release notes or the latest commit, and a link
 async function openSystemUpdateDialog() {
 	const result = await api("/api/system-update?refresh=1");
@@ -20973,10 +20985,11 @@ async function showMailStatus() {
 			update.replaceChildren(el("div", { className: "relay-row mail-update-row" },
 				el("span", { className: "dns-chip mail-state " + (check.available ? "warn" : "ok"), textContent: check.available ? "Update available" : "Up to date" }),
 				el("span", { className: "relay-label-text", textContent: check.available ? `mailcow ${check.version || found.version} has a newer release.` : `mailcow ${check.version || found.version} is the newest.` }),
+				el("span", { className: "mail-update-actions" }, ...(check.version || found.version ? [tonedButton("Release notes", "file", "blue", () => showMailcowNotes(check.version || found.version))] : []),
 				...(check.available ? [tonedButton("Update mailcow", "download", "green", async () => {
 					if (!await ask({ title: "Update mailcow?", message: `${check.server} runs mailcow's own update.sh: its code, images and containers. Mail stops for a few minutes while it restarts.`, input: false, ok: "Update" })) return;
 					afterServers(await runServers({ action: "mail_update", name: check.server }), () => run(showMailStatus));
-				})] : [])));
+				})] : []))));
 		} catch (failure) {
 			update.replaceChildren(el("p", { className: "muted relay-none", textContent: failure.message }));
 		}
@@ -24307,15 +24320,19 @@ function editableLine(edit, line) {
 // Users is a member's own only on its own page: on the master's, with a member chosen at the top, they are still the
 // master's (/api/users is the master's), though what the page knows of the server (member_of) is that member's
 const usersOnMember = () => Boolean(currentUser.member_of) && !serverContext;
-// On a member, users are made on its master: who is here is shown, nothing to make or change, and where to go instead
-function memberUsersNote() {
-	const master = currentUser.member_of;
+// What a member has from its master: said, with the way there. From the master's own page (a member chosen at the top) it
+// is opened in it, from the member's own page beside it
+function masterNote(icon, title, text, tab, before = () => {}) {
+	const master = currentUser.member_of || {}, name = master.name || "the master";
+	const link = el("a", { className: "button-link tool-open-admin", href: serverContext ? `#server/${tab}` : `${master.address}/#server/${tab}`, ...(serverContext ? {} : { target: "_blank", rel: "noopener noreferrer" }) },
+		svgIcon(serverContext ? "server" : "external"), `Open ${name}`);
+	if (serverContext) link.onclick = (event) => { event.preventDefault(); before(); run(() => chooseServer("", `#server/${tab}`)); };
 	return el("div", { className: "member-users-note" },
-		el("span", { className: "member-icon" }, svgIcon("users")),
-		el("div", { className: "member-title" }, el("strong", { textContent: `Users are made on ${master.name || "the master"}` }),
-			el("small", { textContent: "This server is its member: who may log in and what they may do is given there, for every server at once." })),
-		el("a", { className: "button-link tool-open-admin", href: `${master.address}/#server/users`, target: "_blank", rel: "noopener noreferrer" }, svgIcon("external"), `Open ${master.name || "the master"}`));
+		el("span", { className: "member-icon" }, svgIcon(icon)),
+		el("div", { className: "member-title" }, el("strong", { textContent: title.replace("{master}", name) }), el("small", { textContent: text })), link);
 }
+// On a member, users are made on its master: who is here is shown, nothing to make or change, and where to go instead
+const memberUsersNote = () => masterNote("users", "Users are made on {master}", "This server is its member: who may log in and what they may do is given there, for every server at once.", "users");
 function renderUsers() {
 	if (usersOnMember()) {
 		const users = usersData.users.filter((user) => user.id !== currentUser.id);
@@ -26006,6 +26023,10 @@ async function zerotierDo(path, options, said) {
 // A page in parts, one shown at a time: the server's own, and the account's, never under each other. parts: [name, label,
 // icon, how many, how many of them wait, its cards]; the part shown is kept as the page is drawn again
 const vpnShown = {};
+// The account (ZeroTier Central, NetBird's) is on the page of the server that has it alone: the master's. On a member it
+// is said where it is; one a member has of its own, from before it was a member, is still on its own page
+const vpnAccountHere = (connected) => !serverContext && (!currentUser.member_of || connected);
+const vpnAccountNote = (page, part, name, text) => masterNote("cloud", `${name} is on {master}`, text, page, () => { vpnShown[page] = part; });
 function vpnParts(page, parts) {
 	const list = $(`#server-${page}-list`), tabs = $(`#server-${page}-tabs`);
 	const show = (name) => {
@@ -26023,7 +26044,7 @@ function vpnParts(page, parts) {
 		tab.dataset.part = name;
 		return tab;
 	}));
-	tabs.hidden = false;
+	tabs.hidden = parts.length < 2;
 	show(vpnShown[page]);
 }
 // A way to set the server up: a line to press, with an icon of its own
@@ -26121,9 +26142,11 @@ function drawZerotier(status, accounts) {
 		}
 	}
 	const kept = accounts.failed ? [] : Object.values(accounts).flatMap((account) => account.networks);
+	const here = vpnAccountHere(!accounts.failed && Object.values(accounts).some((account) => account.connected));
+	if (!here) cards.push(vpnAccountNote("zerotier", "central", "ZeroTier Central", "Its networks and their members are managed there, for every server at once."));
 	vpnParts("zerotier", [["server", "This server", "server", 0, 0, cards],
 		...(hosting.length ? [["own", "Its networks", "network", status.hosted.length, status.hosted.flatMap((network) => network.members).filter((member) => !member.authorized).length, hosting]] : []),
-		["central", "ZeroTier Central", "cloud", kept.length, kept.reduce((all, network) => all + network.waiting, 0), centralCards(accounts, copyId)]]);
+		...(here ? [["central", "ZeroTier Central", "cloud", kept.length, kept.reduce((all, network) => all + network.waiting, 0), centralCards(accounts, copyId)]] : [])]);
 }
 const ZT_CUT_TEXT = "The server is out of its networks. If you reach it through one of them, you lose it, Harbor too.";
 // Why it is that version: the user's to know before it is installed
@@ -26336,8 +26359,9 @@ function drawNetbird(status, account) {
 			cards.push(seen);
 		}
 	}
-	const peers = account.peers || [];
-	vpnParts("netbird", [["server", "This server", "server", 0, 0, cards], ["account", "Account", "cloud", peers.length, peers.filter((peer) => peer.waiting).length, [netbirdAccountCard(status, account)]]]);
+	const peers = account.peers || [], here = vpnAccountHere(account.connected);
+	if (!here) cards.push(vpnAccountNote("netbird", "account", "The NetBird account", "Its peers are managed there, for every server at once."));
+	vpnParts("netbird", [["server", "This server", "server", 0, 0, cards], ...(here ? [["account", "Account", "cloud", peers.length, peers.filter((peer) => peer.waiting).length, [netbirdAccountCard(status, account)]]] : [])]);
 }
 const NB_CUT_TEXT = "If you reach the server through NetBird, you lose it, Harbor too.";
 function netbirdAccountCard(status, account) {
