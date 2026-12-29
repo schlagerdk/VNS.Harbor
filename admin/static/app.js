@@ -17825,23 +17825,24 @@ async function mailCard() {
 	const card = toolCard({ icon: "send", tone: "blue", title: "Mail server", detail: mail.host ? `${mail.host}:${mail.port} · from ${mail.sender}` + (mailDefaultTo.length ? ` · to ${mailDefaultTo.join(", ")}` : "") : "SMTP, for the mail Harbor sends",
 		state: mail.host ? "Set up" : "Not set up", stateClass: mail.host ? "ok" : "",
 		text: mail.host ? "All mail from Harbor goes through it, such as keep-alive's reports." : "Set one up so Harbor can send mail, such as keep-alive's reports of what is wrong with the sites.",
-		// Its test with what is typed is in its dialog; Send test sends one from this server as saved (also one that takes
-		// the master's, so each server's own way to the mail server is tried)
-		actions: [...(mail.host ? [tonedButton("Send test", "send", "teal", () => run(() => sendMailTest(mail)))] : []),
+		// Its test is in its dialog, as the other notifications' are. A member that takes the master's has no dialog to open:
+		// there Send test is on the card, so its own way to the mail server can be tried
+		actions: [...(mail.host && notificationsOwn && !notificationsOwn.has("mail") ? [tonedButton("Send test", "send", "teal", () => run(() => sendMailTest(mail)))] : []),
 			mail.host ? tonedButton("Edit…", "pencil", "amber", () => askMail(mail)) : toolButton("Set up…", () => askMail(mail), "primary")] });
 	card.querySelector(".tool-head").append(...card.querySelectorAll(":scope > .tool-actions"));
 	return card;
 }
 
-// A test mail from the server chosen, through the mail server as saved there: to the address typed, its default first
+// A test mail from the server chosen, through the mail server as saved there, to its default recipients: asked for only
+// where there are none
 async function sendMailTest(mail) {
 	const server = pickedServer || "this server";
-	const to = await ask({ title: `Send a test from ${server}`, message: `A test mail from ${server} through ${mail.host}, as its own mail goes: it shows that ${server} can send.`,
-		value: (mail.to || [])[0] || "", placeholder: "ops@example.com", ok: "Send test" });
+	const to = mail.to?.length ? mail.to.join(", ") : (await ask({ title: `Send a test from ${server}`, message: `A test mail from ${server} through ${mail.host}, as its own mail goes: it shows that ${server} can send.`,
+		placeholder: "ops@example.com", ok: "Send test" }))?.trim();
 	if (!to) return;
 	// /api/mail/ is the master's (mailcow's): the test is asked of the server chosen by name
-	await api("/api/mail/test", { json: { to: to.trim() }, server: pickedServer || "" });
-	toast(`Sent from ${server} to ${to.trim()}: see that it arrives.`, "ok");
+	await api("/api/mail/test", { json: { to }, server: pickedServer || "" });
+	toast(`Sent from ${server} to ${to}: see that it arrives.`, "ok");
 }
 
 function askMail(mail) {
@@ -17864,21 +17865,33 @@ function askMail(mail) {
 	const typed = (form) => ({ host: form.elements.host.value.trim(), port: Number(form.elements.port.value), security: security.dataset.value,
 		user: form.elements.user.value.trim(), password: form.elements.password.value, sender: form.elements.sender.value.trim(),
 		to: form.elements.default_to.value.split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean) });
-	const testTo = el("input", { type: "email", autocapitalize: "off", placeholder: "Send a test to ops@example.com", autocomplete: "off", ariaLabel: "Send a test to" });
+	// A test with what is typed, before it is saved, to the default recipients typed
 	const testSaid = el("p", { className: "hint mail-test-said" });
-	const testButton = tonedButton("Send test", "send", "blue", async () => {
+	const testButton = tonedButton("Send test", "send", "teal", async () => {
+		const form = $("#form-dialog");
+		const settings = typed(form);
 		testSaid.className = "hint mail-test-said";
+		if (!settings.to.length) {
+			testSaid.classList.add("bad");
+			testSaid.textContent = "Fill in Default recipients: the test is sent to them.";
+			return form.elements.default_to.focus();
+		}
+		const to = settings.to.join(", ");
 		testSaid.textContent = "Sending…";
+		testButton.disabled = true;
 		try {
 			// From the server chosen, not the master (/api/mail/ is the master's)
-			await api("/api/mail/test", { json: { to: testTo.value.trim(), settings: typed($("#form-dialog")) }, server: pickedServer || "" });
+			await api("/api/mail/test", { json: { to, settings }, server: pickedServer || "" });
 			testSaid.classList.add("ok");
-			testSaid.textContent = `Sent to ${testTo.value.trim()}: see that it arrives, then save.`;
+			testSaid.textContent = `Sent to ${to}: see that it arrives, then save.`;
 		} catch (error) {
 			testSaid.classList.add("bad");
 			testSaid.textContent = error.message;
+		} finally {
+			testButton.disabled = false;
 		}
 	});
+	testButton.title = "Mail a test with what is typed to the default recipients above: nothing is saved";
 	openFormDialog({ icon: "send", title: "Mail server", text: "All mail from Harbor goes through it. The password is kept for root only.", ok: "Save",
 		fields: [
 			el("div", { className: "ns-grid mail-host-row" }, el("label", {}, "Host", el("input", { name: "host", value: mail.host || "", placeholder: "smtp.example.com", required: true, autocomplete: "off", spellcheck: false })),
@@ -17890,11 +17903,9 @@ function askMail(mail) {
 				el("label", {}, "From", el("input", { name: "sender", type: "email", autocapitalize: "off", value: (mail.sender || "").toLowerCase(), placeholder: "harbor@example.com", required: true })),
 				el("label", {}, "Default recipients", el("input", { name: "default_to", inputMode: "email", autocapitalize: "off", value: (mail.to || []).join(", ").toLowerCase(), placeholder: "ops@example.com", autocomplete: "off", spellcheck: false }))),
 			el("p", { className: "hint", textContent: "Mailed by every notification that names no one of its own: Site problems, Usage, Job and Server health alerts, and Site expiry. Commas between more." }),
-			// A test with what is typed, before it is saved
-			el("div", { className: "ns-section", textContent: "Try it" }),
-			el("div", { className: "mail-test-row" }, testTo, testButton),
 			testSaid,
 		],
+		extra: [testButton],
 		submit: async (form) => {
 			await api("/api/mail", { method: "PUT", json: typed(form) });
 			toast("The mail server is saved.", "ok");
@@ -28872,11 +28883,13 @@ function networkGap(network, above, below) {
 		svgIcon("arrows-v"), el("span", { className: "network-gap-text", textContent: `${count} free` }),
 		el("span", { className: "network-gap-span", textContent: count > 1 ? `.${first.split(".").pop()}–.${last.split(".").pop()}` : `.${first.split(".").pop()}` }));
 }
+// A network's badge by the free addresses left: green with plenty, amber when few are (a tenth or less), red with none
+const networkState = ({ used_count: used, free_count: free }) => !free ? "bad" : free <= Math.ceil((used + free) / 10) ? "warn" : "ok";
 function networkCard(network) {
 	const broadcast = (network.listed || []).find((item) => item.role === "broadcast")?.ip;
 	const card = toolCard({ icon: network.public ? "globe" : "network", tone: network.public ? "blue" : "purple", title: network.name,
 		detail: [network.cidr, network.netmask, network.vlan ? `VLAN ${network.vlan}` : "", network.gateway ? `gateway ${network.gateway}` : "", broadcast ? `broadcast ${broadcast}` : ""].filter(Boolean).join(" · "),
-		state: `${network.used_count} used · ${network.free_count} free`, stateClass: network.free_count ? "ok" : "warn",
+		state: `${network.used_count} used · ${network.free_count} free`, stateClass: networkState(network),
 		// Remove… not while a public address forwards into it: that one is changed first. Add address… while one is free,
 		// its first free one written in
 		actions: [...(network.forwarded_into?.length ? [] : [tonedButton("Remove…", "trash", "red", () => run(() => removeNetwork(network)))]),

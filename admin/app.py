@@ -3430,20 +3430,24 @@ def save_mail_server(data):
 
 @app.route("/api/mail/test", methods=["POST"])
 def api_mail_test():
-    """A test mail through the mail server, to an address given"""
+    """A test mail through the mail server, to the addresses given (commas between more)"""
     require_admin()
     data = request.get_json(silent=True) or {}
-    to = str(data.get("to", "")).strip()
+    to = [item.strip() for item in str(data.get("to", "")).split(",") if item.strip()]
     site_report = _keep_alive_module.report
-    if not site_report.EMAIL.fullmatch(to):
+    if not to:
         return error("Enter the address to send the test to.")
+    try:
+        to = site_report.checked_emails(to)
+    except ValueError as exc:
+        return error(str(exc))
     # With settings, those (as typed, not saved yet; an empty password is the one saved); without, the saved ones
     try:
         settings = site_report.validate_mail(data["settings"], site_report.load_mail()) if isinstance(data.get("settings"), dict) else site_report.load_mail()
     except ValueError as exc:
         return error(str(exc))
     try:
-        site_report.send(settings, [to], f"[{socket.gethostname()}] \u2705 Test from Harbor",
+        site_report.send(settings, to, f"[{socket.gethostname()}] \u2705 Test from Harbor",
                          "This is a test from Harbor. Harbor's mail, such as keep-alive's reports, comes through this mail server.\n",
                          html=site_report.test_mail_html(socket.gethostname()))
     except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own; the user is told which)

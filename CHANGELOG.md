@@ -2,6 +2,12 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.65] - Unreleased
+
+### Changed
+- The mail server's Send test is in one place, its dialog, beside Save as in the other notifications' dialogs, and mails the default recipients typed there: the field for an address of its own is gone. On a member that takes the master's mail server, which has no dialog to open, it stays on the card and mails the default recipients at once.
+- Network: a network with no free address left has a red badge, and one with few left (a tenth or less) an amber one. It was amber with none left, and green until then.
+
 ## [1.6.64] - 2026-12-29
 
 ### Fixed

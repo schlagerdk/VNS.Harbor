@@ -338,6 +338,19 @@ class PortTagTests(unittest.TestCase):
 			["dns-chip port-data", "Microsoft SQL Server (1433)"], ["dns-chip", "Port 8000-8100"]])
 
 
+class NetworkStateTests(unittest.TestCase):
+	def test_none_free_is_red_and_few_free_amber(self):
+		"""1 used, 0 free was amber, the colour of few left (1.6.65)"""
+		import subprocess
+		source = (ROOT / "admin/static/app.js").read_text()
+		start = source.index("const networkState = ")
+		lifted = source[start:source.index("\n", start) + 1]
+		for used, free, colour in ((1, 0, "bad"), (253, 0, "bad"), (13, 1, "warn"), (228, 25, "warn"), (4, 9, "ok"), (4, 249, "ok")):
+			result = subprocess.run(["node", "-e", lifted + f"console.log(networkState({{ used_count: {used}, free_count: {free} }}))"], capture_output=True, text=True)
+			self.assertEqual(result.stdout.strip(), colour, f"{used} used, {free} free {result.stderr}")
+		self.assertIn("stateClass: networkState(network)", source)
+
+
 class ListedTests(unittest.TestCase):
 	"""A network's table lists only what is used and set aside: no free lines, and the network address, the broadcast and
 	a gateway nothing is known of are said in its head (they took three lines of every network)"""

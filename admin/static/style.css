@@ -3137,7 +3137,6 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 @media (max-width: 640px) { .report-when, .report-checks { grid-template-columns: minmax(0, 1fr); } .keep-alive-report { flex-wrap: wrap; } }
 .mail-security { margin-bottom: 12px; }
 .mail-host-row { grid-template-columns: minmax(0, 1fr) 120px; }
-.mail-test-row { display: flex; gap: 10px; }
 /* What Test connection or Save found, under the dialog's fields */
 .sql-connection-said { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 0; padding: 10px 12px; border-radius: 9px; font-size: 13px; line-height: 1.45; }
 .sql-connection-said[hidden] { display: none; }
@@ -3165,9 +3164,6 @@ body:not([data-role="user"]) .header-tools { display: inline-flex; }
 .form-dialog-extra:empty { display: none; }
 .form-dialog-extra button { display: inline-flex; align-items: center; gap: 6px; }
 .form-dialog-extra button .ico { width: 14px; height: 14px; margin: 0; }
-.mail-test-row input { flex: 1; min-width: 0; }
-.mail-test-row button { display: inline-flex; flex: none; align-items: center; gap: 6px; }
-.mail-test-row button .ico { width: 14px; height: 14px; margin: 0; }
 .mail-test-said:empty { display: none; }
 .mail-test-said.ok { color: var(--green); }
 .mail-test-said.bad { color: var(--red); }
