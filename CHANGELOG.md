@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.65] - Unreleased
+## [1.6.65] - 2026-12-29
 
 ### Changed
 - The mail server's Send test is in one place, its dialog, beside Save as in the other notifications' dialogs, and mails the default recipients typed there: the field for an address of its own is gone. On a member that takes the master's mail server, which has no dialog to open, it stays on the card and mails the default recipients at once.
