@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.67] - Unreleased
+## [1.6.67] - 2026-12-29
 
 ### Added
 - The server's addresses on ZeroTier and NetBird are in the header, behind one icon beside its internal and external address: a click shows them, and a click on one copies it.
