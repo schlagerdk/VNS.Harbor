@@ -165,7 +165,7 @@ def _convert_relay(args, system):
 
 def _setup_site(args, system):
     from harbor.sites.setup import setup_site
-    setup_site(system, args.site, args.binding, args.certificate, args.environment)
+    setup_site(system, args.site, args.binding, args.certificate, args.environment, check=True)
 
 
 def _convert_kind(args, system):

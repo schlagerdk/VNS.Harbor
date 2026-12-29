@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.63] - 2026-12-29
+
+### Added
+- Set up site… for a Python app copied into `/var/www`, as for a C# or Umbraco project or build: a virtual environment made anew (one copied from another machine does not run here) with the packages in its requirements.txt, its service, its Apache config and its certificate. The app is found as Convert to Python finds it (app.py, main.py, wsgi.py, asgi.py, Django's), or said in `harbor.json`. Its data is not changed, and only wwwroot is served by Apache.
+- Set up site… ends with a check that the site runs and answers, and shows its log when it does not.
+- A folder that cannot be set up as it is says why on its card, and what to do, in place of a button that is not there: a solution with its project in a folder below, more than one project, or Python code with no app Harbor can find.
+
+### Fixed
+- A C# project or build copied from a Mac could not be set up: the `._` files macOS puts beside each file were taken for a second project, and built as code. They and `.DS_Store` are deleted as the site is set up.
+- A solution with its project in a folder below, or a Python app of another name than app/app.py, was taken for static files: set up, Apache would have served its source code and settings to anyone.
+- An Umbraco project copied in with its SQLite database started without its content: the build leaves the database and wwwroot/media out, and the site runs from `_publish`. Both are copied there as the site is set up, never over what is there.
+- A C# or Umbraco folder copied in closed to others (its permissions as they were elsewhere) could not start: the site's user could not enter it. The whole folder is given to the site as it is set up, as New site and Fix permissions do.
+- A setup that failed at its certificate, packages or build left the site half set up, without Set up site…: its Apache config is taken away again, so it can be tried again.
+
 ## [1.6.62] - 2026-12-28
 
 ### Added

@@ -3608,7 +3608,7 @@ function kindBadges(site) {
 			title: "No project here: it runs as it was published, and is not built here. Publish and package updates come from where its project is" }));
 	}
 	if (site.admin) badges.append(el("span", { className: "badge admin", textContent: "this admin site" }));
-	if (site.not_set_up) badges.append(el("span", { className: "badge not-set-up", textContent: "Not set up", title: "A folder without a service, or a site whose setup was not finished. Open it and choose Set up site." }));
+	if (site.not_set_up) badges.append(el("span", { className: "badge not-set-up", textContent: "Not set up", title: site.setup_problem || "A folder without a service, or a site whose setup was not finished. Open it and choose Set up site." }));
 	if (site.managed_by) badges.append(el("span", { className: "badge", textContent: "Managed from " + (site.managed_by.host || "another server"), title: `Environment of ${site.managed_by.site} on ${site.managed_by.host}. Publish and copy it from there.` }));
 	if (site.updates === "available") badges.append(el("span", { className: "badge updates-available", textContent: "Updates available", title: "NuGet updates were found. Install package updates, then publish the site." }));
 	if (site.expiry && currentUser.admin) badges.append(expiryBadge(site.expiry));
@@ -4461,7 +4461,9 @@ function renderSite(name) {
 	if (lock) title.append(lock);
 	// Set up site… and Move under main site: at the right of the site's card head, as Publish all
 	const headActions = [];
-	if (site.not_set_up && site.setup_kind !== "python") {
+	// Not where the folder cannot be set up as it is: its card says why (Set up). A member on an older Harbor sends no
+	// setup_problem, and cannot set up a Python app
+	if (site.not_set_up && !site.setup_problem && (site.setup_kind !== "python" || "setup_problem" in site)) {
 		headActions.push(el("button", { type: "button", textContent: "Set up site…", className: "small env-head-action", onclick: () => run(() => openSetupSiteDialog(site)) }));
 	}
 	// An HTML site whose folder now holds a Python app or a C# project or build: made a site of that kind, its bindings
@@ -5029,6 +5031,8 @@ function envPanel(site, env) {
 			onclick: () => run(() => changeBinding(site, isTarget(env) ? "prod" : "test", env)) }));
 	}
 	const meta = el("dl", { className: "meta" }, el("dt", { textContent: "Binding" }), bindingRow);
+	// Why there is no Set up site… (an administrator's button): what is to be done about the folder first
+	if (site.setup_problem && currentUser.admin && !isTarget(env)) meta.append(el("dt", { textContent: "Set up" }), el("dd", { className: "setup-problem", textContent: site.setup_problem }));
 	if (env.aliases && env.aliases.length) {
 		meta.append(el("dt", { textContent: "Aliases" }), el("dd", { className: "database-name aliases" },
 			...env.aliases.flatMap((alias, index) => [
@@ -8137,6 +8141,7 @@ const setupKindText = {
 	"C# project": "a C# project. It gets the site's scripts, and is built into _publish unless a build is there already.",
 	"umbraco build": "an Umbraco build. It runs as it is: nothing is built.",
 	"C# build": "a C# build. It runs as it is: nothing is built.",
+	python: "a Python app. Its virtual environment is made with the packages in its requirements.txt, and gunicorn runs it.",
 	html: "static files. It is set up as an HTML site.",
 };
 function openSetupSiteDialog(site) {
@@ -8149,8 +8154,10 @@ function openSetupSiteDialog(site) {
 	const binding = site.environments?.[0]?.display_binding || site.environments?.[0]?.binding || "";
 	setupSiteForm.binding.value = binding || (site.name.includes(".") ? siteLabel(site) : "");
 	setupSiteForm.environment.value = build ? "Production" : "Test";
-	$("#setup-site-environment-row").hidden = site.setup_kind === "html";
-	$("#setup-site-hint").textContent = "Only the service, the Apache config, the certificate and missing scripts are created. Nothing in the folder is overwritten, but the folder the site runs from is owned by www-data, so the site can write there. With HTTPS, DNS for the binding must point to this server.";
+	$("#setup-site-environment-row").hidden = ["html", "python"].includes(site.setup_kind);
+	$("#setup-site-hint").textContent = site.setup_kind === "python"
+		? "The virtual environment (venv) is made anew, and the service, the Apache config and the certificate are created. The app and its data are not changed, but the folder is owned by www-data, so the site can write there. With HTTPS, DNS for the binding must point to this server."
+		: "Only the service, the Apache config, the certificate and missing scripts are created. Nothing in the folder is overwritten, but it is owned by www-data, so the site can write there. A project's SQLite database and Umbraco's media are copied to where the site runs from. With HTTPS, DNS for the binding must point to this server.";
 	setupSiteDialog.showModal();
 }
 $("#setup-site-cancel").onclick = () => setupSiteDialog.close();

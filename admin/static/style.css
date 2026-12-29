@@ -1666,6 +1666,8 @@ button[data-tone="pink"] { --tone: #db61a2; }
 	/* What it says before anything is written is smaller (the zoom goes by what is typed, not by it) */
 	.ai-compose textarea::placeholder { font-size: 14px; }
 }
+/* Why a folder cannot be set up as it is, in place of Set up site… */
+.meta dd.setup-problem { color: #d29922; }
 .badge.not-set-up { background: rgba(210, 153, 34, .18); color: #d29922; }
 
 /* The update dialog: versions, then the notes of each release or the latest commit */

@@ -30,7 +30,7 @@ from harbor.core.bindings import replace_server_aliases, server_aliases_from_con
 from harbor.core.names import normalize_site_name
 from harbor.core.paths import SITE_TEMPLATES
 from harbor.core.ports import allocate_port
-from harbor.core.site_config import SSL_ON, http_only, read_template
+from harbor.core.site_config import SSL_ON, http_only, install_apache_config, read_template
 from harbor.core.system import CommandFailed, Stop
 from harbor.core.templates import Site, render
 
@@ -144,7 +144,7 @@ def guessed_app(root):
 def csharp_in(root):
     """A C# project or build in a site's folder: its project's name, or None"""
     root = Path(root)
-    projects = sorted(path for path in root.glob("*.csproj") if path.is_file())
+    projects = sorted(path for path in root.glob("*.csproj") if path.is_file() and not path.name.startswith("._"))
     if len(projects) == 1:
         return projects[0].stem
     for folder in (root, root / "_publish"):
@@ -265,11 +265,9 @@ def convert(system, name, files="keep"):
         system.say(f"{name} holds a C# {'project' if any(root.glob('*.csproj')) else 'build'}: it is set up as Set up site sets one up")
         setup_site(system, name, binding, "y" if https else "n", reuse_certificate=True)
     else:
-        # Its paths as the server has them (system.path may put the server's folders elsewhere)
-        app = {key: (site.site_root + value[len(str(root)):] if key in ("folder", "requirements") and value else value)
-               for key, value in python_app(root).items()}
-        site.doc_root = site.site_root + str(static_folder(root, "python"))[len(str(root)):]
-        convert_python(system, site, app, https)
+        app = app_on_server(system, site)
+        system.plan(PYTHON_STEPS)
+        make_python(system, site, app, https)
     if aliases:
         # Its aliases as they were: the new config has its binding alone
         text = config.read_text()
@@ -280,45 +278,74 @@ def convert(system, name, files="keep"):
                + (f" (aliases: {' '.join(aliases)})" if aliases else ""))
 
 
-def convert_python(system, site, app, https):
+PYTHON_STEPS = ["Make its virtual environment and install its packages", "Set up its service and Apache"]
+
+
+def app_on_server(system, site):
+    """The Python app in the site's folder, its paths as the server has them (system.path may put the server's folders
+    elsewhere), and the site's document root set to where its static files are"""
+    root = system.path(site.site_root)
+    site.doc_root = site.site_root + str(static_folder(root, "python"))[len(str(root)):]
+    return {key: (site.site_root + value[len(str(root)):] if key in ("folder", "requirements") and value else value)
+            for key, value in python_app(root).items()}
+
+
+def clear_venv(system, site, app):
+    """A virtual environment that came with the folder does not run here (its programs name the machine it was made on, and
+    its links are often lost on the way): it is made anew. Without a requirements.txt nothing else tells its packages, so
+    it is kept beside the new one. The options for python3 -m venv."""
+    old = system.path(f"{site.site_root}/venv")
+    if not old.is_dir() or old.is_symlink():
+        return []
+    aside = old.with_name("venv.before")
+    if not app["requirements"] and not aside.exists():
+        old.rename(aside)
+        system.warn("There is no requirements.txt: only gunicorn is installed. The venv that was there is kept as venv.before")
+        return []
+    system.say("The venv in the folder is made anew: one from another machine does not run here")
+    return ["--clear"]
+
+
+def make_python(system, site, app, https):
+    """The app's virtual environment, service and Apache config: its steps are PYTHON_STEPS, which the caller plans"""
     from harbor.sites.create import install_scripts
     venv = f"{site.site_root}/venv"
     packages = ["gunicorn", *(["uvicorn"] if app["asgi"] else [])]
     system.say(f"Found: {app['module']}:{app['object']} in {app['folder']}, an {'ASGI' if app['asgi'] else 'WSGI'} app"
                + (f", its packages in {app['requirements']}" if app["requirements"] else ""))
-    system.plan(["Make its virtual environment and install its packages", "Set up its service and Apache"])
     reservation = allocate_port(system, site.name)
     try:
         site.port_http = str(reservation.port)
-        system.step("Make its virtual environment and install its packages")
+        system.step(PYTHON_STEPS[0])
         # As the site's user, never as root: the folder (a venv there, its requirements) is the site's to change, and a
         # package runs its own code as it is installed
         system.run("chown", "-R", "www-data:www-data", site.site_root)
         as_site = ["sudo", "-u", "www-data", "-H", "--"]
-        system.run(*as_site, "python3", "-m", "venv", venv)
+        system.run(*as_site, "python3", "-m", "venv", *clear_venv(system, site, app), venv)
         # No cache: the site's user has none of its own (its home, /var/www, is root's), and pip warned of it each time
         pip = [*as_site, f"{venv}/bin/pip", "install", "--no-cache-dir", "--disable-pip-version-check"]
         if app["requirements"]:
             system.run(*pip, "-r", app["requirements"])
         system.run(*pip, *packages)
-        system.step("Set up its service and Apache")
+        system.step(PYTHON_STEPS[1])
         site.doc_root = site.doc_root or f"{site.site_root}/wwwroot"
         for folder in (site.doc_root, f"/var/lib/vns-roots/{site.name}"):
             system.path(folder).mkdir(parents=True, exist_ok=True)
         # Its folder the site's, as Fix permissions leaves it (its wwwroot made first, so it is too): the service runs
         # as www-data
         system.run("chown", "-R", "www-data:www-data", site.site_root)
+        # Scripts of its own stay root's, as the admin runs them as root
+        scripts = system.path(f"{site.site_root}/scripts")
+        if scripts.is_dir() and not scripts.is_symlink():
+            system.run("chown", "-R", "root:root", str(scripts))
+            system.run("chmod", "-R", "go-w", str(scripts))
         install_scripts(system, site, "service", "python")
         system.say("Create service")
         system.path(site.service_path).write_text(service_text(site, app))
         system.run("systemctl", "daemon-reload")
         system.run("systemctl", "enable", site.service_name)
         system.run("systemctl", "restart", site.service_name)
-        system.say("Create Apache config")
-        text = render(read_template(SITE_TEMPLATES / "python/apache.conf.tpl"), site)
-        system.path(site.config_path).write_text(text if https else http_only(text))
-        system.run("apache2ctl", "configtest")
-        system.run("systemctl", "reload", "apache2")
+        install_apache_config(system, site, SITE_TEMPLATES / "python/apache.conf.tpl", certificate=https)
         system.run("systemctl", "status", site.service_name, "--no-pager", check=False)
     except CommandFailed as error:
         raise Stop(str(error)) from None

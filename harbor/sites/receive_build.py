@@ -123,7 +123,7 @@ def answer_port(system, site):
     return match[1] if match else ""
 
 
-def check_running(system, site, wait=60, failed=""):
+def check_running(system, site, wait=60, failed="", when="after the publish"):
     """After a restart: the service runs and answers on its port (any answer but a server error), or Stop with its log,
     so the script on the machine fails too. A site that starts slowly (Umbraco) has a minute"""
     port = answer_port(system, site)
@@ -141,7 +141,7 @@ def check_running(system, site, wait=60, failed=""):
         system.sleep(3)
     system.run("journalctl", "-u", site.service_name, "-n", "30", "--no-pager", check=False)
     raise Stop(f"{site.name} does not " + ("run" if not active else f"answer on port {port} ({code or 'no answer'})")
-               + f" after the publish. Its log is above.{failed}")
+               + f" {when}. Its log is above.{failed}")
 
 
 def unpack(system, name, stream):

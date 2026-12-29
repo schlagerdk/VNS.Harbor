@@ -24,15 +24,26 @@ class SetupSiteTests(unittest.TestCase):
         setup_kind = load("setup_kind")["setup_kind"]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            self.assertEqual(setup_kind(str(root)), "html")
+            self.assertEqual(setup_kind(str(root)), ("html", ""))
             (root / "_publish").mkdir()
             (root / "_publish/Account.dll").touch()
             (root / "_publish/Account.runtimeconfig.json").write_text("{}")
-            self.assertEqual(setup_kind(str(root)), "C# build")
+            self.assertEqual(setup_kind(str(root)), ("C# build", ""))
             (root / "_publish/Account.deps.json").write_text('{"libraries":{"Umbraco.Cms/18.3.1":{}}}')
-            self.assertEqual(setup_kind(str(root)), "umbraco build")
+            self.assertEqual(setup_kind(str(root)), ("umbraco build", ""))
             (root / "Account.csproj").write_text('<Project><PackageReference Include="Umbraco.Cms" /></Project>')
-            self.assertEqual(setup_kind(str(root)), "umbraco project", "A project comes before its build")
+            self.assertEqual(setup_kind(str(root)), ("umbraco project", ""), "A project comes before its build")
+
+    def test_a_python_app_can_be_set_up_and_a_folder_that_cannot_says_why(self):
+        setup_kind = load("setup_kind")["setup_kind"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "main.py").write_text("from flask import Flask\napp = Flask(__name__)\n")
+            self.assertEqual(setup_kind(str(root)), ("python", ""))
+            (root / "main.py").write_text("print()\n")
+            self.assertIn("harbor.json", setup_kind(str(root))[1])
+        page = (ROOT / "admin/static/app.js").read_text()
+        self.assertIn('!site.setup_problem && (site.setup_kind !== "python" || "setup_problem" in site)', page)
 
     def test_the_script_is_syntactically_valid_and_never_overwrites_scripts(self):
         script = (ROOT / "tests/legacy/setup_site.sh").read_text()  # as it was; harbor is compared with it in tests/

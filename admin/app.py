@@ -6605,18 +6605,13 @@ def published_project_info(root, service_text):
 
 
 def setup_kind(root):
-    """What a folder that was put in /var/www by hand holds, as setup_site.sh sees it"""
-    projects = glob.glob(os.path.join(root, "*.csproj"))
-    if projects:
-        return "umbraco project" if any("Umbraco.Cms" in read_text(path) for path in projects) else "C# project"
-    for folder in (root, os.path.join(root, "_publish")):
-        for runtime in glob.glob(os.path.join(folder, "*.runtimeconfig.json")):
-            name = os.path.basename(runtime)[:-len(".runtimeconfig.json")]
-            if os.path.isfile(os.path.join(folder, name + ".dll")):
-                return "umbraco build" if '"Umbraco.Cms/' in read_text(os.path.join(folder, name + ".deps.json")) else "C# build"
-    if os.path.isfile(os.path.join(root, "app", "app.py")):
-        return "python"
-    return "html"
+    """What a folder that was put in /var/www by hand holds, as Set up site sees it, and why it cannot be set up as it is
+    ("" when it can)"""
+    from harbor.sites.setup import folder_kind
+    try:
+        return folder_kind(root)
+    except OSError as exc:
+        return "", f"The folder could not be read: {exc.strerror}"
 
 
 # A C# project's own scripts: building, its packages, environments made from it, its environment
@@ -6810,6 +6805,10 @@ def site_info(name, states):
     not_set_up = name != ADMIN_SITE and not service_text and not convertible and (
         (not os.path.exists(conf) and not (name == "html" and os.path.exists(os.path.join(APACHE_SITES, "000-default.conf"))))
         or kind in ("csharp", "umbraco"))
+    setup_found, setup_problem = setup_kind(root) if not_set_up else ("", "")
+    # An app of another name than app/app.py (main.py, Django's): Python before it is set up too
+    if setup_found == "python":
+        kind = "python"
     return {
         "name": name,
         "display_name": display_dns_name(name),
@@ -6857,7 +6856,8 @@ def site_info(name, states):
         "expiry": site_expiry(name),
         "answers_any_name": default_site_name() == name,
         "not_set_up": not_set_up,
-        "setup_kind": setup_kind(root) if not_set_up else "",
+        "setup_kind": setup_found,
+        "setup_problem": setup_problem,
         "environments": environments,
     }
 
