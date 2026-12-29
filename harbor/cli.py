@@ -887,6 +887,40 @@ def _server_samba(args, system):
         {"on": samba.share_over_samba, "password": samba.change_password, "off": samba.stop_sharing}[args.action](system)
 
 
+def _server_zerotier(args, system):
+    import json
+    from harbor.server import zerotier
+    if args.action == "status":
+        print(json.dumps(zerotier.status(system), indent=2))
+    elif args.action == "install":
+        zerotier.install(system, args.role)
+    elif args.action in ("start", "stop"):
+        zerotier.turn(system, args.action == "start")
+    elif args.action == "remove":
+        zerotier.remove(system, args.delete_data)
+    elif args.action == "join":
+        zerotier.join(system, args.network, args.routes)
+    elif args.action == "leave":
+        zerotier.leave(system, args.network)
+    else:
+        zerotier.settle(system)
+
+
+def _server_netbird(args, system):
+    import json
+    from harbor.server import netbird
+    if args.action == "status":
+        print(json.dumps(netbird.status(system), indent=2))
+    elif args.action == "connect":
+        netbird.connect(system, args.url, args.routes, args.post_quantum)
+    elif args.action == "change":
+        netbird.change(system, args.routes, args.post_quantum)
+    elif args.action in ("start", "stop"):
+        netbird.turn(system, args.action == "start")
+    else:
+        {"install": netbird.install, "leave": netbird.leave, "remove": netbird.remove}[args.action](system)
+
+
 def _server_node(args, system):
     from harbor.server import tools
     if args.action == "remove":
@@ -1218,6 +1252,21 @@ def parser():
     command.add_argument("--valid-users", default="", help="save-share: who may log in to it, such as root")
     command.add_argument("--comment", default="", help="save-share: what it is")
     command.set_defaults(handler=_server_samba)
+    command = server.add_parser("zerotier", help="ZeroTier: installed as a client or as a network server that runs networks of its own, networks joined and left")
+    command.add_argument("action", choices=("status", "install", "start", "stop", "remove", "join", "leave", "settle"),
+                         help="status: as JSON; settle: puts networks joined to use, once they have let this server in")
+    command.add_argument("network", nargs="?", default="", help="the network's ID (join, leave)")
+    command.add_argument("--role", choices=("client", "server"), default="client", help="install: a client joins networks, a server runs its own too")
+    command.add_argument("--routes", choices=("own", "all"), default="own", help="join: the network's own addresses only, or its routes to other networks too")
+    command.add_argument("--delete-data", action="store_true", help="remove: its identity and networks too")
+    command.set_defaults(handler=_server_zerotier)
+    command = server.add_parser("netbird", help="NetBird's client: installed, and connected to an account with the setup key in HARBOR_NETBIRD_KEY")
+    command.add_argument("action", choices=("status", "install", "connect", "change", "start", "stop", "leave", "remove"),
+                         help="status: as JSON; change: the routes and post-quantum keys of one connected")
+    command.add_argument("--url", default="", help="connect: a NetBird server of your own (https://netbird.example.com), else NetBird's")
+    command.add_argument("--routes", choices=("own", "all"), default="own", help="the peers alone, or the account's routes to other networks too")
+    command.add_argument("--post-quantum", choices=("off", "on", "strict"), default="off", help="ML-KEM keys with the peers that have them; strict: no others are reached")
+    command.set_defaults(handler=_server_netbird)
     command = server.add_parser("node", help="install Node.js of a major version (NodeSource), or remove it")
     command.add_argument("action", choices=("install", "remove"))
     command.add_argument("major", nargs="?", default="", help="such as 22")

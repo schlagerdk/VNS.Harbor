@@ -2,6 +2,19 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.66] - 2026-12-29
+
+### Added
+- ZeroTier, under Settings, Software, on every server. It is set up as a client, the newest version, or as a network server that runs networks of its own: 1.14.2, kept at that version, the last whose network server a company may use without a paid licence. Networks are joined and left there; a network server's own are made, named and deleted, and their members added, authorized, named and removed. A joined network is given no addresses on the server before it has been let in and its range is seen not to be one the server is on already, and its routes to other networks are taken only when they are asked for.
+- ZeroTier Central and ZeroTier Legacy Central connected with an API token: their networks are made, changed (name and address range) and deleted from Harbor, and their members seen, added, authorized, named and removed, each with its address, node ID, hardware address, when it was last seen, version, physical address and system.
+- A ZeroTier network's Invite by email: Harbor mails its ID and how to join, through its own mail server. It lets no one in: who has joined is authorized as any other.
+- Network shows ZeroTier's and NetBird's networks too, with their members on their addresses. One that is written in as a network already is that one, its members on its addresses.
+- NetBird, beside it, for who would rather: the client installed, put in an account at NetBird or on a NetBird server of your own, its settings changed, and out again. With the account connected by an access token, its peers are seen, named, authorized and removed, and a server is put in it without a setup key copied by hand. Its post-quantum keys (ML-KEM, experimental in NetBird) can be off, on, or required of every peer. The server's DNS is left as it is.
+- `harbor server zerotier` and `harbor server netbird` do the same from a shell.
+
+### Changed
+- Settings on a server without sites and SQL Server shows Software too: ZeroTier and NetBird are for every server.
+
 ## [1.6.65] - 2026-12-29
 
 ### Changed

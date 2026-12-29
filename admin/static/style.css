@@ -5350,10 +5350,94 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .member-pane-waiting .loading-ring { width: 14px; height: 14px; filter: none; }
 .server-tools.member-pane-list { grid-template-columns: minmax(0, 1fr); }
 .member-pane-list > .tool-card { grid-column: 1 / -1; min-height: 0; }
+/* ZeroTier and NetBird: a card under the other, each network with its members as lines */
+.server-tools.vpn-list { grid-template-columns: minmax(0, 1fr); }
+/* The page's parts as tabs beside its name */
+.vpn-tabs { max-width: 100%; }
+.vpn-tabs .cf-segment { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; font-size: 13px; }
+.vpn-tabs .cf-segment .ico { width: 14px; height: 14px; margin: 0; }
+.vpn-tabs .cf-segment.active { background: rgba(163, 113, 247, .18); color: #d2a8ff; box-shadow: inset 0 0 0 1px rgba(163, 113, 247, .55); }
+.vpn-count { padding: 0 7px; border-radius: 999px; background: rgba(255, 255, 255, .08); font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; }
+.vpn-count.waiting { background: rgba(210, 153, 34, .2); color: #e3b341; }
+/* A card alone is as tall as what it says, not stretched to the list's least height */
+.vpn-list { align-content: start; }
+.vpn-list > .tool-card { min-height: 0; }
+/* An account that is not connected: there to be, not one more in blue */
+.vpn-list > .tool-card.tone-quiet { --tone: var(--muted); }
+/* A way to set the server up, in its own colour */
+.vpn-setup { width: 100%; }
+.vpn-setup.tone-green { --setup: var(--green); }
+.vpn-setup.tone-purple { --setup: var(--purple); }
+.vpn-setup .add-first-icon { background: color-mix(in srgb, var(--setup) 14%, transparent); color: var(--setup); }
+.vpn-setup .add-first-text small { color: var(--muted); }
+/* A network's members unfold under it: the arrow turns */
+.vpn-unfold .ico:last-child { margin: 0 0 0 2px; transition: transform .15s; }
+.vpn-unfold[aria-expanded="true"] .ico:last-child { transform: rotate(90deg); }
+/* The accounts the networks come from: small, beside each other, with no colour of a card */
+#server-action-fields > .samba-field + .ns-grid { margin-top: 14px; }
+.vpn-accounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0 0; padding: 0; list-style: none; }
+.vpn-accounts > .access-line { padding: 10px 12px; border: 1px solid var(--line); background: none; }
+/* Members as a table: columns shared by every line; stacked, each part with its name, where the card is narrow */
+.vpn-list > .tool-card { container-type: inline-size; }
+.vpn-table { grid-template-columns: minmax(130px, 1.5fr) minmax(96px, auto) minmax(100px, auto) minmax(84px, auto) auto minmax(96px, auto) minmax(90px, auto) auto; column-gap: 18px; row-gap: 3px; }
+.vpn-table > li { grid-column: 1 / -1; }
+.vpn-row { display: grid; grid-template-columns: subgrid; align-items: center; min-height: 44px; padding: 5px 8px 5px 10px; border-radius: 9px; background: rgba(0, 0, 0, .18); font-size: 12.5px; }
+.vpn-row > * { min-width: 0; }
+.vpn-row.vpn-row-head { min-height: 26px; background: none; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.vpn-name { display: flex; align-items: center; gap: 10px; }
+.vpn-name > span:last-child { display: grid; min-width: 0; }
+.vpn-name small, .vpn-two small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpn-name strong { font-size: 13px; overflow-wrap: anywhere; }
+.vpn-name small, .vpn-two small { color: var(--muted); font-size: 11px; }
+.vpn-name small.warn { color: #e3b341; font-weight: 600; }
+.vpn-row > .access-line-actions > * { flex: none; }
+.vpn-cell { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vpn-cell.none { color: var(--muted); }
+.vpn-two { display: grid; }
+.vpn-seen { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; }
+.vpn-seen::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .6; }
+.vpn-seen.on { color: var(--green); }
+.vpn-seen.on::before { opacity: 1; }
+.vpn-row > .access-line-actions { justify-self: end; }
+@container (max-width: 860px) {
+	.vpn-table { grid-template-columns: minmax(0, 1fr); }
+	.vpn-row.vpn-row-head { display: none; }
+	.vpn-row { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px 14px; padding: 10px; }
+	.vpn-row > .vpn-name, .vpn-row > .access-line-actions { grid-column: 1 / -1; }
+	.vpn-cell::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
+	.vpn-cell.none { display: none; }
+}
+/* One thing to type: a dialog no larger than that */
+dialog.newsite.server-action-dialog.small { width: min(420px, 94vw); min-width: 0; }
+.server-action-dialog.small .ns-head { gap: 12px; margin-bottom: 14px; padding: 14px 20px; }
+.server-action-dialog.small .ns-icon { width: 34px; height: 34px; border-radius: 10px; }
+.server-action-dialog.small .ns-icon .ico { width: 18px; height: 18px; }
+.server-action-dialog.small .ns-head h2 { font-size: 16px; }
+.server-action-dialog.small .ns-head p { font-size: 12.5px; }
+.vpn-adds { display: flex; gap: 8px; }
+.vpn-choice { align-self: start; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.vpn-list .access-line-actions { align-items: center; }
+.vpn-list .access-line-actions > button:not(.icon-action) { padding: 5px 11px; font-size: 12.5px; }
+/* An icon alone in a card's head: no room at its sides, as in the lines under it */
+.vpn-list .tool-head > .tool-actions > .icon-action { padding: 0; }
+/* The first choice in a dialog has the air its header gives, no more */
+#server-action-fields > .samba-field:first-child { margin-top: 0; }
+.vpn-list .tool-state.offline { color: var(--muted); background: rgba(255, 255, 255, .06); }
+.vpn-known { display: grid; gap: 4px; max-height: 232px; margin-bottom: 14px; padding: 4px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, .2); }
+dialog .vpn-known label.samba-segment { text-align: left; }
+.vpn-known .samba-segment small { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+	.vpn-choice, .vpn-accounts { grid-template-columns: minmax(0, 1fr); }
+	.vpn-tabs { flex: 1 1 100%; }
+	.vpn-tabs .cf-segment { flex: 1 1 auto; justify-content: center; }
+	.vpn-list .access-line { flex-wrap: wrap; }
+	.vpn-list .access-line-text { flex: 1 1 calc(100% - 40px); }
+	.vpn-list .access-line-text small { white-space: normal; overflow-wrap: anywhere; }
+	.vpn-list .access-line-actions { margin-left: auto; }
+}
 /* A server that hosts no sites has no .NET or Node.js, one that hosts no databases no SQL Server (the master and a member
-   chosen at the top alike): each only while it is still installed from before, until it is removed. The heading goes with
-   the last of them on a member; the master always has Packages under it */
-body.on-member.no-sites-here.no-sql-here:not(.master-has-dotnet):not(.master-has-node):not(.master-has-sql) #server-group-software,
+   chosen at the top alike): each only while it is still installed from before, until it is removed. The heading stays: every
+   server has ZeroTier and NetBird under it */
 body.no-sites-here:not(.master-has-dotnet) #server-tab-dotnet, body.no-sites-here:not(.master-has-node) #server-tab-node,
 body.no-sql-here:not(.master-has-sql) #server-tab-sql { display: none; }
 /* New site on a master: the member it is made on, as the kind of site is chosen */

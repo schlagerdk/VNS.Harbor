@@ -147,12 +147,10 @@ class TopMenuOfAUserTests(unittest.TestCase):
 
 
 class PackagesPageTests(unittest.TestCase):
-    def test_software_stays_on_a_master_without_sites_and_sql(self):
-        """Packages is under Software there too; only a member that hosts nothing has no Software"""
+    def test_software_stays_on_a_server_without_sites_and_sql(self):
+        """Packages is under Software on a master, and ZeroTier on every server: the heading is never hidden"""
         style = (ROOT_DIR / "admin/static/style.css").read_text()
-        rules = [line for line in style.splitlines() if "#server-group-software" in line]
-        self.assertEqual(len(rules), 1)
-        self.assertTrue(rules[0].startswith("body.on-member.no-sites-here.no-sql-here"), rules[0])
+        self.assertNotIn("#server-group-software", style)
         self.assertNotIn("packages", re.search(r"const MASTER_SOFTWARE = \[([^\]]*)\]", SOURCE)[1])
         self.assertIn('"packages"', re.search(r"const MASTER_WIDE_TABS = \[([^\]]*)\]", SOURCE)[1])
 

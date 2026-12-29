@@ -443,6 +443,24 @@ def overview(store, known=None):
 	return {"networks": result, "outside": outside}
 
 
+def with_private(store, known, private):
+	"""The page's answer with ZeroTier's and NetBird's networks, as their accounts say them: [{id, name, cidr, kind, where,
+	members: [{name, address, ...}]}]. One written in here as a network too is that one, its members on its addresses; an
+	address in one is in a network, never among those outside"""
+	known = {ip: list(items) for ip, items in (known or {}).items()}
+	written = {item["cidr"] for item in store["networks"]}
+	for network in private:
+		if network["cidr"] in written:
+			for member in network["members"]:
+				if member["address"] and not known.get(member["address"]):
+					known[member["address"]] = [{"name": member["name"], "source": "private", "kind": network["kind"]}]
+	answer = overview(store, known)
+	own = [network for network in private if network["cidr"] not in written]
+	ranges = [ipaddress.ip_network(network["cidr"]) for network in own if network["cidr"]]
+	answer["outside"] = [item for item in answer["outside"] if not any(ipaddress.ip_address(item["ip"]) in net for net in ranges)]
+	return {**answer, "private": own}
+
+
 def markdown(store, known=None, title="Network"):
 	"""The networks and their used addresses as a Markdown table per network: a copy kept outside Harbor, for when the
 	servers it runs on are down"""

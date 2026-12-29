@@ -610,6 +610,29 @@ if __name__ == "__main__":
 	unittest.main()
 
 
+class PrivateNetworkTests(unittest.TestCase):
+	"""ZeroTier's and NetBird's networks on the page (1.6.66)"""
+
+	def member(self, name, address):
+		return {"name": name, "address": address}
+
+	def test_a_network_in_an_account_is_shown_and_its_addresses_are_not_outside(self):
+		private = [{"id": "a", "name": "Office", "cidr": "10.60.0.0/24", "kind": "ZeroTier", "where": "", "members": [self.member("Laptop", "10.60.0.7")]}]
+		known = {"10.60.0.4": [{"name": "web", "source": "servers"}], "10.99.0.4": [{"name": "shop", "source": "servers"}]}
+		answer = network.with_private(store(), known, private)
+		self.assertEqual([item["name"] for item in answer["private"]], ["Office"])
+		self.assertEqual([item["ip"] for item in answer["outside"]], ["10.99.0.4"])
+
+	def test_one_written_in_as_a_network_is_that_one(self):
+		private = [{"id": "a", "name": "Office", "cidr": "10.10.10.0/24", "kind": "ZeroTier", "where": "", "members": [self.member("Laptop", "10.10.10.7"), self.member("Phone", "")]}]
+		known = {}
+		answer = network.with_private(store(), known, private)
+		self.assertEqual((answer["private"], known), ([], {}))
+		dmz = next(item for item in answer["networks"] if item["name"] == "DMZ")
+		self.assertEqual([(item["ip"], item["servers"][0]["name"]) for item in dmz["used"]], [("10.10.10.7", "Laptop")])
+		self.assertEqual(dmz["used_count"], 1)
+
+
 class MikrotikTests(unittest.TestCase):
 	"""A forward as a RouterOS script to paste into the MikroTik in safe mode: its lists named as the router has them,
 	each step skipped where it is there already (1.0.294)"""

@@ -107,6 +107,12 @@ _cloudflare_spec.loader.exec_module(_cloudflare)
 _simply_spec = importlib.util.spec_from_file_location("vns_simply", os.path.join(LIB_DIR, "simply.py"))
 _simply = importlib.util.module_from_spec(_simply_spec)
 _simply_spec.loader.exec_module(_simply)
+_zerotier_spec = importlib.util.spec_from_file_location("vns_zerotier_central", os.path.join(LIB_DIR, "zerotier_central.py"))
+_zerotier_central = importlib.util.module_from_spec(_zerotier_spec)
+_zerotier_spec.loader.exec_module(_zerotier_central)
+_netbird_spec = importlib.util.spec_from_file_location("vns_netbird_account", os.path.join(LIB_DIR, "netbird_account.py"))
+_netbird = importlib.util.module_from_spec(_netbird_spec)
+_netbird_spec.loader.exec_module(_netbird)
 _zonefile_spec = importlib.util.spec_from_file_location("vns_zonefile", os.path.join(LIB_DIR, "zonefile.py"))
 _zonefile = importlib.util.module_from_spec(_zonefile_spec)
 _zonefile_spec.loader.exec_module(_zonefile)
@@ -2435,7 +2441,7 @@ def api_dns_zone_delegations():
     except _cloudflare.CloudflareError as exc:
         return error(str(exc), 502)
     parents = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         found = dict(zip((item["id"] for item in zones), pool.map(lambda item: zone_delegation(item, parents), zones)))
     return jsonify(delegations=found)
 
@@ -10476,6 +10482,317 @@ def api_server_crontab_errors_clear():
     return jsonify(ok=True)
 
 
+# ---- Settings, Software, ZeroTier: this server's own (harbor/server/zerotier.py), and the two Centrals (lib/zerotier_central.py)
+def zerotier_do(work, said=None):
+    """Something done with this server's ZeroTier, and how it is after; what it says when it cannot"""
+    require_admin()
+    System = harbor_modules()[0]
+    from harbor.core.system import CommandFailed, Stop
+    from harbor.server import zerotier
+    system = System()
+    try:
+        done = work(zerotier, system)
+        shown = zerotier.status(system)
+    except (Stop, CommandFailed) as exc:
+        return error(str(exc) or "ZeroTier could not do it.", 409)
+    except OSError as exc:
+        app.logger.error("zerotier: %s", exc)
+        return error("ZeroTier's files could not be read or written.", 500)
+    if said:
+        audit(said)
+    return jsonify(**shown, **({"done": done} if isinstance(done, (str, list)) else {}))
+
+
+@app.route("/api/server/zerotier")
+def api_zerotier():
+    return zerotier_do(lambda zerotier, system: None)
+
+
+@app.route("/api/server/zerotier/settle", methods=["POST"])
+def api_zerotier_settle():
+    """The networks that have let this server in since it joined, put to use"""
+    return zerotier_do(lambda zerotier, system: zerotier.settle(system))
+
+
+@app.route("/api/server/zerotier/networks", methods=["POST"])
+def api_zerotier_join():
+    data = request.get_json(silent=True) or {}
+    network, routes = str(data.get("id", "")).strip().lower(), data.get("routes") or "own"
+    return zerotier_do(lambda zerotier, system: zerotier.join(system, network, routes), f"Joined the ZeroTier network {network}")
+
+
+@app.route("/api/server/zerotier/networks/<network>", methods=["DELETE"])
+def api_zerotier_leave(network):
+    return zerotier_do(lambda zerotier, system: zerotier.leave(system, network), f"Left the ZeroTier network {network}")
+
+
+@app.route("/api/server/zerotier/hosted", methods=["POST"])
+def api_zerotier_create():
+    data = request.get_json(silent=True) or {}
+    return zerotier_do(lambda zerotier, system: zerotier.create(system, data.get("name"), data.get("subnet")), f"Made the ZeroTier network {data.get('name')}")
+
+
+@app.route("/api/server/zerotier/hosted/<network>", methods=["PUT", "DELETE"])
+def api_zerotier_network(network):
+    if request.method == "DELETE":
+        return zerotier_do(lambda zerotier, system: zerotier.delete(system, network), f"Deleted the ZeroTier network {network}")
+    name = (request.get_json(silent=True) or {}).get("name")
+    return zerotier_do(lambda zerotier, system: zerotier.rename(system, network, name), f"Renamed the ZeroTier network {network}")
+
+
+def zerotier_member_values():
+    """What a member is given: let in or not, and a name; and that in words, for the log"""
+    data = request.get_json(silent=True) or {}
+    authorized, name = data.get("authorized"), data.get("name")
+    if authorized is not None and not isinstance(authorized, bool) or name is not None and not isinstance(name, str):
+        abort(400, "Say on or off, and a name")
+    if authorized is None and name is None:
+        abort(400, "Nothing to change")
+    return {"authorized": authorized, "name": name}, {True: "Let in", False: "Shut out", None: "Named"}[authorized]
+
+
+@app.route("/api/server/zerotier/hosted/<network>/members/<node>", methods=["PUT", "DELETE"])
+def api_zerotier_member(network, node):
+    require_admin()
+    if request.method == "DELETE":
+        return zerotier_do(lambda zerotier, system: zerotier.remove_member(system, network, node), f"Removed {node} from the ZeroTier network {network}")
+    values, what = zerotier_member_values()
+    return zerotier_do(lambda zerotier, system: zerotier.set_member(system, network, node, **values), f"{what} {node} in the ZeroTier network {network}")
+
+
+@app.route("/api/zerotier/central")
+def api_zerotier_central():
+    """Which Centrals are connected and their networks, never the tokens"""
+    require_admin()
+    settings, shown = _zerotier_central.load(), {}
+    for edition, central in _zerotier_central.EDITIONS.items():
+        shown[edition] = {"name": central["name"], "connected": edition in settings, "networks": [], "error": ""}
+        if edition in settings:
+            try:
+                shown[edition]["networks"] = _zerotier_central.networks(edition, settings[edition]["token"])
+            except _zerotier_central.CentralError as exc:
+                shown[edition]["error"] = str(exc)
+    return jsonify(shown)
+
+
+@app.route("/api/zerotier/central/<edition>", methods=["PUT", "DELETE"])
+def api_zerotier_central_account(edition):
+    """A Central connected with its API token, tried before it is kept, or disconnected"""
+    require_admin()
+    if edition not in _zerotier_central.EDITIONS:
+        abort(404)
+    settings, name = _zerotier_central.load(), _zerotier_central.EDITIONS[edition]["name"]
+    if request.method == "DELETE":
+        settings.pop(edition, None)
+        _zerotier_central.save(settings)
+        audit(f"Disconnected ZeroTier {name}")
+        return jsonify(ok=True)
+    try:
+        token = _zerotier_central.validate(request.get_json(silent=True))
+        found = _zerotier_central.networks(edition, token)
+    except ValueError as exc:
+        return error(str(exc))
+    except _zerotier_central.CentralError as exc:
+        # Never a 401 of our own: the page would take it for a login that ran out
+        return error(str(exc), 409)
+    settings[edition] = {"token": token}
+    _zerotier_central.save(settings)
+    audit(f"Connected ZeroTier {name}")
+    return jsonify(ok=True, networks=len(found))
+
+
+def zerotier_central_network(edition, network, node=None):
+    """The token of a Central connected here; the network and node only as IDs, as they go into its address"""
+    require_admin()
+    if not re.fullmatch(r"[0-9a-f]{16}", network) or node is not None and not re.fullmatch(r"[0-9a-f]{10}", node):
+        abort(400, "Not a network or node ID")
+    account = _zerotier_central.load().get(edition)
+    if not account:
+        abort(404, "That ZeroTier Central is not connected")
+    return account["token"]
+
+
+def zerotier_central_values(edition):
+    """The name and range a Central's network is given, or Stop with what is wrong with them"""
+    harbor_modules()
+    from harbor.core.system import Stop
+    from harbor.server import zerotier
+    data = request.get_json(silent=True) or {}
+    name, subnet = zerotier.clean_name(data.get("name")), str(data.get("subnet") or "").strip()
+    if edition == "new" and len(name) < 3:
+        raise Stop("New Central wants a name of at least 3 characters.")
+    return data, name, subnet, zerotier.private_subnet
+
+
+@app.route("/api/zerotier/central/places")
+def api_zerotier_central_places():
+    """Where a network can be made (a Central, and in the new one a group), and a range none of the known ones use"""
+    require_admin()
+    harbor_modules()
+    from harbor.server import zerotier
+    places, taken, wrong = [], [], []
+    for edition, account in _zerotier_central.load().items():
+        name = _zerotier_central.EDITIONS[edition]["name"]
+        try:
+            taken += [subnet for network in _zerotier_central.networks(edition, account["token"]) for subnet in network["subnets"]]
+            if edition == "legacy":
+                places.append({"edition": edition, "group": "", "name": name, "where": "my.zerotier.com"})
+            else:
+                places += [{"edition": edition, "group": group["id"], "name": group["name"], "where": name} for group in _zerotier_central.groups(account["token"])]
+        except _zerotier_central.CentralError as exc:
+            wrong.append(str(exc))
+    if not places:
+        return error(" ".join(wrong) or "No ZeroTier Central is connected.", 409)
+    taken += [network.get("cidr") or "" for network in _network.load(NETWORK).get("networks") or []]
+    nets = [net for net in map(zerotier.network_of, taken) if net]
+    return jsonify(places=places, suggested=zerotier.suggested(None, nets))
+
+
+@app.route("/api/zerotier/central/<edition>/networks", methods=["POST"])
+def api_zerotier_central_create(edition):
+    require_admin()
+    account = _zerotier_central.load().get(edition)
+    if not account:
+        return error("That ZeroTier Central is not connected.", 404)
+    harbor_modules()
+    from harbor.core.system import Stop
+    try:
+        data, name, subnet, private_subnet = zerotier_central_values(edition)
+        group = str(data.get("group") or "")
+        if edition == "new" and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", group):
+            abort(400, "Choose the group the network is made in")
+        made = _zerotier_central.create_network(edition, account["token"], name, str(private_subnet(subnet)), group)
+    except (Stop, _zerotier_central.CentralError) as exc:
+        return error(str(exc), 409)
+    audit(f"Made the ZeroTier network {name} ({made}) in {_zerotier_central.EDITIONS[edition]['name']}")
+    return jsonify(id=made)
+
+
+@app.route("/api/zerotier/central/<edition>/networks/<network>", methods=["GET", "PUT", "DELETE"])
+def api_zerotier_central_one(edition, network):
+    """A Central's network as it is now, changed (its name and range), or deleted"""
+    token = zerotier_central_network(edition, network)
+    harbor_modules()
+    from harbor.core.system import Stop
+    try:
+        if request.method == "GET":
+            return jsonify(_zerotier_central.network(edition, token, network))
+        if request.method == "DELETE":
+            _zerotier_central.delete_network(edition, token, network)
+            audit(f"Deleted the ZeroTier network {network}")
+            return jsonify(ok=True)
+        _, name, subnet, private_subnet = zerotier_central_values(edition)
+        # A range it has already is its own, also one Harbor would not make
+        if subnet and subnet != _zerotier_central.network(edition, token, network)["subnet"]:
+            subnet = str(private_subnet(subnet))
+        _zerotier_central.change_network(edition, token, network, name, subnet or None)
+    except (Stop, _zerotier_central.CentralError) as exc:
+        return error(str(exc), 409)
+    audit(f"Changed the ZeroTier network {name} ({network})")
+    return jsonify(ok=True)
+
+
+@app.route("/api/zerotier/central/<edition>/networks/<network>/members")
+def api_zerotier_central_members(edition, network):
+    token = zerotier_central_network(edition, network)
+    try:
+        return jsonify(members=_zerotier_central.members(edition, token, network))
+    except _zerotier_central.CentralError as exc:
+        return error(str(exc), 409)
+
+
+@app.route("/api/zerotier/central/<edition>/networks/<network>/members/<node>", methods=["PUT", "DELETE"])
+def api_zerotier_central_member(edition, network, node):
+    token = zerotier_central_network(edition, network, node)
+    try:
+        if request.method == "DELETE":
+            what = "Removed"
+            _zerotier_central.remove_member(edition, token, network, node)
+        else:
+            values, what = zerotier_member_values()
+            if values["name"] is not None:
+                values["name"] = " ".join(values["name"].split())[:64]
+            _zerotier_central.set_member(edition, token, network, node, **values)
+        audit(f"{what} {node} in the ZeroTier network {network}")
+        return jsonify(members=_zerotier_central.members(edition, token, network))
+    except _zerotier_central.CentralError as exc:
+        return error(str(exc), 409)
+
+
+# ---- Settings, Software, NetBird: this server's client (harbor/server/netbird.py), and the account (lib/netbird_account.py)
+@app.route("/api/server/netbird")
+def api_netbird():
+    """NetBird on this server: installed, connected, its address and the peers it reaches"""
+    require_admin()
+    System = harbor_modules()[0]
+    from harbor.server import netbird
+    return jsonify(netbird.status(System()))
+
+
+def netbird_do(work, said=None):
+    """Something done in the NetBird account, and its peers after"""
+    require_admin()
+    settings = _netbird.load()
+    if not settings:
+        return error("No NetBird account is connected.", 409)
+    try:
+        done = work(settings)
+        peers = _netbird.peers(settings)
+    except _netbird.NetbirdError as exc:
+        # Never a 401 of our own: the page would take it for a login that ran out
+        return error(str(exc), 409)
+    if said:
+        audit(said)
+    return jsonify(connected=True, url=settings["url"], peers=peers, **({"key": done} if isinstance(done, str) else {}))
+
+
+@app.route("/api/netbird/account", methods=["GET", "PUT", "DELETE"])
+def api_netbird_account():
+    """The NetBird account servers are put in: whether there is one and its peers, never its token, tried before it is kept"""
+    require_admin()
+    current = _netbird.load()
+    if request.method == "DELETE":
+        _netbird.remove()
+        audit("Disconnected the NetBird account")
+        return jsonify(connected=False)
+    if request.method == "PUT":
+        try:
+            settings = _netbird.validate(request.get_json(silent=True), current)
+            _netbird.peers(settings)
+        except ValueError as exc:
+            return error(str(exc))
+        except _netbird.NetbirdError as exc:
+            return error(str(exc), 409)
+        _netbird.save(settings)
+        audit(f"Connected the NetBird account at {settings['url']}")
+        return jsonify(connected=True)
+    if not current:
+        return jsonify(connected=False)
+    try:
+        return jsonify(connected=True, url=current["url"], peers=_netbird.peers(current))
+    except _netbird.NetbirdError as exc:
+        return jsonify(connected=True, url=current["url"], peers=[], error=str(exc))
+
+
+@app.route("/api/netbird/keys", methods=["POST"])
+def api_netbird_key():
+    """A setup key that puts one server in the account, for the page to connect that server with"""
+    name = " ".join(str((request.get_json(silent=True) or {}).get("name") or "a server").split())[:64]
+    return netbird_do(lambda settings: _netbird.new_key(settings, name), f"Made a NetBird setup key for {name}")
+
+
+@app.route("/api/netbird/peers/<peer>", methods=["PUT", "DELETE"])
+def api_netbird_peer(peer):
+    """A peer of the account named, approved or removed"""
+    if request.method == "DELETE":
+        return netbird_do(lambda settings: _netbird.remove_peer(settings, peer), f"Removed {peer} from the NetBird account")
+    data = request.get_json(silent=True) or {}
+    name = " ".join(str(data.get("name") or "").split())[:64]
+    if not name and data.get("approve") is not True:
+        return error("Nothing to change")
+    return netbird_do(lambda settings: _netbird.set_peer(settings, peer, name or None, data.get("approve") is True), f"Changed {name or peer} in the NetBird account")
+
+
 @app.route("/api/your-address")
 def api_your_address():
     """The address this request comes from, as Apache sees it: for Allowed IPs, so one's own is added with a click."""
@@ -10665,6 +10982,36 @@ def server_tool_command(data):
         return f"Delete the Samba share {name}", harbor + ["server", "samba", "delete-share", name], env
     if tool in ("samba_start", "samba_stop"):
         return f"Turn Samba {'on' if tool == 'samba_start' else 'off'}", harbor + ["server", "samba", tool[6:]], env
+    if tool == "zt_install":
+        role = data.get("role")
+        if role not in ("client", "server"):
+            abort(400, "Choose a client or a network server")
+        return f"Set ZeroTier up as a {'network server' if role == 'server' else 'client'}", harbor + ["server", "zerotier", "install", "--role", role], env
+    if tool in ("zt_start", "zt_stop"):
+        return f"{'Start' if tool == 'zt_start' else 'Stop'} ZeroTier", harbor + ["server", "zerotier", tool[3:]], env
+    if tool == "zt_remove":
+        delete = data.get("delete_data") is True
+        if delete and data.get("confirmation") != "DELETE":
+            abort(400, "Type DELETE to delete its identity and networks")
+        return "Remove ZeroTier", harbor + ["server", "zerotier", "remove", *(["--delete-data"] if delete else [])], env
+    if tool in ("nb_install", "nb_start", "nb_stop", "nb_leave", "nb_remove"):
+        title = {"nb_install": "Install NetBird", "nb_start": "Start NetBird", "nb_stop": "Stop NetBird", "nb_leave": "Leave the NetBird account", "nb_remove": "Remove NetBird"}[tool]
+        return title, harbor + ["server", "netbird", tool[3:]], env
+    if tool in ("nb_connect", "nb_change"):
+        routes, pq = data.get("routes"), data.get("pq")
+        if routes not in ("own", "all") or pq not in ("off", "on", "strict"):
+            abort(400, "Choose the routes and the keys")
+        flags = ["--routes", routes, "--post-quantum", pq]
+        if tool == "nb_change":
+            return "Change NetBird's settings", harbor + ["server", "netbird", "change", *flags], env
+        # The setup key never on the command line
+        key, url = data.get("setup_key"), str(data.get("url") or "").strip()
+        if not isinstance(key, str) or not re.fullmatch(r"\s*[A-Za-z0-9-]{16,64}\s*", key):
+            abort(400, "Paste a setup key from NetBird")
+        if url and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", url):
+            abort(400, "Give the NetBird server's address as https://netbird.example.com")
+        env["HARBOR_NETBIRD_KEY"] = key.strip()
+        return "Connect to NetBird", harbor + ["server", "netbird", "connect", *flags, *(["--url", url] if url else [])], env
     if tool == "samba_off":
         return "Stop sharing the server over Samba", harbor + ["server", "samba", "off"], env
     abort(400, "Unknown tool")
@@ -13805,6 +14152,74 @@ def network_answer():
 def api_network():
     require_admin()
     return jsonify(network_answer())
+
+
+@app.route("/api/zerotier/invite", methods=["POST"])
+def api_zerotier_invite():
+    """An invitation to a ZeroTier network mailed by Harbor: its ID and how to join. It lets no one in: who has joined is
+    authorized here, as any other (ZeroTier's API can invite none to a network)"""
+    require_admin()
+    data = request.get_json(silent=True) or {}
+    network, to = str(data.get("network") or "").lower(), str(data.get("email") or "").strip()
+    name = " ".join(str(data.get("name") or "").split())[:64] or network
+    if not re.fullmatch(r"[0-9a-f]{16}", network):
+        return error("Invalid network")
+    if len(to) > 254 or not access.EMAIL_RE.fullmatch(to):
+        return error("Give an email address, such as name@example.com.")
+    if not can_mail():
+        return error("Harbor cannot send mail yet: set up the mail server under Notifications.", 409)
+    host, report = ADMIN_SITE or request.host, _keep_alive_module.report
+    body = (f"You are invited to the private network {name}.\n\nNetwork ID: {network}\n\n1. Install ZeroTier: https://www.zerotier.com/download/\n"
+            "2. Choose Join New Network in it, and paste the network ID.\n3. Say to the one who invited you that you have joined: they let you in.\n")
+    try:
+        report.send(report.load_mail(), [to], f"Join the network {name}", body, html=report.zerotier_invite_html(host, name, network))
+    except Exception as exc:  # noqa: BLE001  (smtplib, ssl and socket each have their own)
+        app.logger.exception("Could not mail the invitation")
+        return error(f"The invitation was not sent: {exc}", 502)
+    audit(f"Invited {to} to the ZeroTier network {name}")
+    return jsonify(ok=True)
+
+
+def private_networks():
+    """ZeroTier's and NetBird's networks with their members, from the accounts connected here, all asked at once: one that
+    does not answer is left out, and said. ([networks], [what went wrong])"""
+    settings, found, wrong = _zerotier_central.load(), [], []
+
+    def central(edition):
+        token, name = settings[edition]["token"], _zerotier_central.EDITIONS[edition]["name"]
+        networks = _zerotier_central.networks(edition, token)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            members = list(pool.map(lambda network: _zerotier_central.members(edition, token, network["id"]), networks))
+            # The new Central's list does not say the range: each network does
+            ranges = list(pool.map(lambda network: next((net for net in network["subnets"] if ":" not in net), "") or _zerotier_central.network(edition, token, network["id"])["subnet"], networks))
+        return [{"id": network["id"], "name": network["name"] or network["id"], "cidr": cidr, "kind": "ZeroTier", "where": name,
+                 "members": [{**member, "name": member["name"] or member["id"], "address": next((ip for ip in member["addresses"] if ":" not in ip), "")} for member in inside]}
+                for network, inside, cidr in zip(networks, members, ranges)]
+
+    def netbird():
+        account = _netbird.load()
+        if not account:
+            return []
+        peers = _netbird.peers(account)
+        return [{"id": "netbird", "name": "NetBird", "cidr": _netbird.network(account, peers), "kind": "NetBird", "where": account["url"].split("//")[1],
+                 "members": [{**peer, "online": peer["connected"], "authorized": not peer["waiting"]} for peer in peers]}]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        asked = [pool.submit(central, edition) for edition in settings if edition in _zerotier_central.EDITIONS] + [pool.submit(netbird)]
+        for future in asked:
+            try:
+                found += future.result()
+            except (_zerotier_central.CentralError, _netbird.NetbirdError) as exc:
+                wrong.append(str(exc))
+    return found, wrong
+
+
+@app.route("/api/network/private", methods=["GET"])
+def api_network_private():
+    """The page's networks once more, with ZeroTier's and NetBird's: asked for after it is drawn, as they are outside"""
+    require_admin()
+    found, wrong = private_networks()
+    return jsonify({**_network.with_private(_network.load(NETWORK), network_known(), found), "member_of": (member_of() or {}).get("name", ""), "private_error": " ".join(wrong)})
 
 
 @app.route("/api/network/networks", methods=["POST", "PUT", "DELETE"])

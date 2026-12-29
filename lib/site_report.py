@@ -805,6 +805,19 @@ def mailbox_setup_html(host, address, mail_host, password="", now=None, automati
                 f"Sent from <strong>{esc(host)}</strong> {stamp(now)}.", "Mailbox")
 
 
+def zerotier_invite_html(host, name, network, now=None):
+    """An invitation to a ZeroTier network: its ID in a box, to copy, and the three things to do"""
+    now = now or time.time()
+    shown = (f'<div class="rw tx" style="display:inline-block;margin:0 0 18px;padding:14px 20px;border-radius:12px;background:#f3f4f6;border:1px solid #e5e7eb;'
+             f'font-family:ui-monospace,Menlo,Consolas,monospace;font-size:20px;line-height:28px;font-weight:700;letter-spacing:.06em;color:#111827">{esc(network)}</div>')
+    button = ('<div><a href="https://www.zerotier.com/download/" style="display:inline-block;padding:13px 24px;border-radius:10px;background:#2563eb;color:#ffffff;'
+              'font-size:15px;font-weight:700;text-decoration:none">Get ZeroTier</a></div>')
+    steps = "".join(f'<div class="tx" style="margin-top:12px;font-size:14px;line-height:21px;color:#111827">{number}. {esc(text)}</div>' for number, text in enumerate(
+        ("Install ZeroTier on your computer or phone.", "Choose Join New Network in it, and paste the network ID.", "Say to the one who invited you that you have joined: they let you in."), 1))
+    return page(host, "blue", f"Join {name}", f"You are invited to the private network {name}.",
+                [section("Network ID", shown + button + steps)], f"Sent from <strong>{esc(host)}</strong> {stamp(now)}.", "Network")
+
+
 def test_mail_html(host, now=None):
     """The test of the mail server, from Settings"""
     now = now or time.time()
