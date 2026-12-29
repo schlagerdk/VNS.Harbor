@@ -2,6 +2,13 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.68] - Unreleased
+
+### Fixed
+- Leave on a ZeroTier network that is in a ZeroTier Central connected to Harbor removes the server from the network's members there too. It stayed among them until it was removed by hand.
+- Remove ZeroTier removes the server from its networks' members in ZeroTier Central too, also when ZeroTier is stopped.
+- ZeroTier and NetBird were still shown, as stopped, after Remove: the package's settings were left on the server and taken for the package. It is now removed with them, and one removed before is no longer shown.
+
 ## [1.6.67] - 2026-12-29
 
 ### Added

@@ -104,7 +104,7 @@ class NetbirdTests(unittest.TestCase):
 		system = self.system(**{READ: IN})
 		netbird.remove(system)
 		system.finished()
-		self.assertLess(system.commands.index("timeout 30 netbird deregister"), system.commands.index("apt-get remove -y netbird"))
+		self.assertLess(system.commands.index("timeout 30 netbird deregister"), system.commands.index("apt-get purge -y netbird"))
 		system = self.system(**{READ: OUT})
 		netbird.remove(system)
 		self.assertNotIn("timeout 30 netbird deregister", system.commands)

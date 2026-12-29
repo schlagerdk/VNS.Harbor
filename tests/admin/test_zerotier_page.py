@@ -110,6 +110,12 @@ class CentralTests(unittest.TestCase):
 			central.delete_network(edition, "t" * 32, NWID, opener=asked)
 			self.assertEqual(asked.asked[0][:2], ("DELETE", f"{central.EDITIONS[edition]['api']}/network/{NWID}"))
 
+	def test_a_member_gone_already_is_removed(self):
+		for edition in central.EDITIONS:
+			central.remove_member(edition, "t" * 32, NWID, NODE, opener=Answers(404))
+			with self.assertRaises(central.CentralError):
+				central.remove_member(edition, "t" * 32, NWID, NODE, opener=Answers(403))
+
 	def test_a_refused_token_says_so(self):
 		with self.assertRaisesRegex(central.CentralError, "token was not taken"):
 			central.networks("new", "t" * 32, opener=Answers(401))
@@ -128,6 +134,24 @@ class CentralTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
+	def test_a_server_that_leaves_is_off_the_centrals_members_too(self):
+		start = SOURCE.index("const centralOf = ")
+		end = SOURCE.index("async function joinZerotier(", start)
+		script = '''const ZT = "/own", ZT_CENTRAL = "/central"; let refuse = false, out = [];
+const vpnSure = async (title, message, ok, action) => { out.push(message.includes("removed from its members in New Central")); await action(); };
+const api = async (path, options) => { out.push(options.method + " " + path); if (refuse && path.startsWith("/central")) throw new Error("no"); };
+const toast = (text, kind) => out.push(kind), openZerotier = async () => out.push("drawn");
+''' + SOURCE[start:end] + '''
+let removal; const askServerTool = (tool, options) => { removal = options; };
+(async () => { const accounts = { legacy: { name: "Legacy", networks: [] }, new: { name: "New Central", networks: [{ id: "n1" }] } }, me = { address: "a1" };
+await leaveZerotier(me, accounts, { id: "n1" }); await leaveZerotier(me, accounts, { id: "n2" }); await leaveZerotier(me, { failed: "x" }, { id: "n1" });
+removeZerotier({ address: "a1", member_of: ["n1", "n2"], networks: [], hosted: [] }, accounts); out.push(removal.names); await removal.after();
+refuse = true; await leaveZerotier(me, accounts, { id: "n1" }); console.log(JSON.stringify(out)); })();'''
+		said = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		removed = "DELETE /central/new/networks/n1/members/a1"
+		self.assertEqual(said, [True, "DELETE /own/networks/n1", removed, "ok", "drawn", False, "DELETE /own/networks/n2", "ok", "drawn",
+			False, "DELETE /own/networks/n1", "ok", "drawn", ["n1"], removed, "ok", True, "DELETE /own/networks/n1", removed, "error", "drawn"])
+
 	def test_every_route_asks_for_an_administrator(self):
 		routes = re.findall(r'@app\.route\("/api/(?:server/)?zerotier[^\n]*\n(def \w+\(.*?)\n\n\n', APP, re.S)
 		self.assertEqual(len(routes), 15)

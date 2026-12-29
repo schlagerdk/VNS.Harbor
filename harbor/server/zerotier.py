@@ -45,7 +45,9 @@ class NotAnswering(Stop):
 
 
 def installed(system):
-	return system.run("dpkg", "-s", PACKAGE, check=False, capture=True).ok
+	"""One removed but not purged is still known to dpkg, by its settings alone: not installed"""
+	found = system.run("dpkg", "-s", PACKAGE, check=False, capture=True)
+	return found.ok and not re.search(r"(?m)^Status: .*config-files$", found.stdout or "")
 
 
 def network_id(value):
@@ -339,13 +341,24 @@ def suggested(system, taken):
 	return ""
 
 
+def kept(system):
+	"""What its files say while it is stopped: its node ID, and the networks it is in"""
+	home = system.path(HOME)
+	try:
+		address = (home / "identity.public").read_text().split(":")[0]
+	except OSError:
+		address = ""
+	return {"address": address if NODE_ID.fullmatch(address) else "",
+		"member_of": sorted(path.stem for path in (home / "networks.d").glob("*.conf") if re.fullmatch(r"[0-9a-f]{16}", path.stem))}
+
+
 def status(system):
 	"""What Settings shows"""
 	if not installed(system):
 		return {"installed": False}
 	state = load(system)
 	version = system.output("dpkg-query", "-W", "-f=${Version}", PACKAGE, check=False)
-	found = {"installed": True, "version": version, "role": state["role"] or "client", "running": False, "online": False, "address": "", "networks": [], "hosted": []}
+	found = {"installed": True, "version": version, "role": state["role"] or "client", "running": False, "online": False, **kept(system), "networks": [], "hosted": []}
 	try:
 		me = call(system, "GET", "/status") or {}
 		joined = call(system, "GET", "/network") or []
@@ -355,7 +368,7 @@ def status(system):
 	except NotAnswering:
 		return found
 	own = own_networks(system)
-	found.update(running=True, online=bool(me.get("online")), address=me.get("address", ""))
+	found.update(running=True, online=bool(me.get("online")), address=me.get("address", ""), member_of=[network["id"] for network in joined])
 	# Set up by hand before Harbor, with networks of its own
 	found["role"] = state["role"] or ("server" if mine else "client")
 	for network in joined:
@@ -446,7 +459,7 @@ def remove(system, delete_data=False):
 	steps = ["Remove ZeroTier", *(["Delete its identity and networks"] if delete_data else [])]
 	system.plan(steps)
 	system.step(steps[0])
-	system.run("apt-get", "remove", "-y", PACKAGE, env={"DEBIAN_FRONTEND": "noninteractive"})
+	system.run("apt-get", "purge", "-y", PACKAGE, env={"DEBIAN_FRONTEND": "noninteractive"})
 	for path in (LISTING, PIN, KEYRING):
 		system.path(path).unlink(missing_ok=True)
 	if delete_data:

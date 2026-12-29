@@ -197,6 +197,24 @@ class ZerotierTests(unittest.TestCase):
 		self.assertEqual(main(["server", "zerotier", "remove", "--delete-data"], self.system()), 0)
 		self.assertFalse((self.root / "var/lib/zerotier-one").exists())
 
+	def test_one_removed_is_gone_though_dpkg_remembers_its_settings(self):
+		"""Remove left the package as config-files, which dpkg -s answers yes to: it was shown as a stopped client"""
+		self.assertEqual(zerotier.status(self.system(**{"dpkg -s": Result(0, "Package: zerotier-one\nStatus: deinstall ok config-files\n")})), {"installed": False})
+		self.assertTrue(zerotier.installed(self.system(**{"dpkg -s": Result(0, "Package: zerotier-one\nStatus: install ok installed\n")})))
+		system = self.system()
+		zerotier.remove(system)
+		self.assertIn("apt-get purge -y zerotier-one", system.commands)
+
+	def test_a_stopped_one_is_still_known_by_its_files(self):
+		home = self.root / "var/lib/zerotier-one"
+		(home / "networks.d").mkdir()
+		(home / "identity.public").write_text("a1b2c3d4e5:0:abc")
+		for name in (f"{NWID}.conf", f"{NWID}.local.conf"):
+			(home / "networks.d" / name).write_text("")
+		with mock.patch.object(zerotier, "call", side_effect=zerotier.NotAnswering("no")):
+			found = zerotier.status(self.system())
+		self.assertEqual((found["address"], found["member_of"], found["running"]), ("a1b2c3d4e5", [NWID], False))
+
 	def test_stopped_or_not_there(self):
 		self.assertEqual(zerotier.status(self.system(**{"dpkg -s": Result(1)})), {"installed": False})
 		with mock.patch.object(zerotier, "call", side_effect=zerotier.NotAnswering("no")):

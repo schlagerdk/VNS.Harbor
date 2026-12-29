@@ -227,7 +227,12 @@ def set_member(edition, token, network, node, authorized=None, name=None, opener
 
 
 def remove_member(edition, token, network, node, opener=None):
-	if edition == "legacy":
-		call(edition, token, "DELETE", f"/network/{network}/member/{node}", opener=opener)
-	else:
-		call(edition, token, "DELETE", f"/network/{network}/member", [{"deviceId": node}], opener=opener)
+	try:
+		if edition == "legacy":
+			call(edition, token, "DELETE", f"/network/{network}/member/{node}", opener=opener)
+		else:
+			call(edition, token, "DELETE", f"/network/{network}/member", [{"deviceId": node}], opener=opener)
+	except CentralError as error:
+		# Not a member any more: what was asked for
+		if error.code != 404:
+			raise

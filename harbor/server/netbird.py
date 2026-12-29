@@ -30,7 +30,9 @@ OUTSIDE = ("needslogin", "loginfailed", "sessionexpired", "")
 
 
 def installed(system):
-	return system.run("dpkg", "-s", PACKAGE, check=False, capture=True).ok
+	"""One removed but not purged is still known to dpkg, by its settings alone: not installed"""
+	found = system.run("dpkg", "-s", PACKAGE, check=False, capture=True)
+	return found.ok and not re.search(r"(?m)^Status: .*config-files$", found.stdout or "")
 
 
 def load(system):
@@ -195,7 +197,7 @@ def remove(system):
 		if not system.run("timeout", "30", "netbird", "deregister", check=False, capture=True).ok:
 			system.warn("NetBird could not be told: delete this server under Peers there.")
 	system.step("Remove NetBird")
-	system.run("apt-get", "remove", "-y", PACKAGE, env={"DEBIAN_FRONTEND": "noninteractive"})
+	system.run("apt-get", "purge", "-y", PACKAGE, env={"DEBIAN_FRONTEND": "noninteractive"})
 	for path in (LISTING, KEYRING, STATE):
 		system.path(path).unlink(missing_ok=True)
 	shutil.rmtree(system.path("/var/lib/netbird"), ignore_errors=True)

@@ -26097,7 +26097,7 @@ function drawZerotier(status, accounts) {
 					...(server ? (status.hosted.length ? [] : [tonedButton("Change to client…", "sliders", "gray", () => confirmServerTool("Change to a client?", "The newest ZeroTier is installed in place of this one. The server stays in the networks it has joined.", "Change to client", { tool: "zt_install", role: "client" }))])
 						: [tonedButton("Change to network server…", "sliders", "gray", () => confirmServerTool("Change to a network server?", ZT_SERVER_TEXT + " The server stays in the networks it has joined.", "Change to network server", { tool: "zt_install", role: "server" }))]),
 					tonedButton("Stop", "stop", "red", () => confirmServerTool("Stop ZeroTier?", ZT_CUT_TEXT, "Stop", { tool: "zt_stop" }, true))]),
-				tonedButton("Remove…", "trash", "red", () => askServerTool("zt_remove", { hosted: status.hosted.length }))],
+				tonedButton("Remove…", "trash", "red", () => removeZerotier(status, accounts))],
 		}));
 		if (status.running) {
 			const joined = vpnCard({ icon: "link", tone: "green", title: "Networks joined", detail: status.networks.length ? vpnCount(status.networks.length, "network") : "In none yet" });
@@ -26107,8 +26107,7 @@ function drawZerotier(status, accounts) {
 					: [network.name ? network.id : "", network.pending ? "" : network.addresses.join(", "), network.pending ? "" : network.device,
 						network.routes.length && !network.pending ? `${vpnCount(network.routes.length, "route")} to other networks ${network.choice === "own" ? "not taken" : "taken"}` : ""].filter(Boolean).join(" · ");
 				return vpnLine("network", name, sub, ...zerotierState(network), [copyId(network.id),
-					vpnIcon("logout", "red", `Leave ${name}`, () => vpnSure(`Leave ${name}?`, "The server loses its address there. What reaches it by that address cannot any more, Harbor too.", "Leave",
-						() => zerotierDo(`/networks/${network.id}`, { method: "DELETE" }, `Left ${name}.`)))]);
+					vpnIcon("logout", "red", `Leave ${name}`, () => leaveZerotier(status, accounts, network))]);
 			}), vpnAdd("Join a network", () => joinZerotier(status, accounts))));
 			cards.push(joined);
 		}
@@ -26242,6 +26241,36 @@ async function zerotierKnown(status, accounts) {
 		admit: (node, name) => api(`${ZT}/hosted/${network.id}/members/${node}`, { method: "PUT", json: { authorized: true, name }, server }) });
 	const joined = new Set((status.networks || []).map((network) => network.id));
 	return known.filter((network) => !joined.has(network.id));
+}
+// The Central connected here that a network is in, "" when none has it
+const centralOf = (accounts, id) => accounts.failed ? "" : Object.keys(accounts).find((key) => (accounts[key].networks || []).some((network) => network.id === id)) || "";
+const dropFromCentral = (edition, id, node) => api(`${ZT_CENTRAL}/${edition}/networks/${id}/members/${node}`, { method: "DELETE" });
+// ZeroTier gone from the server, and the server off its networks' members in Central: after, as a member deleted while it
+// is online comes back by itself
+function removeZerotier(status, accounts) {
+	const ids = status.member_of || status.networks.map((network) => network.id);
+	const places = status.address ? ids.map((id) => ({ id, edition: centralOf(accounts, id) })).filter((place) => place.edition) : [];
+	const names = places.map(({ id, edition }) => accounts[edition].networks.find((network) => network.id === id).name || id);
+	askServerTool("zt_remove", { hosted: status.hosted.length, names, after: async () => {
+		const wrong = [];
+		for (const { id, edition } of places) await dropFromCentral(edition, id, status.address).catch((error) => wrong.push(error.message));
+		if (wrong.length) toast(`ZeroTier is removed, but the server is still a member in ZeroTier Central: ${wrong[0]}`, "error");
+		else if (places.length) toast(`The server is removed from the members of ${names.join(", ")}.`, "ok");
+	} });
+}
+// Out of a network, and off its list of members where the network is in a Central connected here: left alone, the server
+// stayed there as a member until it was removed by hand
+async function leaveZerotier(status, accounts, network) {
+	const name = network.name || network.id;
+	const edition = centralOf(accounts, network.id);
+	await vpnSure(`Leave ${name}?`, "The server loses its address there" + (edition ? ` and is removed from its members in ${accounts[edition].name}` : "") + ". What reaches it by that address cannot any more, Harbor too.", "Leave", async () => {
+		await api(`${ZT}/networks/${network.id}`, { method: "DELETE" });
+		let wrong = "";
+		if (edition) await dropFromCentral(edition, network.id, status.address).catch((error) => { wrong = error.message; });
+		if (wrong) toast(`Left ${name}, but the server is still among its members: ${wrong}`, "error");
+		else toast(edition ? `Left ${name}, and removed from its members.` : `Left ${name}.`, "ok");
+		await openZerotier();
+	});
 }
 async function joinZerotier(status, accounts) {
 	const known = await zerotierKnown(status, accounts);
@@ -27008,9 +27037,11 @@ function serverToolCards(status) {
 	return cards;
 }
 
-async function runServerTool(payload) {
+// after: what is done elsewhere once it went well, before the page is drawn again
+async function runServerTool(payload, after = null) {
 	const t = await openTask({ kind: "server_tool", ...payload });
-	if (t) t.afterTask = () => {
+	if (t) t.afterTask = async () => {
+		if (after && t.taskState !== "failed") await after();
 		if (serverTabOpen("tools")) return openServerTools();
 		if (serverTabOpen("zerotier")) return openZerotier();
 		if (serverTabOpen("netbird")) return openNetbird();
@@ -27923,6 +27954,7 @@ function askServerTool(tool, options = {}) {
 		samba_password: ["key", "Root's Samba password", "The password root reaches the share with. It is not root's password on the server.", "Save password", () => sambaPasswordFields(true, "Samba password for root")],
 		zt_remove: ["network", "Remove ZeroTier", ZT_CUT_TEXT, "Remove ZeroTier", () => [
 			...(options.hosted ? [el("p", { className: "server-action-note", textContent: `This server runs ${vpnCount(options.hosted, "network")}: no member can join or be changed while ZeroTier is gone.` })] : []),
+			...(options.names?.length ? [el("p", { className: "hint", textContent: `The server is also removed from the members of ${options.names.join(", ")} in ZeroTier Central.` })] : []),
 			checkOption("delete_data", "Delete its identity and networks", "It gets another node ID if ZeroTier is installed again. Kept when not chosen.", false, "trash", "red"),
 			deleteConfirmation(),
 		]],
@@ -28080,7 +28112,7 @@ function askServerTool(tool, options = {}) {
 		for (const name of ["with_tools", "delete_data"]) if (values[name]) payload[name] = values[name].checked;
 		if (tool === "sql_install" && options.older) payload.older_ubuntu = true;
 		serverActionDialog.close();
-		run(() => runServerTool(payload));
+		run(() => runServerTool(payload, options.after));
 	};
 	serverActionDialog.showModal();
 	// A field to type in gets the focus; otherwise Cancel, so no option looks focused (or chosen) as it opens
