@@ -5447,6 +5447,26 @@ def server_addresses():
     return found
 
 
+def vpn_addresses():
+    """This server's IPv4 addresses on ZeroTier's and NetBird's networks, told by their cards: [{kind, name, address}]"""
+    found = []
+    try:
+        result = subprocess.run(["ip", "-o", "-4", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=5)
+        for line in result.stdout.splitlines():
+            match = re.match(r"\d+:\s+((zt|wt)\w+)\s+inet\s+([0-9.]+)/", line)
+            if match:
+                found.append({"kind": "ZeroTier" if match.group(2) == "zt" else "NetBird", "name": "", "address": match.group(3), "device": match.group(1)})
+        # ZeroTier's networks have names of their own, which its client knows
+        if any(item["kind"] == "ZeroTier" for item in found):
+            said = subprocess.run(["zerotier-cli", "-j", "listnetworks"], capture_output=True, text=True, timeout=5)
+            names = {network.get("portDeviceName"): network.get("name") or "" for network in json.loads(said.stdout or "[]")}
+            for item in found:
+                item["name"] = names.get(item["device"], "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return [{key: item[key] for key in ("kind", "name", "address")} for item in found]
+
+
 def is_private(address):
     import ipaddress
     try:
@@ -5491,9 +5511,11 @@ def api_server_address():
     addresses = server_addresses()
     public = cfg.get("public_address", "")
     detected = "" if public else detected_public_address()
-    ipv4 = [item for item in addresses if ":" not in item]
+    networks = vpn_addresses()
+    # An address on ZeroTier or NetBird is never where a site's DNS points
+    ipv4 = [item for item in addresses if ":" not in item and item not in [network["address"] for network in networks]]
     best = public or detected or next((item for item in ipv4 if not is_private(item)), "") or (ipv4[0] if ipv4 else "")
-    return jsonify(name=socket.getfqdn(), addresses=addresses, public=public, detected=detected, address=best,
+    return jsonify(name=socket.getfqdn(), addresses=addresses, networks=networks, public=public, detected=detected, address=best,
                    behind_nat=not public and not detected and bool(ipv4) and all(is_private(item) for item in ipv4))
 
 

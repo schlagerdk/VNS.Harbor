@@ -127,6 +127,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("takes SSH keys only, so the password is not needed", system.said[-1])
         self.assertIn("add the server again", system.said[-1])
         self.assertNotIn("without a password", system.said[-1])
+        self.assertIn("Settings, Access", system.said[-1])
         self.assertIn("/root/.ssh/authorized_keys", system.said[-1], "added as root: root's own file")
         self.assertIn("not on root", system.said[-1], "Cloud-Init puts it on the VM's user, not root")
         self.assertIn("ssh-ed25519 AAAAharbor harbor@one", system.said[-1])

@@ -579,7 +579,9 @@ async function showServerAddresses() {
 	} catch {
 		return;
 	}
-	const ipv4 = (data.addresses || []).filter((address) => !address.includes(":"));
+	// Its addresses on ZeroTier and NetBird are in a menu of their own, never taken for the internal one
+	const networks = data.networks || [];
+	const ipv4 = (data.addresses || []).filter((address) => !address.includes(":") && !networks.some((network) => network.address === address));
 	const internal = ipv4.find(privateIPv4) || "";
 	// What DNS should point to: the public address set in Preferences, the one found, or a public one of its own
 	const external = data.address && !privateIPv4(data.address) ? data.address : "";
@@ -588,7 +590,7 @@ async function showServerAddresses() {
 	if (external) items.push([internal ? "External" : "IP", external]);
 	if (!items.length && ipv4[0]) items.push(["IP", ipv4[0]]);
 	// Read again with the access now and then: the buttons stay, so a click that just copied keeps showing it
-	const key = JSON.stringify(items);
+	const key = JSON.stringify([items, networks]);
 	if (box.dataset.key === key) return;
 	box.dataset.key = key;
 	box.replaceChildren(...items.map(([label, address]) => {
@@ -607,8 +609,50 @@ async function showServerAddresses() {
 			}, 1400);
 		});
 		return button;
-	}));
-	box.hidden = !items.length;
+	}), ...(networks.length ? [serverNetworks(networks)] : []));
+	box.hidden = !items.length && !networks.length;
+}
+// The server's addresses on its private networks (ZeroTier, NetBird): one icon beside the others, each address in its
+// menu, where a click copies it
+function serverNetworks(networks) {
+	const menu = el("div", { id: "server-networks-menu", className: "menu server-networks-menu", hidden: true },
+		el("div", { className: "menu-group-title", textContent: "Private networks" }),
+		...networks.map((network) => {
+			const button = el("button", { type: "button", className: "server-network", title: "Click to copy" }, svgIcon(network.kind === "NetBird" ? "shield" : "network"),
+				el("span", { className: "server-network-text" }, el("strong", { textContent: network.address }), el("small", { textContent: [network.kind, network.name].filter(Boolean).join(" · ") })));
+			button.dataset.tone = "blue";
+			button.onclick = () => run(async () => {
+				await copyText(network.address, document.body);
+				closeServerNetworks();
+				toast(`${network.address} is copied.`, "ok");
+			});
+			return button;
+		}));
+	const button = el("button", { type: "button", id: "btn-server-networks", className: "server-ip", ariaLabel: "Addresses on private networks",
+		title: networks.map((network) => `${network.kind}: ${network.address}`).join("\n") }, svgIcon("network"));
+	button.setAttribute("aria-haspopup", "true");
+	button.setAttribute("aria-expanded", "false");
+	button.onclick = () => {
+		menu.hidden = !menu.hidden;
+		button.setAttribute("aria-expanded", String(!menu.hidden));
+	};
+	return el("div", { className: "server-networks" }, button, menu);
+}
+function closeServerNetworks() {
+	const menu = $("#server-networks-menu");
+	if (!menu || menu.hidden) return;
+	menu.hidden = true;
+	$("#btn-server-networks").setAttribute("aria-expanded", "false");
+}
+document.addEventListener("click", (event) => { if (!event.target.closest(".server-networks")) closeServerNetworks(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeServerNetworks(); });
+// The addresses a page of Settings sees on ZeroTier or NetBird: others than the header has (joined, left), and it is read again
+function serverNetworksSeen(kind, addresses) {
+	const seen = addresses.map((address) => address.split("/")[0]).filter((address) => address && !address.includes(":")).sort().join();
+	const shown = (serverAddress?.networks || []).filter((network) => network.kind === kind).map((network) => network.address).sort().join();
+	if (!serverAddress || seen === shown) return;
+	serverAddress = null;
+	run(showServerAddresses);
 }
 // An administrator can change a user's access while their page is open: it is read again now and then, and the page
 // follows at once, out of a part the user no longer has and with the buttons they now have
@@ -25906,6 +25950,7 @@ async function openZerotier() {
 		if (asked !== zerotierAsked || !serverTabOpen("zerotier")) return;
 		drawZerotier(status, accounts);
 		zerotierLookAgain(status);
+		serverNetworksSeen("ZeroTier", (status.networks || []).flatMap((network) => network.addresses));
 	} catch (error) {
 		if (asked === zerotierAsked) list.replaceChildren(el("div", { className: "server-tools-loading", textContent: error.status === 404 ? "Update Harbor on this server to use ZeroTier here." : error.message }));
 	} finally {
@@ -26221,7 +26266,9 @@ async function openNetbird() {
 	if (!list.childElementCount) list.replaceChildren(loadingState("Looking at NetBird…"));
 	try {
 		const [status, account] = await Promise.all([api(NB), api("/api/netbird/account").catch((error) => ({ connected: false, failed: error.message }))]);
-		if (asked === netbirdAsked && serverTabOpen("netbird")) drawNetbird(status, account);
+		if (asked !== netbirdAsked || !serverTabOpen("netbird")) return;
+		drawNetbird(status, account);
+		serverNetworksSeen("NetBird", status.joined ? [status.address] : []);
 	} catch (error) {
 		if (asked === netbirdAsked) list.replaceChildren(el("div", { className: "server-tools-loading", textContent: error.status === 404 ? "Update Harbor on this server to use NetBird here." : error.message }));
 	} finally {

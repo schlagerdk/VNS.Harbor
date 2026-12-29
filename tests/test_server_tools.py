@@ -981,6 +981,16 @@ class SshRootLoginTests(Server):
         self.assertIn("systemctl try-reload-or-restart ssh", system.commands)
         self.assertEqual(system.said[-1], "Root may log in over SSH with a key only.")
 
+    def test_a_password_is_let_in_for_root_where_passwords_are_off(self):
+        """A cloud image turns passwords off for everyone: yes said With a password, and sshd still refused it"""
+        from harbor.server import ssh
+        for password, warned in (("P", False), ("L", True)):
+            system = RecordingSystem(root=self.root, answers={"sshd -t": Result(0), "sshd -T": "permitrootlogin yes\npasswordauthentication yes", "passwd -S root": f"root {password} 2026-01-01"})
+            ssh.set_root_login(system, "yes")
+            self.assertEqual((self.root / "etc/ssh/sshd_config.d/01-harbor-root-login.conf").read_text().splitlines()[1:],
+                             ["PermitRootLogin yes", "Match User root", "    PasswordAuthentication yes", "Match all"])
+            self.assertEqual("Root has no password" in " ".join(system.said), warned)
+
     def test_a_member_keeps_roots_login_for_its_master(self):
         """Harbor Master reaches a member as root over SSH with a key: on a member, root's login is never turned off"""
         from harbor.server import ssh
@@ -1004,7 +1014,11 @@ class SshRootLoginTests(Server):
 
     def test_how_root_may_log_in_now(self):
         from harbor.server import ssh
-        for said, expected in (("permitrootlogin yes", "yes"), ("permitrootlogin without-password", "prohibit-password"), ("", "")):
+        for said, expected in (("permitrootlogin yes", "yes"), ("permitrootlogin without-password", "prohibit-password"), ("", ""),
+                               # A cloud image's PasswordAuthentication no: yes is a key only
+                               ("permitrootlogin yes\npasswordauthentication no\nkbdinteractiveauthentication no", "prohibit-password"),
+                               ("permitrootlogin yes\npasswordauthentication no\nkbdinteractiveauthentication yes", "yes"),
+                               ("permitrootlogin yes\npasswordauthentication yes", "yes")):
             system = RecordingSystem(root=self.root, answers={"sshd -T": said})
             self.assertEqual(ssh.root_login(system), expected)
         with self.assertRaises(Exception):

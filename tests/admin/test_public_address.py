@@ -1,10 +1,12 @@
 import ast
 import ipaddress
 import io
+import json
 import logging
 import os
 import re
 import socket
+import subprocess
 import threading
 import time
 import unittest
@@ -25,9 +27,10 @@ class PublicAddressTests(unittest.TestCase):
         self.app.logger = logging.getLogger(__name__)
         self.cfg = {}
         self.local = ["10.0.0.5"]
+        self.networks = []
         self.ns = dict(app=self.app, jsonify=jsonify, re=re, socket=socket, threading=threading, time=time,
                        cfg=self.cfg, PUBLIC_ADDRESS={}, PUBLIC_ADDRESS_LOCK=threading.Lock(),
-                       server_addresses=lambda: list(self.local))
+                       server_addresses=lambda: list(self.local), vpn_addresses=lambda: list(self.networks))
         names = {"valid_ip", "is_private", "detected_public_address", "api_server_address"}
         nodes = [node for node in ast.parse((APP / "app.py").read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -78,6 +81,29 @@ class PublicAddressTests(unittest.TestCase):
         self.assertEqual(data["address"], "198.51.100.7")
         self.assertEqual(calls, [])
 
+    def test_an_address_on_a_private_network_is_told_apart_and_never_for_dns(self):
+        self.local = ["10.9.0.7", "10.0.0.5"]
+        self.networks = [{"kind": "ZeroTier", "name": "Office", "address": "10.9.0.7"}]
+        data, _ = self.server_address("", "")
+        self.assertEqual(data["address"], "10.0.0.5")
+        self.assertEqual(data["networks"], self.networks)
+
+    def test_no_function_of_the_admin_is_written_over_by_another(self):
+        """Two of one name at the top of app.py: the last wins, and what calls the first fails (/api/server-address did)"""
+        names = [node.name for node in ast.parse((APP / "app.py").read_text()).body if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
+        self.assertEqual(sorted({name for name in names if names.count(name) > 1}), [])
+
+    def test_private_networks_are_told_by_their_cards(self):
+        node = next(node for node in ast.parse((APP / "app.py").read_text()).body if isinstance(node, ast.FunctionDef) and node.name == "vpn_addresses")
+        said = {"ip": "2: eth0    inet 10.0.0.5/24 scope global eth0\n4: ztabcdefgh    inet 10.9.0.7/24 scope global ztabcdefgh\n5: wt0    inet 100.80.0.3/16 scope global wt0\n",
+                "zerotier-cli": json.dumps([{"portDeviceName": "ztabcdefgh", "name": "Office"}])}
+        ns = dict(re=re, json=json, subprocess=SimpleNamespace(run=lambda argv, **_: SimpleNamespace(stdout=said[argv[0]]), SubprocessError=subprocess.SubprocessError))
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "networks", "exec"), ns)
+        networks = [{"kind": "ZeroTier", "name": "Office", "address": "10.9.0.7"}, {"kind": "NetBird", "name": "", "address": "100.80.0.3"}]
+        self.assertEqual(ns["vpn_addresses"](), networks)
+        # A client that does not answer: the addresses all the same, without its names
+        said["zerotier-cli"] = "not running"
+        self.assertEqual(ns["vpn_addresses"](), [{**network, "name": ""} for network in networks])
 
 
 class HeaderAddressTests(unittest.TestCase):

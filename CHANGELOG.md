@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.67] - Unreleased
+
+### Added
+- The server's addresses on ZeroTier and NetBird are in the header, behind one icon beside its internal and external address: a click shows them, and a click on one copies it.
+
+### Fixed
+- Root login over SSH, With a password or a key: on a server from a cloud image, where passwords are turned off for everyone, sshd still refused root's password, and Add server with it failed. It now lets root's password in, root's alone, and says so when root has no password. Such a server is shown as it is, Key only, until it is chosen again.
+- Add server on a server that takes SSH keys only says where its own Harbor can let root's password in.
+- An address on ZeroTier or NetBird could be taken for the server's internal one, or for where a site's DNS should point.
+
 ## [1.6.66] - 2026-12-29
 
 ### Added

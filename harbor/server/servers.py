@@ -341,7 +341,7 @@ def add(system, name, host, user="root", port="22", password=""):
             elif re.search(r"Permission denied \(publickey\)", said):
                 hint = proxmox_hint(system)
                 raise Stop(f"{host} takes SSH keys only: password logins are off there. {hint}{'put' if hint else 'Put'} Harbor's key "
-                           f"{key_place(user)}, and add the server again. Harbor's key: {public}")
+                           f"{key_place(user)}, and add the server again. {password_way(user)}Harbor's key: {public}")
             else:
                 raise Stop(f"Could not log in to {user}@{host}: {said.splitlines()[-1] if said else 'the password was not accepted'}")
     system.step(f"Log in to {host} with Harbor's key")
@@ -350,7 +350,7 @@ def add(system, name, host, user="root", port="22", password=""):
         if keys_only:
             hint = proxmox_hint(system)
             raise Stop(f"{host} takes SSH keys only, so the password is not needed: password logins are off there. {hint}{'put' if hint else 'Put'} "
-                       f"Harbor's key {key_place(user)}, and add the server again. Harbor's key: {public}")
+                       f"Harbor's key {key_place(user)}, and add the server again. {password_way(user)}Harbor's key: {public}")
         raise Stop(f"Harbor's key does not let it in as root on {user}@{host} (a login other than root needs passwordless "
                    f"sudo). Add the server with its password, or put Harbor's key {key_place(user)}: {public}")
     entry["added"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -362,6 +362,11 @@ def add(system, name, host, user="root", port="22", password=""):
     except Stop:
         pass
     system.say(f"{name} ({user}@{host}) is added. Harbor reaches it with its own key; no password is kept.")
+
+
+def password_way(user):
+    """The other way in on a server that takes keys only and has Harbor itself: root's password let in from its Settings"""
+    return "If Harbor runs there, Root login under its Settings, Access can let the password in instead. " if user == "root" else ""
 
 
 def key_place(user):
