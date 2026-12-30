@@ -1,6 +1,7 @@
 import ast
 import hmac
 import io
+import json
 import os
 import grp
 import pwd
@@ -9,7 +10,9 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -18,7 +21,7 @@ from urllib.parse import urlparse
 from flask import Flask, abort, jsonify, redirect, request, send_file, session
 from werkzeug.exceptions import BadRequest
 
-from lib.remote_files import contains_editable_files, editable_file, file_metadata
+from lib.remote_files import contains_editable_files, editable_file, file_metadata, sqlite_file
 from tests.admin.app_targets import add_target_helpers
 
 
@@ -45,7 +48,7 @@ class ServerFilesTests(unittest.TestCase):
                        abort=abort, jsonify=jsonify, request=request, send_file=send_file,
                        session=session, hmac=hmac, urlparse=urlparse, redirect=redirect,
                        WEB_ROOT=str(self.web), MAX_EDIT_BYTES=2 * 1024 * 1024,
-                       editable_file=editable_file, contains_editable_files=contains_editable_files,
+                       editable_file=editable_file, contains_editable_files=contains_editable_files, sqlite_file=sqlite_file,
                        file_metadata=file_metadata, AI_CLAUDE_PREFIX="/api/ai/claude/")
         names = {"protect", "error", "safe_path", "rel", "server_files", "fs_root", "fs_path", "fs_relative",
                  "is_site_root", "own_like_parent", "valid_name", "build_command",
@@ -99,6 +102,54 @@ class ServerFilesTests(unittest.TestCase):
                                     headers={"X-CSRF-Token": "test-csrf"})
         self.assertEqual(response.status_code, 403)
         self.assertEqual((site / "wwwroot/vns-harbor.json").read_text(), '{"loginKey": "secret"}')
+
+    def test_a_sqlite_file_is_opened_changed_and_only_read_where_the_site_is_locked(self):
+        site = self.web / "example.test"
+        (site / "Data").mkdir(parents=True)
+        for path in (site / "Data/site.db", self.outside / "other.db"):
+            connection = sqlite3.connect(path)
+            connection.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (1, 'one');")
+            connection.close()
+        names = {"fs_sqlite", "sqlite_answer", "hidden_from_user", "names_hidden_file", "file_access", "file_env", "file_env_root"}
+        nodes = [node for node in ast.parse((APP / "app.py").read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name in names
+                 or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("USER_HIDDEN_FOLDERS", "USER_HIDDEN_FILES")]
+        noted, locked = [], []
+        self.ns.update(site_dirs=lambda: ["example.test"], target_ids=lambda root: [], audit=noted.append, json=json, subprocess=subprocess, sys=sys,
+                       LIB_DIR=str(ROOT_DIR / "lib"))
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP / "app.py"), "exec"), self.ns)
+        self.ns.update(site_lock=lambda name: locked and {"by": "admin"} or None, env_lock=lambda name, env: None)
+
+        def do(op, path="Data/site.db", base="/api/site-fs/example.test/", **data):
+            return self.client.post(base + "sqlite", json={"op": op, "path": path, **data}, headers={"X-CSRF-Token": "test-csrf"})
+        # New database…: in the site's data folder, noted in the log; not outside a site, nor in a locked one
+        (site / "appsettings.json").touch()
+        self.assertEqual(do("create", "", name="Orders").json["path"], "App_Data/Orders.db")
+        self.assertIn("create Orders", noted.pop())
+        self.assertEqual(do("create", "", "/api/server-fs/", name="Orders").status_code, 400)
+        locked.append(1)
+        self.assertIn("locked", do("create", "", name="More").json["error"])
+        locked.clear()
+        self.assertEqual([path.name for path in (site / "App_Data").iterdir()], ["Orders.db"])
+        items = self.client.get("/api/site-fs/example.test/list", query_string={"path": "Data"}).json["items"]
+        self.assertEqual([(item["name"], item["sqlite"]) for item in items], [("site.db", True)])
+        self.assertEqual(do("open").json["tables"][0]["rows"], 1)
+        self.assertEqual(noted, [])
+        self.assertEqual(do("update", table="t", key=[{"n": "1"}], values={"name": "two"}).status_code, 200)
+        self.assertEqual(do("rows", table="t").json["rows"][0]["values"][1], "two")
+        self.assertIn("SQLite update t ", noted[0])
+        self.assertEqual(do("open", "../../etc/other.db").status_code, 400)
+        self.assertEqual(do("open", str(self.outside / "other.db"), "/api/server-fs/").status_code, 200)
+        failed = do("query", sql="SELECT * FROM nowhere")
+        self.assertEqual((failed.status_code, failed.json["error"]), (422, "No such table: nowhere"))
+        # What is asked for cannot let itself write
+        locked.append(True)
+        self.assertTrue(do("open").json["locked"])
+        self.assertEqual(do("query", sql="DELETE FROM t", read_only=False).status_code, 422)
+        self.assertEqual(do("rows", table="t").json["total"], 1)
+        # Edit appsettings alone does not open a database
+        self.ns.update(is_admin=lambda: False, me=lambda: {"id": "u"}, access=Mock(can=lambda user, name, env, action: action == "appsettings"))
+        self.assertEqual(do("open").status_code, 403)
 
     def test_site_browser_is_confined_to_its_root_for_all_operations(self):
         site = self.web / "example.test"

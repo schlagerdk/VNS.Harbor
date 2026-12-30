@@ -82,6 +82,18 @@ class ReadSqliteTests(unittest.TestCase):
 		self.assertNotIn("IDENTITY", create)
 		self.assertIn("[id] INT NOT NULL", create)
 
+	def test_a_sites_own_integer_keys_are_numbered_by_the_server_too(self):
+		"""Copy to SQL Server…: a new row without an id was refused, as SQLite had numbered it with no AUTOINCREMENT"""
+		connection = sqlite3.connect(":memory:")
+		self.addCleanup(connection.close)
+		connection.executescript("""CREATE TABLE orders (id INTEGER PRIMARY KEY, name TEXT);
+			CREATE TABLE details (id INTEGER PRIMARY KEY REFERENCES orders(id));
+			CREATE TABLE codes (id INTEGER PRIMARY KEY) WITHOUT ROWID;
+			CREATE TABLE both (a INTEGER, b INTEGER, PRIMARY KEY (a, b));""")
+		found = lambda **how: {table["name"]: table["identity"] for table in convert.read_sqlite(connection, **how)}
+		self.assertEqual(found(numbered=True), {"orders": "id", "details": None, "codes": None, "both": None})
+		self.assertEqual(set(found().values()), {None})
+
 	def test_umbracos_text_keys_stay_text(self):
 		self.assertEqual(self.tables["umbracoKeyValue"]["key"]["kind"], "text")
 		self.assertEqual(self.tables["cmsDictionary"]["key"]["kind"], "text")

@@ -116,7 +116,7 @@ class RemoteApiTests(unittest.TestCase):
             base64=base64, abort=abort, jsonify=jsonify, request=request,
             io=io, send_file=send_file, sys=sys, site_units=lambda site: [site, "local-prod.test"],
             Path=Path, editable_file=remote_files.editable_file,
-            contains_editable_files=remote_files.contains_editable_files,
+            contains_editable_files=remote_files.contains_editable_files, sqlite_file=remote_files.sqlite_file,
             file_metadata=remote_files.file_metadata,
             safe_path=lambda path: path, rel=lambda path: path,
             HTTPException=HTTPException, HARBOR_DIR=str(ROOT_DIR), LIB_DIR=str(ROOT_DIR / "lib"), WEB_ROOT="/var/www",

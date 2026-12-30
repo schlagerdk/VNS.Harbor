@@ -1277,6 +1277,10 @@ tbody tr.sql-converted-row:hover:not(:where(:disabled, .disabled, .off)) { backg
 	border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--line)); background: color-mix(in srgb, var(--tone) 9%, var(--panel2)); color: var(--tone); }
 /* The table designer: a line a column, the SQL shown before it runs */
 dialog#dlg-form.wide { width: min(1180px, 96vw); }
+/* A table's columns take what they need; the SQL to review, the width every dialog has */
+dialog#dlg-form.wide:has(.design-editor) { width: min(1020px, 96vw); }
+dialog#dlg-form.wide:has(.design-sqlite) { width: min(860px, 96vw); }
+dialog#dlg-form.wide:has(.design-editor[hidden]) { width: min(640px, 94vw); }
 dialog#dlg-form.narrow { width: min(520px, 92vw); }
 /* Its own content scrolls down, never sideways (a field a little wider than a phone gave it a bar at the foot) */
 dialog#dlg-form { overflow-x: hidden; }
@@ -1326,6 +1330,71 @@ dialog#dlg-form { overflow-x: hidden; }
 @media (max-width: 560px) { .connect-string { flex-direction: column; } .connect-copy { align-self: stretch; justify-content: center; } }
 .design-sql { max-height: 460px; margin: 0; padding: 14px 16px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .3);
 	font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; }
+/* SQLite has no size for a column's type */
+.design-sqlite .design-column { grid-template-columns: minmax(140px, 1.4fr) 170px minmax(150px, 1.4fr) 48px 70px 48px 34px; min-width: 780px; }
+.design-sqlite .design-chip { justify-content: center; }
+/* A SQLite file's editor: its tables at the left, the chosen one's rows, structure or SQL beside them, each scrolled on its own */
+dialog.wide.sqlite-dialog { width: min(1280px, 94vw); height: min(800px, 88vh); padding: 18px; }
+dialog.sqlite-dialog[open] { display: flex; flex-direction: column; }
+.sqlite-head { flex: none; margin-bottom: 14px; }
+.sqlite-head h2 { min-width: 0; overflow: hidden; font-size: 18px; text-overflow: ellipsis; white-space: nowrap; }
+#sqlite-about { min-width: 0; overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.sqlite-head .sql-tables-locked { flex: none; margin-left: 0; }
+.sqlite-head .sql-tables-locked[hidden] { display: none; }
+.sqlite-body { display: grid; flex: 1; grid-template-columns: 250px minmax(0, 1fr); gap: 16px; min-height: 0; }
+.sqlite-tables { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding-right: 16px; border-right: 1px solid var(--line); }
+.sqlite-tables > * { flex: none; margin: 0; }
+.sqlite-table-list { flex: 0 1 auto; min-height: 0; padding: 0; overflow: hidden auto; list-style: none; }
+.sqlite-table { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; }
+.sqlite-table .ico { flex: none; width: 14px; height: 14px; margin: 0; color: var(--muted); }
+.sqlite-table .sql-table-name { flex: 1; min-width: 0; }
+.sqlite-table:hover:not(:where(:disabled, .disabled, .off)) { border-color: transparent; background: rgba(255, 255, 255, .05); }
+.sqlite-table[aria-current="true"], .sqlite-table[aria-current="true"]:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba(88, 166, 255, .45); background: rgba(88, 166, 255, .14); }
+.sqlite-table[aria-current="true"] .ico { color: var(--blue); }
+.sqlite-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+.sqlite-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; }
+.sqlite-bar .sql-tabs { margin: 0; }
+.sqlite-tools { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sqlite-tools > button { height: 34px; }
+.sqlite-status { font-size: 12px; }
+.sqlite-search { position: relative; width: 260px; }
+.sqlite-search > .ico { position: absolute; top: 50%; left: 11px; width: 14px; height: 14px; margin: 0; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.sqlite-search .grant-search { height: 34px; padding-right: 10px; }
+.sqlite-content { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; }
+.sqlite-content > .sql-query-output { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; }
+.sqlite-content > .hint { flex: none; margin: 8px 0 12px; }
+.sqlite-script { flex: none; width: 100%; height: 150px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4; }
+.sqlite-error { margin: 0; color: var(--red); white-space: pre-wrap; }
+.sqlite-pages { display: inline-flex; gap: 6px; }
+.sqlite-pages .icon-action { width: 26px; height: 26px; }
+.sqlite-structure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.sqlite-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.sqlite-part h3 { margin: 0; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.sqlite-part .sql-result { overflow-x: auto; }
+.sqlite-lines { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sqlite-lines li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 12.5px; }
+.sqlite-lines .ico { flex: none; width: 14px; height: 14px; margin: 0; }
+.sqlite-lines li > .ico { color: var(--muted); }
+.sqlite-lines li > strong, .sqlite-lines li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sqlite-lines .icon-action { margin-left: auto; flex: none; }
+.sqlite-note { flex: none; margin: 12px 0 0; }
+/* One row's fields: a column each, its type and NULL beside its name */
+.sqlite-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.sqlite-field { display: grid; gap: 6px; }
+.sqlite-field-head { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.sqlite-field-head strong { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.sqlite-field-head .muted { font-size: 12px; }
+.sqlite-field-head .design-chip { margin-left: auto; padding: 3px 9px; font-size: 11.5px; }
+.sqlite-field > input, .sqlite-field > textarea { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.sqlite-field > input { height: 38px; }
+.sqlite-field > textarea { height: 130px; }
+.sqlite-field > :disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 800px) {
+	.sqlite-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 30%) minmax(0, 1fr); }
+	.sqlite-tables { padding: 0 0 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+	#sqlite-about { display: none; }
+	.sqlite-tools, .sqlite-search { flex: 1; width: auto; }
+}
 /* Logins: a line each, and a dashed line that adds one */
 .sql-logins { display: grid; gap: 6px; }
 .sql-login { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; background: rgba(255, 255, 255, .03); }
@@ -4606,7 +4675,25 @@ button.meta-action, button.meta-action[data-tone] { display: inline-flex; align-
 /* Secondary, every one alike whatever kind of action it is (1.0.194): the page's own link blue, as the links among the
    facts (gray reads washed out on the dark card) */
 button.meta-action, button.meta-action[data-tone] { --tone: var(--blue); }
+/* A database's have their kind's colour, as buttons: they stand side by side, and one of them deletes */
+button.meta-action.db-delete { --tone: var(--red); }
+button.meta-action.db-move { --tone: var(--purple); }
+.meta dd.db-new button.meta-action { --tone: var(--green); }
 button.meta-action .ico { width: 14px; height: 14px; margin: 0; }
+/* Two of them (Open… and Convert… on a database): together at the right */
+button.meta-action + button.meta-action { margin-left: 0; }
+.meta dt.custom-db { white-space: nowrap; }
+.meta dd.db-new button.meta-action { margin-left: 0; }
+/* A site's databases: the same action in the same column on every row, so their icons stand under each other. db-wide: as
+   wide as Copy to SQL Server… also where the row has Convert… */
+@media (min-width: 721px) {
+	.meta dd.db-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content max-content; }
+	.meta dd.db-row.db-wide { grid-template-columns: minmax(0, 1fr) max-content 150px max-content; }
+	.meta dd.db-row > * { grid-row: 1; margin-left: 0; justify-self: start; }
+	.meta dd.db-row > .db-delete { grid-column: 2; }
+	.meta dd.db-row > .db-move { grid-column: 3; white-space: nowrap; }
+	.meta dd.db-row > .db-open { grid-column: 4; }
+}
 /* Busy, its spinner in the icon's place and size: the text does not move */
 button.meta-action .btn-spinner { width: 14px; height: 14px; margin: 0; vertical-align: 0; }
 button.meta-action:hover:not(:where(:disabled, .disabled, .off)), button.meta-action[data-tone]:hover:not(:where(:disabled, .disabled, .off)) { background: none; border: 0; text-decoration: underline; }

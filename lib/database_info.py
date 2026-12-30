@@ -141,6 +141,40 @@ def configuration_values(root, environment="", variables=None):
     return values
 
 
+def sqlite_path(root, name):
+    """A connection string's SQLite file, relative to the site's folder, when it is there in it (|DataDirectory| is
+    Umbraco's umbraco/Data), else an empty string"""
+    if not name or name == ":memory:" or name.startswith("file:"):
+        return ""
+    root = Path(root).resolve()
+    path = (root / name.replace("|DataDirectory|", str(root / "umbraco/Data"))).resolve()
+    return str(path.relative_to(root)) if path.is_relative_to(root) and path.is_file() else ""
+
+
+# Where a site's own SQLite files lie: its folder, and those .NET and Umbraco keep data in (one level, never searched deeper)
+DATA_FOLDERS = ("", "umbraco/Data", "App_Data", "app_data", "Data", "data", "app/data")
+
+
+def sqlite_files(root):
+    """The SQLite databases that lie in a site's folder or its data folders, relative to it: also those only its code knows,
+    which no connection string names. By their name and what they start with"""
+    root = Path(root).resolve()
+    found = {}
+    for name in DATA_FOLDERS:
+        try:
+            for path in (root / name).iterdir():
+                if (path.suffix.lower() not in (".db", ".db3", ".sqlite", ".sqlite3") or path.is_symlink() or not path.is_file()
+                        or not path.resolve().is_relative_to(root)):
+                    continue
+                with path.open("rb") as stream:
+                    if stream.read(16) == b"SQLite format 3\0":
+                        # One entry for a folder two of the names reach
+                        found.setdefault((path.stat().st_dev, path.stat().st_ino), str(path.relative_to(root)))
+        except OSError:
+            continue
+    return sorted(found.values(), key=str.lower)
+
+
 def database_details(root, environment="", variables=None):
     values = configuration_values(root, environment, variables)
     connections = {key: value for key, value in values.items()
@@ -148,6 +182,7 @@ def database_details(root, environment="", variables=None):
     providers = set()
     names = set()
     servers = set()
+    files = set()
     for key, value in connections.items():
         if not value.strip():
             continue
@@ -159,6 +194,7 @@ def database_details(root, environment="", variables=None):
         fields = connection_fields(value)
         if kind == "SQLite":
             name = fields.get("data source") or fields.get("datasource") or fields.get("filename", "")
+            files.add(sqlite_path(root, name))
             # Keep runtime substitutions and URI sources literal rather than guessing their location.
             if name and name != ":memory:" and "|" not in name and not name.startswith("file:"):
                 name = str(Path(root) / name)
@@ -171,10 +207,17 @@ def database_details(root, environment="", variables=None):
                     servers.add(server)
         if name:
             names.add(name)
+    main = next(iter(files)) if len(files) == 1 and "" not in files and len(names) == 1 else ""
+    # Its other SQLite files. An Umbraco.sqlite.db that no connection names is what a site moved to another server left
+    others = [path for path in sorted({*sqlite_files(root), *files} - {"", main}, key=str.lower)
+              if path in files or path.rsplit("/", 1)[-1].lower() != "umbraco.sqlite.db"]
     # No connection at all: a site without a database ("", not shown), not one Harbor cannot tell
     return {"database": next(iter(providers)) if len(providers) == 1 else "Unknown" if providers else "",
             "database_name": " / ".join(sorted(names)),
-            "database_server": " / ".join(sorted(servers))}
+            "database_server": " / ".join(sorted(servers)),
+            # The one SQLite file it runs on, for Open... beside it
+            **({"database_file": main} if main else {}),
+            **({"database_files": others} if others else {})}
 
 
 def database_type(root, environment="", variables=None):

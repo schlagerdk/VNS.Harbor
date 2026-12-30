@@ -37,7 +37,9 @@ SERVER_DATA = ("/umbraco/Data/", "/umbraco/Logs/", "/umbraco/mediacache/", "/www
 # A build with one of these is a project that publishes what belongs on the server: stopped, not left out quietly
 NEVER_IN_BUILD = ("/App_Data/", "/app_data/", "/umbraco/Data/")
 # Updated, but nothing deleted there: packages' own files, and settings a later sync may have added
-PROTECTED = ("/App_Plugins/**", "/wwwroot/App_Plugins/**", "/uSync/**")
+# A Python site's own SQLite databases lie in its app's data folder (New database… in the admin, lib/sqlite_editor.py)
+PROTECTED = ("/App_Plugins/**", "/wwwroot/App_Plugins/**", "/uSync/**",
+             *(f"/data/*{ending}{part}" for ending in (".db", ".db3", ".sqlite", ".sqlite3") for part in ("", "-wal", "-shm", "-journal")))
 # A path a site keeps from its publishes as well, such as /wwwroot/ where its files are made here
 KEEP_PATH = re.compile(r"/[A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)*/?")
 HISTORY = 20

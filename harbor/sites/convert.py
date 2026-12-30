@@ -1868,6 +1868,75 @@ def convert_database(system, database, to, name="", login="", identifier="", by=
 	system.say(f"{name} is on {target['host']}" + (f" with its login {login}" if login else "") + f". {database} is as it was.")
 
 
+def copy_sqlite(system, path, name, login, site="", target="prod"):
+	"""harbor site copy-sqlite: a SQLite file of a site's own copied into a new database on Microsoft SQL Server or PostgreSQL,
+	with a login of its own when one is given. The file and the site are left as they are: its code names the file, and is changed by whoever
+	wrote it. site and target: an environment on another server, whose file (path, in its folder) is read over its SSH; Harbor
+	need not run there. The server in VNS_CONVERT_CONNECTION, the login's password in VNS_CONVERT_LOGIN_PASSWORD"""
+	import sqlite3
+	import subprocess
+	import tempfile
+	from harbor.core.names import standalone
+	settings = _server_settings("VNS_CONVERT_CONNECTION")
+	password = os.environ.pop("VNS_CONVERT_LOGIN_PASSWORD", "")
+	engine = "postgres" if settings.get("engine") == "postgres" else "mssql"
+	need_tools(system, engine, site=False)
+	if login or password:
+		_move_names(name, login, password)
+	elif not DATABASE_NAME.fullmatch(name or ""):
+		raise Stop("A database's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit.")
+	file = os.path.basename(path)
+	editor = LIB / "sqlite_editor.py"
+	where = ""
+	on = "this server" if settings["host"].lower() in (".", "localhost", "127.0.0.1", "::1") else settings["host"]
+	if site:
+		from harbor.environments import remote as remote_env, settings as env_settings
+		_site, environment = remote_env.remote_environment(system, site, target)
+		where = f" on {environment.IP}"
+		argv, env = env_settings.ssh_command(environment)
+		code = standalone(editor.read_text()).rstrip("\n")
+		command = f"env SQLITE_COPY=1 {remote_env.assignments(SITE=environment.FOLDER)} python3 -c {shlex.quote(code)}"
+		argv = [*argv, f"{environment.USER}@{environment.IP}", ("" if environment.USER == "root" else "sudo -n ") + command]
+	else:
+		argv, env = ["/usr/bin/python3", str(editor)], {"SQLITE_COPY": "1", "SQLITE_FILE": str(system.path(path))}
+	steps = _plan(system, [f"Read {file}{where}", f"Create the database {name}{f' and its login {login}' if login else ''} on {on}",
+	                       f"Load it into {name} on {ENGINES[engine]}"])
+	convert = converter()
+	with tempfile.TemporaryDirectory(prefix="vns-convert-", dir="/var/tmp" if os.path.isdir("/var/tmp") else None) as work:
+		copy = os.path.join(work, "copy.db")
+		system.step(steps[0])
+		with open(copy, "wb") as stream:
+			result = subprocess.run(argv, input=json.dumps({"path": path}).encode(), stdout=stream, stderr=subprocess.PIPE, env={**os.environ, **env})
+		if result.returncode:
+			said = [line for line in result.stderr.decode(errors="replace").splitlines() if line.strip()]
+			raise Stop(f"{file} could not be read: {said[-1] if said else 'no answer'}")
+		try:
+			connection = sqlite3.connect(copy)
+			try:
+				tables = connection.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").fetchone()[0]
+			finally:
+				connection.close()
+			umbraco = _is_umbraco(copy)
+		except sqlite3.Error as error:
+			raise Stop(f"{file} could not be read: {error}") from None
+		if not tables:
+			raise Stop(f"{file} has no tables: there is nothing to copy.")
+		if umbraco and engine == "postgres":
+			raise Stop(f"{file} is an Umbraco site's database: Umbraco does not run on PostgreSQL.")
+		system.step(steps[1])
+		load = create_database(system, engine, settings, name, login, password)
+		system.step(steps[2])
+		try:
+			result = convert.from_sqlite(copy, engine, load, name, log=system.say, umbraco=umbraco, numbered=not umbraco)
+		except BaseException as error:
+			drop_server(system, engine, settings, name, login)
+			if isinstance(error, (RuntimeError, ValueError, OSError)):
+				raise Stop(str(error)) from None
+			raise
+	system.say(f"{result['tables']} tables, {result['rows']} rows")
+	system.say(f"{name} is on {on}{f' with its login {login}' if login else ', with no login of its own yet'}. {file} is as it was, and the site uses it until its code is changed.")
+
+
 # ---- Convert on Harbor Master: a database on one server to another kind on another server, each side by its own
 # Harbor with its own tools and connections (the master needs neither), the SQLite file between them carried over SSH
 SIDE_DEFAULT_PORTS = {"mssql": "1433", "postgres": "5432"}

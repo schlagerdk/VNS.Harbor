@@ -71,6 +71,7 @@ _files_module = importlib.util.module_from_spec(_files_spec)
 _files_spec.loader.exec_module(_files_module)
 editable_file = _files_module.editable_file
 contains_editable_files = _files_module.contains_editable_files
+sqlite_file = _files_module.sqlite_file
 file_metadata = _files_module.file_metadata
 _history_spec = importlib.util.spec_from_file_location("vns_site_history", os.path.join(LIB_DIR, "site_history.py"))
 site_history = importlib.util.module_from_spec(_history_spec)
@@ -4592,10 +4593,10 @@ def past_cloudflare(response):
 
 @app.context_processor
 def asset_version():
-    """A version in the address of app.js and style.css that changes with them, so a browser never keeps an old copy"""
+    """A version in the address of app.js, sqlite.js and style.css that changes with them, so a browser never keeps an old copy"""
     static = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
     try:
-        version = max(int(os.path.getmtime(os.path.join(static, name))) for name in ("app.js", "style.css"))
+        version = max(int(os.path.getmtime(os.path.join(static, name))) for name in ("app.js", "sqlite.js", "style.css"))
     except OSError:
         version = 0
     return {"asset_version": version}
@@ -5902,6 +5903,9 @@ def refuse_locked(data):
     # An export only reads the site, so a customer moving away can be given theirs while it is locked; deleting it with
     # the export changes it, and waits until it is unlocked
     if data.get("kind") == "site_export" and not data.get("delete"):
+        return
+    # A copy of one of its own SQLite databases on a server only reads it too
+    if data.get("kind") == "sqlite_copy":
         return
     names = [data.get("site")] + (data.get("sites") if isinstance(data.get("sites"), list) else [])
     for name in names:
@@ -13706,7 +13710,7 @@ def terminal_auto_close(payload):
                 "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                 "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over",
                 # A site's database converted (Settings, Convert); an HTML site made a Python or C# site
-                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "sql_convert", "sql_convert_across", "site_export", "export_restore", "convert_kind", "to_environment",
+                "convert_site", "convert_delete", "convert_rollback", "convert_move", "sql_transfer", "sql_convert", "sql_convert_across", "sqlite_copy", "site_export", "export_restore", "convert_kind", "to_environment",
                 # A site or an environment here given a new name (harbor site rename, harbor env rename)
                 "rename_site", "rename_env",
                 # uSync imports a site's settings (Harbor's AI, after it changed them)
@@ -16390,10 +16394,11 @@ def build_command(data):
             abort(500, "Harbor is missing. Update VNS first.")
         title, argv, _ = export_command(data)
         return title, argv, "/"
-    if kind in ("sql_transfer", "sql_convert", "sql_convert_across"):
+    if kind in ("sql_transfer", "sql_convert", "sql_convert_across", "sqlite_copy"):
         if not os.path.isfile(HARBOR_COMMAND):
             abort(500, "Harbor is missing. Update VNS first.")
-        title, argv, _ = {"sql_transfer": sql_transfer_command, "sql_convert": sql_convert_command, "sql_convert_across": sql_convert_across_command}[kind](data)
+        title, argv, _ = {"sql_transfer": sql_transfer_command, "sql_convert": sql_convert_command, "sql_convert_across": sql_convert_across_command,
+                          "sqlite_copy": sqlite_copy_command}[kind](data)
         return title, argv, "/"
     if kind in ("convert_site", "convert_delete", "convert_rollback", "convert_move"):
         if not os.path.isfile(HARBOR_COMMAND):
@@ -17225,7 +17230,7 @@ def sees_session(s):
 ADMIN_TASKS = {"servers", "server_tool", "server_shell", "delete_user_made", "install_sql_tools", "update_system", "remote_tool", "move_env", "move_site", "adopt_site", "release_site",
                "setup_site", "convert_kind", "to_environment", "unit_tool", "apache", "register_env", "windows_import", "windows_refresh", "windows_refresh_all", "windows_take_over",
                "windows_move", "windows_move_refresh", "windows_move_refresh_all", "windows_move_take_over", "convert_site", "convert_delete", "convert_rollback", "convert_move",
-               "sql_transfer", "sql_convert", "sql_convert_across", "site_export", "export_restore", "rename_site", "rename_env"}
+               "sql_transfer", "sql_convert", "sql_convert_across", "sqlite_copy", "site_export", "export_restore", "rename_site", "rename_env"}
 
 
 def env_of(site, data, scope_key="scope"):
@@ -17628,6 +17633,8 @@ def api_term():
         extra_env = sql_convert_command(payload)[2]
     if payload.get("kind") == "sql_convert_across":
         extra_env = sql_convert_across_command(payload)[2]
+    if payload.get("kind") == "sqlite_copy":
+        extra_env = sqlite_copy_command(payload)[2]
     if payload.get("kind") in ("site_export", "export_restore"):
         extra_env = export_command(payload)[2]
     if payload.get("kind") == "delete_site":
@@ -18829,6 +18836,54 @@ def sql_convert_command(data):
     return f"Convert {database} to {target.get('name') or target['host']}", argv, env
 
 
+def sqlite_copy_command(data):
+    """harbor site copy-sqlite: a site's own SQLite database copied into a new database on a server, with a login of its own.
+    root: the folder the site runs from here (its publish folder); for an environment on another server its target alone"""
+    site, path = data.get("site"), data.get("path")
+    if not isinstance(site, str) or site not in site_dirs() or site == ADMIN_SITE:
+        abort(400, "Choose a site here")
+    if not isinstance(path, str) or not path or "\0" in path:
+        abort(400, "Choose the database to copy")
+    settings = convert_settings(data.get("connection"))
+    if not settings:
+        abort(400, "Choose the server to copy it to")
+    refuse_closed(settings, "copy it")
+    name, login, password = data.get("database"), data.get("login"), data.get("password")
+    if not isinstance(name, str) or not CONVERT_NAME.fullmatch(name):
+        abort(400, "A database's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit")
+    # A login is optional: without one the database alone is made, and one is added to it later
+    login, password = login or "", password or ""
+    if (login or password) and (not isinstance(login, str) or not CONVERT_NAME.fullmatch(login)):
+        abort(400, "A login's name has letters, digits, . _ and -, at most 63, and starts with a letter or digit")
+    if login and (not isinstance(password, str) or not 8 <= len(password) <= 128 or any(char in password for char in "\0\r\n")):
+        abort(400, "The login's password must be 8-128 characters without line breaks")
+    argv = ["/usr/bin/python3", HARBOR_COMMAND, "site", "copy-sqlite"]
+    if data.get("target"):
+        target = target_arg(site, data)
+        remote_site(site, target)
+        argv = ["/usr/bin/env", "VNS_TARGET=" + target, *argv, "--site", site]
+    else:
+        folder = os.path.realpath(os.path.join(WEB_ROOT, str(data.get("root") or site)))
+        path = os.path.realpath(os.path.join(folder, path.lstrip("/")))
+        if file_env(folder)[0] != site or not path.startswith(folder + os.sep) or not os.path.isfile(path):
+            abort(400, "Choose the database to copy")
+    argv += ["--name", name, *(["--login", login] if login else []), "--", path]
+    return (f"Copy {os.path.basename(path)} to {settings.get('name') or settings['host']}", argv,
+            {"VNS_CONVERT_CONNECTION": json.dumps(settings), "VNS_CONVERT_LOGIN_PASSWORD": password})
+
+
+@app.route("/api/convert/address")
+def api_convert_address():
+    """This server's address as the server of an environment reaches it: what a connection string to this server's own SQL
+    Server has there, where localhost is that server"""
+    require_admin()
+    site = request.args.get("site", "")
+    if site not in site_dirs():
+        abort(404)
+    prod = parse_prod(os.path.join(WEB_ROOT, site), target_arg(site, {"target": request.args.get("target")})) or {}
+    return jsonify(address=convert_address_for(prod["PROD_IP"]) if prod.get("PROD_IP") else "")
+
+
 def sql_converted_items(connection_id):
     """The databases of a connection converted to SQLite (the SQL Server page's Convert…), newest first: each kept until
     it is deleted, listed under the database it was made from"""
@@ -19663,7 +19718,7 @@ def servers_fs(name, action):
     require_admin()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
         abort(404)
-    if action not in ("list", "read", "download", "save", "mkdir", "newfile", "rename", "delete", "upload"):
+    if action not in ("list", "read", "download", "save", "mkdir", "newfile", "rename", "delete", "upload", "sqlite"):
         abort(400, "Unknown file action")
     if request.method == "GET":
         if action not in ("list", "read", "download"):
@@ -19693,6 +19748,8 @@ def servers_fs(name, action):
         abort(502, message or f"{name} refused the request")
     if action in ("save", "mkdir", "newfile", "rename", "delete", "upload"):
         audit(f"Server files on {name}: {action} {data.get('path', '')}")
+    if action == "sqlite":
+        return sqlite_answer(response, data, f"on {name}: {data.get('path', '')}")
     if action == "download":
         return file_response(io.BytesIO(base64.b64decode(response["content"])), os.path.basename(data["path"]))
     return jsonify(response)
@@ -20047,7 +20104,8 @@ def remote_fs(site, action):
     windows = site in site_dirs() and TARGET_RE.match(target) and (parse_prod(os.path.join(WEB_ROOT, site), target) or {}).get("PROD_TARGET") == "windows"
     if not windows:
         remote_site(site, target)
-    if action not in ("list", "read", "download", "save", "mkdir", "newfile", "rename", "delete", "upload"):
+    # A SQLite database is worked in where it is, by the server's own SQLite: not over a Windows share
+    if action not in ("list", "read", "download", "save", "mkdir", "newfile", "rename", "delete", "upload", *(() if windows else ("sqlite",))):
         abort(400, "Unknown file action")
     if request.method == "GET":
         if action not in ("list", "read", "download"):
@@ -20062,6 +20120,18 @@ def remote_fs(site, action):
     if not isinstance(data, dict):
         abort(400, "Expected a file operation object")
     data["action"] = action
+    if action == "sqlite":
+        data["read_only"] = bool(site_lock(site) or env_lock(site, target))
+        result = remote_command(site, "sqlite", timeout=150, target=target, input=json.dumps(data).encode("utf-8"))
+        try:
+            response = json.loads(result.stdout)
+        except ValueError:
+            app.logger.error("Invalid SQLite response for %s", site)
+            abort(502, "Invalid response from the environment's server")
+        if data.get("op") in ("create", "remove"):
+            # Its status names its databases
+            REMOTE_STATUS.pop(remote_key(site, target), None)
+        return sqlite_answer(response, data, f"on {site} · {target}: {data.get('path', '')}")
     if windows:
         response = windows_files(site, target, data)
     else:
@@ -20105,6 +20175,7 @@ def fs_list(root=None):
             has_editable_files = is_dir
         items.append({"name": entry.name, "dir": is_dir, "size": 0 if is_dir else info.st_size,
                       "modified": int(info.st_mtime), "editable": editable, "has_editable_files": has_editable_files,
+                      "sqlite": not is_dir and sqlite_file(entry.path),
                       **file_metadata(info)})
     items.sort(key=lambda i: (i["name"].lower(), i["name"]))
     return jsonify(path=fs_relative(full), items=items)
@@ -20145,6 +20216,46 @@ def fs_save(root=None):
 
 def valid_name(name):
     return bool(name) and name not in (".", "..") and "/" not in name and "\0" not in name
+
+
+def sqlite_answer(response, data, where):
+    """What lib/sqlite_editor.py answered, for the editor: what could not be done said as it is, a change noted in the log"""
+    if not isinstance(response, dict) or "error" in response:
+        return error((response.get("error") if isinstance(response, dict) else "") or "The database could not be opened.", 422)
+    if response.pop("changed", False):
+        audit(" ".join(str(part) for part in ("SQLite", data.get("change") if data.get("op") == "design" else data.get("op"), data.get("table") or data.get("name"), where) if part))
+    if data.get("op") == "open":
+        response["locked"] = bool(data.get("read_only"))
+    return jsonify(response)
+
+
+@app.route("/api/fs/sqlite", methods=["POST"])
+@app.route("/api/site-fs/<path:root>/sqlite", methods=["POST"])
+@app.route("/api/server-fs/sqlite", methods=["POST"])
+def fs_sqlite(root=None):
+    """One operation on a SQLite file (lib/sqlite_editor.py): its tables and rows read and changed, its structure, SQL.
+    Files on the environment gives it, as it gives the file itself. A locked site's database is only read"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error("Expected an operation")
+    full = fs_path(data.get("path", ""))
+    # A new one is made in a site's folder, which the path is then
+    creating = data.get("op") == "create"
+    if not (os.path.isdir(full) if creating else os.path.isfile(full)):
+        return error("Not a folder" if creating else "Not a file", 404)
+    site, env = file_env(full)
+    if creating and not site:
+        return error("Not a site's folder")
+    data["read_only"] = bool(site and (site_lock(site) or env_lock(site, env)))
+    # A program of its own: it goes on as the file's owner, and one that takes too long takes nothing with it
+    try:
+        result = subprocess.run([sys.executable, os.path.join(LIB_DIR, "sqlite_editor.py")], input=json.dumps(data), capture_output=True, text=True,
+                                timeout=150, cwd="/", env={**os.environ, "SQLITE_FILE": full})
+        response = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        app.logger.error("SQLite %s failed for %s: %s", data.get("op"), full, exc)
+        return error("The database could not be opened.", 502)
+    return sqlite_answer(response, data, full)
 
 
 @app.route("/api/fs/mkdir", methods=["POST"])

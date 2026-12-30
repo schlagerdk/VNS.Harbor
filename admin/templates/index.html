@@ -1532,6 +1532,31 @@
   <div id="sql-query-output" class="sql-query-output" aria-live="polite"></div>
 </dialog>
 
+<dialog id="dlg-sqlite" class="wide sqlite-dialog" aria-labelledby="sqlite-title">
+  <div class="sql-query-head sqlite-head">
+    <h2 id="sqlite-title"></h2><span id="sqlite-about" class="muted"></span>
+    <span id="sqlite-locked" class="sql-tables-locked" title="The site is locked: its database is only read until it is unlocked" hidden></span>
+    <span class="spacer"></span>
+    <button type="button" id="sqlite-refresh">Refresh</button>
+    <button type="button" id="sqlite-close">Close</button>
+  </div>
+  <div class="sqlite-body">
+    <nav id="sqlite-tables" class="sqlite-tables" aria-label="Tables"></nav>
+    <section class="sqlite-main">
+      <div class="sqlite-bar">
+        <nav id="sqlite-tabs" class="sql-tabs" role="tablist" aria-label="Table">
+          <button type="button" role="tab" data-tab="data" data-icon="rows">Data</button>
+          <button type="button" role="tab" data-tab="structure" data-icon="sliders">Structure</button>
+          <button type="button" role="tab" data-tab="sql" data-icon="terminal">SQL</button>
+        </nav>
+        <div id="sqlite-tools" class="sqlite-tools"></div>
+      </div>
+      <div id="sqlite-content" class="sqlite-content"></div>
+    </section>
+  </div>
+  <p id="sqlite-note" class="hint sqlite-note" hidden></p>
+</dialog>
+
 <dialog id="dlg-logs" class="wide logs-dialog">
   <h2 id="logs-title"></h2>
   <p id="logs-source" class="logs-source" hidden></p>
@@ -1554,5 +1579,6 @@
 <script src="/static/vendor/xterm-addon-fit.js?v={{ asset_version }}"></script>
 <script src="/static/passkey.js?v={{ asset_version }}"></script>
 <script src="/static/app.js?v={{ asset_version }}"></script>
+<script src="/static/sqlite.js?v={{ asset_version }}"></script>
 </body>
 </html>

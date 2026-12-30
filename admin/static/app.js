@@ -1670,6 +1670,7 @@ function ask({ title, message = "", value = "", placeholder = "", ok = "OK", dan
 	$("#prompt-header").classList.toggle("ns-head", styledHeader);
 	$("#prompt-icon").hidden = !styledHeader;
 	if (styledHeader) $("#prompt-icon").replaceChildren(svgIcon(
+		title === "New database" ? "database" :
 		/^(copy|restore)\b/i.test(title) ? "sync" : /^(add|create|new)\b/i.test(title) ? "file" : "pencil"));
 	// With options, the line that asks for the name to be typed stands under them, just above the field it is typed in
 	let confirmLine = "";
@@ -5105,16 +5106,41 @@ function envPanel(site, env) {
 			textContent: env.database + (env.database_server ? ` (${serverNameOf(env.database_server) || env.database_server.replace(/^\.(?=$|[\\,])/, "localhost")})` : ""),
 			title: (serverNameOf(env.database_server) ? `On ${env.database_server} in its connection string. ` : "") + "Inferred from database configuration; connection and server edition are not tested.",
 		}));
-		const database = el("dd", { className: "meta-with-action" }, el("span", { className: "database-name", textContent: env.database_name || env.database }));
+		// A SQLite file by its path in the site's folder, as the Custom DB rows have it: as its connection string has it on hover
+		const database = el("dd", { className: "meta-with-action" }, el("span", { className: "database-name", textContent: env.database_file || env.database_name || env.database,
+			title: env.database_file && env.database_file !== env.database_name ? `${env.database_name} in its connection string` : "" }));
 		if (env.database_name) meta.append(el("dt", { textContent: "Database" }), database);
 		// Convert… at the right of the database it converts: Convert DB, filtered to this site (an administrator's, on a
-		// site here that is not locked; a locked one says so there, and Harbor changes nothing of it)
-		if (currentUser.admin && !site.admin && !site.managed_by && !site.locked && !envLocked && !["remote", "windows"].includes(env.mode) && !missing) {
+		// site here that is not locked; a locked one says so there, and Harbor changes nothing of it). On another Linux server
+		// where Harbor runs there too: it converts it, asked over the environment's SSH
+		if (currentUser.admin && !site.admin && !site.managed_by && !site.locked && !envLocked && (env.mode !== "remote" || env.harbor) && env.mode !== "windows" && !missing) {
 			(env.database_name ? database : meta.lastElementChild).classList.add("meta-with-action");
-			const convert = el("button", { type: "button", className: "meta-action", title: "Move its database between SQLite and Microsoft SQL Server or PostgreSQL",
+			const convert = el("button", { type: "button", className: "meta-action db-move", title: "Move its database between SQLite and Microsoft SQL Server or PostgreSQL",
 				// Its databases are read first: the icon a spinner meanwhile, so the click is seen
 				onclick: () => run(() => busyClick(convert, () => openConvertFor(site, env))) }, svgIcon("sync"), "Convert…");
 			(env.database_name ? database : meta.lastElementChild).append(convert);
+		}
+		// Its SQLite file in the editor Files opens one in (sqlite.js), here or on its Linux server: for those with Files on
+		// it, who can get at the file itself. A locked one is only read
+		if (env.database_file && !missing && can(site.name, envKeyOf(env), "files")) {
+			database.classList.add("db-row", ...(env.database_files?.length && currentUser.admin ? ["db-wide"] : []));
+			database.append(sqliteOpen(site, env, env.database_file));
+		}
+	}
+	// SQLite files of the site's own beside its database, which its code opens itself. Copy to SQL Server… and no Convert…:
+	// that changes a connection in its settings, and these are named in its code. Their actions stand in the same columns as
+	// the Database row's (db-row): what moves it, then Open… at the edge
+	if (!missing && env.mode !== "windows" && can(site.name, envKeyOf(env), "files")) {
+		const own = env.database_files || [];
+		// Changed: not on a locked site, nor one managed from another server
+		const change = !site.admin && !site.managed_by && !site.locked && !envLocked;
+		own.forEach((path, index) => meta.append(el("dt", { className: "custom-db", textContent: index ? "" : "Custom DB" }), el("dd", { className: "meta-with-action db-row" + (currentUser.admin ? " db-wide" : "") },
+			el("span", { className: "database-name", textContent: path }),
+			...(change && !/(^|\/)umbraco\.sqlite\.db$/i.test(path) ? [sqliteDelete(site, env, path)] : []),
+			...(currentUser.admin && !site.admin && !site.managed_by ? [sqliteCopy(site, env, path)] : []), sqliteOpen(site, env, path))));
+		// New database… under them: not on a static site, which serves all of its folder and has no code
+		if (change && site.kind !== "html" && (env.mode === "remote" || env.publish_path)) {
+			meta.append(el("dt", { className: "custom-db desktop-only", textContent: own.length ? "" : "Custom DB" }), el("dd", { className: "meta-with-action db-new desktop-only" }, sqliteNew(site, env)));
 		}
 	}
 	if (env.dotnet) meta.append(el("dt", { textContent: "Runtime" }), el("dd", { textContent: dotnetLabel(env.dotnet), title: `This environment runs on .NET ${env.dotnet}, read from its runtimeconfig.json` }));
@@ -9227,7 +9253,7 @@ async function loadFiles(path, suffix = "") {
 function renderFiles() {
 	const query = filesSearchName().trim().toLocaleLowerCase();
 	// Hidden are only the files that can neither be edited nor shown
-	const items = sortedFiles(listedFiles.filter((item) => (!hideNonEditableFiles || (item.dir ? item.has_editable_files : item.editable || previewKind(item.name)))
+	const items = sortedFiles(listedFiles.filter((item) => (!hideNonEditableFiles || (item.dir ? item.has_editable_files : item.editable || item.sqlite || previewKind(item.name)))
 		&& item.name.toLocaleLowerCase().includes(query)));
 	markFilesSort();
 	const body = $("#files tbody");
@@ -9242,12 +9268,13 @@ function renderFiles() {
 		const full = join(currentPath, item.name);
 		// A picture or PDF is shown, though it cannot be edited
 		const shown = !item.dir && !item.editable && previewKind(item.name);
-		const canOpen = item.dir || item.editable || Boolean(shown);
-		const open = () => item.dir ? loadFiles(full) : shown ? previewFile(full, item) : editFile(full);
+		const canOpen = item.dir || item.editable || item.sqlite || Boolean(shown);
+		// A SQLite database (also an empty file named as one): in its editor (sqlite.js)
+		const open = () => item.dir ? loadFiles(full) : item.sqlite ? openSqlite({ url: fsUrl("sqlite"), path: full, name: item.name, changed: () => loadFiles(currentPath) }) : shown ? previewFile(full, item) : editFile(full);
 		const link = el(canOpen ? "button" : "span", {
 			className: `file-entry ${item.dir ? "file-folder" : "file-document"} ${canOpen ? "file-name" : "file-uneditable"}`,
 			...(canOpen ? { type: "button", onclick: () => run(open) } : {}),
-		}, svgIcon(item.dir ? "folder" : shown ? "eye" : "file"), el("span", { textContent: item.name }));
+		}, svgIcon(item.dir ? "folder" : item.sqlite ? "database" : shown ? "eye" : "file"), el("span", { textContent: item.name }));
 		const actions = el("div", { className: "file-tools" });
 		const tools = el("td", { className: "tools" }, actions);
 		if (!item.dir) {
@@ -12661,15 +12688,16 @@ function connectionStringView(text) {
 	}
 	return parts;
 }
-function openConnectionString(database) {
-	const connection = sqlConnections.find((item) => item.id === sqlSelected());
+// made: a database just made for a site, {connection, login, password, python, note}, its login and password filled in
+function openConnectionString(database, made = null) {
+	const connection = made ? made.connection : sqlConnections.find((item) => item.id === sqlSelected());
 	if (!connection) throw new Error("Choose a connection.");
 	const engine = engineOf(connection);
 	// Its own logins, as far as they are known here (Logins); without, one is typed
 	const logins = (sqlLogins?.logins || []).filter((login) => !login.sysadmin && login.databases.some((item) => item.database === database.name)).map((login) => login.name);
 	const kinds = el("div", { className: "connect-kinds", role: "radiogroup", ariaLabel: "For" },
 		...[["dotnet", ".NET (C#)", engine === "postgres" ? "Npgsql" : "SqlClient"], ["python", "Python", engine === "postgres" ? "psycopg, SQLAlchemy" : "SQLAlchemy, pyodbc"]]
-			.map(([value, title, line], index) => el("label", { className: "connect-kind" }, el("input", { type: "radio", name: "connection_kind", value, checked: index === 0 }),
+			.map(([value, title, line], index) => el("label", { className: "connect-kind" }, el("input", { type: "radio", name: "connection_kind", value, checked: index === (made?.python ? 1 : 0) }),
 				el("strong", { textContent: title }), el("small", { textContent: line }))));
 	const loginField = logins.length > 1
 		? el("div", { className: "connect-field" }, el("span", { className: "connect-label", textContent: "Login" }),
@@ -12690,8 +12718,8 @@ function openConnectionString(database) {
 	const update = () => {
 		const form = $("#form-dialog");
 		const chosen = form.querySelector("input[name=connection_kind]:checked")?.value || "dotnet";
-		const login = (form.querySelector("input[name=connection_login]:checked")?.value || form.elements.connection_login_typed?.value || "").trim();
-		const password = form.elements.connection_password?.value || "";
+		const login = made ? made.login : (form.querySelector("input[name=connection_login]:checked")?.value || form.elements.connection_login_typed?.value || "").trim();
+		const password = made ? made.password : form.elements.connection_password?.value || "";
 		current = connectionStrings(connection, database.name, login)[chosen];
 		// A password put in goes into the string here, as the driver reads it; it is never sent or kept
 		if (password) current = chosen === "python" ? current.replace("PASSWORD", encodeURIComponent(password))
@@ -12702,11 +12730,11 @@ function openConnectionString(database) {
 	const hiddenServer = !connection.host;
 	openFormDialog({ icon: "link", title: `Connect to ${database.name}`, closeOnly: true,
 		text: `${ENGINE_NAMES[engine]} · ${connection.name}`,
-		fields: [kinds, el("div", { className: "ns-grid connect-who" }, loginField, passwordField),
+		fields: [kinds, ...(made ? [] : [el("div", { className: "ns-grid connect-who" }, loginField, passwordField)]),
 			el("div", { className: "connect-string" }, code, copy),
 			el("p", { className: "hint connect-hint", textContent: (hiddenServer ? "Put the server's address in place of SERVER: an administrator gives it. " : "")
-				+ (local ? "localhost is for a site on this server; from another, use this server's address. " : "")
-				+ "The password is the login's own: it is not kept here." })] });
+				+ (made ? made.note + " " : local ? "localhost is for a site on this server; from another, use this server's address. " : "")
+				+ (made && !made.login ? "Add a login to the database on the SQL Server page, and put it in place of LOGIN and PASSWORD." : "The password is the login's own: it is not kept here.") })] });
 	for (const input of $("#form-dialog").querySelectorAll("input")) input.addEventListener("input", update);
 	for (const input of $("#form-dialog").querySelectorAll("input[type=radio]")) input.addEventListener("change", update);
 	update();
@@ -15272,8 +15300,10 @@ async function askMoveRead(item) {
 }
 // A name for SQL as the site's own: its binding, with its dots (letters, digits, . _ and -, at most 63)
 const convertName = (text) => text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").slice(0, 63);
+// item.copy: one of a site's own SQLite databases copied to a server, the site left as it is (sqliteCopy in sqlite.js)
 function askConvert(item, connections) {
 	const toServer = item.engine === "sqlite";
+	const copying = Boolean(item.copy);
 	// What is converted, from and to, side by side: the To side follows the server chosen and what is typed below
 	// One quiet line: a tile in the engine's colour, the database, and the engine and where in grey
 	const side = () => {
@@ -15287,7 +15317,7 @@ function askConvert(item, connections) {
 	const fileName = (path) => path.slice(path.lastIndexOf("/") + 1);
 	from.name.textContent = item.engine === "sqlite" ? fileName(item.file) : item.database;
 	from.name.title = item.engine === "sqlite" ? item.file : item.database;
-	if (item.engine === "sqlite") sideLines(from.sub, ["SQLite", bytesText(item.size)].filter(Boolean).join(" · "), folderOf(item.file) || "The site's folder");
+	if (item.engine === "sqlite") sideLines(from.sub, ["SQLite", item.size === undefined ? "" : bytesText(item.size)].filter(Boolean).join(" · "), folderOf(item.file) || "The site's folder");
 	else sideLines(from.sub, DATABASE_ENGINES[item.engine], databaseServer(item));
 	const flow = el("div", { className: "convert-flow" }, from.card, el("span", { className: "convert-arrow" }, svgIcon("arrow-right")), to.card);
 	// This server's own SQL Server is given to a site on another server by this server's address
@@ -15312,14 +15342,16 @@ function askConvert(item, connections) {
 	// One server is no choice: the To line says which, and no cards take the room
 	const serverField = el("div", { className: "convert-server-choice", hidden: connections.length === 1 },
 		el("div", { className: "ns-section", textContent: toServer ? "Server" : "Read from" }), cards, chosen);
-	const base = convertName(item.binding || item.unit);
+	const base = convertName(copying ? fileName(item.file).replace(/\.(db3?|sqlite3?)$/i, "") : item.binding || item.unit);
 	const serverFields = el("div", { className: "convert-server-fields" },
 		el("label", {}, "Database name", el("input", { name: "database", required: true, maxLength: 63, pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", value: base, autocomplete: "off", spellcheck: false })),
-		el("label", {}, "Username", el("input", { name: "login", required: true, maxLength: 63, pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", value: base, autocomplete: "off", spellcheck: false })),
+		// A copy needs no login: empty until one is typed, then asked for whole (ready)
+		el("label", {}, "Username", el("input", { name: "login", required: !copying, maxLength: 63, pattern: "[A-Za-z0-9][A-Za-z0-9._\\-]*", value: copying ? "" : base, placeholder: copying ? "Optional" : "", autocomplete: "off", spellcheck: false })),
 		el("div", { className: "ns-grid" },
-			el("label", {}, "Password", el("input", { name: "password", type: "password", required: true, minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" })),
-			el("label", {}, "Repeat password", el("input", { name: "confirmation", type: "password", required: true, minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" }))),
-		el("p", { className: "hint", textContent: "A login of its own that owns the new database: the site's connection string gets it." }));
+			el("label", {}, "Password", el("input", { name: "password", type: "password", required: !copying, minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" })),
+			el("label", {}, "Repeat password", el("input", { name: "confirmation", type: "password", required: !copying, minLength: 8, maxLength: 128, autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true" }))),
+		el("p", { className: "hint", textContent: copying ? "A login of its own that owns the new database. Leave it empty to add one later with Add login on the SQL Server page."
+			: "A login of its own that owns the new database: the site's connection string gets it." }));
 	// The name harbor gives the file when none is typed (harbor site convert): Umbraco's own, else the database's
 	const sqliteDefault = item.umbraco ? "Umbraco.sqlite.db" : (item.database || "site").replace(/[^A-Za-z0-9._-]/g, "_") + ".sqlite.db";
 	const fileFields = el("div", {},
@@ -15327,7 +15359,7 @@ function askConvert(item, connections) {
 			placeholder: sqliteDefault })),
 		el("p", { className: "hint", textContent: `Saved in ${item.umbraco ? "umbraco/Data" : "App_Data"}. Leave it empty for ${sqliteDefault}, with a number added if that name is taken.` }));
 	const provider = toServer ? "Microsoft.Data.SqlClient or Npgsql" : "Microsoft.Data.Sqlite";
-	const notes = [
+	const notes = copying ? [el("p", { className: "server-action-note", textContent: `${fileName(item.file)} is only read, and the site goes on using it until its code is changed. The connection string for the code is shown when the copy is done.` })] : [
 		el("p", { className: "server-action-note", textContent: toServer
 			? `${item.file} is kept beside it, renamed with the time of the conversion and .bak: Roll back under Kept on the site's row takes it again, and Delete deletes it once the site runs well.`
 			: `The database ${item.database} is kept as it is: delete it under Kept on the site's row once it runs well.` }),
@@ -15338,17 +15370,22 @@ function askConvert(item, connections) {
 	// The server first, then what is done, from and to, as it is chosen
 	// From a server this one has no connection to: said, with Add connection (its host filled in); it comes back here
 	const where = databaseHost(item);
-	const lacking = !toServer && !connections.length ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
+	const lacking = copying && !connections.length ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
+		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("database")),
+		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: "No SQL Server is connected here" }),
+			el("span", { className: "sync-option-sub", textContent: "Add a connection to Microsoft SQL Server or PostgreSQL to copy it to" })),
+		tonedButton("Add connection…", "plus", "amber", () => addConvertConnection(item, "", null, () => askConvert(item, convertTargets(item, convertConns()))))) : !toServer && !connections.length ? el("div", { className: "sync-option action-option prompt-option-note off tone-amber convert-missing" },
 		el("span", { className: "sync-option-icon", ariaHidden: "true" }, svgIcon("database")),
 		el("span", { className: "sync-option-text" }, el("span", { className: "sync-option-title", textContent: `No connection to ${where ? where.host + (where.port ? ":" + where.port : "") : databaseServer(item)} here` }),
 			el("span", { className: "sync-option-sub", textContent: `Where ${item.database} is: it is read from there` })),
 		tonedButton("Add connection…", "plus", "amber", () => addConvertConnection(item, item.engine, where, () => askConvert(item, convertTargets(item, convertConns()))))) : null;
 	const box = el("div", { className: "convert-form" }, ...(toServer ? [] : [convertModes("sqlite", item)]), ...(lacking ? [lacking] : [serverField]), flow,
 		...(toServer ? [serverFields] : [fileFields]), ...notes, error);
-	openFormDialog({ icon: "sync", title: `Convert ${item.unit}`, text: `${item.label} of ${item.site}${item.where ? ", on " + item.where : ""}`,
-		fields: [box], ok: "Convert", submit: async (form) => {
+	openFormDialog({ icon: copying ? "copy" : "sync", title: copying ? `Copy ${item.unit} to SQL Server` : `Convert ${item.unit}`, text: `${item.label} of ${item.site}${item.where ? ", on " + item.where : ""}`,
+		fields: [box], ok: copying ? "Copy" : "Convert", submit: async (form) => {
 			const value = (name) => form.elements[name]?.value || "";
 			if (toServer && value("password") !== value("confirmation")) { error.textContent = "Passwords do not match."; return false; }
+			if (copying) return item.copy({ connection: connections.find((connection) => connection.id === chosen.value), database: value("database").trim(), login: value("login").trim(), password: value("password") });
 			const payload = { kind: "convert_site", unit: item.unit, to: toValue(), connection: value("connection"), ...(item.where ? { where: item.where } : {}) };
 			if (toServer) Object.assign(payload, { database: value("database").trim(), login: value("login").trim(), password: value("password") });
 			else if (value("file").trim()) payload.file = value("file").trim();
@@ -15362,7 +15399,7 @@ function askConvert(item, connections) {
 	const form = $("#form-dialog");
 	// The username follows the database's name until it is typed itself, as Create database does
 	let loginEdited = false;
-	if (toServer) {
+	if (toServer && !copying) {
 		form.elements.database.addEventListener("input", () => { if (!loginEdited) form.elements.login.value = form.elements.database.value; });
 		form.elements.login.addEventListener("input", () => { loginEdited = true; });
 	}
@@ -15385,6 +15422,11 @@ function askConvert(item, connections) {
 		if (!box.isConnected) return;
 		$("#form-dialog-ok").disabled = !chosen.value;
 		error.textContent = "";
+		if (copying) {
+			const who = ["login", "password", "confirmation"].map((name) => form.elements[name]);
+			const typed = who.some((input) => input.value);
+			for (const input of who) input.required = typed;
+		}
 		drawTo();
 	};
 	drawCards();
@@ -18123,14 +18165,21 @@ async function toggleSqlTables(toggle, database) {
 // ---- a table designed as in Management Studio: its columns, their types, NULL, defaults, identity and primary key
 let tableTypes = null;
 const TYPE_PARAMS = (types) => ({ length: types.length_types, max: new Set(types.max_types), decimal: new Set(types.decimal_types), scale: new Set(types.scale_types) });
-async function openTableDesigner(database, table = null) {
+// sqlite: a SQLite file's own way to it (sqlite.js): {data: the table as the server gives it, change: a change planned or
+// run, changed: the tables drawn again}. It has no schemas, and its types take no length
+async function openTableDesigner(database, table = null, sqlite = null) {
 	const connection = $("#sql-connection").value;
 	const query = new URLSearchParams({ database: database.name, ...(table ? { schema: table.schema, table: table.name } : {}) });
-	const data = await api(`/api/sql/${encodeURIComponent(connection)}/table?${query}`);
+	const data = sqlite ? sqlite.data : await api(`/api/sql/${encodeURIComponent(connection)}/table?${query}`);
+	const change = (json) => sqlite ? sqlite.change(json) : api(`/api/sql/${encodeURIComponent(connection)}/table`, { json });
 	tableTypes = data;
 	const params = TYPE_PARAMS(data);
 	const postgres = data.engine === "postgres";
-	const columns = data.table ? data.table.columns : postgres ? [
+	const server = sqlite ? "SQLite" : postgres ? "PostgreSQL" : "SQL Server";
+	const columns = data.table ? data.table.columns : sqlite ? [
+		{ name: "id", type: "INTEGER", identity: true, primary: true, nullable: false, default: "" },
+		{ name: "name", type: "TEXT", nullable: false, default: "" },
+		{ name: "created", type: "TEXT", nullable: false, default: "CURRENT_TIMESTAMP" }] : postgres ? [
 		{ name: "id", type: "integer", identity: true, primary: true, nullable: false, default: "" },
 		{ name: "name", type: "varchar", length: 100, nullable: false, default: "" },
 		{ name: "created", type: "timestamptz", scale: 6, nullable: false, default: "now()" }] : [
@@ -18140,7 +18189,7 @@ async function openTableDesigner(database, table = null) {
 	const list = el("div", { className: "design-columns" });
 	const functions = el("datalist", { id: "design-functions" }, ...data.functions.map((item) => el("option", { value: item })));
 	const row = (column) => {
-		const type = premiumSelect({ options: data.types.includes(column.type) ? data.types : [column.type, ...data.types], value: column.type, label: "Type", className: "design-type" });
+		const type = premiumSelect({ options: data.types.includes(column.type) ? data.types : [column.type ? column.type : { value: "", label: "No type" }, ...data.types], value: column.type, label: "Type", className: "design-type" });
 		const length = el("input", { className: "design-size", ariaLabel: "Length", value: column.length ?? "", placeholder: "length" });
 		const precision = el("input", { className: "design-size", type: "number", min: 1, max: 38, ariaLabel: "Precision", value: column.precision ?? 18, title: "Precision" });
 		const scale = el("input", { className: "design-size", type: "number", min: 0, max: 38, ariaLabel: "Scale", value: column.scale ?? (params.scale.has(column.type) ? (postgres ? 6 : 7) : 2), title: "Scale" });
@@ -18162,14 +18211,14 @@ async function openTableDesigner(database, table = null) {
 			return [el("label", { className: "design-chip", title }, box, el("span", { textContent: label })), box];
 		};
 		const [nullChip, nullable] = chip("Null", column.nullable, "May be empty (NULL)");
-		const [idChip, identity] = chip("Identity", column.identity, `Numbered by ${postgres ? "PostgreSQL" : "SQL Server"}, from 1: only when a column is added`);
+		const [idChip, identity] = chip("Identity", column.identity, `Numbered by ${server}, from 1: only when a column is added`);
 		const [keyChip, primary] = chip("Key", column.primary, "Part of the primary key");
 		if (column.id) identity.disabled = true;
 		const name = el("input", { className: "design-name", value: column.name || "", placeholder: "Column", ariaLabel: "Column name", required: true, spellcheck: false });
 		const fallback = el("input", { className: "design-default", value: column.default || "", placeholder: "Default", ariaLabel: "Default", spellcheck: false, autocomplete: "off" });
 		fallback.setAttribute("list", "design-functions");
 		const remove = Object.assign(tonedButton("", "trash", "red", () => line.remove()), { title: "Remove the column", ariaLabel: "Remove the column", className: "icon-action" });
-		const line = el("div", { className: "design-column" }, name, type, size, fallback, nullChip, idChip, keyChip, remove);
+		const line = el("div", { className: "design-column" }, name, type, ...(sqlite ? [] : [size]), fallback, nullChip, idChip, keyChip, remove);
 		line.read = () => {
 			const kind = type.value;
 			const value = { name: name.value.trim(), type: kind, nullable: nullable.checked, identity: identity.checked, primary: primary.checked, default: fallback.value.trim() };
@@ -18182,8 +18231,8 @@ async function openTableDesigner(database, table = null) {
 		return line;
 	};
 	list.append(...columns.map(row));
-	const head = el("div", { className: "design-column design-head" }, ...["Name", "Type", "Size", "Default", "", "", "", ""].map((text) => el("span", { textContent: text })));
-	const add = el("button", { type: "button", className: "access-add", onclick: () => { const made = row({ name: "", type: "nvarchar", length: 100, nullable: true }); list.append(made); made.querySelector(".design-name").focus(); } }, svgIcon("plus"), "Add a column");
+	const head = el("div", { className: "design-column design-head" }, ...["Name", "Type", ...(sqlite ? [] : ["Size"]), "Default", "", "", "", ""].map((text) => el("span", { textContent: text })));
+	const add = el("button", { type: "button", className: "access-add", onclick: () => { const made = row({ name: "", ...(sqlite ? { type: "TEXT" } : { type: "nvarchar", length: 100 }), nullable: true }); list.append(made); made.querySelector(".design-name").focus(); } }, svgIcon("plus"), "Add a column");
 	const tableName = el("input", { name: "table_name", value: table?.name || "", placeholder: "Orders", required: true, spellcheck: false, autocomplete: "off" });
 	// A new table's schema: a chip each of the database's schemas, dbo first and chosen. A table that is there keeps its
 	// own, which its title shows
@@ -18191,25 +18240,25 @@ async function openTableDesigner(database, table = null) {
 		el("input", { type: "radio", name: "schema", value: name, checked: name === (postgres ? "public" : "dbo") || name === data.schemas[0] }), el("span", { textContent: name })));
 	const schemaValue = () => table ? table.schema : editor.querySelector("input[name=schema]:checked")?.value || (postgres ? "public" : "dbo");
 	const sqlView = el("pre", { className: "design-sql", hidden: true });
-	const editor = el("div", { className: "design-editor" },
-		el("div", { className: "ns-grid design-names" + (table ? " single" : "") }, el("label", {}, "Table", tableName),
-			...(table ? [] : [el("div", { className: "design-schema" }, el("span", { className: "design-schema-label", textContent: "Schema" }),
+	const editor = el("div", { className: "design-editor" + (sqlite ? " design-sqlite" : "") },
+		el("div", { className: "ns-grid design-names" + (table || sqlite ? " single" : "") }, el("label", {}, "Table", tableName),
+			...(table || sqlite ? [] : [el("div", { className: "design-schema" }, el("span", { className: "design-schema-label", textContent: "Schema" }),
 				el("div", { className: "design-schemas", role: "radiogroup", ariaLabel: "Schema" }, ...schemaChoices))])),
 		el("div", { className: "design-grid" }, head, list), add, functions,
-		el("p", { className: "hint", textContent: postgres ? "A default is a value, or one of PostgreSQL's functions from the list (now(), gen_random_uuid() …). The SQL is shown before it is run."
+		el("p", { className: "hint", textContent: sqlite ? "A default is a value, one of SQLite's words from the list, or an expression in ( ). The SQL is shown before it is run."
+			: postgres ? "A default is a value, or one of PostgreSQL's functions from the list (now(), gen_random_uuid() …). The SQL is shown before it is run."
 			: "A default is a value, or one of SQL Server's functions from the list (GETDATE(), NEWID() …). The SQL is shown before it is run." }));
 	let reviewed = "";
 	const body = () => ({ database: database.name, schema: schemaValue(), table: table ? table.name : tableName.value.trim(),
 		action: table ? "alter" : "create", columns: [...list.children].map((line) => line.read()) });
-	openFormDialog({ icon: "rows", title: table ? `Design ${table.schema}.${table.name}` : `New table in ${database.name}`,
+	openFormDialog({ icon: "rows", title: table ? `Design ${sqlite ? "" : table.schema + "."}${table.name}` : `New table in ${database.name}`,
 		text: table ? "Change, add or remove columns: the SQL is shown first" : "Its columns, then the SQL that makes it", fields: [editor, sqlView], ok: "Review SQL", wide: true,
 		submit: async () => {
-			const url = `/api/sql/${encodeURIComponent(connection)}/table`;
 			if (!reviewed) {
 				const steps = [];
 				if (table && tableName.value.trim() && tableName.value.trim() !== table.name) steps.push("rename");
-				const planned = await api(url, { json: { ...body(), run: false } });
-				const rename = steps.length ? await api(url, { json: { database: database.name, schema: table.schema, table: table.name, action: "rename", new_name: tableName.value.trim(), run: false } }) : null;
+				const planned = await change({ ...body(), run: false });
+				const rename = steps.length ? await change({ database: database.name, schema: table.schema, table: table.name, action: "rename", new_name: tableName.value.trim(), run: false }) : null;
 				reviewed = [planned.sql, rename?.sql].filter(Boolean).join("\n");
 				if (!reviewed) { toast("Nothing is changed.", "ok"); return true; }
 				sqlView.textContent = reviewed;
@@ -18223,12 +18272,13 @@ async function openTableDesigner(database, table = null) {
 				}));
 				return false;
 			}
-			await api(url, { json: { ...body(), run: true } });
+			await change({ ...body(), run: true });
 			if (table && tableName.value.trim() && tableName.value.trim() !== table.name) {
-				await api(url, { json: { database: database.name, schema: table.schema, table: table.name, action: "rename", new_name: tableName.value.trim(), run: true } });
+				await change({ database: database.name, schema: table.schema, table: table.name, action: "rename", new_name: tableName.value.trim(), run: true });
 			}
 			toast(table ? "The table is changed." : "The table is made.", "ok");
-			await refreshSqlTables(database);
+			if (sqlite) await sqlite.changed(tableName.value.trim());
+			else await refreshSqlTables(database);
 		} });
 }
 

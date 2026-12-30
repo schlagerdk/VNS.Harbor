@@ -76,6 +76,48 @@ class ConvertDatabase(unittest.TestCase):
 	def test_its_own_folder_apart_from_convert_kind_s(self):
 		self.assertEqual(convert.CONVERTED, "/var/lib/harbor/sql-converted")
 
+	def copy(self, tables="CREATE TABLE orders (id INTEGER PRIMARY KEY); INSERT INTO orders VALUES (1);", target=SOURCE, login="orders", password="long enough"):
+		"""harbor site copy-sqlite of a real file, up to the server, which is a stand-in"""
+		self.file = self.system.path("/var/www/shop/umbraco/Data/orders.db")
+		self.file.parent.mkdir(parents=True, exist_ok=True)
+		self.file.unlink(missing_ok=True)
+		connection = sqlite3.connect(self.file)
+		connection.executescript(tables)
+		connection.close()
+		with mock.patch.dict(os.environ, {"VNS_CONVERT_CONNECTION": json.dumps(target), "VNS_CONVERT_LOGIN_PASSWORD": password}), \
+				mock.patch.object(convert, "create_database", return_value={"loaded": True}) as self.created, mock.patch.object(convert, "drop_server") as self.dropped:
+			convert.copy_sqlite(self.system, "/var/www/shop/umbraco/Data/orders.db", "orders", login)
+
+	def test_a_sites_own_sqlite_file_is_copied_and_left(self):
+		self.copy()
+		self.assertEqual(self.created.call_args.args[1:], ("mssql", SOURCE, "orders", "orders", "long enough"))
+		self.assertEqual(self.converter.from_sqlite.call_args.args[1:4], ("mssql", {"loaded": True}, "orders"))
+		self.assertTrue(self.converter.from_sqlite.call_args.kwargs["numbered"])
+		self.assertTrue(self.file.is_file())
+		self.assertNotIn("long enough", " ".join(self.system.said))
+
+	def test_a_copy_needs_no_login(self):
+		self.copy(login="", password="")
+		self.assertEqual(self.created.call_args.args[1:], ("mssql", SOURCE, "orders", "", ""))
+		self.assertIn("no login of its own yet", " ".join(self.system.said))
+		for half in ({"login": ""}, {"password": ""}):
+			with self.subTest(half), self.assertRaises(Stop):
+				self.copy(**half)
+			self.created.assert_not_called()
+
+	def test_a_copy_with_nothing_in_it_or_that_fails_leaves_no_database(self):
+		with self.assertRaises(Stop) as said:
+			self.copy(tables="PRAGMA user_version = 1;")
+		self.assertIn("no tables", str(said.exception))
+		self.created.assert_not_called()
+		with self.assertRaises(Stop):
+			self.copy(tables="CREATE TABLE umbracoNode (id INTEGER);", target=TARGET)
+		self.created.assert_not_called()
+		self.converter.from_sqlite.side_effect = RuntimeError("the server said no")
+		with self.assertRaises(Stop):
+			self.copy()
+		self.dropped.assert_called_once()
+
 	def test_missing_tools_are_said_for_this_server_not_a_site(self):
 		with mock.patch.object(convert, "need_tools", self.need_tools), \
 				mock.patch.object(convert, "tools", return_value={"mssql": True, "postgres": False}), \

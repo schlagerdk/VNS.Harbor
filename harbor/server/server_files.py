@@ -39,7 +39,12 @@ def files(system, name, operation=None):
 			answer_error(system, f"{name} has no address in Servers.")
 		from harbor.core.names import standalone
 		entry = {**entry, "port": int(entry.get("port") or 22), "user": entry.get("user") or "root"}
-		code = standalone((LIB / "remote_files.py").read_text()).rstrip("\n")
+		# A SQLite file opened there is worked in by lib/sqlite_editor.py, any other operation by lib/remote_files.py
+		try:
+			sqlite = json.loads(operation).get("action") == "sqlite"
+		except (ValueError, AttributeError):
+			sqlite = False
+		code = standalone((LIB / ("sqlite_editor.py" if sqlite else "remote_files.py")).read_text()).rstrip("\n")
 		result = servers.remote(system, entry, f"env SERVER_ROOT=1 python3 -c {shlex.quote(code)}", input=operation, check=False, capture=True)
 	if result.stdout.strip():
 		print(result.stdout.strip())

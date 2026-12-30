@@ -301,9 +301,9 @@ def remote_action(system, name, action, target="prod"):
             result = settings.remote_exec(system, environment, command, tty=True, check=False)
         else:
             result = settings.remote_exec(system, environment, f"env {variables} python3 -c {shlex.quote(SCRIPTS)}", check=False)
-    elif action in ("files", "config"):
+    elif action in ("files", "config", "sqlite"):
         from harbor.core.names import standalone
-        code = standalone((LIB / ("managed_config.py" if action == "config" else "remote_files.py")).read_text()).rstrip("\n")
+        code = standalone((LIB / {"config": "managed_config.py", "sqlite": "sqlite_editor.py"}.get(action, "remote_files.py")).read_text()).rstrip("\n")
         result = settings.remote_exec(system, environment, f"env {assignments(**values)} python3 -c {shlex.quote(code)}", check=False)
     else:
         raise Stop(f"Unknown remote action: {action}")

@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.71] - Unreleased
+
+### Added
+- A SQLite editor. Files opens a SQLite database (`.db`, `.sqlite`, `.sqlite3`) in it, and so does Open… on the Database row of a site or an environment that runs on SQLite, here and on other Linux servers. It shows the tables' rows, to search, sort, add, edit and delete; their structure, to change columns and indexes, and to create, rename and drop tables, with the SQL shown before it runs; and it runs SQL of your own. A locked site's database can only be read.
+- Custom DB on a site's card: its own SQLite databases, each with Open…: those that lie beside the one it runs on (in its folder, `umbraco/Data`, `App_Data` or `Data`) and that its code opens itself. New database… there makes an empty one, for .NET, Umbraco and Python sites, where a publish leaves it alone, and opens it for its first table; Delete… removes one, its name typed first; Copy to SQL Server… puts its tables and rows in a new database on Microsoft SQL Server or PostgreSQL, with a login of its own if you give one, and shows the connection string for the site's code; the file and the site stay as they are. A publish from your machine to a Python site leaves the databases in its `data` folder alone.
+- Convert… on the Database row of an environment on another Linux server too, where Harbor runs there. It was only in Settings, Convert DB.
+
+### Changed
+- The table designer is smaller, and its Review SQL step smaller still, for SQL Server and SQLite alike.
+
 ## [1.6.70] - 2026-12-30
 
 ### Added

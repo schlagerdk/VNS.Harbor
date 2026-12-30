@@ -63,7 +63,7 @@ class HarborApiAiTests(unittest.TestCase):
 				   "os": os, "g": g, "request": request, "jsonify": jsonify, "access": access, "cfg": self.cfg, "System": lambda: self.system,
 				   "error": lambda message, status=400: (jsonify(error=message), status), "audit": lambda message: None, "ADMIN_SITE": "admin.example.com",
 				   "re": re, "Path": Path, "abort": refuse, "rel": lambda full: os.path.relpath(full, self.web), "MAX_EDIT_BYTES": 2000,
-				   "editable_file": remote_files.editable_file, "contains_editable_files": remote_files.contains_editable_files,
+				   "editable_file": remote_files.editable_file, "contains_editable_files": remote_files.contains_editable_files, "sqlite_file": remote_files.sqlite_file,
 				   "USER_HIDDEN_FOLDERS": ("scripts", ".vns-publish"), "USER_HIDDEN_FILES": ("vns-harbor.json", ".harbor-published"),
 				   "api_ai_image": chat, "WEB_ROOT": str(self.web), "managed_by": lambda site: self.managed, "site_lock": lambda site: self.locked, "env_lock": lambda site, env: None,
 				   "history_folders": lambda site: {"main": f"{self.web}/{SITE}", "staging": f"{self.web}/{SITE}/_staging"},

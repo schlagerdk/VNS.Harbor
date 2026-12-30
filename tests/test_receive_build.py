@@ -312,6 +312,18 @@ class ReceiveBuildTests(unittest.TestCase):
         self.assertEqual(main(["site", "receive-build", "shop.dk"], system), 0, system.said)
         self.assertEqual((site / "app/app.py").read_text(), "v2")
 
+    def test_a_python_sites_own_databases_stay(self):
+        """New database… puts one in the app's data folder, which no build has"""
+        site = self.root / "var/www/shop.dk"
+        for name in ("app/app.py", "app/data/orders.db", "app/data/orders.db-wal", "app/data/old.json", "venv/bin/pip"):
+            (site / name).parent.mkdir(parents=True, exist_ok=True)
+            (site / name).write_text("v1")
+        self.build({"app.py": "v2"})
+        system = self.system()
+        self.assertEqual(main(["site", "receive-build", "shop.dk", "--keep", "none"], system), 0, system.said)
+        self.assertEqual((site / "app/app.py").read_text(), "v2")
+        self.assertEqual(sorted(path.name for path in (site / "app/data").iterdir()), ["orders.db", "orders.db-wal"])
+
     def test_an_html_site_gets_its_files_and_keeps_its_scripts_root(self):
         site = self.root / "var/www/shop.dk"
         (site / "scripts").mkdir(parents=True)

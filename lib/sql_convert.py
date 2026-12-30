@@ -243,8 +243,15 @@ def _guess_bool(declared, name, default, samples):
 	return bool(values) and sum(1 for value in values if value in ("0", "1", "true", "false")) / len(values) >= 0.95
 
 
-def read_sqlite(connection, log=None):
-	"""The tables of a SQLite database, with each column's kind"""
+def _numbers_itself(connection, name, key, create):
+	"""Whether SQLite numbers the table's INTEGER key: not WITHOUT ROWID. One that is also a foreign key has its parent's"""
+	return (not re.search(r"\bWITHOUT\s+ROWID\b", create, re.IGNORECASE)
+	        and all(row[3].lower() != key.lower() for row in connection.execute(f"PRAGMA foreign_key_list({sqlite_identifier(name)})")))
+
+
+def read_sqlite(connection, log=None, numbered=False):
+	"""The tables of a SQLite database, with each column's kind. numbered: a single INTEGER PRIMARY KEY is numbered by the
+	server without AUTOINCREMENT too, as SQLite numbers it: for a database of a site's own, not Umbraco's"""
 	tables = []
 	for name in _sqlite_tables(connection):
 		quoted = sqlite_identifier(name)
@@ -259,7 +266,8 @@ def read_sqlite(connection, log=None):
 		# umbracoContentVersion's id, umbracoLock its lock's): on SQL Server an IDENTITY there refuses the site's inserts
 		create = (connection.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() or [""])[0] or ""
 		identity = primary[0] if (len(primary) == 1 and declared_types[primary[0]] == "INTEGER"
-		                          and re.search(r"\bAUTOINCREMENT\b", create, re.IGNORECASE)) else None
+		                          and (re.search(r"\bAUTOINCREMENT\b", create, re.IGNORECASE)
+		                               or numbered and _numbers_itself(connection, name, primary[0], create))) else None
 		columns = []
 		for _cid, column_name, declared, notnull, default, _pk in info:
 			declared = str(declared or "").strip().upper()
@@ -1212,8 +1220,9 @@ def _problems(log, problems):
 		say(log, f"{table}.{name}: {count} value(s) could not be read as the column's type and were left empty")
 
 
-def from_sqlite(path, engine, settings, database, log=None, umbraco=False):
-	"""A site's SQLite database into an empty database on a server (mssql or postgres). Returns the tables and rows"""
+def from_sqlite(path, engine, settings, database, log=None, umbraco=False, numbered=False):
+	"""A site's SQLite database into an empty database on a server (mssql or postgres). Returns the tables and rows.
+	numbered: as in read_sqlite"""
 	if engine not in ("mssql", "postgres"):
 		raise ValueError("Convert to Microsoft SQL Server or PostgreSQL")
 	if umbraco and engine == "postgres":
@@ -1225,7 +1234,7 @@ def from_sqlite(path, engine, settings, database, log=None, umbraco=False):
 		copy = snapshot(path, folder)
 		with sqlite3.connect(copy) as connection:
 			say(log, "Read the tables")
-			tables = read_sqlite(connection, log)
+			tables = read_sqlite(connection, log, numbered)
 			script = Path(folder) / "convert.sql"
 			say(log, f"Write {len(tables)} tables as {'Microsoft SQL Server' if engine == 'mssql' else 'PostgreSQL'}")
 			with script.open("w", encoding="utf-8", newline="\n") as stream:

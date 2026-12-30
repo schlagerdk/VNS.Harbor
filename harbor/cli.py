@@ -104,6 +104,11 @@ def _convert_database(args, system):
     convert_database(system, args.database, args.to, args.name, args.login or "", args.id or "", args.by or "")
 
 
+def _copy_sqlite(args, system):
+    from harbor.sites.convert import copy_sqlite
+    copy_sqlite(system, args.path, args.name, args.login, args.site or "", target())
+
+
 def _convert_side(args, system):
     from harbor.sites.convert import convert_side
     convert_side(system, args.action, args.path, args.database or "", args.connection or "", args.engine or "", args.port or "", args.login or "")
@@ -1328,6 +1333,13 @@ def parser():
     command.add_argument("--id", help="the conversion's id, which its zip is kept by")
     command.add_argument("--by", help="who asked for it, shown with its zip")
     command.set_defaults(handler=_convert_database)
+    command = site.add_parser("copy-sqlite", help="a SQLite file of a site's own copied into a new database on Microsoft SQL Server or PostgreSQL "
+                                                  "(the server in VNS_CONVERT_CONNECTION, the new login's password in VNS_CONVERT_LOGIN_PASSWORD); the file is left as it is")
+    command.add_argument("path", help="the file; with --site its path in the environment's folder")
+    command.add_argument("--name", required=True, help="the new database's name")
+    command.add_argument("--login", default="", help="its own login (without one the database alone is made)")
+    command.add_argument("--site", help="the site whose environment on another server has it (VNS_TARGET: which)")
+    command.set_defaults(handler=_copy_sqlite)
     command = site.add_parser("convert-side", help="(run by Harbor Master) one side of a conversion between servers: read a database here into "
                                                    "SQLite, or load the SQLite file into a new database here")
     command.add_argument("action", choices=("read", "load"))

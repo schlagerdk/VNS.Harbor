@@ -304,6 +304,44 @@ class SqlConvertTests(unittest.TestCase):
 		self.assertEqual(argv[2:], ["site", "convert-database", "shop", "--to", "server", "--name", "shop"])
 		self.assertNotIn("VNS_CONVERT_LOGIN_PASSWORD", env)
 
+	def test_a_sites_own_sqlite_database_to_a_server(self):
+		import os
+		import tempfile
+		with tempfile.TemporaryDirectory() as folder:
+			web = os.path.realpath(folder)
+			os.makedirs(web + "/shop.com/_publish/App_Data")
+			for name in ("shop.com/_publish/App_Data/orders.db", "other.db"):
+				Path(web, name).touch()
+			tree = ast.parse(APP.read_text())
+			nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in ("sqlite_copy_command", "refuse_locked")
+			         or isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "CONVERT_NAME"]
+			ns = {"re": re, "os": os, "json": json, "abort": flask.abort, "HARBOR_COMMAND": "/harbor", "WEB_ROOT": web, "ADMIN_SITE": "admin", "site_dirs": lambda: ["shop.com"],
+			      "convert_settings": lambda identifier: {"id": "c", "name": "SQL", "host": "localhost", "password": "server secret"} if identifier == "c" else None,
+			      "refuse_closed": lambda *args: None, "target_arg": lambda site, data: data["target"], "remote_site": lambda site, target: None, "is_admin": lambda: True,
+			      "file_env": lambda full: ("shop.com", "main") if full.startswith(web + "/shop.com") else (None, None), "site_lock": lambda name: {"by": "x"}}
+			exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), ns)
+			command = ns["sqlite_copy_command"]
+			data = {"kind": "sqlite_copy", "site": "shop.com", "root": "shop.com/_publish", "path": "App_Data/orders.db", "connection": "c", "database": "orders", "login": "orders", "password": "long enough"}
+			title, argv, env = command(data)
+			self.assertEqual(title, "Copy orders.db to SQL")
+			self.assertEqual(argv[2:], ["site", "copy-sqlite", "--name", "orders", "--login", "orders", "--", web + "/shop.com/_publish/App_Data/orders.db"])
+			self.assertNotIn("long enough", " ".join(argv))
+			self.assertNotIn("server secret", " ".join(argv))
+			self.assertEqual(env["VNS_CONVERT_LOGIN_PASSWORD"], "long enough")
+			# On another server: its path there, read over the environment's SSH
+			argv = command({**data, "target": "prod"})[1]
+			self.assertEqual(argv[:2] + argv[4:8], ["/usr/bin/env", "VNS_TARGET=prod", "site", "copy-sqlite", "--site", "shop.com"])
+			self.assertEqual(argv[-1], "App_Data/orders.db")
+			for change in ({"path": "../../other.db"}, {"root": ".."}, {"site": "other"}, {"connection": "x"}, {"database": "a b"}, {"password": "short"}, {"password": ""}, {"login": ""}):
+				with self.subTest(change), flask.Flask(__name__).app_context(), self.assertRaises(BadRequest):
+					command({**data, **change})
+			# The login is optional: it can be added later
+			argv, env = command({**data, "login": "", "password": ""})[1:]
+			self.assertNotIn("--login", argv)
+			self.assertEqual(env["VNS_CONVERT_LOGIN_PASSWORD"], "")
+			# It only reads the site: a locked one's too
+			self.assertIsNone(ns["refuse_locked"](data))
+
 	def test_delete_has_no_ellipsis_anywhere(self):
 		import re as pattern
 		text = (ROOT / "admin/static/app.js").read_text() + (ROOT / "admin/templates/index.html").read_text()

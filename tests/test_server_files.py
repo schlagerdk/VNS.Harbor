@@ -53,6 +53,14 @@ class ServerFilesTests(unittest.TestCase):
 		self.assertIn("-p 2222", system.commands[-1])
 		self.assertIn("deploy@10.0.0.7 sudo -n env SERVER_ROOT=1", system.commands[-1])
 
+	def test_a_sqlite_file_there_by_its_own_program(self):
+		system = RecordingSystem(root=self.root, answers={"ssh": '{"tables": []}'})
+		with contextlib.redirect_stdout(io.StringIO()):
+			server_files.files(system, "web", json.dumps({"action": "sqlite", "op": "open", "path": "opt/app/data.db"}))
+		self.assertIn("SERVER_ROOT=1 python3 -c", system.commands[-1])
+		self.assertIn("foreign_key_check", system.commands[-1])
+		self.assertEqual(json.loads(system.inputs[-1])["op"], "open")
+
 	def test_a_windows_server_its_share(self):
 		system, _ = self.files("iis", {"python3": '{"path": "", "items": [], "windows": true}'})
 		self.assertTrue(any("windows_files.py :smb:sites" in line for line in system.commands), system.commands)

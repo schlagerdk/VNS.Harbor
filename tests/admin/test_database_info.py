@@ -153,6 +153,14 @@ with patch.dict(os.environ, {"SITE":"prod.test", "UNIT":"prod.test", "DATABASE_C
             with self.subTest(connection=connection):
                 self.settings(connection, provider)
                 self.assertEqual(database.database_details(self.root)["database_name"], expected)
+        # The file it runs on, for the editor: only one that is there, in the site's folder
+        self.settings("Data Source=|DataDirectory|/Umbraco.sqlite.db", "Microsoft.Data.Sqlite")
+        self.assertNotIn("database_file", database.database_details(self.root))
+        (self.root / "umbraco/Data").mkdir(parents=True)
+        (self.root / "umbraco/Data/Umbraco.sqlite.db").touch()
+        self.assertEqual(database.database_details(self.root)["database_file"], "umbraco/Data/Umbraco.sqlite.db")
+        self.settings("Data Source=../outside.db", "Microsoft.Data.Sqlite")
+        self.assertNotIn("database_file", database.database_details(self.root))
         self.settings("Server=example;User ID=Example", "Microsoft.Data.SqlClient")
         self.assertEqual(database.database_details(self.root), {
             "database": "MS SQL", "database_name": "", "database_server": "example"})
@@ -177,6 +185,30 @@ with patch.dict(os.environ, {"SITE":"prod.test", "UNIT":"prod.test", "DATABASE_C
         self.assertEqual(database.database_details(self.root, variables={
             "ConnectionStrings__umbracoDbDSN": "Server=override;Database=OverrideApp",
         })["database_name"], "OverrideApp")
+
+    def test_own_sqlite_files(self):
+        self.settings("Data Source=|DataDirectory|/Umbraco.sqlite.db", "Microsoft.Data.Sqlite")
+        data = self.root / "umbraco/Data"
+        (data / "TEMP").mkdir(parents=True)
+        real = b"SQLite format 3\0" + bytes(84)
+        for name in ("Umbraco.sqlite.db", "Orders.db", "TEMP/cache.db"):
+            (data / name).write_bytes(real)
+        (data / "Orders.db-wal").write_bytes(real)
+        (data / "thumbs.db").write_bytes(b"something else")
+        (data / "link.db").symlink_to(data / "Orders.db")
+        details = database.database_details(self.root)
+        self.assertEqual(details["database_file"], "umbraco/Data/Umbraco.sqlite.db")
+        self.assertEqual(details["database_files"], ["umbraco/Data/Orders.db"])
+        # Moved to a server: the file it ran on is not one of its own
+        self.settings("Server=example;Database=app")
+        self.assertEqual(database.database_details(self.root)["database_files"], ["umbraco/Data/Orders.db"])
+        # Two connections to SQLite: which is its main one is not guessed, each can be opened
+        (self.root / "appsettings.json").write_text(json.dumps({"ConnectionStrings": {
+            "umbracoDbDSN": "Data Source=|DataDirectory|/Umbraco.sqlite.db", "umbracoDbDSN_ProviderName": "Microsoft.Data.Sqlite",
+            "orders": "Data Source=|DataDirectory|/Orders.db"}}))
+        details = database.database_details(self.root)
+        self.assertNotIn("database_file", details)
+        self.assertEqual(details["database_files"], ["umbraco/Data/Orders.db", "umbraco/Data/Umbraco.sqlite.db"])
 
     def test_detail_datasource_row_and_no_overview_badge(self):
         source = (ROOT_DIR / "admin/static/app.js").read_text()
@@ -203,6 +235,8 @@ const el = (tag, properties, ...children) => ({tag, ...properties, children, dat
 const openLink = (text, url) => ({tag: "a", textContent: text, href: url});
 const aliasLabels = (env) => env?.display_aliases || env?.aliases || [];
 const scheme = "https";
+const missing = false, envLocked = null, envKeyOf = () => "prod";
+let can = () => false;
 const env = {aliases: ["www.example.com", "shop.example.com"]};
 const meta = {children: [], append(...items) {this.children.push(...items);}};
 ALIASES
@@ -241,7 +275,7 @@ for (const kind of ["csharp", "umbraco", "python", "html"]) {
 {
     // An administrator's: Convert… at the right of its database, to Convert DB filtered to the site
     currentUser.admin = true;
-    const missing = false, envLocked = null, run = (action) => action(), busyClick = (button, work) => work(), openConvertFor = (site, env) => site.name + " " + env.database;
+    const run = (action) => action(), busyClick = (button, work) => work(), openConvertFor = (site, env) => site.name + " " + env.database;
     const svgIcon = (name) => "icon:" + name, toneFor = (label, tone) => tone;
     const site = {kind: "umbraco", name: "shop.example.com"}, env = {database: "SQLite", database_name: "|DataDirectory|/Umbraco.sqlite.db"};
     const meta = {children: [], append(...items) {this.children.push(...items);}};
@@ -252,6 +286,75 @@ for (const kind of ["csharp", "umbraco", "python", "html"]) {
     assert.equal(convert.onclick(), "shop.example.com SQLite");
     // Busy while its databases are read: a spinner in its icon's place
     assert.ok(/busyClick\(convert, /.test(convert.onclick.toString()));
+    // On another Linux server where Harbor runs there too, which converts it; not where it does not, nor on Windows
+    for (const [mode, harbor, count] of [["remote", true, 2], ["remote", false, 1], ["windows", true, 1]]) {
+        Object.assign(env, {mode, harbor});
+        meta.children.length = 0;
+        ROW
+        assert.equal(meta.children[3].children.length, count, mode + " " + harbor);
+    }
+    // Its SQLite file is opened in the editor by those with Files on it, before Convert…, also on a server without Harbor
+    const sqliteOpen = (site, env, path) => "open " + path, sqliteNew = () => "new", sqliteDelete = (site, env, path) => "delete " + path, sqliteCopy = (site, env, path) => "copy " + path;
+    can = () => true;
+    Object.assign(env, {mode: "remote", harbor: false, database_file: "umbraco/Data/Umbraco.sqlite.db"});
+    meta.children.length = 0;
+    ROW
+    assert.equal(meta.children[3].children[1], "open umbraco/Data/Umbraco.sqlite.db");
+    // Named by its path, as the site's own files under it are, not by |DataDirectory|
+    assert.equal(meta.children[3].children[0].textContent, "umbraco/Data/Umbraco.sqlite.db");
+    assert.equal(meta.children[3].children[0].title, "|DataDirectory|/Umbraco.sqlite.db in its connection string");
+    // Its own SQLite files each on a row of their own, with Open… and no Convert…, also where the site has no connection
+    env.database_files = ["umbraco/Data/Orders.db", "Stock.db"];
+    for (const database of ["SQLite", ""]) {
+        env.database = database;
+        meta.children.length = 0;
+        ROW
+        const rows = meta.children.slice(database ? 4 : 0);
+        assert.deepEqual(rows.filter((item) => item.tag === "dt").map((item) => item.textContent), ["Custom DB", "", ""]);
+        // New database… under them
+        assert.deepEqual(rows.filter((item) => item.tag === "dd").map((item) => [item.children[0].textContent, ...item.children.slice(1)]),
+            [["umbraco/Data/Orders.db", "delete umbraco/Data/Orders.db", "copy umbraco/Data/Orders.db", "open umbraco/Data/Orders.db"],
+                ["Stock.db", "delete Stock.db", "copy Stock.db", "open Stock.db"], [undefined]]);
+    }
+    env.database = "";
+    // Only read on a locked site (a copy leaves it as it is); Umbraco's own is never deleted there
+    site.locked = {by: "admin"};
+    meta.children.length = 0;
+    ROW
+    assert.deepEqual(meta.children[1].children.slice(1), ["copy umbraco/Data/Orders.db", "open umbraco/Data/Orders.db"]);
+    // Copy to SQL Server… is an administrator's
+    currentUser.admin = false;
+    meta.children.length = 0;
+    ROW
+    assert.deepEqual(meta.children[1].children.slice(1), ["open umbraco/Data/Orders.db"]);
+    currentUser.admin = true;
+    delete site.locked;
+    env.database_files = ["umbraco/Data/Umbraco.sqlite.db"];
+    meta.children.length = 0;
+    ROW
+    assert.deepEqual(meta.children[1].children.slice(1), ["copy umbraco/Data/Umbraco.sqlite.db", "open umbraco/Data/Umbraco.sqlite.db"]);
+    // With none, New database… alone; not on a static site, a locked one, one on Windows, or one managed from elsewhere
+    Object.assign(env, {database: "", database_files: undefined});
+    for (const [changes, count] of [[{}, 2], [{kind: "python"}, 2], [{kind: "html"}, 0], [{locked: {by: "admin"}}, 0], [{managed_by: "x"}, 0], [{admin: true}, 0]]) {
+        const before = {...site};
+        Object.assign(site, changes);
+        meta.children.length = 0;
+        ROW
+        assert.equal(meta.children.length, count, JSON.stringify(changes));
+        if (count) assert.deepEqual(meta.children[1].children, ["new"]);
+        for (const key of Object.keys(changes)) delete site[key];
+        Object.assign(site, before);
+    }
+    env.mode = "windows";
+    meta.children.length = 0;
+    ROW
+    assert.equal(meta.children.length, 0);
+    Object.assign(env, {mode: "remote", database: "SQLite"});
+    can = () => false;
+    meta.children.length = 0;
+    ROW
+    assert.equal(meta.children[3].children.length, 1);
+    Object.assign(env, {mode: "local", database_file: ""});
     // Not on a locked site, where Convert DB says Locked
     site.locked = {by: "admin"};
     meta.children.length = 0;

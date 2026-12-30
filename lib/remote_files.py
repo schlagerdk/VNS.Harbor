@@ -38,6 +38,24 @@ def editable_file(path, size):
 PREVIEWABLE = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".pdf")
 
 
+# What a SQLite file is named (.bak: one set aside by a conversion): only these are looked into for it
+SQLITE_NAMES = (".db", ".db3", ".sqlite", ".sqlite3", ".bak")
+
+
+def sqlite_file(path):
+    """Whether a file is a SQLite database, opened in the admin's editor (lib/sqlite_editor.py): by its name and what it
+    starts with. An empty one is a database with nothing in it yet (not an empty .bak)"""
+    ending = os.path.splitext(path)[1].lower()
+    if ending not in SQLITE_NAMES or os.path.islink(path) or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as stream:
+            start = stream.read(16)
+    except OSError:
+        return False
+    return start == b"SQLite format 3\0" or not start and ending != ".bak"
+
+
 def contains_editable_files(path):
     pending = [path]
     while pending:
@@ -50,7 +68,8 @@ def contains_editable_files(path):
                     pending.append(Path(entry.path))
                 elif entry.is_file(follow_symlinks=False) and (
                         os.path.splitext(entry.name)[1].lower() in PREVIEWABLE
-                        or editable_file(Path(entry.path), entry.stat(follow_symlinks=False).st_size)):
+                        or editable_file(Path(entry.path), entry.stat(follow_symlinks=False).st_size)
+                        or sqlite_file(entry.path)):
                     return True
     return False
 
@@ -80,7 +99,7 @@ def handle(root, data, server=False):
                 is_dir, editable, has_editable_files = False, False, False
             items.append({"name": entry.name, "dir": is_dir, "size": 0 if is_dir else info.st_size,
                           "modified": int(info.st_mtime), "editable": editable,
-                          "has_editable_files": has_editable_files,
+                          "has_editable_files": has_editable_files, "sqlite": not is_dir and sqlite_file(str(entry)),
                           **file_metadata(info)})
         # A server's path as its own Files say it: from /, without a / first
         shown = os.path.normpath("/" + relative).strip("/") if server else relative
