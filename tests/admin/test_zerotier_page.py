@@ -152,6 +152,28 @@ refuse = true; await leaveZerotier(me, accounts, { id: "n1" }); console.log(JSON
 		self.assertEqual(said, [True, "DELETE /own/networks/n1", removed, "ok", "drawn", False, "DELETE /own/networks/n2", "ok", "drawn",
 			False, "DELETE /own/networks/n1", "ok", "drawn", ["n1"], removed, "ok", True, "DELETE /own/networks/n1", removed, "error", "drawn"])
 
+	def test_a_route_is_edited_in_its_place(self):
+		"""One could only be removed and added again"""
+		start = SOURCE.index("	const askRoute = ")
+		script = """let asked, sent; const network = { routes: [{ target: "a", via: "1", here: true }, { target: "b", via: "2" }] }, name = "x", here = true, status = {};
+const routes = [{ target: "a", via: "here" }, { target: "b", via: "2" }], change = (json) => { sent = json.routes; }, askServerTool = (tool, options) => { asked = options; };
+""" + SOURCE[start:SOURCE.index("\n\t} });", start) + 6] + """
+const out = [], form = (value) => ({ querySelector: () => ({ value }) }), values = { zt_target: { value: " c " }, zt_via: { value: "9" } };
+askRoute(0); out.push(asked.route.target); asked.submit(values, form("member")); out.push(sent);
+askRoute(); out.push(asked.route || null); asked.submit(values, form("here")); out.push(sent); console.log(JSON.stringify(out));"""
+		said = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		one, two, new = {"target": "a", "via": "here"}, {"target": "b", "via": "2"}, {"target": "c", "via": "here"}
+		self.assertEqual(said, ["a", [{"target": "c", "via": "9"}, two], None, [one, two, new]])
+
+	def test_the_server_is_not_removed_from_its_own_network(self):
+		start = SOURCE.index("function zerotierMembers(")
+		script = """const ZT_COLUMNS = [], el = () => "", zerotierMac = el, vpnSeen = el, vpnVersion = el, vpnSystem = el, vpnTable = (columns, rows) => rows, vpnIcon = (icon) => icon, tonedButton = (text) => text;
+""" + SOURCE[start:SOURCE.index("\n}\n", start) + 3] + """
+const member = { id: "1", addresses: [], authorized: true };
+console.log(JSON.stringify(zerotierMembers([{ ...member, here: true }, member], "n", "x", { edit: () => {} }).map((row) => row.buttons)));"""
+		said = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		self.assertEqual(said, [["pencil"], ["ban", "pencil", "trash"]])
+
 	def test_every_route_asks_for_an_administrator(self):
 		routes = re.findall(r'@app\.route\("/api/(?:server/)?zerotier[^\n]*\n(def \w+\(.*?)\n\n\n', APP, re.S)
 		self.assertEqual(len(routes), 15)

@@ -5514,7 +5514,10 @@ dialog.newsite.server-action-dialog.small { width: min(420px, 94vw); min-width: 
 .server-action-dialog.small .ns-icon .ico { width: 18px; height: 18px; }
 .server-action-dialog.small .ns-head h2 { font-size: 16px; }
 .server-action-dialog.small .ns-head p { font-size: 12.5px; }
-.vpn-adds { display: flex; gap: 8px; }
+.vpn-adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.vpn-adds > .access-add { flex: 1 1 160px; width: auto; }
+/* A network's routes, under its members */
+.vpn-routes > .access-lines { margin: 0; }
 .vpn-choice { align-self: start; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .vpn-list .access-line-actions { align-items: center; }
 .vpn-list .access-line-actions > button:not(.icon-action) { padding: 5px 11px; font-size: 12.5px; }

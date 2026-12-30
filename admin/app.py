@@ -10577,8 +10577,11 @@ def api_zerotier_create():
 def api_zerotier_network(network):
     if request.method == "DELETE":
         return zerotier_do(lambda zerotier, system: zerotier.delete(system, network), f"Deleted the ZeroTier network {network}")
-    name = (request.get_json(silent=True) or {}).get("name")
-    return zerotier_do(lambda zerotier, system: zerotier.rename(system, network, name), f"Renamed the ZeroTier network {network}")
+    data = request.get_json(silent=True)
+    values = {key: data[key] for key in ("name", "subnet", "pool", "routes", "dns", "broadcast") if key in data} if isinstance(data, dict) else {}
+    if not isinstance(values.get("pool") or {}, dict) or not isinstance(values.get("broadcast", True), bool):
+        abort(400, "Give the first and the last address, and broadcast on or off")
+    return zerotier_do(lambda zerotier, system: zerotier.change(system, network, values), f"Changed the ZeroTier network {network}: {', '.join(values)}")
 
 
 def zerotier_member_values():
@@ -10597,7 +10600,12 @@ def api_zerotier_member(network, node):
     require_admin()
     if request.method == "DELETE":
         return zerotier_do(lambda zerotier, system: zerotier.remove_member(system, network, node), f"Removed {node} from the ZeroTier network {network}")
-    values, what = zerotier_member_values()
+    data = request.get_json(silent=True) or {}
+    addresses = data.get("addresses")
+    if addresses is not None and (not isinstance(addresses, list) or len(addresses) > 8):
+        abort(400, "Give its addresses as a list")
+    values, what = ({"authorized": None, "name": None}, "Changed") if data.get("authorized") is None and data.get("name") is None and addresses is not None else zerotier_member_values()
+    values["addresses"] = addresses
     return zerotier_do(lambda zerotier, system: zerotier.set_member(system, network, node, **values), f"{what} {node} in the ZeroTier network {network}")
 
 

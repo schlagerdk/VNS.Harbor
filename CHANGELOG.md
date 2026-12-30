@@ -2,6 +2,20 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.72] - Unreleased
+
+### Added
+- ZeroTier, a network server's own networks: routes to other networks, through this server or another member, added, edited and removed. For one through this server Harbor sets up the forwarding too, kept after a restart and removed with the last such route.
+- Choose each member's address there, from the start or later.
+- Edit a network there: its address range (each member keeps its number: .26 stays .26), which addresses are given out, DNS and broadcast. Only its name could be changed.
+
+### Changed
+- A network made on a network server has the server itself in it, with the first address (.1). One made before gets it with Add this server.
+- A network server's networks are shown on its page at once, and it is no longer offered to join others. Those it has joined already are still shown, to leave.
+
+### Fixed
+- A ZeroTier member reached through ZeroTier's relays was shown as offline. It is online, with Relayed as its address, and its version is shown.
+
 ## [1.6.71] - 2026-12-30
 
 ### Added

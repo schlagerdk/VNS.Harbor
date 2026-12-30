@@ -8,7 +8,11 @@ with Harbor (templates/apt/zerotier.asc), so an install trusts nothing fetched a
 
 A network says which addresses and routes its members take. One with a route to this server's own network could cut the
 server off, so a network joined here is given nothing until it has been looked at (settle): then the addresses of the
-network itself, and its routes to other networks only when they were asked for."""
+network itself, and its routes to other networks only when they were asked for.
+
+A controller only says who is in a network and with which address: it is not in it itself. So a network made here is
+joined by its own server too, with the range's first address. A route through this server does nothing unless the server
+passes the traffic on: that is set up with the route and gone with the last of them (sync_forwards)."""
 import ipaddress
 import json
 import os
@@ -36,6 +40,14 @@ SERVER_VERSION = "1.14.2"
 CLIENT_SUITES = {"resolute": "resolute", "noble": "noble", "jammy": "jammy"}
 SERVER_SUITES = {"resolute": "noble", "noble": "noble", "jammy": "jammy"}
 ROLES = ("client", "server")
+# Traffic passed on for the routes that go through this server: the rules, what loads them at boot, and the kernel's switch
+RULES = "/etc/harbor/zerotier-routes.nft"
+RULES_UNIT = "harbor-zerotier-routes.service"
+FORWARD_SYSCTL = "/etc/sysctl.d/91-harbor-zerotier.conf"
+FORWARDING = "/proc/sys/net/ipv4/ip_forward"
+# In a route, in place of an address: through this server, whichever address it has
+HERE = "here"
+DOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
 NETWORK_ID = re.compile(r"[0-9a-f]{16}")
 NODE_ID = re.compile(r"[0-9a-f]{10}")
 
@@ -160,7 +172,9 @@ def meets(one, other):
 def wanted(network, choice, own):
 	"""(the networks to take addresses and routes in, why not): the network's own addresses, and with "all" its routes to
 	other networks too. Nothing that is this server's own network already"""
-	routes = [(network_of(route.get("target")), bool(route.get("via"))) for route in network.get("routes") or []]
+	# A route through this server itself is for the other members: it is there already
+	mine = {str(address).split("/")[0] for address in network.get("assignedAddresses") or []}
+	routes = [(network_of(route.get("target")), bool(route.get("via"))) for route in network.get("routes") or [] if route.get("via") not in mine]
 	direct = {target for target, via in routes if target and not via}
 	direct |= {net for net in (network_of(address) for address in network.get("assignedAddresses") or []) if net}
 	for target in sorted(direct, key=str):
@@ -197,9 +211,13 @@ def settle(system):
 		return []
 	own = own_networks(system)
 	joined = {network["id"]: network for network in call(system, "GET", "/network") or []}
+	ranges = {network["id"]: own_range(network) for network in hosted(system)}
 	ready = []
 	for nwid in state["pending"]:
 		if joined.get(nwid, {}).get("status") != "OK":
+			continue
+		# A network run here whose range was just changed: not looked at before the service has the new one
+		if ranges.get(nwid) and ranges[nwid] not in [route.get("target") for route in joined[nwid].get("routes") or []]:
 			continue
 		allowed, conflict = wanted(joined[nwid], state["routes"].get(nwid, "own"), own)
 		if allowed and not conflict:
@@ -208,6 +226,7 @@ def settle(system):
 	if ready:
 		# The service reads the list of networks allowed only as it starts: its API knows on and off alone
 		system.run("systemctl", "restart", PACKAGE, capture=True)
+		wait_until_up(system)
 	gone = [nwid for nwid in state["pending"] if nwid not in joined]
 	if ready or gone:
 		state["pending"] = [nwid for nwid in state["pending"] if nwid not in ready and nwid not in gone]
@@ -229,25 +248,45 @@ def join(system, nwid, routes="own"):
 	write_settings(system, nwid, [])
 	call(system, "POST", f"/network/{nwid}", {"allowManaged": False, "allowGlobal": False, "allowDefault": False, "allowDNS": False})
 	me = (call(system, "GET", "/status") or {}).get("address", "")
-	if me and nwid.startswith(me) and call(system, "GET", f"/controller/network/{nwid}"):
-		# A network of this server's own lets it in by itself
+	network = call(system, "GET", f"/controller/network/{nwid}") if me and nwid.startswith(me) else None
+	if network:
+		# A network of this server's own lets it in by itself, with the first address free
 		from harbor.server.apache import own_name
-		call(system, "POST", f"/controller/network/{nwid}/member/{me}", {"authorized": True, "name": own_name(system).split(".")[0]})
+		values = {"authorized": True, "name": own_name(system).split(".")[0]}
+		subnet, members = own_range(network), members_of(system, nwid)
+		if subnet and not next((member.get("ipAssignments") for member in members if member_id(member) == me), None):
+			address = first_free(subnet, members)
+			values.update({"ipAssignments": [address]} if address else {})
+		call(system, "POST", f"/controller/network/{nwid}/member/{me}", values)
+	put_to_use(system, nwid)
+
+
+def put_to_use(system, nwid):
+	"""Waits a moment for the network to let this server in; settle takes it later when it does not"""
 	for _ in range(6):
 		system.sleep(1)
 		if any(network["id"] == nwid and network.get("status") == "OK" for network in call(system, "GET", "/network") or []):
 			settle(system)
-			break
+			if nwid not in load(system)["pending"]:
+				break
 
 
 def leave(system, nwid):
 	nwid = network_id(nwid)
+	me = (call(system, "GET", "/status") or {}).get("address", "")
+	network = call(system, "GET", f"/controller/network/{nwid}") if me and nwid.startswith(me) else None
+	if network and any(address_in(network, route.get("via"), me, system) for route in network.get("routes") or []):
+		raise Stop("The network has routes through this server: remove them first.")
 	call(system, "DELETE", f"/network/{nwid}")
 	(system.path(HOME) / "networks.d" / f"{nwid}.local.conf").unlink(missing_ok=True)
 	state = load(system)
 	state["routes"].pop(nwid, None)
 	state["pending"] = [item for item in state["pending"] if item != nwid]
 	save(system, state)
+	if network:
+		# Off its own list too: it would stand there as a member that never comes
+		call(system, "POST", f"/controller/network/{nwid}/member/{me}", {"authorized": False})
+		call(system, "DELETE", f"/controller/network/{nwid}/member/{me}")
 
 
 # ---- the networks this server runs
@@ -263,6 +302,29 @@ def host_network(system, nwid):
 	return found
 
 
+def member_id(member):
+	return member.get("id") or member.get("address") or ""
+
+
+def members_of(system, nwid):
+	return (call(system, "GET", f"/unstable/controller/network/{nwid}/member") or {}).get("data") or []
+
+
+def address_in(network, address, node, system):
+	"""Whether the address is the member's in this network"""
+	return bool(address) and any(member_id(member) == node and address in (member.get("ipAssignments") or []) for member in members_of(system, network["id"]))
+
+
+def own_range(network):
+	"""The range its members have their addresses in: the first IPv4 route that goes nowhere else"""
+	return next((route["target"] for route in network.get("routes") or [] if not route.get("via") and ":" not in route["target"]), "")
+
+
+def first_free(subnet, members):
+	taken = {address for member in members for address in member.get("ipAssignments") or []}
+	return next((str(address) for address in ipaddress.IPv4Network(subnet).hosts() if str(address) not in taken), "")
+
+
 def private_subnet(value):
 	try:
 		subnet = ipaddress.IPv4Network(str(value or "").strip())
@@ -273,63 +335,325 @@ def private_subnet(value):
 	return subnet
 
 
-def create(system, name, subnet):
-	"""A network made here, private: each member is let in by hand. Its ID"""
-	name, subnet = clean_name(name), private_subnet(subnet)
-	if load(system)["role"] != "server":
-		raise Stop("This server is a client: set it up as a network server first.")
+def free_range(system, subnet, but=""):
+	"""Refused where this server, or another network it runs, has the range already"""
 	for net, card in own_networks(system):
 		if meets(net, subnet):
 			raise Stop(f"{subnet} is this server's own network ({card}) already: choose another range.")
 	for network in hosted(system):
-		if any(meets(target, subnet) for target in (network_of(route.get("target")) for route in network.get("routes") or []) if target):
+		if network["id"] != but and any(meets(target, subnet) for target in (network_of(route.get("target")) for route in network.get("routes") or []) if target):
 			raise Stop(f"{subnet} is used by the network {network.get('name') or network['id']} already: choose another range.")
+
+
+def pool_of(subnet):
+	return {"ipRangeStart": str(subnet[1]), "ipRangeEnd": str(subnet[-2])}
+
+
+def create(system, name, subnet):
+	"""A network made here, private: each member is let in by hand. This server is in it from the start. Its ID"""
+	name, subnet = clean_name(name), private_subnet(subnet)
+	if load(system)["role"] != "server":
+		raise Stop("This server is a client: set it up as a network server first.")
+	free_range(system, subnet)
 	me = call(system, "GET", "/status")["address"]
 	made = call(system, "POST", f"/controller/network/{me}______", {"name": name, "private": True, "v4AssignMode": {"zt": True},
-		"routes": [{"target": str(subnet), "via": None}], "ipAssignmentPools": [{"ipRangeStart": str(subnet[1]), "ipRangeEnd": str(subnet[-2])}]})
+		"routes": [{"target": str(subnet), "via": None}], "ipAssignmentPools": [pool_of(subnet)]})
 	if not made or not made.get("id"):
 		raise Stop("ZeroTier did not make the network: this version may have no controller.")
+	try:
+		join(system, made["id"])
+	except Stop as error:
+		raise Stop(f"The network is made, but this server is not in it: {error}") from None
 	return made["id"]
 
 
-def rename(system, nwid, name):
-	name = clean_name(name)
-	call(system, "POST", f"/controller/network/{host_network(system, nwid)['id']}", {"name": name})
+# ---- a network run here, changed
+def ipv4(value, what):
+	try:
+		return ipaddress.IPv4Address(str(value or "").strip())
+	except ValueError:
+		raise Stop(f"{what} is an address, such as 10.20.30.1.") from None
+
+
+def host_in(value, subnet, what):
+	"""An address a member can have in the range"""
+	address = ipv4(value, what)
+	if address not in subnet or address in (subnet[0], subnet[-1]):
+		raise Stop(f"{address} is not an address in {subnet}.")
+	return address
+
+
+def moved(address, old, new):
+	"""The address at the same place in another range; "" where that range is too small for it"""
+	place = int(ipaddress.IPv4Address(address)) - int(old[0])
+	return str(new[place]) if 0 < place < new.num_addresses - 1 else ""
+
+
+def clean_routes(routes, subnet, here):
+	"""Routes to other networks: [{target, via}], via an address in the range, or HERE for this server's"""
+	if not isinstance(routes, list) or len(routes) > 32 or not all(isinstance(route, dict) for route in routes):
+		raise Stop("Give the routes as a list of at most 32.")
+	found = []
+	for route in routes:
+		try:
+			target = ipaddress.IPv4Network(str(route.get("target") or "").strip())
+		except ValueError:
+			raise Stop("Give the network behind the route as an address range, such as 192.168.1.0/24.") from None
+		if target.prefixlen and target.overlaps(subnet):
+			raise Stop(f"{target} is the network's own range: a route goes to another network.")
+		if route.get("via") == HERE and not here:
+			raise Stop("This server is not in the network: add it first.")
+		via = here if route.get("via") == HERE else str(host_in(route.get("via"), subnet, "What the route goes through"))
+		if any(other["target"] == str(target) for other in found):
+			raise Stop(f"There is a route to {target} already.")
+		found.append({"target": str(target), "via": via})
+	return found
+
+
+def clean_dns(dns):
+	dns = dns if isinstance(dns, dict) else {}
+	servers, domain = dns.get("servers") or [], str(dns.get("domain") or "").strip().lower().rstrip(".")
+	if not isinstance(servers, list) or len(servers) > 4:
+		raise Stop("Give at most 4 DNS servers.")
+	servers = [str(ipv4(server, "A DNS server")) for server in servers]
+	if domain and not DOMAIN.fullmatch(domain):
+		raise Stop("Give the DNS domain as a name, such as example.com.")
+	# A client uses the servers for the domain's names alone
+	if bool(servers) != bool(domain):
+		raise Stop("DNS needs both a domain and a server: the members ask the server for that domain's names.")
+	return {"domain": domain, "servers": servers}
+
+
+def change(system, nwid, values):
+	"""A network run here given another name, range, pool ({start, end}, None for all of the range), routes, DNS or
+	broadcast; what is not named stays. In another range each member keeps its place: .26 is still .26"""
+	network = host_network(system, nwid)
+	nwid, sent, members = network["id"], {}, members_of(system, network["id"])
+	me = call(system, "GET", "/status")["address"]
+	if "name" in values:
+		sent["name"] = clean_name(values["name"])
+	old = network_of(own_range(network)) if own_range(network) else None
+	subnet = private_subnet(values["subnet"]) if values.get("subnet") else old
+	addresses = {}
+	if subnet != old:
+		free_range(system, subnet, but=nwid)
+		for member in members:
+			kept_ones = [address if not old or network_of(address).network_address not in old else moved(address, old, subnet) for address in member.get("ipAssignments") or []]
+			addresses[member_id(member)] = [address for address in kept_ones if address]
+	mine = next((addresses.get(me, member.get("ipAssignments") or []) for member in members if member_id(member) == me), [])
+	here = next((address for address in mine if subnet and ":" not in address and ipaddress.ip_address(address) in subnet), "")
+	routes = network.get("routes") or []
+	through = [route for route in routes if route.get("via") and ":" not in route["target"]]
+	if "routes" in values:
+		if not subnet:
+			raise Stop("Give the network an address range first.")
+		through = clean_routes(values["routes"], subnet, here)
+	elif subnet != old and old:
+		for route in through:
+			via = moved(route["via"], old, subnet) if ipaddress.ip_address(route["via"]) in old else route["via"]
+			if not via:
+				raise Stop(f"The route to {route['target']} goes through {route['via']}, which has no place in {subnet}: remove the route first.")
+			if network_of(route["target"]).prefixlen and network_of(route["target"]).overlaps(subnet):
+				raise Stop(f"The network has a route to {route['target']}: choose another range.")
+		through = [{"target": route["target"], "via": moved(route["via"], old, subnet) if ipaddress.ip_address(route["via"]) in old else route["via"]} for route in through]
+	if "routes" in values or subnet != old:
+		# What Harbor does not show, such as IPv6, stays as it is
+		others = [route for route in routes if ":" in route["target"] or not route.get("via") and route["target"] != str(old)]
+		sent["routes"] = [{"target": str(subnet), "via": None}, *others, *through]
+	if "pool" in values or subnet != old:
+		pools = [pool for pool in network.get("ipAssignmentPools") or [] if ":" in pool["ipRangeStart"]]
+		pool = values.get("pool")
+		if pool and not subnet:
+			raise Stop("Give the network an address range first.")
+		if pool:
+			start, end = (host_in(pool.get(key), subnet, "The first and the last address given out") for key in ("start", "end"))
+			if start > end:
+				raise Stop("The first address given out comes after the last.")
+			pools.append({"ipRangeStart": str(start), "ipRangeEnd": str(end)})
+		elif subnet:
+			pools.append(pool_of(subnet))
+		sent["ipAssignmentPools"] = pools
+	if subnet != old:
+		sent["v4AssignMode"] = {"zt": True}
+	if "dns" in values:
+		sent["dns"] = clean_dns(values["dns"])
+	if "broadcast" in values:
+		sent["enableBroadcast"] = bool(values["broadcast"])
+	if not sent:
+		raise Stop("Nothing to change.")
+	if here and any(route["via"] == here for route in through):
+		can_forward(system)
+	call(system, "POST", f"/controller/network/{nwid}", sent)
+	for node, kept_ones in addresses.items():
+		call(system, "POST", f"/controller/network/{nwid}/member/{node}", {"ipAssignments": kept_ones})
+	if subnet != old:
+		# The service takes only the ranges it was told to: this server's new address waits as a network just joined
+		state = load(system)
+		if nwid in state["routes"]:
+			state["pending"] = [*[item for item in state["pending"] if item != nwid], nwid]
+			save(system, state)
+			put_to_use(system, nwid)
+	sync_forwards(system)
+
+
+# ---- the routes through this server: its traffic passed on to the networks they go to
+def forwards(system):
+	"""[(a network's range, where its members go through this server)]"""
+	me, found = (call(system, "GET", "/status") or {}).get("address", ""), []
+	for network in hosted(system):
+		subnet, through = own_range(network), [route for route in network.get("routes") or [] if route.get("via") and ":" not in route["target"]]
+		mine = {address for member in members_of(system, network["id"]) if member_id(member) == me for address in member.get("ipAssignments") or []} if through else set()
+		found += [(subnet, route["target"]) for route in through if subnet and route["via"] in mine]
+	return sorted(found)
+
+
+def can_forward(system):
+	"""Refused where the server's firewall would stop the traffic: Harbor does not change another's rules"""
+	policy = system.run("iptables", "-S", "FORWARD", check=False, capture=True)
+	if policy.ok and "-P FORWARD DROP" in policy.stdout:
+		raise Stop("This server's firewall stops all traffic passed on (ufw and Docker set it so): a route through it would not work.")
+	if system.run("nft", "--version", check=False, capture=True).returncode == 127:
+		raise Stop("A route through this server needs nftables: apt install nftables.")
+
+
+def rules(pairs, guard):
+	"""What nft loads. The members are seen with this server's address, so nothing there needs a way back to them. guard:
+	forwarding is on for this alone, so nothing else goes in or out of ZeroTier's networks through the server"""
+	lines = ["# Routes of ZeroTier networks through this server: written by VNS Harbor, not to be edited", "table ip harbor_zerotier", "delete table ip harbor_zerotier", "table ip harbor_zerotier {",
+		"\tchain postrouting {", "\t\ttype nat hook postrouting priority srcnat; policy accept;",
+		*(f'\t\tip saddr {subnet} ip daddr {target} oifname != "zt*" masquerade' for subnet, target in pairs), "\t}"]
+	if guard:
+		lines += ["\tchain forward {", "\t\ttype filter hook forward priority filter; policy accept;", "\t\tct state established,related accept",
+			*(f'\t\tiifname "zt*" ip saddr {subnet} ip daddr {target} accept' for subnet, target in pairs), '\t\tiifname "zt*" drop', '\t\toifname "zt*" drop', "\t}"]
+	return "\n".join([*lines, "}", ""])
+
+
+def sync_forwards(system, pairs=None):
+	"""The rules as the routes are now: loaded, and kept for the next boot; all of it gone with the last route"""
+	pairs = forwards(system) if pairs is None else pairs
+	path, unit, switch = system.path(RULES), system.path("/etc/systemd/system") / RULES_UNIT, system.path(FORWARD_SYSCTL)
+	if not pairs:
+		if not path.exists():
+			return
+		# Something else on the server may have come to need forwarding since: left on where there are such cards
+		cards = system.output("ip", "-o", "link", check=False)
+		if switch.exists() and not re.search(r"(?m)^\d+: (docker|br-|virbr|podman|cni|lxc|lxdbr|wg)", cards):
+			system.run("sysctl", "-q", "-w", "net.ipv4.ip_forward=0", capture=True)
+		switch.unlink(missing_ok=True)
+		system.run("systemctl", "disable", RULES_UNIT, check=False, capture=True)
+		system.run("nft", "delete", "table", "ip", "harbor_zerotier", check=False, capture=True)
+		unit.unlink(missing_ok=True)
+		path.unlink()
+		system.run("systemctl", "daemon-reload", check=False, capture=True)
+		return
+	try:
+		on = system.path(FORWARDING).read_text().strip() == "1"
+	except OSError:
+		on = False
+	guard = switch.exists() or not on
+	text = rules(pairs, guard)
+	if path.exists() and path.read_text() == text and on:
+		return
+	for item in (path, unit, switch):
+		item.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(text)
+	unit.write_text(f"[Unit]\nDescription=Routes of ZeroTier networks through this server (VNS Harbor)\nAfter=nftables.service\n\n"
+		f"[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/usr/sbin/nft -f {RULES}\n\n[Install]\nWantedBy=multi-user.target\n")
+	# The rules before the switch: nothing is passed on that they would have stopped
+	system.run("nft", "-f", path, capture=True)
+	if guard:
+		switch.write_text("# Routes of ZeroTier networks through this server (VNS Harbor)\nnet.ipv4.ip_forward = 1\n")
+		system.run("sysctl", "-q", "-w", "net.ipv4.ip_forward=1", capture=True)
+	system.run("systemctl", "daemon-reload", capture=True)
+	system.run("systemctl", "enable", RULES_UNIT, capture=True)
 
 
 def delete(system, nwid):
-	nwid = host_network(system, nwid)["id"]
-	if any(network["id"] == nwid for network in call(system, "GET", "/network") or []):
+	network = host_network(system, nwid)
+	nwid = network["id"]
+	if any(route.get("via") for route in network.get("routes") or []):
+		# Its routes go with it, also those through this server
+		call(system, "POST", f"/controller/network/{nwid}", {"routes": [route for route in network["routes"] if not route.get("via")]})
+	if any(joined["id"] == nwid for joined in call(system, "GET", "/network") or []):
 		leave(system, nwid)
 	call(system, "DELETE", f"/controller/network/{nwid}")
+	sync_forwards(system)
 
 
-def set_member(system, nwid, node, authorized=None, name=None):
-	"""A member let in or shut out, or named; one that has not asked yet is added"""
-	nwid, node = host_network(system, nwid)["id"], node_id(node)
+def set_member(system, nwid, node, authorized=None, name=None, addresses=None):
+	"""A member let in or shut out, named, or given addresses of its own ([] for one the network gives); one that has not
+	asked yet is added"""
+	network, node = host_network(system, nwid), node_id(node)
+	nwid, routes = network["id"], None
 	values = {}
 	if authorized is not None:
 		values["authorized"] = bool(authorized)
 	if name is not None:
 		values["name"] = clean_name(name)
+	if addresses is not None:
+		if not own_range(network):
+			raise Stop("Give the network an address range first.")
+		subnet, members = ipaddress.IPv4Network(own_range(network)), members_of(system, nwid)
+		before = next((member.get("ipAssignments") or [] for member in members if member_id(member) == node), [])
+		others = [member for member in members if member_id(member) != node]
+		chosen = list(dict.fromkeys(str(host_in(address, subnet, "The address")) for address in addresses))
+		for member in others:
+			if set(chosen) & set(member.get("ipAssignments") or []):
+				raise Stop(f"{member.get('name') or member_id(member)} has that address already.")
+		if not chosen and node == call(system, "GET", "/status")["address"]:
+			# This server keeps a known one: the first that is free
+			chosen = [first_free(str(subnet), others)]
+		# Its addresses outside the range, such as IPv6, stay
+		values["ipAssignments"] = chosen + [address for address in before if ":" in address or ipaddress.ip_address(address) not in subnet]
+		# The routes through it follow it to its new address
+		gone = [address for address in before if address not in values["ipAssignments"]]
+		if any(route.get("via") in gone for route in network.get("routes") or []):
+			if not chosen:
+				raise Stop("Routes go through this member: give it an address, or remove them first.")
+			routes = [{**route, "via": chosen[0]} if route.get("via") in gone else route for route in network["routes"]]
 	if not values:
 		raise Stop("Nothing to change.")
 	call(system, "POST", f"/controller/network/{nwid}/member/{node}", values)
+	if routes:
+		call(system, "POST", f"/controller/network/{nwid}", {"routes": routes})
+		sync_forwards(system)
 
 
 def remove_member(system, nwid, node):
-	"""Shut out first: one only deleted comes back by itself while it is online"""
+	"""Shut out first: one only deleted comes back by itself while it is online. This server leaves instead"""
+	if node_id(node) == call(system, "GET", "/status")["address"] and any(network["id"] == network_id(nwid) for network in call(system, "GET", "/network") or []):
+		return leave(system, nwid)
 	set_member(system, nwid, node, authorized=False)
 	call(system, "DELETE", f"/controller/network/{network_id(nwid)}/member/{node_id(node)}")
 
 
 def shown_member(member, peers):
-	node = member.get("id") or member.get("address") or ""
-	peer = peers.get(node) or {}
-	path = next((item for item in peer.get("paths") or [] if item.get("active") and not item.get("expired")), None)
-	version = str(peer.get("version") or "")
+	"""A peer is known to the service only while it was heard from in the last minutes (Topology::doPeriodicTasks): one
+	without a path of its own is there too, through ZeroTier's relays"""
+	node = member_id(member)
+	peer = peers.get(node)
+	path = next((item for item in (peer or {}).get("paths") or [] if item.get("active") and not item.get("expired")), None)
+	version = str((peer or {}).get("version") or "")
+	if not version or version.startswith("-1"):
+		# As it said when it last asked for the network's setup
+		parts = [member.get(key, -1) for key in ("vMajor", "vMinor", "vRev")]
+		version = ".".join(map(str, parts)) if all(isinstance(part, int) and part >= 0 for part in parts) and any(parts) else ""
 	return {"id": node, "name": member.get("name") or "", "authorized": bool(member.get("authorized")), "addresses": member.get("ipAssignments") or [],
-		"online": bool(path), "from": str((path or {}).get("address") or "").rsplit("/", 1)[0], "version": "" if version.startswith("-1") else version}
+		"online": peer is not None, "relayed": peer is not None and not path, "from": str((path or {}).get("address") or "").rsplit("/", 1)[0], "version": version}
+
+
+def shown_network(network, members, here):
+	"""A network run here, as Settings shows and changes it. here: this server's addresses in it"""
+	subnet = own_range(network)
+	pool = next((item for item in network.get("ipAssignmentPools") or [] if ":" not in item["ipRangeStart"]), None)
+	dns = network.get("dns") if isinstance(network.get("dns"), dict) else {}
+	return {"id": network["id"], "name": network.get("name") or "", "subnets": [route["target"] for route in network.get("routes") or [] if not route.get("via")],
+		"subnet": subnet, "address": next((address for address in here if ":" not in address), ""),
+		# None: all of the range is given out
+		"pool": {"start": pool["ipRangeStart"], "end": pool["ipRangeEnd"]} if pool and subnet and pool != pool_of(ipaddress.IPv4Network(subnet)) else None,
+		"routes": [{"target": route["target"], "via": route["via"], "here": route["via"] in here} for route in network.get("routes") or [] if route.get("via") and ":" not in route["target"]],
+		"dns": {"domain": dns.get("domain") or "", "servers": dns.get("servers") or []}, "broadcast": network.get("enableBroadcast") is not False,
+		"members": sorted(members, key=lambda member: (member["authorized"], member["name"].lower(), member["id"]))}
 
 
 def suggested(system, taken):
@@ -383,11 +707,13 @@ def status(system):
 		for member in shown:
 			# This server in its own network is no peer of itself
 			if member["id"] == found["address"]:
-				member.update(here=True, online=True, version=version)
-		found["hosted"].append({"id": network["id"], "name": network.get("name") or "", "subnets": [route["target"] for route in network.get("routes") or [] if not route.get("via")],
-			"members": sorted(shown, key=lambda member: (member["authorized"], member["name"].lower(), member["id"]))})
+				member.update(here=True, online=network["id"] in found["member_of"], relayed=False, version=version)
+		here = next((member["addresses"] for member in shown if member.get("here") and member["online"]), [])
+		found["hosted"].append(shown_network(network, shown, here))
 	taken = [net for net, _ in own] + [net for net in (network_of(route.get("target")) for network in joined + mine for route in network.get("routes") or []) if net]
 	found["suggested"] = suggested(system, taken)
+	# What a route through this server would go to
+	found["own"] = [str(net) for net, _ in own if net.version == 4]
 	return found
 
 
@@ -437,6 +763,9 @@ def install(system, role):
 	me = wait_until_up(system)
 	state["role"] = role
 	save(system, state)
+	if role == "server":
+		# Its networks and their routes from before, where it was only removed
+		sync_forwards(system)
 	system.say(f"ZeroTier {me.get('version', '')} runs here as {'a network server' if role == 'server' else 'a client'}. This server's node ID is {me.get('address', '')}.")
 
 
@@ -460,6 +789,7 @@ def remove(system, delete_data=False):
 	system.plan(steps)
 	system.step(steps[0])
 	system.run("apt-get", "purge", "-y", PACKAGE, env={"DEBIAN_FRONTEND": "noninteractive"})
+	sync_forwards(system, [])
 	for path in (LISTING, PIN, KEYRING):
 		system.path(path).unlink(missing_ok=True)
 	if delete_data:

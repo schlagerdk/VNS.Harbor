@@ -106,10 +106,11 @@ class PageTests(unittest.TestCase):
 			"const ZT_CUT_TEXT = '', postgresPasswordFields = null, passwordFields = null;",
 			"const titles = (tool, options) => {", SOURCE[start:SOURCE.index("\n\t}[tool];", start)] + "\n\t}[tool];", "\treturn setup[1];\n};",
 			"""for (const [tool, options] of [["zt_join", { known: [{ id: "1" }] }], ["zt_join", { known: [] }], ["zt_node", { name: "x" }], ["zt_member", { member: { id: "1" } }], ["nb_connect", { known: false, account: {} }],
-				["nb_connect", { known: true, account: { url: "https://netbird.example.com" } }], ["nb_change", { status: {} }], ["samba_on", {}]]) console.log(titles(tool, options));"""])
+				["nb_connect", { known: true, account: { url: "https://netbird.example.com" } }], ["nb_change", { status: {} }], ["samba_on", {}],
+				["zt_hosted", {}], ["zt_hosted_member", { member: { id: "1" } }], ["zt_route", { name: "x" }], ["zt_route", { name: "x", route: {} }]]) console.log(titles(tool, options));"""])
 		found = subprocess.run(["node", "-e", script], capture_output=True, text=True)
 		self.assertEqual(found.returncode, 0, found.stderr)
-		self.assertEqual(len(found.stdout.splitlines()), 8)
+		self.assertEqual(len(found.stdout.splitlines()), 12)
 
 	def test_the_setup_key_is_never_an_argument(self):
 		body = APP[APP.index('if tool in ("nb_connect", "nb_change"):'):]

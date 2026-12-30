@@ -31,6 +31,10 @@ class Service:
 		if path == "/peer":
 			return [{"address": "1111111111", "version": "1.16.2", "paths": [{"active": True, "expired": False, "address": "192.0.2.7/9993"}]}]
 		if path == "/network":
+			for nwid, network in self.joined.items():
+				me = self.members.get(nwid, {}).get(self.address)
+				if nwid in self.hosted and me and me.get("authorized"):
+					network.update(status="OK", routes=self.hosted[nwid].get("routes") or [], assignedAddresses=[f"{address}/24" for address in me.get("ipAssignments") or []])
 			return list(self.joined.values())
 		if parts[0] == "network":
 			if method == "POST":
@@ -56,7 +60,7 @@ class Service:
 		members = self.members.setdefault(nwid, {})
 		if method == "DELETE":
 			return members.pop(parts[4])
-		return members.setdefault(parts[4], {"id": parts[4]}).update(body or {}) or {}
+		return members.setdefault(parts[4], {"id": parts[4], "vMajor": -1, "vMinor": -1, "vRev": -1}).update(body or {}) or {}
 
 
 class ZerotierTests(unittest.TestCase):
@@ -169,14 +173,106 @@ class ZerotierTests(unittest.TestCase):
 		zerotier.set_member(system, nwid, "1111111111", authorized=True, name="Laptop")
 		zerotier.set_member(system, nwid, "2222222222", authorized=False)
 		shown = zerotier.status(system)
-		self.assertEqual([(item["id"], item["authorized"], item["online"], item["from"], item["version"]) for item in shown["hosted"][0]["members"]],
+		self.assertEqual([(item["id"], item["authorized"], item["online"], item["from"], item["version"]) for item in shown["hosted"][0]["members"] if not item.get("here")],
 			[("2222222222", False, False, "", ""), ("1111111111", True, True, "192.0.2.7", "1.16.2")])
 		self.assertFalse(any(ipaddress.ip_network(shown["suggested"]).overlaps(ipaddress.ip_network(net)) for net in ("10.70.0.0/24", "10.1.3.0/24")))
-		# Joined by its own server: let in by itself
-		zerotier.join(system, nwid)
+		# Its own server is in it from the start
 		self.assertTrue(self.service.members[nwid]["a1b2c3d4e5"]["authorized"])
 		zerotier.delete(system, nwid)
 		self.assertEqual((self.service.hosted, self.service.joined), ({}, {}))
+
+	def network(self, **answers):
+		"""A network run here with this server and a laptop in it"""
+		system = self.system(**answers)
+		zerotier.save(system, {"role": "server", "routes": {}, "pending": []})
+		nwid = zerotier.create(system, "Office", "10.70.0.0/24")
+		zerotier.set_member(system, nwid, "1111111111", authorized=True, name="Laptop", addresses=["10.70.0.26"])
+		return system, nwid
+
+	def test_the_server_is_in_the_network_it_runs(self):
+		"""The controller is no member of its networks: nothing answered at .1, though the network was made and joined"""
+		system, nwid = self.network()
+		self.assertEqual(self.service.members[nwid]["a1b2c3d4e5"]["ipAssignments"], ["10.70.0.1"])
+		self.assertEqual(self.settings(nwid), "allowManaged=10.70.0.0/24")
+		shown = zerotier.status(system)["hosted"][0]
+		self.assertEqual((shown["address"], shown["routes"], shown["pool"]), ("10.70.0.1", [], None))
+		zerotier.remove_member(system, nwid, "a1b2c3d4e5")
+		self.assertEqual((self.service.joined, list(self.service.members[nwid])), ({}, ["1111111111"]))
+		self.assertEqual(zerotier.status(system)["hosted"][0]["address"], "")
+		zerotier.join(system, nwid)
+		self.assertEqual(self.service.members[nwid]["a1b2c3d4e5"]["ipAssignments"], ["10.70.0.1"])
+
+	def test_one_reached_through_relays_is_online(self):
+		"""A member with no direct path was shown as offline, without its version"""
+		member = {"id": "1111111111", "authorized": True, "vMajor": 1, "vMinor": 16, "vRev": 2}
+		shown = zerotier.shown_member(member, {"1111111111": {"version": "-1.-1.-1", "paths": []}})
+		self.assertEqual((shown["online"], shown["relayed"], shown["from"], shown["version"]), (True, True, "", "1.16.2"))
+		self.assertFalse(zerotier.shown_member(member, {})["online"])
+
+	def test_a_route_through_this_server_is_passed_on(self):
+		system, nwid = self.network()
+		zerotier.change(system, nwid, {"routes": [{"target": "10.1.3.0/24", "via": "here"}, {"target": "192.168.9.0/24", "via": "10.70.0.26"}]})
+		self.assertEqual(self.service.hosted[nwid]["routes"], [{"target": "10.70.0.0/24", "via": None}, {"target": "10.1.3.0/24", "via": "10.70.0.1"}, {"target": "192.168.9.0/24", "via": "10.70.0.26"}])
+		text = (self.root / zerotier.RULES.lstrip("/")).read_text()
+		self.assertIn('ip saddr 10.70.0.0/24 ip daddr 10.1.3.0/24 oifname != "zt*" masquerade', text)
+		self.assertIn('iifname "zt*" drop', text)
+		self.assertNotIn("192.168.9.0", text)
+		self.assertIn("sysctl -q -w net.ipv4.ip_forward=1", system.commands)
+		self.assertIn(f"systemctl enable {zerotier.RULES_UNIT}", system.commands)
+		self.assertEqual([route["here"] for route in zerotier.status(system)["hosted"][0]["routes"]], [True, False])
+		# Its own network is no conflict for the server itself
+		network = {"assignedAddresses": ["10.70.0.1/24"], "routes": self.service.hosted[nwid]["routes"][:2]}
+		self.assertEqual(zerotier.wanted(network, "all", zerotier.own_networks(system)), (["10.70.0.0/24"], ""))
+		with self.assertRaisesRegex(Stop, "routes through this server"):
+			zerotier.leave(system, nwid)
+		zerotier.change(system, nwid, {"routes": []})
+		self.assertFalse((self.root / zerotier.RULES.lstrip("/")).exists())
+		self.assertFalse((self.root / zerotier.FORWARD_SYSCTL.lstrip("/")).exists())
+		self.assertIn("sysctl -q -w net.ipv4.ip_forward=0", system.commands)
+
+	def test_forwarding_on_already_is_left_as_it_is(self):
+		system, nwid = self.network(**{"nft --version": "nftables"})
+		switch = self.root / zerotier.FORWARDING.lstrip("/")
+		switch.parent.mkdir(parents=True)
+		switch.write_text("1\n")
+		zerotier.change(system, nwid, {"routes": [{"target": "10.1.3.0/24", "via": "here"}]})
+		self.assertNotIn("drop", (self.root / zerotier.RULES.lstrip("/")).read_text())
+		zerotier.delete(system, nwid)
+		self.assertFalse((self.root / zerotier.RULES.lstrip("/")).exists())
+		self.assertFalse([line for line in system.commands if line.startswith("sysctl")])
+
+	def test_a_firewall_that_stops_it_is_said(self):
+		system, nwid = self.network(**{"iptables -S FORWARD": "-P FORWARD DROP"})
+		with self.assertRaisesRegex(Stop, "firewall"):
+			zerotier.change(system, nwid, {"routes": [{"target": "10.1.3.0/24", "via": "here"}]})
+		self.assertEqual(len(self.service.hosted[nwid]["routes"]), 1)
+
+	def test_another_range_keeps_each_members_place(self):
+		system, nwid = self.network()
+		zerotier.change(system, nwid, {"routes": [{"target": "10.1.3.0/24", "via": "here"}]})
+		zerotier.change(system, nwid, {"name": "Shop", "subnet": "10.71.0.0/24"})
+		self.assertEqual({node: member["ipAssignments"] for node, member in self.service.members[nwid].items()}, {"a1b2c3d4e5": ["10.71.0.1"], "1111111111": ["10.71.0.26"]})
+		self.assertEqual(self.service.hosted[nwid]["routes"], [{"target": "10.71.0.0/24", "via": None}, {"target": "10.1.3.0/24", "via": "10.71.0.1"}])
+		self.assertEqual(self.service.hosted[nwid]["ipAssignmentPools"], [{"ipRangeStart": "10.71.0.1", "ipRangeEnd": "10.71.0.254"}])
+		self.assertEqual(self.settings(nwid), "allowManaged=10.71.0.0/24")
+		self.assertIn("ip saddr 10.71.0.0/24", (self.root / zerotier.RULES.lstrip("/")).read_text())
+		# This server given another address: its routes follow
+		zerotier.set_member(system, nwid, "a1b2c3d4e5", addresses=["10.71.0.5"])
+		self.assertEqual(self.service.hosted[nwid]["routes"][1]["via"], "10.71.0.5")
+
+	def test_pool_dns_and_what_is_refused(self):
+		system, nwid = self.network()
+		zerotier.change(system, nwid, {"pool": {"start": "10.70.0.100", "end": "10.70.0.200"}, "dns": {"domain": "Example.com", "servers": ["10.70.0.1"]}, "broadcast": False})
+		shown = zerotier.status(system)["hosted"][0]
+		self.assertEqual((shown["pool"], shown["dns"], shown["broadcast"]), ({"start": "10.70.0.100", "end": "10.70.0.200"}, {"domain": "example.com", "servers": ["10.70.0.1"]}, False))
+		for values in ({}, {"pool": {"start": "10.70.0.9", "end": "10.70.0.2"}}, {"pool": {"start": "10.9.0.9", "end": "10.9.0.12"}}, {"dns": {"domain": "", "servers": ["10.70.0.1"]}},
+				{"dns": {"domain": "a b", "servers": ["10.70.0.1"]}}, {"subnet": "10.1.3.0/24"}, {"routes": "x"}, {"routes": [{"target": "10.70.0.0/25", "via": "here"}]},
+				{"routes": [{"target": "192.168.9.0/24", "via": "10.99.0.1"}]}, {"routes": [{"target": "192.168.9.0/24\n", "via": "x"}]}, {"routes": [{"target": "192.168.9.0/24", "via": "here"}] * 2}):
+			with self.assertRaises(Stop, msg=values):
+				zerotier.change(system, nwid, values)
+		for addresses in (["10.70.0.1"], ["10.70.0.255"], ["10.9.0.4"], ["x"]):
+			with self.assertRaises(Stop, msg=addresses):
+				zerotier.set_member(system, nwid, "1111111111", addresses=addresses)
 
 	def test_a_member_is_shut_out_before_it_is_deleted(self):
 		"""One deleted alone comes back by itself while it is online"""
