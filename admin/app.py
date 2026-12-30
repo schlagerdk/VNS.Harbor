@@ -10562,8 +10562,16 @@ def api_zerotier_join():
     return zerotier_do(lambda zerotier, system: zerotier.join(system, network, routes), f"Joined the ZeroTier network {network}")
 
 
-@app.route("/api/server/zerotier/networks/<network>", methods=["DELETE"])
-def api_zerotier_leave(network):
+@app.route("/api/server/zerotier/networks/<network>", methods=["PUT", "DELETE"])
+def api_zerotier_joined(network):
+    if request.method == "PUT":
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        routes, public, default = data.get("routes"), data.get("public", False), data.get("default", False)
+        if not isinstance(routes, str) or not isinstance(public, bool) or not isinstance(default, bool):
+            abort(400, "Say what the server takes from the network")
+        what = ", ".join([routes, *(["public addresses"] if public else []), *(["all traffic"] if default else [])])
+        return zerotier_do(lambda zerotier, system: zerotier.take(system, network, routes, public, default), f"Changed what this server takes from the ZeroTier network {network}: {what}")
     return zerotier_do(lambda zerotier, system: zerotier.leave(system, network), f"Left the ZeroTier network {network}")
 
 

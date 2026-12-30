@@ -905,6 +905,8 @@ def _server_zerotier(args, system):
         zerotier.remove(system, args.delete_data)
     elif args.action == "join":
         zerotier.join(system, args.network, args.routes)
+    elif args.action == "take":
+        zerotier.take(system, args.network, args.routes, args.public, args.default)
     elif args.action == "leave":
         zerotier.leave(system, args.network)
     else:
@@ -1258,11 +1260,13 @@ def parser():
     command.add_argument("--comment", default="", help="save-share: what it is")
     command.set_defaults(handler=_server_samba)
     command = server.add_parser("zerotier", help="ZeroTier: installed as a client or as a network server that runs networks of its own, networks joined and left")
-    command.add_argument("action", choices=("status", "install", "start", "stop", "remove", "join", "leave", "settle"),
-                         help="status: as JSON; settle: puts networks joined to use, once they have let this server in")
-    command.add_argument("network", nargs="?", default="", help="the network's ID (join, leave)")
+    command.add_argument("action", choices=("status", "install", "start", "stop", "remove", "join", "take", "leave", "settle"),
+                         help="status: as JSON; take: what the server takes from a network it is in (--routes, --public, --default); settle: puts networks joined to use, once they have let this server in")
+    command.add_argument("network", nargs="?", default="", help="the network's ID (join, take, leave)")
     command.add_argument("--role", choices=("client", "server"), default="client", help="install: a client joins networks, a server runs its own too")
-    command.add_argument("--routes", choices=("own", "all"), default="own", help="join: the network's own addresses only, or its routes to other networks too")
+    command.add_argument("--routes", choices=("own", "all", "none"), default="own", help="join, take: the network's own addresses only, or its routes to other networks too; take: or nothing")
+    command.add_argument("--public", action="store_true", help="take: its addresses and routes on the internet too")
+    command.add_argument("--default", action="store_true", help="take: all the server's traffic through it, where it has a route to everything")
     command.add_argument("--delete-data", action="store_true", help="remove: its identity and networks too")
     command.set_defaults(handler=_server_zerotier)
     command = server.add_parser("netbird", help="NetBird's client: installed, and connected to an account with the setup key in HARBOR_NETBIRD_KEY")

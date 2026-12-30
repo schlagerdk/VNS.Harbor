@@ -40,6 +40,10 @@ SERVER_VERSION = "1.14.2"
 CLIENT_SUITES = {"resolute": "resolute", "noble": "noble", "jammy": "jammy"}
 SERVER_SUITES = {"resolute": "noble", "noble": "noble", "jammy": "jammy"}
 ROLES = ("client", "server")
+# What a server takes from a network: nothing, its own addresses, or its routes to other networks too
+CHOICES = ("none", "own", "all")
+# And only when asked for: addresses on the internet, and the way to everything
+EXTRAS = ("public", "default")
 # Traffic passed on for the routes that go through this server: the rules, what loads them at boot, and the kernel's switch
 RULES = "/etc/harbor/zerotier-routes.nft"
 RULES_UNIT = "harbor-zerotier-routes.service"
@@ -90,7 +94,8 @@ def load(system):
 	except (OSError, ValueError):
 		found = {}
 	found = found if isinstance(found, dict) else {}
-	return {"role": found.get("role", ""), "routes": dict(found.get("routes") or {}), "pending": list(found.get("pending") or [])}
+	return {"role": found.get("role", ""), "routes": dict(found.get("routes") or {}), "pending": list(found.get("pending") or []),
+		"extras": dict(found.get("extras") or {})}
 
 
 def save(system, state):
@@ -172,6 +177,8 @@ def meets(one, other):
 def wanted(network, choice, own):
 	"""(the networks to take addresses and routes in, why not): the network's own addresses, and with "all" its routes to
 	other networks too. Nothing that is this server's own network already"""
+	if choice == "none":
+		return [], ""
 	# A route through this server itself is for the other members: it is there already
 	mine = {str(address).split("/")[0] for address in network.get("assignedAddresses") or []}
 	routes = [(network_of(route.get("target")), bool(route.get("via"))) for route in network.get("routes") or [] if route.get("via") not in mine]
@@ -190,17 +197,59 @@ def wanted(network, choice, own):
 	return sorted((str(net) for net in direct | through)), ""
 
 
-def write_settings(system, nwid, allowed):
+def write_settings(system, nwid, allowed, extras=()):
 	"""The network's settings file, which the service reads as it starts: the networks allowed, or none"""
+	if allowed and "default" in extras:
+		# The way to everything is asked for by its own name, beside the switch for it
+		allowed = [*allowed, "0.0.0.0/0"]
 	folder = system.path(HOME) / "networks.d"
 	owner = system.path(HOME).stat()
 	folder.mkdir(exist_ok=True)
 	path = folder / f"{nwid}.local.conf"
-	path.write_text(f"allowManaged={','.join(allowed) or '0'}\nallowGlobal=0\nallowDefault=0\nallowDNS=0\n")
+	path.write_text(f"allowManaged={','.join(allowed) or '0'}\nallowGlobal={int('public' in extras)}\nallowDefault={int('default' in extras)}\nallowDNS=0\n")
 	# The service runs as a user of its own, and writes the file itself when a setting is changed
 	for item in (folder, path):
 		if (item.stat().st_uid, item.stat().st_gid) != (owner.st_uid, owner.st_gid):
 			os.chown(item, owner.st_uid, owner.st_gid)
+
+
+def taker(system, network):
+	"""Whether this server takes an address or a route of the network, as the service itself decides it
+	(OneService::checkIfManagedIsAllowed): asked with its range"""
+	listed = []
+	try:
+		text = (system.path(HOME) / "networks.d" / f"{network['id']}.local.conf").read_text()
+		listed = [net for net in map(network_of, (re.findall(r"(?m)^allowManaged=(.*)$", text) or [""])[0].split(",")) if net]
+	except OSError:
+		pass
+
+	def takes(target):
+		if not network.get("allowManaged") or not target:
+			return False
+		if listed and not any(target.version == net.version and target.subnet_of(net) for net in listed):
+			return False
+		if not target.prefixlen:
+			return bool(network.get("allowDefault"))
+		return bool(network.get("allowGlobal")) or not target.is_global
+	return takes
+
+
+def shown_joined(system, network, choice, extras, waits):
+	"""What a network joined gives, and what of it this server takes: [managed, allow, offers] as Settings shows them"""
+	takes = taker(system, network)
+	mine = {str(address).split("/")[0] for address in network.get("assignedAddresses") or []}
+	managed = [{"target": route.get("target") or "", "via": route.get("via") or "", "here": route.get("via") in mine,
+		"taken": not waits and takes(network_of(route.get("target")))} for route in network.get("routes") or []]
+	ranges = [net for net in map(network_of, [*(route["target"] for route in managed), *(network.get("assignedAddresses") or [])]) if net]
+	if not waits:
+		# As it is now, also where it was joined or changed by hand
+		extras = [name for name, key in (("public", "allowGlobal"), ("default", "allowDefault")) if network.get(key)]
+		if not network.get("allowManaged"):
+			choice = "none"
+		elif choice not in ("own", "all"):
+			choice = "all" if any(route["taken"] for route in managed if route["via"]) else "own"
+	return {"managed": managed, "choice": choice, "allow": {name: name in extras for name in EXTRAS},
+		"offers": {"public": any(net.prefixlen and net.is_global for net in ranges), "default": any(not net.prefixlen for net in ranges)}}
 
 
 def settle(system):
@@ -219,9 +268,10 @@ def settle(system):
 		# A network run here whose range was just changed: not looked at before the service has the new one
 		if ranges.get(nwid) and ranges[nwid] not in [route.get("target") for route in joined[nwid].get("routes") or []]:
 			continue
-		allowed, conflict = wanted(joined[nwid], state["routes"].get(nwid, "own"), own)
-		if allowed and not conflict:
-			write_settings(system, nwid, allowed)
+		choice = state["routes"].get(nwid, "own")
+		allowed, conflict = wanted(joined[nwid], choice, own)
+		if (allowed or choice == "none") and not conflict:
+			write_settings(system, nwid, allowed, state["extras"].get(nwid, ()))
 			ready.append(nwid)
 	if ready:
 		# The service reads the list of networks allowed only as it starts: its API knows on and off alone
@@ -242,6 +292,7 @@ def join(system, nwid, routes="own"):
 		raise Stop(f"This server is in the network {nwid} already.")
 	state = load(system)
 	state["routes"][nwid] = routes
+	state["extras"].pop(nwid, None)
 	state["pending"] = [*[item for item in state["pending"] if item != nwid], nwid]
 	save(system, state)
 	# Before it is joined: the service reads the file as the network's card is made
@@ -271,6 +322,33 @@ def put_to_use(system, nwid):
 				break
 
 
+def take(system, nwid, routes, public=False, default=False):
+	"""What this server takes from a network it is in, changed: put to use at once, or once the network has let it in"""
+	nwid = network_id(nwid)
+	network = next((item for item in call(system, "GET", "/network") or [] if item["id"] == nwid), None)
+	if not network:
+		raise Stop(f"This server is not in the network {nwid}.")
+	if routes not in CHOICES:
+		raise Stop("Take nothing, the network's own addresses, or all its routes.")
+	if default and routes != "all":
+		raise Stop("All traffic can go through the network only when all its routes are taken.")
+	if network.get("status") == "OK":
+		conflict = wanted(network, routes, own_networks(system))[1]
+		if conflict:
+			raise Stop(f"Nothing is changed: {conflict}.")
+	state = load(system)
+	state["routes"][nwid] = routes
+	state["extras"][nwid] = [name for name, on in (("public", public and routes != "none"), ("default", default)) if on]
+	state["pending"] = [*[item for item in state["pending"] if item != nwid], nwid]
+	save(system, state)
+	if nwid in settle(system):
+		# Restarted: a moment before it is in its networks again, and the page would show it as connecting
+		for _ in range(6):
+			if any(item["id"] == nwid and item.get("status") == "OK" for item in call(system, "GET", "/network") or []):
+				break
+			system.sleep(1)
+
+
 def leave(system, nwid):
 	nwid = network_id(nwid)
 	me = (call(system, "GET", "/status") or {}).get("address", "")
@@ -281,6 +359,7 @@ def leave(system, nwid):
 	(system.path(HOME) / "networks.d" / f"{nwid}.local.conf").unlink(missing_ok=True)
 	state = load(system)
 	state["routes"].pop(nwid, None)
+	state["extras"].pop(nwid, None)
 	state["pending"] = [item for item in state["pending"] if item != nwid]
 	save(system, state)
 	if network:
@@ -709,10 +788,13 @@ def status(system):
 	for network in joined:
 		waits = network["id"] in state["pending"]
 		choice = state["routes"].get(network["id"], "")
+		dns = network.get("dns") if isinstance(network.get("dns"), dict) else {}
+		dns = {"domain": dns.get("domain") or "", "servers": dns.get("servers") or []}
 		conflict = wanted(network, choice, own)[1] if waits and network.get("status") == "OK" else ""
 		found["networks"].append({"id": network["id"], "name": network.get("name") or "", "status": network.get("status") or "", "device": network.get("portDeviceName") or "",
 			"addresses": network.get("assignedAddresses") or [], "routes": [route["target"] for route in network.get("routes") or [] if route.get("via")],
-			"choice": choice, "pending": waits, "conflict": conflict})
+			"pending": waits, "conflict": conflict, "mac": network.get("mac") or "", "type": str(network.get("type") or "").lower(), "mtu": network.get("mtu") or 0,
+			"dns": dns, **shown_joined(system, network, choice, state["extras"].get(network["id"], ()), waits)})
 	for network in mine:
 		shown = [shown_member(member, peers) for member in members[network["id"]]]
 		for member in shown:

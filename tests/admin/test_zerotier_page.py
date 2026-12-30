@@ -263,6 +263,27 @@ pressed[0](); out.push(asked.route.target); asked.submit(values, form("member"))
 		one, two, new = {"target": "a", "via": "here"}, {"target": "b", "via": "2"}, {"target": "c", "via": "here"}
 		self.assertEqual(said, [None, [one, two, new], "a", [{"target": "c", "via": "9"}, two]])
 
+	def test_a_network_joined_shows_what_is_taken_and_can_be_changed(self):
+		"""Only Copy and Leave: ZeroTier's own client shows the routes and has the switches"""
+		start = SOURCE.index("const openJoinedNetworks = ")
+		script = """let asked, sent; const el = () => ({ setAttribute() {}, append() {}, classList: { add() {} } }), svgIcon = el, zerotierState = () => ["Connected", "ok"], copyId = () => ({ title: "copy" });
+const vpnCount = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`, lines = [], vpnLine = (icon, name, sub, chip, kind, buttons) => lines.push([name, sub, chip, buttons.length]);
+let press; const tonedButton = el, vpnIcon = (icon, tone, title, onclick) => { if (icon === "sliders") press = onclick; return {}; }, askServerTool = (tool, options) => { asked = options; }, zerotierDo = (path, options) => { sent = [path, options.json]; };
+""" + SOURCE[start:SOURCE.index("\n}\n", start) + 3] + """
+const network = { id: "n1", name: "Office", addresses: ["10.60.0.9/24"], device: "zt0", mac: "", type: "private", mtu: 2800, dns: { domain: "", servers: [] }, choice: "own", routes: ["b"],
+	managed: [{ target: "a", via: "", taken: true }, { target: "b", via: "1", taken: false }, { target: "0.0.0.0/0", via: "1", taken: true }] };
+joinedNetwork({}, {}, network, copyId); press();
+const form = (value) => ({ querySelector: () => ({ value }) }), values = { zt_public: { checked: true }, zt_default: { checked: true } };
+asked.submit(values, form("own")); const own = sent; asked.submit({}, form("all")); const all = sent;
+joinedNetwork({}, {}, { ...network, managed: undefined }, copyId); console.log(JSON.stringify([lines, own, all]));"""
+		lines, own, every = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		self.assertEqual(lines, [["a", "The network's own addresses", "In use", 0], ["b", "Through 1", "Not in use", 0], ["Everything (0.0.0.0/0)", "Through 1", "In use", 0],
+			["Office", "n1 · 10.60.0.9/24 · 1 of 2 routes to other networks in use", "Connected", 4],
+			# A member with an older Harbor: nothing to press that it could not do
+			["Office", "n1 · 10.60.0.9/24 · zt0 · 1 route to other networks not in use", "Connected", 2]])
+		self.assertEqual(own, ["/networks/n1", {"routes": "own", "public": True, "default": False}])
+		self.assertEqual(every, ["/networks/n1", {"routes": "all", "public": False, "default": False}])
+
 	def test_the_server_is_not_removed_from_its_own_network(self):
 		start = SOURCE.index("function zerotierMembers(")
 		script = """const ZT_COLUMNS = [], el = () => "", zerotierMac = el, vpnSeen = el, vpnVersion = el, vpnSystem = el, vpnTable = (columns, rows) => rows, vpnIcon = (icon) => icon, tonedButton = (text) => text;

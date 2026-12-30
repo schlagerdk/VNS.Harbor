@@ -2,6 +2,16 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.74] - Unreleased
+
+### Added
+- ZeroTier, a network the server has joined: Details shows its address, interface, hardware address, type and DNS, and each of its routes, in use or not.
+- What the server uses in a network it has joined can be changed there: its own addresses, all its routes, or nothing; where the network has them, public addresses and all traffic through it too. It could only be chosen when joining. A choice that would cut the server off from its own network is refused. Also `harbor server zerotier take`.
+
+### Changed
+- ZeroTier and NetBird on a member with neither installed: that the account is on the master is said in the empty page, with its button beside Install, not in a banner under it.
+- A route from ZeroTier or NetBird is said to be in use or not, in place of taken or not taken.
+
 ## [1.6.73] - 2026-12-30
 
 ### Added

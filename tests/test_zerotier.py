@@ -161,11 +161,67 @@ class ZerotierTests(unittest.TestCase):
 		self.assertEqual(self.settings(), "allowManaged=0")
 		self.assertIn("own network", zerotier.status(system)["networks"][0]["conflict"])
 
+	def in_use(self, routes="own"):
+		"""A client in a network that has other networks behind it, one on the internet, and the way to everything"""
+		system = self.system()
+		zerotier.join(system, NWID, routes)
+		self.service.joined[NWID].update(status="OK", allowManaged=True, mac="c6:00:00:00:00:01", type="PRIVATE", assignedAddresses=["10.60.0.9/24"], routes=[{"target": "10.60.0.0/24", "via": None},
+			{"target": "10.80.0.0/16", "via": "10.60.0.1"}, {"target": "8.8.8.0/24", "via": "10.60.0.1"}, {"target": "0.0.0.0/0", "via": "10.60.0.1"}])
+		zerotier.settle(system)
+		return system
+
+	def taken(self, system):
+		return [route["target"] for route in zerotier.status(system)["networks"][0]["managed"] if route["taken"]]
+
+	def test_what_it_takes_is_shown_and_changed(self):
+		"""A network joined could only be left: nothing said which routes were taken, and none of it could be changed"""
+		system = self.in_use()
+		shown = zerotier.status(system)["networks"][0]
+		self.assertEqual((shown["choice"], shown["mac"], shown["type"], shown["offers"]), ("own", "c6:00:00:00:00:01", "private", {"public": True, "default": True}))
+		self.assertEqual(self.taken(system), ["10.60.0.0/24"])
+		zerotier.take(system, NWID, "all")
+		self.assertEqual(self.settings(), "allowManaged=10.60.0.0/24,10.80.0.0/16,8.8.8.0/24")
+		# One on the internet needs its own yes, as in ZeroTier
+		self.assertEqual(self.taken(system), ["10.60.0.0/24", "10.80.0.0/16"])
+		zerotier.take(system, NWID, "all", public=True, default=True)
+		text = (self.root / f"var/lib/zerotier-one/networks.d/{NWID}.local.conf").read_text()
+		self.assertEqual(text, "allowManaged=10.60.0.0/24,10.80.0.0/16,8.8.8.0/24,0.0.0.0/0\nallowGlobal=1\nallowDefault=1\nallowDNS=0\n")
+		self.service.joined[NWID].update(allowGlobal=True, allowDefault=True)
+		self.assertEqual(len(self.taken(system)), 4)
+		self.assertEqual(zerotier.status(system)["networks"][0]["allow"], {"public": True, "default": True})
+		zerotier.take(system, NWID, "none")
+		self.assertEqual((self.settings(), zerotier.load(system)["pending"]), ("allowManaged=0", []))
+
+	def test_what_would_cut_it_off_is_not_taken(self):
+		system = self.in_use()
+		self.service.joined[NWID]["routes"].append({"target": "10.1.3.0/24", "via": "10.60.0.1"})
+		with self.assertRaisesRegex(Stop, "own network"):
+			zerotier.take(system, NWID, "all")
+		self.assertEqual((self.settings(), zerotier.load(system)["routes"], zerotier.load(system)["pending"]), ("allowManaged=10.60.0.0/24", {NWID: "own"}, []))
+		for values in (("own", False, True), ("some",)):
+			with self.assertRaises(Stop):
+				zerotier.take(system, NWID, *values)
+		with self.assertRaisesRegex(Stop, "not in the network"):
+			zerotier.take(system, NWID[:-1] + "2", "own")
+
+	def test_one_joined_by_hand_is_shown_as_it_is(self):
+		system = self.system()
+		self.service.joined[NWID] = {"id": NWID, "status": "OK", "allowManaged": True, "assignedAddresses": ["10.60.0.9/24"], "routes": [{"target": "10.60.0.0/24", "via": None}, {"target": "10.80.0.0/16", "via": "10.60.0.1"}]}
+		self.assertEqual((zerotier.status(system)["networks"][0]["choice"], len(self.taken(system))), ("all", 2))
+		self.service.joined[NWID]["allowManaged"] = False
+		self.assertEqual((zerotier.status(system)["networks"][0]["choice"], self.taken(system)), ("none", []))
+
+	def test_changed_while_it_waits_it_is_used_as_changed(self):
+		system = self.system()
+		zerotier.join(system, NWID)
+		zerotier.take(system, NWID, "all")
+		self.assertEqual((self.settings(), zerotier.status(system)["networks"][0]["choice"]), ("allowManaged=0", "all"))
+
 	def test_left(self):
 		system = self.system()
 		zerotier.join(system, NWID)
 		zerotier.leave(system, NWID)
-		self.assertEqual(zerotier.load(system), {"role": "", "routes": {}, "pending": []})
+		self.assertEqual(zerotier.load(system), {"role": "", "routes": {}, "pending": [], "extras": {}})
 		self.assertFalse((self.root / f"var/lib/zerotier-one/networks.d/{NWID}.local.conf").exists())
 
 	def test_a_network_run_here(self):

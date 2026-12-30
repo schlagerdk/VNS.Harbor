@@ -26083,6 +26083,13 @@ const vpnShown = {};
 // is said where it is; one a member has of its own, from before it was a member, is still on its own page
 const vpnAccountHere = (connected) => !serverContext && (!currentUser.member_of || connected);
 const vpnAccountNote = (page, part, name, text) => masterNote("cloud", `${name} is on {master}`, text, page, () => { vpnShown[page] = part; });
+// With nothing on this server, that is said in the empty page itself, its button beside the one that installs: a banner
+// under it looked like something left over
+function vpnAccountCard(cards, installed, note) {
+	if (installed) return cards.push(note);
+	const panel = cards[0], [title, text] = note.querySelectorAll("strong, small");
+	panel.append(el("div", { className: "panel-empty-actions" }, panel.lastElementChild, note.querySelector("a")), el("small", { className: "panel-empty-note", textContent: `${title.textContent}. ${text.textContent}` }));
+}
 function vpnParts(page, parts, first = parts[0][0]) {
 	const list = $(`#server-${page}-list`), tabs = $(`#server-${page}-tabs`);
 	const show = (name) => {
@@ -26148,6 +26155,38 @@ function zerotierMembers(members, id, network, { change, remove, edit }) {
 	}));
 }
 const vpnCount = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
+// A network joined: its line, and under it what it gives this server and what of it is taken, as ZeroTier's own client
+// shows it. One whose Harbor is older says none of that (no managed): the line alone
+const openJoinedNetworks = new Set();
+function joinedNetwork(status, accounts, network, copyId) {
+	const name = network.name || network.id, managed = network.managed, others = (managed || []).filter((route) => route.via && !route.here), taken = others.filter((route) => route.taken).length;
+	const routes = !managed ? (network.routes.length ? `${vpnCount(network.routes.length, "route")} to other networks ${network.choice === "own" ? "not in use" : "in use"}` : "")
+		: !others.length ? "" : `${taken === others.length ? vpnCount(taken, "route") : `${taken} of ${vpnCount(others.length, "route")}`} to other networks in use`;
+	const sub = network.conflict ? `Its addresses are not in use: ${network.conflict}`
+		: [network.name ? network.id : "", ...(network.pending ? [] : [network.choice === "none" ? "Nothing in it is used" : network.addresses.join(", "), managed ? "" : network.device, routes])].filter(Boolean).join(" · ");
+	const buttons = [copyId(network.id), vpnIcon("logout", "red", `Leave ${name}`, () => leaveZerotier(status, accounts, network))];
+	if (!managed) return [vpnLine("network", name, sub, ...zerotierState(network), buttons)];
+	const fact = (label, value) => value ? [el("div", {}, el("dt", { textContent: label }), el("dd", { textContent: value }))] : [];
+	const details = el("li", { className: "vpn-joined", hidden: !openJoinedNetworks.has(network.id) },
+		el("dl", { className: "vpn-facts" }, ...fact("Address", network.addresses.join(", ")), ...fact("Interface", network.device), ...fact("Hardware address", network.mac),
+			...fact("Type", network.type && network.type[0].toUpperCase() + network.type.slice(1)), ...fact("MTU", network.mtu && String(network.mtu)),
+			...fact("DNS, not used by ZeroTier on Linux", network.dns.domain && [network.dns.domain, network.dns.servers.join(", ")].filter(Boolean).join(" · "))),
+		...(managed.length ? [el("ul", { className: "access-lines", ariaLabel: "Routes" }, ...managed.map((route) => vpnLine("route", /^(0\.0\.0\.0|::)\/0$/.test(route.target) ? `Everything (${route.target})` : route.target,
+			route.here ? "Through this server" : route.via ? `Through ${route.via}` : "The network's own addresses", route.here ? "" : route.taken ? "In use" : "Not in use", route.taken ? "ok" : "offline", [])))] : []));
+	const toggle = tonedButton("Details", "info", "blue", () => {
+		details.hidden = !details.hidden;
+		toggle.setAttribute("aria-expanded", String(!details.hidden));
+		openJoinedNetworks[details.hidden ? "delete" : "add"](network.id);
+	});
+	toggle.append(svgIcon("chevron"));
+	toggle.classList.add("vpn-unfold");
+	toggle.setAttribute("aria-expanded", String(!details.hidden));
+	const edit = vpnIcon("sliders", "gray", `Change what the server uses in ${name}`, () => askServerTool("zt_take", { network, name, submit: (values, form) => {
+		const choice = form.querySelector("[name=zt_routes]:checked").value;
+		return zerotierDo(`/networks/${network.id}`, { method: "PUT", json: { routes: choice, public: choice !== "none" && Boolean(values.zt_public?.checked), default: choice === "all" && Boolean(values.zt_default?.checked) } }, `${name} is changed.`);
+	} }));
+	return [vpnLine("network", name, sub, ...zerotierState(network), [toggle, buttons[0], edit, buttons[1]]), details];
+}
 function drawZerotier(status, accounts) {
 	const cards = [];
 	const copyId = (id) => vpnIcon("copy", "pink", `Copy the network ID, ${id}`, async () => { await copyText(id, document.body); toast("Copied to clipboard.", "ok"); });
@@ -26176,14 +26215,7 @@ function drawZerotier(status, accounts) {
 		const joinedOnes = server ? status.networks.filter((network) => !status.hosted.some((own) => own.id === network.id)) : status.networks;
 		if (status.running && (!server || joinedOnes.length)) {
 			const joined = vpnCard({ icon: "link", tone: "green", title: server ? "Other networks joined" : "Networks joined", detail: joinedOnes.length ? vpnCount(joinedOnes.length, "network") : "In none yet" });
-			joined.append(el("ul", { className: "access-lines" }, ...joinedOnes.map((network) => {
-				const name = network.name || network.id;
-				const sub = network.conflict ? `Its addresses are not taken: ${network.conflict}`
-					: [network.name ? network.id : "", network.pending ? "" : network.addresses.join(", "), network.pending ? "" : network.device,
-						network.routes.length && !network.pending ? `${vpnCount(network.routes.length, "route")} to other networks ${network.choice === "own" ? "not taken" : "taken"}` : ""].filter(Boolean).join(" · ");
-				return vpnLine("network", name, sub, ...zerotierState(network), [copyId(network.id),
-					vpnIcon("logout", "red", `Leave ${name}`, () => leaveZerotier(status, accounts, network))]);
-			}), ...(server ? [] : [vpnAdd("Join a network", () => joinZerotier(status, accounts))])));
+			joined.append(el("ul", { className: "access-lines" }, ...joinedOnes.flatMap((network) => joinedNetwork(status, accounts, network, copyId)), ...(server ? [] : [vpnAdd("Join a network", () => joinZerotier(status, accounts))])));
 			cards.push(joined);
 		}
 		if (status.running && server) {
@@ -26197,7 +26229,7 @@ function drawZerotier(status, accounts) {
 	}
 	const kept = accounts.failed ? [] : Object.values(accounts).flatMap((account) => account.networks);
 	const here = vpnAccountHere(!accounts.failed && Object.values(accounts).some((account) => account.connected));
-	if (!here) cards.push(vpnAccountNote("zerotier", "central", "ZeroTier Central", "Its networks and their members are managed there, for every server at once."));
+	if (!here) vpnAccountCard(cards, status.installed, vpnAccountNote("zerotier", "central", "ZeroTier Central", "Its networks and their members are managed there, for every server at once."));
 	vpnParts("zerotier", [["server", "This server", "server", 0, (status.hosted || []).flatMap((network) => network.members).filter((member) => !member.authorized).length, cards],
 		...(here ? [["central", "ZeroTier Central", "cloud", kept.length, kept.reduce((all, network) => all + network.waiting, 0), centralCards(accounts, copyId)]] : [])],
 		// Nothing on this server, but Central connected: its networks are what one came for
@@ -26457,7 +26489,7 @@ function drawNetbird(status, account) {
 				tonedButton("Remove…", "trash", "red", () => confirmServerTool("Remove NetBird?", (status.joined ? "The server leaves its account, and the client goes. " + NB_CUT_TEXT : "The client goes from this server."), "Remove", { tool: "nb_remove" }, true))],
 		});
 		if (status.joined) card.append(el("ul", { className: "tool-rows" }, toolRow("Post-quantum keys", NB_PQ[status.pq], { on: status.pq !== "off" }),
-			toolRow("Routes to other networks", { all: "Taken", own: "Not taken" }[status.routes] || "As set outside Harbor", { on: status.routes === "all" })));
+			toolRow("Routes to other networks", { all: "In use", own: "Not in use" }[status.routes] || "As set outside Harbor", { on: status.routes === "all" })));
 		cards.push(card);
 		// Without the account here, what the server itself sees of the others
 		if (status.joined && !account.connected && status.peers.length) {
@@ -26468,7 +26500,7 @@ function drawNetbird(status, account) {
 		}
 	}
 	const peers = account.peers || [], here = vpnAccountHere(account.connected);
-	if (!here) cards.push(vpnAccountNote("netbird", "account", "The NetBird account", "Its peers are managed there, for every server at once."));
+	if (!here) vpnAccountCard(cards, status.installed, vpnAccountNote("netbird", "account", "The NetBird account", "Its peers are managed there, for every server at once."));
 	vpnParts("netbird", [["server", "This server", "server", 0, 0, cards], ...(here ? [["account", "Account", "cloud", peers.length, peers.filter((peer) => peer.waiting).length, [netbirdAccountCard(status, account)]]] : [])],
 		!status.installed && here && account.connected ? "account" : "server");
 }
@@ -26516,7 +26548,7 @@ const vpnSegments = (name, label, options, chosen) => el("div", { className: "sa
 		el("label", { className: "samba-segment" }, el("input", { type: "radio", name, value, checked: value === chosen }), el("strong", { textContent: title }), el("small", { textContent: text })))));
 const netbirdChoices = (routes, pq) => [
 	vpnSegments("nb_pq", "Post-quantum keys (experimental)", [["off", "Off", "WireGuard as it is"], ["on", "On", "With peers that have it"], ["strict", "Required", "No other peers"]], pq),
-	vpnSegments("nb_routes", "What the server takes from it", [["own", "The peers alone", "Their own addresses"], ["all", "All its routes", "Other networks behind it too"]], routes)];
+	vpnSegments("nb_routes", "What the server uses", [["own", "The peers alone", "Their own addresses"], ["all", "All its routes", "Other networks behind it too"]], routes)];
 
 // ---- Settings, Software, Packages: the NuGet packages kept on the server itself (lib/local_packages.py), and those chosen
 // from nuget.org: which of them new Umbraco sites get, and which are kept up to date in the sites. A site is built where it is, so on a master they are every server's that hosts sites: one list, and what is done here is done on all
@@ -28110,7 +28142,29 @@ function askServerTool(tool, options = {}) {
 				id.querySelector("input").required = other;
 				if (other) id.querySelector("input").focus();
 			});
-			return [...(pick ? [pick] : []), id, vpnSegments("zt_routes", "What the server takes from it", [["own", "Its own addresses", "Reaches the members alone"], ["all", "All its routes", "Other networks behind it too"]], "own")];
+			return [...(pick ? [pick] : []), id, vpnSegments("zt_routes", "What the server uses", [["own", "Its own addresses", "Reaches the members alone"], ["all", "All its routes", "Other networks behind it too"]], "own")];
+		}],
+		zt_take: ["sliders", options.name, "ZeroTier restarts when it is saved: the server is out of its networks for a moment.", "Save", () => {
+			const { network } = options, { allow, offers } = network;
+			const pick = vpnSegments("zt_routes", "What the server uses", [["own", "Its own addresses", "Reaches the members alone"], ["all", "All its routes", "Other networks behind it too"], ["none", "Nothing", "Joined, but not in use"]], network.choice || "own");
+			// Asked only where the network has them
+			const open = offers.public || allow.public ? checkOption("zt_public", "Public addresses", "Its addresses and routes on the internet too", allow.public, "globe", "blue") : null;
+			const all = offers.default || allow.default ? checkOption("zt_default", "All traffic", "Everything the server sends goes through the network", allow.default, "route", "red") : null;
+			const note = el("p", { className: "server-action-note" });
+			const extra = el("div", { className: "vpn-extras" }, ...[open, all].filter(Boolean), note);
+			const show = () => {
+				const choice = pick.querySelector("input:checked").value;
+				if (open) open.hidden = choice === "none";
+				if (all) all.hidden = choice !== "all";
+				note.textContent = choice === "none" ? "The server has no address there any more. If you reach it through this network, you lose it, Harbor too."
+					: all && !all.hidden && all.querySelector("input").checked ? "Answers to the visitors of the server's sites go that way too: the sites, and Harbor, may not be reached from the internet any more." : "";
+				note.hidden = !note.textContent;
+				extra.hidden = [...extra.children].every((item) => item.hidden);
+			};
+			pick.addEventListener("change", show);
+			extra.addEventListener("change", show);
+			show();
+			return [pick, extra];
 		}],
 		zt_network: ["network", "New network", "Members get their addresses from the range. Choose one none of your networks use.", "Create network", () => [
 			...(options.places?.length > 1 ? [vpnSegments("zt_place", "Where it is made", options.places.map((place, index) => [String(index), place.name, place.where]), "0")] : []),

@@ -85,6 +85,8 @@ main { padding: 20px 24px; max-width: 1600px; margin: 0 auto; }
 .panel-empty .sites-empty-icon { width: 88px; height: 88px; margin-bottom: 18px; border-radius: 26px; }
 .panel-empty .sites-empty-icon .ico { width: 44px; height: 44px; }
 .panel-empty h2 { font-size: 22px; }
+.panel-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.panel-empty-note { display: block; max-width: 460px; margin: 16px auto 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; }
 /* Room for two lines of text, so the panels on the SQL page's tabs are as tall whatever each says (one line or two) */
 .sites-empty.panel-empty p { display: flex; align-items: center; justify-content: center; min-height: calc(2 * 1.7em); text-align: center; }
 .sites-empty h2 { margin: 0 0 12px; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.03em; }
@@ -5513,6 +5515,15 @@ dialog.newsite.server-action-dialog.small { width: min(420px, 94vw); min-width: 
 /* A network's routes, under its members */
 .vpn-routes { margin-top: 5px; }
 .vpn-routes > .access-lines { gap: 3px; margin: 0; }
+/* A network joined: what it gives the server, unfolded under its line */
+.vpn-joined { display: grid; gap: 8px; padding: 2px 0 8px 48px; }
+.vpn-joined > .access-lines { gap: 3px; margin: 0; }
+.vpn-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 18px; margin: 0; padding: 10px 12px; border-radius: 9px; background: rgba(0, 0, 0, .18); }
+.vpn-facts > div { min-width: 0; }
+.vpn-facts dt { color: var(--muted); font-size: 11px; }
+.vpn-facts dd { margin: 2px 0 0; font-size: 12.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vpn-extras { display: grid; gap: 8px; margin-top: 14px; }
+.vpn-extras > * { margin: 0; }
 .vpn-list .access-line-actions { align-items: center; }
 .vpn-list .access-line-actions > button:not(.icon-action) { padding: 5px 11px; font-size: 12.5px; }
 /* An icon alone in a card's head: no room at its sides, as in the lines under it */
@@ -5527,6 +5538,7 @@ dialog .vpn-known label.samba-segment { text-align: left; }
 	.vpn-accounts { grid-template-columns: minmax(0, 1fr); }
 	.vpn-tabs { flex: 1 1 100%; }
 	.vpn-tabs .cf-segment { flex: 1 1 auto; justify-content: center; }
+	.vpn-joined { padding-left: 0; }
 	.vpn-list .access-line { flex-wrap: wrap; }
 	.vpn-list .access-line-text { flex: 1 1 calc(100% - 40px); }
 	.vpn-list .access-line-text small { white-space: normal; overflow-wrap: anywhere; }
