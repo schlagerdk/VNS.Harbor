@@ -110,7 +110,20 @@ try:
             kept = len(history.kept_files(folder)) if not changed and hasattr(history, "kept_files") else 0
 except Exception as exc:
     print("Could not read its changes: %s" % exc, file=__import__("sys").stderr)
+# Its own Blocking rules there, counted as a site's here (blocking_summary in admin/app.py): its card's badge
+blocking = None
+try:
+    rules = Path("/var/lib/harbor/gate", site + ".json")
+    rules = json.loads(rules.read_text()) if rules.is_file() else {}
+    counts = {key: len(rules.get(key) or []) for key in ("countries", "continents", "block", "allow", "exempt")}
+    if rules.get("mode") == "only":
+        blocking = {"only": len(rules.get("only") or [])}
+    elif counts["countries"] or counts["continents"] or counts["block"]:
+        blocking = counts
+except Exception as exc:
+    print("Could not read its Blocking: %s" % exc, file=__import__("sys").stderr)
 print(json.dumps({
+    "blocking": blocking,
     "changes": changed,
     "kept": kept,
     "usage": usage,

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -26,7 +27,7 @@ def lifted(*names, **namespace):
 
 class EnvViaTests(unittest.TestCase):
 	def setUp(self):
-		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_AI", "ENV_VIA_FS", "ENV_VIA_HISTORY", "ENV_VIA_HISTORY_CLEAR",
+		self.allows = lifted("env_via_allows", "ENV_VIA_CHANGES", "ENV_VIA_BLOCKING", "ENV_VIA_AI", "ENV_VIA_FS", "ENV_VIA_HISTORY", "ENV_VIA_HISTORY_CLEAR",
 		                     "ENV_VIA_HISTORY_FILES", "ENV_VIA_HISTORY_CLEAR_FILES", "ENV_VIA_HISTORY_EXCLUDES", re=re)["env_via_allows"]
 
 	def test_its_own_sites_changes_ai_and_files_go_on(self):
@@ -69,6 +70,33 @@ class EnvViaTests(unittest.TestCase):
 		self.assertFalse(self.allows(folder, "PUT", "/api/history-sites/excludes?site=shop.example.com", {"site": "other.example.com", "excludes": []}))
 		self.assertFalse(self.allows(folder, "GET", "/api/history-sites/excludes?site=other.example.com", {"site": "other.example.com"}))
 		self.assertFalse(self.allows(folder, "POST", "/api/history-sites/excludes?site=shop.example.com", {"site": folder}))
+
+	def test_its_blocking_there_and_no_other_sites(self):
+		"""An environment on another server had no Blocking… on its card: its rules are its own site's there"""
+		folder = "shop.example.com"
+		for method in ("GET", "PUT"):
+			self.assertTrue(self.allows(folder, method, "/api/sites/shop.example.com/blocking", {}))
+			self.assertFalse(self.allows(folder, method, "/api/sites/other.example.com/blocking", {}))
+			self.assertFalse(self.allows(folder, method, "/api/sites/shop.example.com/blocking?target=staging", {}))
+		self.assertFalse(self.allows(folder, "DELETE", "/api/sites/shop.example.com/blocking", {}))
+		js = (ROOT / "admin/static/app.js").read_text()
+		self.assertIn('env.mode === "remote" && currentUser.admin && env.harbor && env.folder && env.blocking !== undefined', js)
+		self.assertIn("viaPath(envVia(site, env), `/api/sites/${encodeURIComponent(env.folder)}/blocking`)", js)
+
+	def test_its_blocking_is_counted_in_its_status(self):
+		"""The badge on its card: counted there as blocking_summary counts a site's here"""
+		from harbor.environments import remote
+		code = remote.STATUS[remote.STATUS.index("blocking = None"):remote.STATUS.index("print(json.dumps({")]
+		with tempfile.TemporaryDirectory() as gate:
+			for rules, wanted in ((None, None), ({"mode": "everywhere", "allow": ["203.0.113.7"]}, None),
+			                      ({"mode": "only", "only": ["203.0.113.7", "203.0.113.8"]}, {"only": 2}),
+			                      ({"mode": "everywhere", "continents": ["AS"], "exempt": ["JP"], "block": [{"address": "198.51.100.7"}]},
+			                       {"countries": 0, "continents": 1, "block": 1, "allow": 0, "exempt": 1})):
+				if rules is not None:
+					Path(gate, "shop.example.com.json").write_text(json.dumps(rules))
+				found = {"json": json, "Path": Path, "site": "shop.example.com"}
+				exec(code.replace("/var/lib/harbor/gate", gate), found)
+				self.assertEqual(found["blocking"], wanted)
 
 	def test_nothing_else_on_its_server(self):
 		folder = "shop.example.com"

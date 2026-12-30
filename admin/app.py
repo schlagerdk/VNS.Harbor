@@ -9467,9 +9467,10 @@ def api_via(server, rest):
     return via_response(answer)
 
 
-# What of Harbor's admin where a remote environment is the admin here opens on it (env_via): its site's Changes, AI on
+# What of Harbor's admin where a remote environment is the admin here opens on it (env_via): its site's Changes and Blocking, AI on
 # it (its chats and images), and the files of its folder the AI window's Add a file… reads
 ENV_VIA_CHANGES = re.compile(r"/api/sites/([^/?]+)/changes(?:/(?:count|file|versions|rollback|accept|saved))?(?:\?.*)?")
+ENV_VIA_BLOCKING = re.compile(r"/api/sites/([^/?]+)/blocking")
 ENV_VIA_AI = re.compile(r"/api/ai/(chat|chats|image)(?:\?.*)?")
 ENV_VIA_FS = re.compile(r"/api/fs/(?:list|read)\?.*")
 ENV_VIA_HISTORY = re.compile(r"/api/history-sites\?site=([^&]+)")
@@ -9480,12 +9481,16 @@ ENV_VIA_HISTORY_CLEAR_FILES = re.compile(r"/api/history-sites/clear-files\?site=
 
 
 def env_via_allows(folder, method, path, sent):
-    """Whether env_via sends this call on: the environment's own site's Changes, AI and files alone, never Solution AI
+    """Whether env_via sends this call on: the environment's own site's Changes, Blocking, AI and files alone, never Solution AI
     or another site there. sent: the query (GET) or the JSON body"""
     from urllib.parse import unquote
     changes = ENV_VIA_CHANGES.fullmatch(path)
     if changes:
         return unquote(changes.group(1)) == folder
+    # Who may reach it, without ?target=: its own site there, never an environment of it
+    blocking = ENV_VIA_BLOCKING.fullmatch(path)
+    if blocking:
+        return unquote(blocking.group(1)) == folder and method in ("GET", "PUT")
     ai = ENV_VIA_AI.fullmatch(path)
     if ai:
         # An image is the administrator's own there, by its content's hash: no site in it
@@ -9520,7 +9525,7 @@ def env_via_allows(folder, method, path, sent):
 def env_via(ref, rest):
     """An environment on another Linux server where Harbor runs too (its status says so): the call sent to that Harbor
     as root there (harbor master call), over the environment's own SSH, as its Shell is, so an administrator's alone.
-    The page opens Changes and AI on it as on a member (/api/via/<site>@<target>/...)"""
+    The page opens Changes, Blocking and AI on it as on a member (/api/via/<site>@<target>/...)"""
     require_admin()
     from harbor.core.system import Stop, System
     from harbor.environments import remote
@@ -9530,8 +9535,8 @@ def env_via(ref, rest):
     path = "/api/" + rest + ("?" + request.query_string.decode() if request.query_string else "")
     sent = request.args if request.method == "GET" else request.get_json(silent=True)
     if not env_via_allows(folder, request.method, path, sent if hasattr(sent, "get") else {}):
-        abort(403, "Only the environment's Changes and AI are opened on its server.")
-    # Locked here, its Changes there are neither rolled back, cleared nor turned on or off
+        abort(403, "Only the environment's Changes, Blocking and AI are opened on its server.")
+    # Locked here, its Changes there are neither rolled back, cleared nor turned on or off, nor its Blocking changed
     if request.method != "GET" and not path.startswith("/api/ai/"):
         refused = locked_answer(name, target or "prod")
         if refused:
@@ -9541,11 +9546,11 @@ def env_via(ref, rest):
         answer = remote.ask(System(), name, target or "prod", request.method, path, raw=raw, client=client_ip())
     except Stop as exc:
         return error(str(exc) or "Its server did not answer.", 502)
-    # Accept, Roll back, Clear history or turning it on or off there: its status (with the count on its Changes) read
+    # Accept, Roll back, Clear history, turning it on or off, or Blocking there: its status (with their counts) read
     # anew, not the one kept a while
     if request.method != "GET" and (ENV_VIA_CHANGES.fullmatch(path) or ENV_VIA_HISTORY_CLEAR.fullmatch(path) or ENV_VIA_HISTORY_CLEAR_FILES.fullmatch(path)
                                      or ENV_VIA_HISTORY_EXCLUDES.fullmatch(path)
-                                     or ENV_VIA_HISTORY.fullmatch(path)):
+                                     or ENV_VIA_HISTORY.fullmatch(path) or ENV_VIA_BLOCKING.fullmatch(path)):
         REMOTE_STATUS.pop(remote_key(name, target or "prod"), None)
     return via_response(answer)
 

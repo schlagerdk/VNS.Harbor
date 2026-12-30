@@ -106,7 +106,20 @@ try:
             kept = len(history.kept_files(folder)) if not changed and hasattr(history, "kept_files") else 0
 except Exception as exc:
     print("Could not read its changes: %s" % exc, file=__import__("sys").stderr)
+# Its own Blocking rules there, counted as a site's here (blocking_summary in admin/app.py): its card's badge
+blocking = None
+try:
+    rules = Path("/var/lib/harbor/gate", site + ".json")
+    rules = json.loads(rules.read_text()) if rules.is_file() else {}
+    counts = {key: len(rules.get(key) or []) for key in ("countries", "continents", "block", "allow", "exempt")}
+    if rules.get("mode") == "only":
+        blocking = {"only": len(rules.get("only") or [])}
+    elif counts["countries"] or counts["continents"] or counts["block"]:
+        blocking = counts
+except Exception as exc:
+    print("Could not read its Blocking: %s" % exc, file=__import__("sys").stderr)
 print(json.dumps({
+    "blocking": blocking,
     "changes": changed,
     "kept": kept,
     "usage": usage,
@@ -251,7 +264,7 @@ def remote_environment(system, name, target="prod"):
 
 def ask(system, name, target, method, path, raw=None, client=None):
     """Harbor's admin where the environment is, asked as root there (harbor master call, over the environment's own
-    SSH): {status, body, …}, or Stop. The admin here sends only its Changes and AI on the environment's own site"""
+    SSH): {status, body, …}, or Stop. The admin here sends only its Changes, Blocking and AI on the environment's own site"""
     from harbor.server import master
     _, environment = remote_environment(system, name, target)
     command, sent = master.call_command(method, path, raw=raw, client=client)

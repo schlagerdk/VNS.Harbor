@@ -5184,9 +5184,11 @@ function envPanel(site, env) {
 	const manage = el("div", { className: "actions" });
 	manage.dataset.group = "Manage";
 	const addManage = (label, handler, className) => add(label, handler, className, manage);
-	// Who may reach it: its own Blocking, on this server's sites and their environments here (not the admin site, a
-	// Windows one or another server's environment), beside Stop and Restart
-	const blocking = (site.admin ? currentUser.admin && !isTarget(env) : (!isTarget(env) || env.mode === "local") && env.mode !== "windows") && !missing;
+	// Who may reach it: its own Blocking, on this server's sites and their environments here (not a Windows one), beside
+	// Stop and Restart. On another server's where Harbor runs there too: its rules are kept there, set as root through its
+	// SSH as its Changes are, so an administrator's (blocking is not in its status from a Harbor too old to pass it on)
+	const blockingThere = env.mode === "remote" && currentUser.admin && env.harbor && env.folder && env.blocking !== undefined;
+	const blocking = (site.admin ? currentUser.admin && !isTarget(env) : (!isTarget(env) || env.mode === "local" || blockingThere) && env.mode !== "windows") && !missing;
 	// After Stop and Restart a group of its own, set off by a thin line (group-start)
 	const addBlocking = () => add("Blocking…", () => openSiteBlocking(site, env), "desktop-only" + (env.unit || env.mode === "remote" ? " group-start" : ""));
 	if ((env.unit || env.mode === "remote") && !missing) {
@@ -23961,7 +23963,9 @@ function countryPicker(rules, chosenCountries, chosenContinents, exempt = []) {
 // from some addresses only; and what those kept out get. The admin site's the same, kept by Harbor itself. Apache asks
 // Harbor about each request to a site with rules; Let's Encrypt is never kept out
 const openSiteBlocking = (site, env) => run(async () => {
-	const url = `/api/sites/${encodeURIComponent(site.name)}/blocking${isTarget(env) ? `?target=${encodeURIComponent(env.target || "prod")}` : ""}`;
+	// An environment on another server is a site of its own there, asked of its Harbor
+	const url = env.mode === "remote" ? viaPath(envVia(site, env), `/api/sites/${encodeURIComponent(env.folder)}/blocking`)
+		: `/api/sites/${encodeURIComponent(site.name)}/blocking${isTarget(env) ? `?target=${encodeURIComponent(env.target || "prod")}` : ""}`;
 	const where = isTarget(env) ? bindingLabel(env) || env.unit || siteLabel(site) : siteLabel(site);
 	const rules = await api(url);
 	const you = rules.you || {};
