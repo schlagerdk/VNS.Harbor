@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.70] - Unreleased
+## [1.6.70] - 2026-12-30
 
 ### Added
 - Blocking… on an environment on another Linux server too, where Harbor runs there: beside Stop and Restart on its card, for administrators, with what it blocks as a badge by its name. The rules are the ones that server's own Harbor keeps for it, the same from either place.
