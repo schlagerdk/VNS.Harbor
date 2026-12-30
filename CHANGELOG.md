@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.74] - Unreleased
+## [1.6.74] - 2026-12-30
 
 ### Added
 - ZeroTier, a network the server has joined: Details shows its address, interface, hardware address, type and DNS, and each of its routes, in use or not.
