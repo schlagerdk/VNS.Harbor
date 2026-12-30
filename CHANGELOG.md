@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.71] - Unreleased
+## [1.6.71] - 2026-12-30
 
 ### Added
 - A SQLite editor. Files opens a SQLite database (`.db`, `.sqlite`, `.sqlite3`) in it, and so does Open… on the Database row of a site or an environment that runs on SQLite, here and on other Linux servers. It shows the tables' rows, to search, sort, add, edit and delete; their structure, to change columns and indexes, and to create, rename and drop tables, with the SQL shown before it runs; and it runs SQL of your own. A locked site's database can only be read.
