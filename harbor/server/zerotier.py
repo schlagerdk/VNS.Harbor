@@ -410,6 +410,25 @@ def clean_routes(routes, subnet, here):
 	return found
 
 
+def clean_pool(pool, subnet):
+	"""Which of a range's addresses are given out: {start, end} as ZeroTier has it, or all of them"""
+	if not pool:
+		return pool_of(subnet)
+	start, end = (host_in(pool.get(key), subnet, "The first and the last address given out") for key in ("start", "end"))
+	if start > end:
+		raise Stop("The first address given out comes after the last.")
+	return {"ipRangeStart": str(start), "ipRangeEnd": str(end)}
+
+
+def clean_addresses(addresses, subnet, others):
+	"""A member's own addresses in the range, none of them another's. others: [(its name, its addresses)]"""
+	chosen = list(dict.fromkeys(str(host_in(address, subnet, "The address")) for address in addresses))
+	for name, taken in others:
+		if set(chosen) & set(taken):
+			raise Stop(f"{name} has that address already.")
+	return chosen
+
+
 def clean_dns(dns):
 	dns = dns if isinstance(dns, dict) else {}
 	servers, domain = dns.get("servers") or [], str(dns.get("domain") or "").strip().lower().rstrip(".")
@@ -465,13 +484,8 @@ def change(system, nwid, values):
 		pool = values.get("pool")
 		if pool and not subnet:
 			raise Stop("Give the network an address range first.")
-		if pool:
-			start, end = (host_in(pool.get(key), subnet, "The first and the last address given out") for key in ("start", "end"))
-			if start > end:
-				raise Stop("The first address given out comes after the last.")
-			pools.append({"ipRangeStart": str(start), "ipRangeEnd": str(end)})
-		elif subnet:
-			pools.append(pool_of(subnet))
+		if subnet:
+			pools.append(clean_pool(pool, subnet))
 		sent["ipAssignmentPools"] = pools
 	if subnet != old:
 		sent["v4AssignMode"] = {"zt": True}
@@ -596,10 +610,7 @@ def set_member(system, nwid, node, authorized=None, name=None, addresses=None):
 		subnet, members = ipaddress.IPv4Network(own_range(network)), members_of(system, nwid)
 		before = next((member.get("ipAssignments") or [] for member in members if member_id(member) == node), [])
 		others = [member for member in members if member_id(member) != node]
-		chosen = list(dict.fromkeys(str(host_in(address, subnet, "The address")) for address in addresses))
-		for member in others:
-			if set(chosen) & set(member.get("ipAssignments") or []):
-				raise Stop(f"{member.get('name') or member_id(member)} has that address already.")
+		chosen = clean_addresses(addresses, subnet, [(member.get("name") or member_id(member), member.get("ipAssignments") or []) for member in others])
 		if not chosen and node == call(system, "GET", "/status")["address"]:
 			# This server keeps a known one: the first that is free
 			chosen = [first_free(str(subnet), others)]
@@ -741,6 +752,14 @@ def install(system, role):
 			mine = []
 		if mine:
 			raise Stop(f"This server runs {len(mine)} network{'' if len(mine) == 1 else 's'}: delete {'it' if len(mine) == 1 else 'them'} first.")
+	if here and role == "server" and state["role"] != "server":
+		try:
+			joined, mine = [network["id"] for network in call(system, "GET", "/network") or []], hosted(system)
+		except NotAnswering:
+			joined, mine = kept(system)["member_of"], []
+		# One set up by hand that runs networks already is a server in all but name
+		if joined and not mine:
+			raise Stop(f"This server is in {len(joined)} network{'' if len(joined) == 1 else 's'}: leave {'it' if len(joined) == 1 else 'them'} first.")
 	what = f"Install ZeroTier {SERVER_VERSION}" if role == "server" else "Install ZeroTier"
 	system.plan(["Add ZeroTier's repository", what, "Start ZeroTier"])
 	system.step("Add ZeroTier's repository")

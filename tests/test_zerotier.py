@@ -117,6 +117,16 @@ class ZerotierTests(unittest.TestCase):
 		with self.assertRaisesRegex(Stop, "runs 1 network"):
 			zerotier.install(self.system(), "client")
 
+	def test_a_client_in_a_network_is_not_made_a_server(self):
+		system = self.system()
+		zerotier.join(system, NWID)
+		with self.assertRaisesRegex(Stop, "in 1 network: leave it"):
+			zerotier.install(system, "server")
+		self.assertFalse([line for line in system.commands if line.startswith("apt-get")])
+		zerotier.leave(system, NWID)
+		zerotier.install(system, "server")
+		self.assertEqual(zerotier.load(system)["role"], "server")
+
 	def test_joined_it_takes_nothing_until_it_is_let_in(self):
 		system = self.system()
 		zerotier.join(system, NWID.upper())

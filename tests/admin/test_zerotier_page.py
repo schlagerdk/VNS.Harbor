@@ -1,4 +1,5 @@
 """Settings, Software, ZeroTier: the two Centrals' answers made alike (lib/zerotier_central.py), and the page's own"""
+import ast
 import importlib.util
 import io
 import json
@@ -7,7 +8,10 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
+
+import flask
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("zerotier_central", ROOT / "lib/zerotier_central.py")
@@ -104,6 +108,48 @@ class CentralTests(unittest.TestCase):
 			central.change_network("legacy", "t" * 32, NWID, "Shop", opener=asked)
 		self.assertEqual(len(asked.asked), 1)
 
+	def test_what_is_edited_of_a_network(self):
+		"""A Central's network could only be given another name and range"""
+		six = {"ipRangeStart": "fd00::1", "ipRangeEnd": "fd00::ff"}
+		pool, dns = {"ipRangeStart": "10.60.0.100", "ipRangeEnd": "10.60.0.200"}, {"domain": "example.com", "servers": ["10.60.0.1"]}
+		for edition, key in central.POOLS.items():
+			config = {"name": "Office", "mtu": 2800, "routes": [{"target": "10.60.0.0/24"}], key: [{"ipRangeStart": "10.60.0.1", "ipRangeEnd": "10.60.0.254"}, six], "dns": {"domain": "", "servers": None}, "enableBroadcast": True}
+			shown = central.network(edition, "t" * 32, NWID, opener=Answers({"name": "Office", "config": config}))
+			self.assertEqual(shown, {"name": "Office", "subnet": "10.60.0.0/24", "pool": None, "dns": {"domain": "", "servers": []}, "broadcast": True, "routes": []})
+			self.assertEqual(central.network(edition, "t" * 32, NWID, opener=Answers({"config": {**config, key: [pool]}}))["pool"], {"start": "10.60.0.100", "end": "10.60.0.200"})
+			asked = Answers({"config": config}, {})
+			central.change_network(edition, "t" * 32, NWID, "Office", "10.60.0.0/24", pool=pool, dns=dns, broadcast=False, opener=asked)
+			changed = {key: [pool, six], "dns": dns, "enableBroadcast": False}
+			self.assertEqual(asked.asked[1][3], {"config": {**config, **changed}} if edition == "legacy" else {"name": "Office", "config": changed})
+
+	def test_a_members_address_is_chosen(self):
+		asked = Answers()
+		central.set_member("legacy", "t" * 32, NWID, NODE, name="Laptop", addresses=["10.60.0.9", "fd00::9"], opener=asked)
+		central.set_member("new", "t" * 32, NWID, NODE, name="Laptop", addresses=["10.60.0.9", "fd00::9"], opener=asked)
+		self.assertEqual([item[3] for item in asked.asked], [{"config": {"ipAssignments": ["10.60.0.9", "fd00::9"]}, "name": "Laptop"}, {"name": "Laptop", "ipv4Assignments": ["10.60.0.9"]}])
+
+	def test_routes_are_changed_and_the_rest_kept(self):
+		own, six, old, odd = {"target": "10.60.0.0/24"}, {"target": "fd00::/64", "via": "fd00::1"}, {"target": "10.1.0.0/16", "via": "10.60.0.1"}, {"target": "192.168.7.0/24", "via": "10.99.0.1"}
+		config = {"name": "Office", "mtu": 2800, "rules": [{"type": "ACTION_ACCEPT"}], "routes": [old, own, six, odd]}
+		new, checked = {"target": "10.2.0.0/16", "via": "10.60.0.1"}, []
+
+		def clean(routes, subnet):
+			checked.append((routes, subnet))
+			return routes
+		self.assertEqual(central.routes("legacy", "t" * 32, NWID, opener=Answers({"config": config})), [old, odd])
+		for edition in central.EDITIONS:
+			asked = Answers({"config": config}, {})
+			# One edited in its place; one that is there already is not checked again
+			self.assertEqual(central.set_routes(edition, "t" * 32, NWID, [old, odd], [new, odd], clean, opener=asked), [new, odd])
+			self.assertEqual(checked.pop(), ([new], "10.60.0.0/24"))
+			routes = [own, six, new, odd]
+			self.assertEqual(asked.asked[1][3], {"config": {**config, "routes": routes} if edition == "legacy" else {"routes": routes}})
+		for was, wanted, setup in (([old], [], config), ([old, odd], [old, odd, old], config), ([], [new], {})):
+			asked = Answers({"config": setup})
+			with self.assertRaises(central.CentralError):
+				central.set_routes("legacy", "t" * 32, NWID, was, wanted, clean, opener=asked)
+			self.assertEqual(len(asked.asked), 1)
+
 	def test_a_network_is_deleted(self):
 		for edition in central.EDITIONS:
 			asked = Answers()
@@ -133,6 +179,56 @@ class CentralTests(unittest.TestCase):
 			self.assertFalse(path.exists())
 
 
+class CentralRouteTests(unittest.TestCase):
+	"""What the page sends, checked before it goes to Central; what is there already is neither checked nor sent again"""
+
+	def setUp(self):
+		names = {"zerotier_member_values", "zerotier_central_network", "zerotier_central_values", "api_zerotier_central_one", "zerotier_central_addresses", "api_zerotier_central_member"}
+		app = flask.Flask("test")
+		space = {"app": app, "request": flask.request, "jsonify": flask.jsonify, "abort": flask.abort, "re": re, "require_admin": lambda: None, "harbor_modules": lambda: None,
+			"audit": lambda text: None, "error": lambda text, code=400: (flask.jsonify(error=text), code), "_zerotier_central": central}
+		exec(compile(ast.Module([node for node in ast.parse(APP).body if isinstance(node, ast.FunctionDef) and node.name in names], []), "app.py", "exec"), space)
+		self.client, self.sent = app.test_client(), []
+		self.config = {"name": "Office", "routes": [{"target": "10.60.0.0/24"}, {"target": "10.1.0.0/16", "via": "10.60.0.1"}], "ipAssignmentPools": [{"ipRangeStart": "10.60.0.1", "ipRangeEnd": "10.60.0.254"}],
+			"dns": {"domain": "", "servers": None}, "enableBroadcast": True}
+		self.members = [{"nodeId": NODE, "name": "Router", "config": {"authorized": True, "ipAssignments": ["10.60.0.1", "fd00::1"]}}, {"nodeId": "1111111111", "name": "Laptop", "config": {"ipAssignments": ["10.60.0.9"]}}]
+
+		def call(edition, token, method, endpoint, body=None, opener=None):
+			if method != "GET":
+				return self.sent.append((endpoint.split(NWID)[1], body)) or {}
+			return self.members if endpoint.endswith("/member") else {"config": self.config}
+		for patch in (mock.patch.object(central, "call", call), mock.patch.object(central, "load", lambda: {"legacy": {"token": "t"}})):
+			patch.start()
+			self.addCleanup(patch.stop)
+
+	def put(self, path, **values):
+		self.sent.clear()
+		return self.client.put(f"/api/zerotier/central/legacy/networks/{NWID}{path}", json=values).status_code
+
+	def test_a_network(self):
+		same = {"name": "Office", "subnet": "10.60.0.0/24", "pool": None, "dns": {"domain": "", "servers": []}, "broadcast": True}
+		self.assertEqual(self.put("", **same), 200)
+		self.assertEqual(self.sent, [("", {"config": self.config})])
+		self.assertEqual(self.put("", **{**same, "pool": {"start": "10.60.0.50", "end": "10.60.0.90"}, "broadcast": False, "dns": {"domain": "example.com", "servers": ["10.60.0.1"]}}), 200)
+		self.assertEqual(self.sent[0][1]["config"], {**self.config, "ipAssignmentPools": [{"ipRangeStart": "10.60.0.50", "ipRangeEnd": "10.60.0.90"}], "enableBroadcast": False, "dns": {"domain": "example.com", "servers": ["10.60.0.1"]}})
+		# A route goes through an address in the old range
+		for wrong in ({"subnet": "10.61.0.0/24"}, {"pool": {"start": "10.9.0.1", "end": "10.9.0.2"}}, {"dns": {"domain": "example.com", "servers": []}}):
+			self.assertEqual((self.put("", **{**same, **wrong}), self.sent), (409, []), wrong)
+		self.config["routes"].pop()
+		self.assertEqual(self.put("", **{**same, "subnet": "10.61.0.0/24"}), 200)
+		self.assertEqual(self.sent[0][1]["config"]["ipAssignmentPools"], [{"ipRangeStart": "10.61.0.1", "ipRangeEnd": "10.61.0.254"}])
+
+	def test_a_members_address(self):
+		self.assertEqual(self.put("/members/1111111111", name="Laptop", addresses=["10.60.0.26"]), 200)
+		self.assertEqual(self.sent, [("/member/1111111111", {"config": {"ipAssignments": ["10.60.0.26"]}, "name": "Laptop"})])
+		self.assertEqual(self.put("/members/" + NODE, name="Gateway", addresses=["10.60.0.1"]), 200)
+		self.assertEqual(self.sent[0][1], {"name": "Gateway"})
+		for node, addresses in (("1111111111", ["10.60.0.1"]), ("1111111111", ["10.9.0.1"]), (NODE, ["10.60.0.2"])):
+			self.assertEqual((self.put("/members/" + node, addresses=addresses), self.sent), (409, []), addresses)
+		self.assertEqual(self.put("/members/1111111111", addresses=[]), 200)
+		self.assertEqual(self.sent[0][1], {"config": {"ipAssignments": []}})
+
+
 class PageTests(unittest.TestCase):
 	def test_a_server_that_leaves_is_off_the_centrals_members_too(self):
 		start = SOURCE.index("const centralOf = ")
@@ -154,16 +250,18 @@ refuse = true; await leaveZerotier(me, accounts, { id: "n1" }); console.log(JSON
 
 	def test_a_route_is_edited_in_its_place(self):
 		"""One could only be removed and added again"""
-		start = SOURCE.index("	const askRoute = ")
-		script = """let asked, sent; const network = { routes: [{ target: "a", via: "1", here: true }, { target: "b", via: "2" }] }, name = "x", here = true, status = {};
-const routes = [{ target: "a", via: "here" }, { target: "b", via: "2" }], change = (json) => { sent = json.routes; }, askServerTool = (tool, options) => { asked = options; };
-""" + SOURCE[start:SOURCE.index("\n\t} });", start) + 6] + """
+		start = SOURCE.index("function zerotierRoutes(")
+		script = """let asked, sent; const pressed = [], el = () => "", vpnLine = el, vpnSure = el;
+const vpnIcon = (icon, tone, title, onclick) => pressed.push(onclick), askServerTool = (tool, options) => { asked = options; };
+""" + SOURCE[start:SOURCE.index("\n}\n", start) + 3] + """
+const network = { members: [], routes: [{ target: "a", via: "1", here: true }, { target: "b", via: "2" }] };
+const { add } = zerotierRoutes(network, "x", { here: true, save: (routes) => { sent = routes; } });
 const out = [], form = (value) => ({ querySelector: () => ({ value }) }), values = { zt_target: { value: " c " }, zt_via: { value: "9" } };
-askRoute(0); out.push(asked.route.target); asked.submit(values, form("member")); out.push(sent);
-askRoute(); out.push(asked.route || null); asked.submit(values, form("here")); out.push(sent); console.log(JSON.stringify(out));"""
+add[2](); out.push(asked.route || null); asked.submit(values, form("here")); out.push(sent);
+pressed[0](); out.push(asked.route.target); asked.submit(values, form("member")); out.push(sent); console.log(JSON.stringify(out));"""
 		said = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
 		one, two, new = {"target": "a", "via": "here"}, {"target": "b", "via": "2"}, {"target": "c", "via": "here"}
-		self.assertEqual(said, ["a", [{"target": "c", "via": "9"}, two], None, [one, two, new]])
+		self.assertEqual(said, [None, [one, two, new], "a", [{"target": "c", "via": "9"}, two]])
 
 	def test_the_server_is_not_removed_from_its_own_network(self):
 		start = SOURCE.index("function zerotierMembers(")
@@ -174,9 +272,24 @@ console.log(JSON.stringify(zerotierMembers([{ ...member, here: true }, member], 
 		said = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
 		self.assertEqual(said, [["pencil"], ["ban", "pencil", "trash"]])
 
+	def test_the_page_opens_on_central_where_the_server_has_nothing(self):
+		"""It opened on Set up ZeroTier, with the networks in Central a click away; the part clicked is still kept"""
+		parts = SOURCE[SOURCE.index("function vpnParts("):]
+		drawn = SOURCE[SOURCE.index("function drawZerotier("):]
+		script = """let shown; const tabs = { children: [], replaceChildren(...all) { this.children = all; } }, svgIcon = () => "", $ = (name) => name.endsWith("tabs") ? tabs : { replaceChildren: (card) => { shown = card; } };
+const el = (tag, props) => ({ ...props, dataset: {}, classList: { toggle() {} }, setAttribute() {} });
+const addFirstCard = () => el(), panelEmpty = () => "server", panelEmptyButton = el, vpnAccountHere = () => true, centralCards = () => ["central"], vpnCard = () => { const card = el(); card.append = () => {}; return "server"; }, tonedButton = el;
+const vpnShown = {};
+""" + parts[:parts.index("\n}\n") + 3] + drawn[:drawn.index("\n}\n") + 3] + """
+const out = [], one = (connected) => ({ new: { connected, networks: [] } }), none = { installed: false }, stopped = { installed: true, running: false, role: "client", networks: [], hosted: [] };
+for (const [status, accounts] of [[none, one(true)], [none, one(false)], [none, { failed: "x" }], [stopped, one(true)]]) { drawZerotier(status, accounts); out.push(shown); }
+drawZerotier(none, one(true)); tabs.children[0].onclick(); drawZerotier(none, one(true)); out.push(shown); console.log(JSON.stringify(out));"""
+		said = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+		self.assertEqual(said, ["central", "server", "server", "server", "server"])
+
 	def test_every_route_asks_for_an_administrator(self):
 		routes = re.findall(r'@app\.route\("/api/(?:server/)?zerotier[^\n]*\n(def \w+\(.*?)\n\n\n', APP, re.S)
-		self.assertEqual(len(routes), 15)
+		self.assertEqual(len(routes), 16)
 		for body in routes:
 			self.assertRegex(body, r"require_admin\(\)|zerotier_do\(|zerotier_central_network\(")
 		for helper in ("zerotier_do", "zerotier_central_network"):

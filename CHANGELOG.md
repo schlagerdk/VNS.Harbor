@@ -2,6 +2,18 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.73] - Unreleased
+
+### Added
+- The routes of a network in ZeroTier Central are shown under its members, to add, edit and remove, as those of a network server's own networks are.
+- Edit a network in ZeroTier Central as one on a network server: also which addresses are given out, DNS and broadcast. Each member's address is chosen there too, from the start or later. Its range is not changed while routes go through addresses in it.
+
+### Changed
+- Set up ZeroTier is one button: whether the server is a client or a network server is chosen in its dialog. Without ZeroTier or NetBird, its page says what it is for, with the button under it.
+- Connecting ZeroTier Central is one button while neither is connected: Legacy or New Central is chosen in its dialog. A NetBird account not connected is shown the same way.
+- The ZeroTier and NetBird pages open on ZeroTier Central or the NetBird account when it is connected and the server itself has nothing installed.
+- A ZeroTier client is changed to a network server only when it is in no network, as a network server is changed to a client only when it runs none. The page says so where the button is not there.
+
 ## [1.6.72] - 2026-12-30
 
 ### Added

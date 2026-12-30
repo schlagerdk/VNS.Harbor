@@ -10585,14 +10585,16 @@ def api_zerotier_network(network):
 
 
 def zerotier_member_values():
-    """What a member is given: let in or not, and a name; and that in words, for the log"""
+    """What a member is given: let in or not, a name, and its addresses ([]: one the network gives); and that in words, for the log"""
     data = request.get_json(silent=True) or {}
-    authorized, name = data.get("authorized"), data.get("name")
+    authorized, name, addresses = data.get("authorized"), data.get("name"), data.get("addresses")
+    if addresses is not None and (not isinstance(addresses, list) or len(addresses) > 8):
+        abort(400, "Give its addresses as a list")
     if authorized is not None and not isinstance(authorized, bool) or name is not None and not isinstance(name, str):
         abort(400, "Say on or off, and a name")
-    if authorized is None and name is None:
+    if authorized is None and name is None and addresses is None:
         abort(400, "Nothing to change")
-    return {"authorized": authorized, "name": name}, {True: "Let in", False: "Shut out", None: "Named"}[authorized]
+    return {"authorized": authorized, "name": name, "addresses": addresses}, {True: "Let in", False: "Shut out", None: "Named" if addresses is None else "Changed"}[authorized]
 
 
 @app.route("/api/server/zerotier/hosted/<network>/members/<node>", methods=["PUT", "DELETE"])
@@ -10600,12 +10602,7 @@ def api_zerotier_member(network, node):
     require_admin()
     if request.method == "DELETE":
         return zerotier_do(lambda zerotier, system: zerotier.remove_member(system, network, node), f"Removed {node} from the ZeroTier network {network}")
-    data = request.get_json(silent=True) or {}
-    addresses = data.get("addresses")
-    if addresses is not None and (not isinstance(addresses, list) or len(addresses) > 8):
-        abort(400, "Give its addresses as a list")
-    values, what = ({"authorized": None, "name": None}, "Changed") if data.get("authorized") is None and data.get("name") is None and addresses is not None else zerotier_member_values()
-    values["addresses"] = addresses
+    values, what = zerotier_member_values()
     return zerotier_do(lambda zerotier, system: zerotier.set_member(system, network, node, **values), f"{what} {node} in the ZeroTier network {network}")
 
 
@@ -10719,7 +10716,7 @@ def api_zerotier_central_create(edition):
 
 @app.route("/api/zerotier/central/<edition>/networks/<network>", methods=["GET", "PUT", "DELETE"])
 def api_zerotier_central_one(edition, network):
-    """A Central's network as it is now, changed (its name and range), or deleted"""
+    """A Central's network as it is now, changed (its name, range, addresses given out, DNS and broadcast), or deleted"""
     token = zerotier_central_network(edition, network)
     harbor_modules()
     from harbor.core.system import Stop
@@ -10730,15 +10727,53 @@ def api_zerotier_central_one(edition, network):
             _zerotier_central.delete_network(edition, token, network)
             audit(f"Deleted the ZeroTier network {network}")
             return jsonify(ok=True)
-        _, name, subnet, private_subnet = zerotier_central_values(edition)
-        # A range it has already is its own, also one Harbor would not make
-        if subnet and subnet != _zerotier_central.network(edition, token, network)["subnet"]:
+        from harbor.server import zerotier
+        data, name, subnet, private_subnet = zerotier_central_values(edition)
+        now, more = _zerotier_central.network(edition, token, network), {}
+        # What it has already is its own, also what Harbor would not make: only what is another is checked and sent
+        moved = subnet and subnet != now["subnet"]
+        if moved:
             subnet = str(private_subnet(subnet))
-        _zerotier_central.change_network(edition, token, network, name, subnet or None)
+            old = zerotier.network_of(now["subnet"]) if now["subnet"] else None
+            through = [route["via"] for route in now["routes"] if old and zerotier.network_of(route["via"]).subnet_of(old)]
+            if through:
+                raise Stop(f"The network has routes through {', '.join(dict.fromkeys(through))}, which is not in another range: remove them first.")
+        if "pool" in data and (moved or data["pool"] != now["pool"]):
+            if data["pool"] is not None and not isinstance(data["pool"], dict):
+                abort(400, "Give the first and the last address")
+            if not (subnet or now["subnet"]):
+                raise Stop("Give the network an address range first.")
+            more["pool"] = zerotier.clean_pool(data["pool"], zerotier.network_of(subnet or now["subnet"]))
+        if "dns" in data and data["dns"] != now["dns"]:
+            more["dns"] = zerotier.clean_dns(data["dns"])
+        if isinstance(data.get("broadcast"), bool) and data["broadcast"] != now["broadcast"]:
+            more["broadcast"] = data["broadcast"]
+        _zerotier_central.change_network(edition, token, network, name, subnet or None, **more)
     except (Stop, _zerotier_central.CentralError) as exc:
         return error(str(exc), 409)
     audit(f"Changed the ZeroTier network {name} ({network})")
     return jsonify(ok=True)
+
+
+@app.route("/api/zerotier/central/<edition>/networks/<network>/routes", methods=["GET", "PUT"])
+def api_zerotier_central_routes(edition, network):
+    """A Central's network's routes to other networks; changed from what the page had (was) to what it wants (routes)"""
+    token = zerotier_central_network(edition, network)
+    harbor_modules()
+    from harbor.core.system import Stop
+    from harbor.server import zerotier
+    try:
+        if request.method == "GET":
+            return jsonify(routes=_zerotier_central.routes(edition, token, network))
+        data = request.get_json(silent=True)
+        was, wanted = (data.get("was"), data.get("routes")) if isinstance(data, dict) else (None, None)
+        if not all(isinstance(routes, list) and all(isinstance(route, dict) and set(route) == {"target", "via"} for route in routes) for routes in (was, wanted)):
+            abort(400, "Give the routes as they were, and as they are to be")
+        found = _zerotier_central.set_routes(edition, token, network, was, wanted, lambda routes, subnet: zerotier.clean_routes(routes, zerotier.network_of(subnet), ""))
+    except (Stop, _zerotier_central.CentralError) as exc:
+        return error(str(exc), 409)
+    audit(f"Changed the routes of the ZeroTier network {network}: " + (", ".join(f"{route['target']} via {route['via']}" for route in found) or "none"))
+    return jsonify(routes=found)
 
 
 @app.route("/api/zerotier/central/<edition>/networks/<network>/members")
@@ -10750,9 +10785,31 @@ def api_zerotier_central_members(edition, network):
         return error(str(exc), 409)
 
 
+def zerotier_central_addresses(edition, token, network, node, addresses):
+    """All a member's addresses with those chosen in the network's range; None when they are what it has"""
+    harbor_modules()
+    from harbor.core.system import Stop
+    from harbor.server import zerotier
+    members, now = _zerotier_central.members(edition, token, network), _zerotier_central.network(edition, token, network)
+    before = next((member["addresses"] for member in members if member["id"] == node), [])
+    if addresses == [address for address in before if ":" not in address]:
+        return None
+    if not now["subnet"]:
+        raise Stop("Give the network an address range first.")
+    subnet = zerotier.network_of(now["subnet"])
+    chosen = zerotier.clean_addresses(addresses, subnet, [(member["name"] or member["id"], member["addresses"]) for member in members if member["id"] != node])
+    kept = [address for address in before if ":" in address or zerotier.network_of(address).network_address not in subnet]
+    for route in now["routes"]:
+        if route["via"] in before and route["via"] not in chosen + kept:
+            raise Stop(f"The route to {route['target']} goes through {route['via']}: change the route first.")
+    return chosen + kept
+
+
 @app.route("/api/zerotier/central/<edition>/networks/<network>/members/<node>", methods=["PUT", "DELETE"])
 def api_zerotier_central_member(edition, network, node):
     token = zerotier_central_network(edition, network, node)
+    harbor_modules()
+    from harbor.core.system import Stop
     try:
         if request.method == "DELETE":
             what = "Removed"
@@ -10761,10 +10818,13 @@ def api_zerotier_central_member(edition, network, node):
             values, what = zerotier_member_values()
             if values["name"] is not None:
                 values["name"] = " ".join(values["name"].split())[:64]
-            _zerotier_central.set_member(edition, token, network, node, **values)
+            if values["addresses"] is not None:
+                values["addresses"] = zerotier_central_addresses(edition, token, network, node, values["addresses"])
+            if any(value is not None for value in values.values()):
+                _zerotier_central.set_member(edition, token, network, node, **values)
         audit(f"{what} {node} in the ZeroTier network {network}")
         return jsonify(members=_zerotier_central.members(edition, token, network))
-    except _zerotier_central.CentralError as exc:
+    except (Stop, _zerotier_central.CentralError) as exc:
         return error(str(exc), 409)
 
 

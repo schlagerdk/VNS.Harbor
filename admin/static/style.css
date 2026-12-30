@@ -5464,17 +5464,11 @@ input[type="search"]::-webkit-credentials-auto-fill-button, input[type="search"]
 .vpn-list > .tool-card { min-height: 0; }
 /* An account that is not connected: there to be, not one more in blue */
 .vpn-list > .tool-card.tone-quiet { --tone: var(--muted); }
-/* A way to set the server up, in its own colour */
-.vpn-setup { width: 100%; }
-.vpn-setup.tone-green { --setup: var(--green); }
-.vpn-setup.tone-purple { --setup: var(--purple); }
-.vpn-setup .add-first-icon { background: color-mix(in srgb, var(--setup) 14%, transparent); color: var(--setup); }
-.vpn-setup .add-first-text small { color: var(--muted); }
 /* A network's members unfold under it: the arrow turns */
 .vpn-unfold .ico:last-child { margin: 0 0 0 2px; transition: transform .15s; }
 .vpn-unfold[aria-expanded="true"] .ico:last-child { transform: rotate(90deg); }
 /* The accounts the networks come from: small, beside each other, with no colour of a card */
-#server-action-fields > .samba-field + .ns-grid { margin-top: 14px; }
+#server-action-fields > .samba-field + :is(.ns-grid, .vpn-token) { margin-top: 14px; }
 .vpn-accounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0 0; padding: 0; list-style: none; }
 .vpn-accounts > .access-line { padding: 10px 12px; border: 1px solid var(--line); background: none; }
 /* Members as a table: columns shared by every line; stacked, each part with its name, where the card is narrow */
@@ -5514,11 +5508,11 @@ dialog.newsite.server-action-dialog.small { width: min(420px, 94vw); min-width: 
 .server-action-dialog.small .ns-icon .ico { width: 18px; height: 18px; }
 .server-action-dialog.small .ns-head h2 { font-size: 16px; }
 .server-action-dialog.small .ns-head p { font-size: 12.5px; }
-.vpn-adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.vpn-adds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
 .vpn-adds > .access-add { flex: 1 1 160px; width: auto; }
 /* A network's routes, under its members */
-.vpn-routes > .access-lines { margin: 0; }
-.vpn-choice { align-self: start; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.vpn-routes { margin-top: 5px; }
+.vpn-routes > .access-lines { gap: 3px; margin: 0; }
 .vpn-list .access-line-actions { align-items: center; }
 .vpn-list .access-line-actions > button:not(.icon-action) { padding: 5px 11px; font-size: 12.5px; }
 /* An icon alone in a card's head: no room at its sides, as in the lines under it */
@@ -5530,7 +5524,7 @@ dialog.newsite.server-action-dialog.small { width: min(420px, 94vw); min-width: 
 dialog .vpn-known label.samba-segment { text-align: left; }
 .vpn-known .samba-segment small { overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-	.vpn-choice, .vpn-accounts { grid-template-columns: minmax(0, 1fr); }
+	.vpn-accounts { grid-template-columns: minmax(0, 1fr); }
 	.vpn-tabs { flex: 1 1 100%; }
 	.vpn-tabs .cf-segment { flex: 1 1 auto; justify-content: center; }
 	.vpn-list .access-line { flex-wrap: wrap; }

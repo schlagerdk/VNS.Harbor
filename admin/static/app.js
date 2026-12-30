@@ -26076,17 +26076,17 @@ async function zerotierDo(path, options, said) {
 	return status;
 }
 // A page in parts, one shown at a time: the server's own, and the account's, never under each other. parts: [name, label,
-// icon, how many, how many of them wait, its cards]; the part shown is kept as the page is drawn again
+// icon, how many, how many of them wait, its cards]; the part chosen is kept as the page is drawn again, and first is
+// shown until one is
 const vpnShown = {};
 // The account (ZeroTier Central, NetBird's) is on the page of the server that has it alone: the master's. On a member it
 // is said where it is; one a member has of its own, from before it was a member, is still on its own page
 const vpnAccountHere = (connected) => !serverContext && (!currentUser.member_of || connected);
 const vpnAccountNote = (page, part, name, text) => masterNote("cloud", `${name} is on {master}`, text, page, () => { vpnShown[page] = part; });
-function vpnParts(page, parts) {
+function vpnParts(page, parts, first = parts[0][0]) {
 	const list = $(`#server-${page}-list`), tabs = $(`#server-${page}-tabs`);
 	const show = (name) => {
 		const part = parts.find((item) => item[0] === name) || parts[0];
-		vpnShown[page] = part[0];
 		list.replaceChildren(...part[5]);
 		for (const tab of tabs.children) {
 			tab.classList.toggle("active", tab.dataset.part === part[0]);
@@ -26094,20 +26094,13 @@ function vpnParts(page, parts) {
 		}
 	};
 	tabs.replaceChildren(...parts.map(([name, label, icon, count, waiting]) => {
-		const tab = el("button", { type: "button", role: "tab", className: "cf-segment", onclick: () => show(name) }, svgIcon(icon), label,
+		const tab = el("button", { type: "button", role: "tab", className: "cf-segment", onclick: () => { vpnShown[page] = name; show(name); } }, svgIcon(icon), label,
 			...(waiting ? [el("span", { className: "vpn-count waiting", textContent: waiting, title: `${waiting} to authorize` })] : count ? [el("span", { className: "vpn-count", textContent: count })] : []));
 		tab.dataset.part = name;
 		return tab;
 	}));
 	tabs.hidden = parts.length < 2;
-	show(vpnShown[page]);
-}
-// A way to set the server up: a line to press, with an icon of its own
-function vpnSetup(icon, tone, title, text, onclick) {
-	const card = addFirstCard(title, text, onclick);
-	card.classList.add("row", "vpn-setup", "tone-" + tone);
-	card.querySelector(".add-first-icon").replaceChildren(svgIcon(icon));
-	return card;
+	show(vpnShown[page] || first);
 }
 async function vpnSure(title, message, ok, action) {
 	if (await ask({ title, message, input: false, ok, danger: true })) await action();
@@ -26159,20 +26152,23 @@ function drawZerotier(status, accounts) {
 	const cards = [];
 	const copyId = (id) => vpnIcon("copy", "pink", `Copy the network ID, ${id}`, async () => { await copyText(id, document.body); toast("Copied to clipboard.", "ok"); });
 	if (!status.installed) {
-		cards.push(el("div", { className: "vpn-choice" },
-			vpnSetup("link", "green", "Set up as a client", "Joins networks",
-				() => confirmServerTool("Set ZeroTier up as a client?", "The newest ZeroTier is installed from ZeroTier's own repository. The server is in no network until you join one.", "Install", { tool: "zt_install", role: "client" })),
-			vpnSetup("server", "purple", "Set up as a network server", "Runs networks of its own, without ZeroTier Central",
-				() => confirmServerTool("Set ZeroTier up as a network server?", ZT_SERVER_TEXT, "Install", { tool: "zt_install", role: "server" }))));
+		cards.push(panelEmpty({ icon: "network", title: "ZeroTier is not set up", text: "Private networks between your servers and computers. This server can join them or run its own.", button: panelEmptyButton("Set up ZeroTier", () => askServerTool("zt_install", { submit: async (values, form) => {
+			const role = form.querySelector("[name=zt_role]:checked").value;
+			serverActionDialog.close();
+			await runServerTool({ tool: "zt_install", role });
+		} })) }));
 	} else {
 		const server = status.role === "server";
+		// It changes only while no network depends on it; why there is no button for it is said in its place
+		const holds = !status.running ? 0 : server ? status.hosted.length : status.networks.length;
+		const why = !holds ? "" : server ? `To make it a client, delete its ${holds === 1 ? "network" : "networks"} first` : `To make it a network server, leave its ${holds === 1 ? "network" : "networks"} first`;
 		cards.push(vpnCard({
-			icon: "network", tone: "amber", title: server ? "Network server" : "Client", detail: [status.address ? `Node ID ${status.address}` : "", `ZeroTier ${status.version}`].filter(Boolean).join(" · "),
+			icon: "network", tone: "amber", title: server ? "Network server" : "Client", detail: [status.address ? `Node ID ${status.address}` : "", `ZeroTier ${status.version}`, why].filter(Boolean).join(" · "),
 			state: !status.running ? "Stopped" : status.online ? "Online" : "Offline", stateClass: !status.running ? "bad" : status.online ? "ok" : "warn",
 			actions: [
 				...(!status.running ? [tonedButton("Start", "play", "green", () => runServerTool({ tool: "zt_start" }))] : [
-					...(server ? (status.hosted.length ? [] : [tonedButton("Change to client…", "sliders", "gray", () => confirmServerTool("Change to a client?", "The newest ZeroTier is installed in place of this one. The server stays in the networks it has joined.", "Change to client", { tool: "zt_install", role: "client" }))])
-						: [tonedButton("Change to network server…", "sliders", "gray", () => confirmServerTool("Change to a network server?", ZT_SERVER_TEXT + " The server stays in the networks it has joined.", "Change to network server", { tool: "zt_install", role: "server" }))]),
+					...(holds ? [] : server ? [tonedButton("Change to client…", "sliders", "gray", () => confirmServerTool("Change to a client?", "The newest ZeroTier is installed in place of this one. The server stays in the networks it has joined.", "Change to client", { tool: "zt_install", role: "client" }))]
+						: [tonedButton("Change to network server…", "sliders", "gray", () => confirmServerTool("Change to a network server?", ZT_SERVER_TEXT, "Change to network server", { tool: "zt_install", role: "server" }))]),
 					tonedButton("Stop", "stop", "red", () => confirmServerTool("Stop ZeroTier?", ZT_CUT_TEXT, "Stop", { tool: "zt_stop" }, true))]),
 				tonedButton("Remove…", "trash", "red", () => removeZerotier(status, accounts))],
 		}));
@@ -26203,35 +26199,54 @@ function drawZerotier(status, accounts) {
 	const here = vpnAccountHere(!accounts.failed && Object.values(accounts).some((account) => account.connected));
 	if (!here) cards.push(vpnAccountNote("zerotier", "central", "ZeroTier Central", "Its networks and their members are managed there, for every server at once."));
 	vpnParts("zerotier", [["server", "This server", "server", 0, (status.hosted || []).flatMap((network) => network.members).filter((member) => !member.authorized).length, cards],
-		...(here ? [["central", "ZeroTier Central", "cloud", kept.length, kept.reduce((all, network) => all + network.waiting, 0), centralCards(accounts, copyId)]] : [])]);
+		...(here ? [["central", "ZeroTier Central", "cloud", kept.length, kept.reduce((all, network) => all + network.waiting, 0), centralCards(accounts, copyId)]] : [])],
+		// Nothing on this server, but Central connected: its networks are what one came for
+		!status.installed && here && !accounts.failed && Object.values(accounts).some((account) => account.connected) ? "central" : "server");
 }
 const ZT_CUT_TEXT = "The server is out of its networks. If you reach it through one of them, you lose it, Harbor too.";
+// Where each Central's token is made
+const ZT_TOKEN_FROM = { new: "From central.zerotier.com, Service Accounts. Needs a paid plan.", legacy: "From my.zerotier.com, Account." };
 // Why it is that version: the user's to know before it is installed
 const ZT_SERVER_TEXT = "ZeroTier 1.14.2 is installed and kept at that version: the last one whose network server a company may use without a paid licence.";
+// A network's routes to others under its members, and the button that adds one, run here and in Central alike. network:
+// {members, routes, address}; save(routes, said) is sent every route, those through this server as "here"
+function zerotierRoutes(network, name, { here = false, own = [], warn = "", save }) {
+	const shown = network.routes || [], routes = shown.map((route) => ({ target: route.target, via: route.here ? "here" : route.via }));
+	// One added, or the one at this place in the list changed
+	const askRoute = (index = routes.length) => askServerTool("zt_route", { network, name, here, own: own || [], route: shown[index], submit: (values, form) => {
+		const through = form.querySelector("[name=zt_through]:checked")?.value;
+		const route = { target: values.zt_target.value.trim(), via: through === "here" ? "here" : values.zt_via.value.trim() };
+		return save([...routes.slice(0, index), route, ...routes.slice(index + 1)], index < routes.length ? "The route is changed." : "The route is added.");
+	} });
+	const line = (route, index) => {
+		const via = network.members.find((member) => member.addresses.includes(route.via));
+		return vpnLine("route", route.target === "0.0.0.0/0" ? "Everything (0.0.0.0/0)" : route.target, `Through ${route.here ? "this server" : via?.name || via?.id || "no member"} · ${route.via}`, "Route", "role", [
+			vpnIcon("pencil", "gray", `Edit the route to ${route.target}`, () => askRoute(index)),
+			vpnIcon("trash", "red", `Remove the route to ${route.target}`, () => vpnSure(`Remove the route to ${route.target}?`, `The members of ${name} cannot reach it through the network any more.${warn}`, "Remove", () => save(routes.filter((_, other) => other !== index), "The route is removed.")))]);
+	};
+	return { lines: shown.length ? [el("li", { className: "vpn-routes" }, el("ul", { className: "access-lines", ariaLabel: "Routes" }, ...shown.map(line)))] : [], add: ["route", "Add a route", () => askRoute()] };
+}
+// What the dialogs of a network and of a member say, as both are sent, run here or in Central
+function zerotierNetworkValues(values, network) {
+	const text = (key) => values[key].value.trim();
+	return { name: text("zt_name"), subnet: text("zt_subnet"), broadcast: values.zt_broadcast.checked,
+		// The range changed and these left as they were: they go along with it
+		...(text("zt_subnet") !== network.subnet && text("zt_start") === (network.pool?.start || "") && text("zt_end") === (network.pool?.end || "") ? {}
+			: { pool: text("zt_start") || text("zt_end") ? { start: text("zt_start"), end: text("zt_end") } : null }),
+		dns: { domain: text("zt_domain"), servers: text("zt_dns").split(/[\s,]+/).filter(Boolean) } };
+}
+const zerotierMemberValues = (values) => ({ ...(values.zt_name.value.trim() ? { name: values.zt_name.value.trim() } : {}), addresses: values.zt_address.value.split(/[\s,]+/).filter(Boolean) });
+const zerotierNodeValues = (values) => ({ authorized: true, ...(values.zt_name.value.trim() ? { name: values.zt_name.value.trim() } : {}), ...(values.zt_address.value.trim() ? { addresses: [values.zt_address.value.trim()] } : {}) });
 function hostedNetworkCard(network, copyId, status) {
 	const name = network.name || network.id, path = `/hosted/${network.id}`;
 	const waiting = network.members.filter((member) => !member.authorized).length;
 	const here = network.members.some((member) => member.here && member.online), own = (status.networks || []).find((item) => item.id === network.id);
 	const change = (json, said) => zerotierDo(path, { method: "PUT", json }, said);
-	// Every route is sent, those through this server by that and not by its address
-	const routes = (network.routes || []).map((route) => ({ target: route.target, via: route.here ? "here" : route.via }));
-	// One added, or the one at this place in the list changed
-	const askRoute = (index = routes.length) => askServerTool("zt_route", { network, name, here, own: status.own || [], route: network.routes?.[index], submit: (values, form) => {
-		const through = form.querySelector("[name=zt_through]:checked")?.value;
-		const route = { target: values.zt_target.value.trim(), via: through === "here" ? "here" : values.zt_via.value.trim() };
-		return change({ routes: [...routes.slice(0, index), route, ...routes.slice(index + 1)] }, index < routes.length ? "The route is changed." : "The route is added.");
-	} });
+	const { lines: routeLines, add: addRoute } = zerotierRoutes(network, name, { here, own: status.own, save: (routes, said) => change({ routes }, said) });
 	const card = vpnCard({ icon: "server", tone: "purple", title: name, detail: [network.id, ...network.subnets].join(" · "),
 		state: waiting ? `${waiting} to authorize` : vpnCount(network.members.length, "member"), stateClass: waiting ? "warn" : "role",
 		actions: [...(here ? [] : [tonedButton("Add this server", "plus", "green", () => zerotierDo("/networks", { method: "POST", json: { id: network.id, routes: "own" } }, `This server is in ${name}.`))]),
-			copyId(network.id), vpnIcon("pencil", "gray", `Edit ${name}`, () => askServerTool("zt_hosted", { network, submit: (values) => {
-				const text = (key) => values[key].value.trim();
-				return change({ name: text("zt_name"), subnet: text("zt_subnet"), broadcast: values.zt_broadcast.checked,
-					// The range changed and these left as they were: they go along with it
-					...(text("zt_subnet") !== network.subnet && text("zt_start") === (network.pool?.start || "") && text("zt_end") === (network.pool?.end || "") ? {}
-						: { pool: text("zt_start") || text("zt_end") ? { start: text("zt_start"), end: text("zt_end") } : null }),
-					dns: { domain: text("zt_domain"), servers: text("zt_dns").split(/[\s,]+/).filter(Boolean) } }, `${name} is changed.`);
-			} })),
+			copyId(network.id), vpnIcon("pencil", "gray", `Edit ${name}`, () => askServerTool("zt_hosted", { network, submit: (values) => change(zerotierNetworkValues(values, network), `${name} is changed.`) })),
 			vpnIcon("trash", "red", `Delete ${name}`, async () => {
 				if (await ask({ title: `Delete ${name}?`, message: `Its ${vpnCount(network.members.length, "member")} lose their addresses there. It cannot be made again with the same ID. Type ${name} to confirm.`, match: name, ok: "Delete", danger: true }))
 					await zerotierDo(path, { method: "DELETE" }, `${name} is deleted.`);
@@ -26240,15 +26255,9 @@ function hostedNetworkCard(network, copyId, status) {
 	card.append(el("ul", { className: "access-lines vpn-table" }, ...zerotierMembers(network.members, network.id, name, {
 		change: (node, values) => zerotierDo(`${path}/members/${node}`, { method: "PUT", json: values }),
 		remove: (node) => zerotierDo(`${path}/members/${node}`, { method: "DELETE" }),
-		edit: (member) => askServerTool("zt_hosted_member", { member, network, submit: (values) => zerotierDo(`${path}/members/${member.id}`, { method: "PUT", json: {
-			...(values.zt_name.value.trim() ? { name: values.zt_name.value.trim() } : {}), addresses: values.zt_address.value.split(/[\s,]+/).filter(Boolean) } }) }),
-	}), ...(routes.length ? [el("li", { className: "vpn-routes" }, el("ul", { className: "access-lines", ariaLabel: "Routes" }, ...network.routes.map((route, index) => {
-		const via = network.members.find((member) => member.addresses.includes(route.via));
-		return vpnLine("route", route.target === "0.0.0.0/0" ? "Everything (0.0.0.0/0)" : route.target, `Through ${route.here ? "this server" : via?.name || via?.id || "no member"} · ${route.via}`, "Route", "role",
-			[vpnIcon("pencil", "gray", `Edit the route to ${route.target}`, () => askRoute(index)), vpnIcon("trash", "red", `Remove the route to ${route.target}`, () => vpnSure(`Remove the route to ${route.target}?`, `The members of ${name} cannot reach it through the network any more.`, "Remove", () => change({ routes: routes.filter((_, other) => other !== index) }, "The route is removed.")))]);
-	})))] : []), zerotierAdd(network.id, name, () => askServerTool("zt_node", { name, network, submit: (values) => zerotierDo(`${path}/members/${values.zt_node.value.trim().toLowerCase()}`, { method: "PUT", json: { authorized: true, ...(values.zt_name.value.trim() ? { name: values.zt_name.value.trim() } : {}),
-		...(values.zt_address.value.trim() ? { addresses: [values.zt_address.value.trim()] } : {}) } }) }),
-	["route", "Add a route", () => askRoute()])));
+		edit: (member) => askServerTool("zt_hosted_member", { member, submit: (values) => zerotierDo(`${path}/members/${member.id}`, { method: "PUT", json: zerotierMemberValues(values) }) }),
+	}), ...routeLines, zerotierAdd(network.id, name, () => askServerTool("zt_node", { name, submit: (values) => zerotierDo(`${path}/members/${values.zt_node.value.trim().toLowerCase()}`, { method: "PUT", json: zerotierNodeValues(values) }) }),
+	addRoute)));
 	return card;
 }
 // The networks kept at ZeroTier, then the accounts they come from: both Centrals, small beside each other
@@ -26256,6 +26265,8 @@ function centralCards(accounts, copyId) {
 	if (accounts.failed) return [toolCard({ icon: "cloud", tone: "blue", title: "ZeroTier Central", detail: accounts.failed })];
 	const where = { new: "central.zerotier.com", legacy: "my.zerotier.com" };
 	const editions = Object.entries(accounts).sort(([, one], [, other]) => Number(other.connected) - Number(one.connected));
+	if (!editions.some(([, account]) => account.connected)) return [panelEmpty({ icon: "cloud", title: "ZeroTier Central is not connected", text: "See your networks there, with their members and routes, and manage them from here.",
+		button: panelEmptyButton("Connect ZeroTier Central", () => connectCentral("legacy", accounts.legacy, editions.map(([edition, account]) => [edition, account.name, where[edition]]))) })];
 	// Which account a network is in is said only where there are two
 	const both = editions.every(([, account]) => account.connected);
 	const tiles = editions.map(([edition, account]) => {
@@ -26284,10 +26295,12 @@ function centralAdd() {
 	add.classList.add("row");
 	return add;
 }
-function connectCentral(edition, account) {
-	askServerTool("zt_central", { edition, account, submit: async (values) => {
-		await api(`${ZT_CENTRAL}/${edition}`, { method: "PUT", json: { token: values.zt_token.value.trim() } });
-		toast(`${account.name} is connected.`, "ok");
+// One Central's token; which of the two is asked with choices ([edition, name, where]), where none is connected yet
+function connectCentral(edition, account, choices = null) {
+	askServerTool("zt_central", { edition, account, choices, submit: async (values, form) => {
+		const chosen = form.querySelector("[name=zt_edition]:checked")?.value || edition;
+		await api(`${ZT_CENTRAL}/${chosen}`, { method: "PUT", json: { token: values.zt_token.value.trim() } });
+		toast(`${choices?.find(([key]) => key === chosen)[1] || account.name} is connected.`, "ok");
 		await openZerotier();
 	} });
 }
@@ -26302,8 +26315,8 @@ function centralNetwork(edition, where, network, copyId) {
 		state: network.waiting ? `${network.waiting} to authorize` : "", stateClass: "warn", actions: [copyId(network.id),
 			vpnIcon("pencil", "gray", `Edit ${name}`, () => run(async () => {
 				const now = await api(own);
-				askServerTool("zt_network", { network: now, submit: async (values) => {
-					await api(own, { method: "PUT", json: { name: values.zt_name.value.trim(), subnet: values.zt_subnet.value.trim() } });
+				askServerTool("zt_hosted", { network: now, central: true, submit: async (values) => {
+					await api(own, { method: "PUT", json: zerotierNetworkValues(values, now) });
 					toast("The network is changed.", "ok");
 					await openZerotier();
 				} });
@@ -26314,11 +26327,21 @@ function centralNetwork(edition, where, network, copyId) {
 				toast(`${name} is deleted.`, "ok");
 				await openZerotier();
 			}), toggle] });
-	const draw = (answer) => lines.replaceChildren(...zerotierMembers(answer.members, network.id, name, {
-		change: async (node, values) => draw(await api(`${path}/${node}`, { method: "PUT", json: values })),
-		remove: async (node) => draw(await api(`${path}/${node}`, { method: "DELETE" })),
-	}), zerotierAdd(network.id, name, () => askServerTool("zt_node", { name, submit: async (values) => draw(await api(`${path}/${values.zt_node.value.trim().toLowerCase()}`,
-		{ method: "PUT", json: { authorized: true, ...(values.zt_name.value.trim() ? { name: values.zt_name.value.trim() } : {}) } })) })));
+	// The members and routes read last: a change to the one is drawn with the other as it was
+	let members = [], routes = [];
+	const draw = (answer) => {
+		({ members = members, routes = routes } = answer);
+		const { lines: routeLines, add } = zerotierRoutes({ members, routes }, name, { warn: " If you reach Harbor through it, you lose it.", save: async (wanted, said) => {
+			draw(await api(`${own}/routes`, { method: "PUT", json: { was: routes, routes: wanted } }));
+			toast(said, "ok");
+		} });
+		lines.replaceChildren(...zerotierMembers(members, network.id, name, {
+			change: async (node, values) => draw(await api(`${path}/${node}`, { method: "PUT", json: values })),
+			remove: async (node) => draw(await api(`${path}/${node}`, { method: "DELETE" })),
+			edit: (member) => askServerTool("zt_hosted_member", { member, submit: async (values) => draw(await api(`${path}/${member.id}`, { method: "PUT", json: zerotierMemberValues(values) })) }),
+		}), ...routeLines, zerotierAdd(network.id, name, () => askServerTool("zt_node", { name, submit: async (values) => draw(await api(`${path}/${values.zt_node.value.trim().toLowerCase()}`,
+			{ method: "PUT", json: zerotierNodeValues(values) })) }), add));
+	};
 	const unfold = async (open) => {
 		lines.hidden = !open;
 		toggle.setAttribute("aria-expanded", String(open));
@@ -26326,7 +26349,8 @@ function centralNetwork(edition, where, network, copyId) {
 		if (!open) return;
 		if (!lines.childElementCount) lines.replaceChildren(loadingState("Reading the members…", "li"));
 		try {
-			draw(await api(path));
+			const [one, other] = await Promise.all([api(path), api(`${own}/routes`)]);
+			draw({ ...one, ...other });
 		} catch (error) {
 			lines.replaceChildren(el("li", { className: "muted", textContent: error.message }));
 		}
@@ -26417,8 +26441,8 @@ const netbirdHost = (url) => String(url || "").replace(/^https:\/\//, "").replac
 function drawNetbird(status, account) {
 	const cards = [];
 	if (!status.installed) {
-		cards.push(vpnSetup("shield", "green", "Install NetBird", "Joins one private network with your other servers and computers",
-			() => confirmServerTool("Install NetBird?", "The newest client is installed from NetBird's own repository. The server is in no network until you connect it.", "Install", { tool: "nb_install" })));
+		cards.push(panelEmpty({ icon: "shield", title: "NetBird is not installed", text: "One private network with your other servers and computers, wherever they are. An alternative to ZeroTier.", button: panelEmptyButton("Install NetBird",
+			() => confirmServerTool("Install NetBird?", "The newest client is installed from NetBird's own repository. The server is in no network until you connect it.", "Install", { tool: "nb_install" })) }));
 	} else {
 		const state = !status.running ? ["Stopped", "bad"] : !status.joined ? ["Not connected", "warn"] : status.state === "connected" ? ["Connected", "ok"] : ["Connecting", "warn"];
 		const card = vpnCard({
@@ -26445,7 +26469,8 @@ function drawNetbird(status, account) {
 	}
 	const peers = account.peers || [], here = vpnAccountHere(account.connected);
 	if (!here) cards.push(vpnAccountNote("netbird", "account", "The NetBird account", "Its peers are managed there, for every server at once."));
-	vpnParts("netbird", [["server", "This server", "server", 0, 0, cards], ...(here ? [["account", "Account", "cloud", peers.length, peers.filter((peer) => peer.waiting).length, [netbirdAccountCard(status, account)]]] : [])]);
+	vpnParts("netbird", [["server", "This server", "server", 0, 0, cards], ...(here ? [["account", "Account", "cloud", peers.length, peers.filter((peer) => peer.waiting).length, [netbirdAccountCard(status, account)]]] : [])],
+		!status.installed && here && account.connected ? "account" : "server");
 }
 const NB_CUT_TEXT = "If you reach the server through NetBird, you lose it, Harbor too.";
 function netbirdAccountCard(status, account) {
@@ -26455,8 +26480,8 @@ function netbirdAccountCard(status, account) {
 		toast("The NetBird account is connected.", "ok");
 		await openNetbird();
 	} });
-	if (!account.connected) return vpnCard({ icon: "cloud", tone: "quiet", title: "No account", detail: account.failed || "See its peers here, and put servers in it without a setup key",
-		state: "Not connected", stateClass: "offline", actions: [tonedButton("Connect…", "link", "blue", ask)] });
+	if (account.failed) return vpnCard({ icon: "cloud", tone: "quiet", title: "No account", detail: account.failed, state: "Not connected", stateClass: "offline", actions: [tonedButton("Connect…", "link", "blue", ask)] });
+	if (!account.connected) return panelEmpty({ icon: "cloud", title: "No NetBird account", text: "Connect yours to see its peers here, and put servers in it without a setup key.", button: panelEmptyButton("Connect NetBird", ask) });
 	const card = vpnCard({ icon: "cloud", tone: "blue", title: account.url === NB_CLOUD ? "NetBird" : "Your own NetBird server", detail: account.error || `${netbirdHost(account.url)} · ${vpnCount(account.peers.length, "peer")}`, state: account.error ? "Not answering" : "Connected", stateClass: account.error ? "bad" : "ok",
 		actions: [tonedButton("Change…", "key", "gray", ask), tonedButton("Disconnect", "x", "red", () => vpnSure("Disconnect the NetBird account?", "Its access token is deleted here. The account and its peers stay as they are.", "Disconnect", async () => {
 			await api("/api/netbird/account", { method: "DELETE" });
@@ -28060,6 +28085,14 @@ function askServerTool(tool, options = {}) {
 			...sambaPasswordFields(true)]],
 		samba_user_password: ["key", `${options.name}'s Samba password`, "The password it reaches the shares with.", "Save password", () => sambaPasswordFields(true)],
 		samba_password: ["key", "Root's Samba password", "The password root reaches the share with. It is not root's password on the server.", "Save password", () => sambaPasswordFields(true, "Samba password for root")],
+		zt_install: ["network", "Set up ZeroTier", "What this server is to be. It can be changed later, while it has no networks.", "Install", () => {
+			const role = vpnSegments("zt_role", "This server is", [["client", "A client", "Joins networks"], ["server", "A network server", "Runs networks of its own"]], "client");
+			const note = el("p", { className: "hint" });
+			const show = () => { note.textContent = role.querySelector("input:checked").value === "server" ? `It needs no ZeroTier Central. ${ZT_SERVER_TEXT}` : "The newest ZeroTier is installed from ZeroTier's own repository. The server is in no network until you join one."; };
+			role.addEventListener("change", show);
+			show();
+			return [role, note];
+		}],
 		zt_remove: ["network", "Remove ZeroTier", ZT_CUT_TEXT, "Remove ZeroTier", () => [
 			...(options.hosted ? [el("p", { className: "server-action-note", textContent: `This server runs ${vpnCount(options.hosted, "network")}: no member can join or be changed while ZeroTier is gone.` })] : []),
 			...(options.names?.length ? [el("p", { className: "hint", textContent: `The server is also removed from the members of ${options.names.join(", ")} in ZeroTier Central.` })] : []),
@@ -28079,27 +28112,26 @@ function askServerTool(tool, options = {}) {
 			});
 			return [...(pick ? [pick] : []), id, vpnSegments("zt_routes", "What the server takes from it", [["own", "Its own addresses", "Reaches the members alone"], ["all", "All its routes", "Other networks behind it too"]], "own")];
 		}],
-		zt_network: ["network", options.network ? "Edit network" : "New network", options.network ? "With another range, its members get new addresses." : "Members get their addresses from the range. Choose one none of your networks use.", options.network ? "Save" : "Create network", () => [
+		zt_network: ["network", "New network", "Members get their addresses from the range. Choose one none of your networks use.", "Create network", () => [
 			...(options.places?.length > 1 ? [vpnSegments("zt_place", "Where it is made", options.places.map((place, index) => [String(index), place.name, place.where]), "0")] : []),
 			el("div", { className: "ns-grid" },
-				el("label", {}, "Name", el("input", { name: "zt_name", required: true, maxLength: 64, value: options.network?.name || "", autocomplete: "off", placeholder: "Office" })),
-				el("label", {}, "Address range", el("input", { name: "zt_subnet", required: !options.network || Boolean(options.network.subnet), value: options.network ? options.network.subnet : options.suggested || "", autocomplete: "off", spellcheck: false, placeholder: "10.20.30.0/24" })))]],
+				el("label", {}, "Name", el("input", { name: "zt_name", required: true, maxLength: 64, autocomplete: "off", placeholder: "Office" })),
+				el("label", {}, "Address range", el("input", { name: "zt_subnet", required: true, value: options.suggested || "", autocomplete: "off", spellcheck: false, placeholder: "10.20.30.0/24" })))]],
 		zt_node: ["user", "Add a member", `Authorized in ${options.name} before it asks. Its node ID is what zerotier-cli info says there.`, "Add member", () => [el("div", { className: "ns-grid" },
 			el("label", {}, "Node ID", el("input", { name: "zt_node", required: true, pattern: "\\s*[0-9a-fA-F]{10}\\s*", autocomplete: "off", spellcheck: false, placeholder: "a1b2c3d4e5", title: "10 characters: digits and a to f" })),
 			el("label", {}, "Name (optional)", el("input", { name: "zt_name", maxLength: 64, autocomplete: "off", placeholder: "Laptop" })),
-			// Chosen where the network is run here: Central gives them itself
-			...(options.network ? [el("label", { className: "wide" }, "Address (optional)", el("input", { name: "zt_address", autocomplete: "off", spellcheck: false, placeholder: "Given by the network" }))] : []))]],
+			el("label", { className: "wide" }, "Address (optional)", el("input", { name: "zt_address", autocomplete: "off", spellcheck: false, placeholder: "Given by the network" })))]],
 		zt_invite: ["mail", `Invite to ${options.name}`, "They are mailed how to join. You authorize them here after.", "Send", () => [
 			el("label", {}, "Email", el("input", { name: "zt_email", type: "email", required: true, maxLength: 254, autocomplete: "off", spellcheck: false, placeholder: "name@example.com" }))]],
 		zt_member: ["pencil", options.network ? "Rename the network" : "Rename the member", (options.network || options.member)?.id || "", "Save", () => [
 			el("label", {}, "Name", el("input", { name: "zt_name", required: true, maxLength: 64, autocomplete: "off", value: (options.network || options.member)?.name || "" }))]],
-		// A network this server runs itself, with what ZeroTier Central calls its settings
-		zt_hosted: ["network", "Edit network", "In another range each member keeps its number: .26 stays .26.", "Save", () => {
+		// A network run here or in Central; only here does Harbor move the members along
+		zt_hosted: ["network", "Edit network", options.central ? "In another range the members get new addresses." : "In another range each member keeps its number: .26 stays .26.", "Save", () => {
 			const { network } = options;
 			const input = (name, label, value, attributes = {}) => el("label", {}, label, el("input", { name, value: value || "", autocomplete: "off", spellcheck: false, ...attributes }));
 			return [el("div", { className: "ns-grid" },
 				input("zt_name", "Name", network.name, { required: true, maxLength: 64 }),
-				input("zt_subnet", "Address range", network.subnet, { required: true, placeholder: "10.20.30.0/24" }),
+				input("zt_subnet", "Address range", network.subnet, { required: !options.central || Boolean(network.subnet), placeholder: "10.20.30.0/24" }),
 				input("zt_start", "Given out from", network.pool?.start, { placeholder: "All of the range" }),
 				input("zt_end", "To", network.pool?.end, { placeholder: "All of the range" }),
 				input("zt_domain", "DNS domain", network.dns.domain, { maxLength: 253, placeholder: "None" }),
@@ -28126,8 +28158,16 @@ function askServerTool(tool, options = {}) {
 			show(first);
 			return [...(pick ? [pick] : []), el("div", { className: "ns-grid" }, target, via), note];
 		}],
-		zt_central: ["cloud", `Connect ${options.account?.name}`, options.edition === "new" ? "From central.zerotier.com, Service Accounts. Needs a paid plan." : "From my.zerotier.com, Account.", "Save", () => [
-			el("label", {}, "API token", el("input", { name: "zt_token", type: "password", required: true, minLength: 16, autocomplete: "off", spellcheck: false }))]],
+		zt_central: ["cloud", `Connect ${options.choices ? "ZeroTier Central" : options.account?.name}`, options.choices ? "Choose the one you log in to." : ZT_TOKEN_FROM[options.edition], options.choices ? "Connect" : "Save", () => {
+			const token = el("label", {}, "API token", el("input", { name: "zt_token", type: "password", required: true, minLength: 16, autocomplete: "off", spellcheck: false }));
+			if (!options.choices) return [token];
+			const pick = vpnSegments("zt_edition", "Your networks are in", options.choices, options.edition);
+			const note = el("p", { className: "hint" });
+			const show = () => { note.textContent = ZT_TOKEN_FROM[pick.querySelector("input:checked").value]; };
+			pick.addEventListener("change", show);
+			show();
+			return [pick, el("div", { className: "vpn-token" }, token), note];
+		}],
 		nb_connect: ["shield", "Join NetBird", options.known ? `The server is put in your account at ${netbirdHost(options.account?.url)}.` : "With a setup key from NetBird: Setup Keys there.", "Join", () => [
 			...(options.known ? [] : [el("div", { className: "ns-grid" },
 				el("label", {}, "Setup key", el("input", { name: "nb_key", type: "password", required: true, minLength: 16, maxLength: 64, autocomplete: "off", spellcheck: false })),
@@ -29459,7 +29499,7 @@ function networkPrivateCard(network, index) {
 	const card = toolCard({ icon: network.kind === "NetBird" ? "shield" : "network", tone: "purple", title: network.name, detail: [network.cidr, network.kind, network.where].filter(Boolean).join(" · "),
 		state: vpnCount(members.length, "member"), stateClass: "role",
 		actions: [tonedButton(`Open ${network.kind}`, "external", "blue", () => {
-			vpnShown[network.kind.toLowerCase()] = network.kind === "NetBird" ? "account" : /^run by/.test(network.where) ? "own" : network.where ? "central" : "server";
+			vpnShown[network.kind.toLowerCase()] = network.kind === "NetBird" ? "account" : network.where && !/^run by/.test(network.where) ? "central" : "server";
 			$(`#server-tab-${network.kind.toLowerCase()}`).click();
 		})] });
 	card.classList.add("actions-below", "network-card");

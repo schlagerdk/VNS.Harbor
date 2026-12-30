@@ -108,11 +108,15 @@ def own_range(config):
 	return config.get("v4Subnet") or next((target for target in targets if target and ":" not in target), "")
 
 
+# What each calls the addresses given out; Legacy's has IPv6's among them
+POOLS = {"legacy": "ipAssignmentPools", "new": "v4IpAssignmentPools"}
+
+
 def with_range(edition, config, subnet):
 	"""What of a network's setup is another when its range is: its own route and the addresses given out in it. Its routes
 	to other networks, and what it gives out outside the old range, stay"""
 	new, old = ipaddress.ip_network(subnet), own_range(config)
-	pools = "ipAssignmentPools" if edition == "legacy" else "v4IpAssignmentPools"
+	pools = POOLS[edition]
 
 	def in_old(pool):
 		try:
@@ -128,10 +132,16 @@ def with_range(edition, config, subnet):
 
 
 def network(edition, token, nwid, opener=None):
-	"""One network, as it is changed: {name, subnet}"""
+	"""One network, as it is changed: {name, subnet, pool, dns, broadcast, routes}; pool None: all of the range is given out"""
 	item = call(edition, token, "GET", f"/network/{nwid}", opener=opener)
 	config = item.get("config") or {}
-	return {"name": (config if edition == "legacy" else item).get("name") or "", "subnet": own_range(config)}
+	subnet, dns = own_range(config), config.get("dns") or {}
+	pool = next((pool for pool in config.get(POOLS[edition]) or [] if ":" not in (pool.get("ipRangeStart") or ":")), None)
+	whole = ipaddress.ip_network(subnet, strict=False) if subnet else None
+	if pool and whole and (pool["ipRangeStart"], pool["ipRangeEnd"]) == (str(whole[1]), str(whole[-2])):
+		pool = None
+	return {"name": (config if edition == "legacy" else item).get("name") or "", "subnet": subnet, "pool": {"start": pool["ipRangeStart"], "end": pool["ipRangeEnd"]} if pool else None,
+		"dns": {"domain": dns.get("domain") or "", "servers": dns.get("servers") or []}, "broadcast": config.get("enableBroadcast") is not False, "routes": far_routes(config)}
 
 
 def create_network(edition, token, name, subnet, group="", opener=None):
@@ -149,11 +159,17 @@ def create_network(edition, token, name, subnet, group="", opener=None):
 	return made["id"]
 
 
-def change_network(edition, token, nwid, name=None, subnet=None, opener=None):
-	"""A network named, or given another range. The rest of its setup is kept: Legacy Central is sent all of it again, as
+def change_network(edition, token, nwid, name=None, subnet=None, pool=None, dns=None, broadcast=None, opener=None):
+	"""A network named, or given another range, pool ({ipRangeStart, ipRangeEnd}), DNS or broadcast. The rest of its setup is kept: Legacy Central is sent all of it again, as
 	it does not say what becomes of what is left out; the new one changes only what it is sent"""
 	config = call(edition, token, "GET", f"/network/{nwid}", opener=opener).get("config") or {}
 	changed = with_range(edition, config, subnet) if subnet and subnet != own_range(config) else {}
+	if pool:
+		changed[POOLS[edition]] = [pool, *(item for item in config.get(POOLS[edition]) or [] if ":" in (item.get("ipRangeStart") or ""))]
+	if dns is not None:
+		changed["dns"] = dns
+	if broadcast is not None:
+		changed["enableBroadcast"] = broadcast
 	if edition == "legacy":
 		if not config:
 			raise CentralError("Legacy Central did not say how the network is set up: nothing was changed.")
@@ -161,6 +177,36 @@ def change_network(edition, token, nwid, name=None, subnet=None, opener=None):
 	else:
 		body = {**({"name": name} if name else {}), **({"config": changed} if changed else {})}
 	call(edition, token, "POST", f"/network/{nwid}", body, opener=opener)
+
+
+def far_routes(config):
+	"""Its routes to other networks, as the page shows and changes them: [{target, via}]. IPv6 is left out"""
+	return [{"target": route["target"], "via": route["via"]} for route in config.get("routes") or [] if route.get("via") and ":" not in (route.get("target") or ":")]
+
+
+def routes(edition, token, nwid, opener=None):
+	return far_routes(call(edition, token, "GET", f"/network/{nwid}", opener=opener).get("config") or {})
+
+
+def set_routes(edition, token, nwid, was, wanted, clean, opener=None):
+	"""A network's routes to other networks changed from was, as the page had them, to wanted; the rest of its setup is
+	kept. clean(routes, range) checks the new ones: one that is there already may be one Harbor would not make"""
+	config = call(edition, token, "GET", f"/network/{nwid}", opener=opener).get("config") or {}
+	subnet, now = own_range(config), far_routes(config)
+	if not subnet:
+		raise CentralError(f"{EDITIONS[edition]['name']} did not say which range the network has: nothing was changed.")
+	if now != was:
+		raise CentralError("The network's routes were changed elsewhere meanwhile: nothing was changed. Open the page again.")
+	new = [route for route in wanted if route not in now]
+	cleaned = iter(clean(new, subnet))
+	chosen = [route if route in now else next(cleaned) for route in wanted]
+	targets = [route["target"] for route in chosen]
+	if len(set(targets)) < len(targets):
+		raise CentralError("There is a route to that network already.")
+	kept = [route for route in config.get("routes") or [] if {"target": route.get("target"), "via": route.get("via")} not in now]
+	changed = {"routes": [*kept, *chosen]}
+	call(edition, token, "POST", f"/network/{nwid}", {"config": {**config, **changed} if edition == "legacy" else changed}, opener=opener)
+	return chosen
 
 
 def delete_network(edition, token, nwid, opener=None):
@@ -206,11 +252,13 @@ def members(edition, token, network, opener=None):
 	return sorted((item for item in found if item["id"]), key=lambda item: (item["authorized"], item["name"].lower(), item["id"]))
 
 
-def set_member(edition, token, network, node, authorized=None, name=None, opener=None):
-	"""A member let in or shut out, or named; one that has not asked yet is added"""
+def set_member(edition, token, network, node, authorized=None, name=None, addresses=None, opener=None):
+	"""A member let in or shut out, named, or given all its addresses ([]: the network gives it one); one that has not asked
+	yet is added"""
 	path = f"/network/{network}/member/{node}"
 	if edition == "legacy":
-		body = {**({"config": {"authorized": authorized}} if authorized is not None else {}), **({"name": name} if name is not None else {})}
+		config = {**({"authorized": authorized} if authorized is not None else {}), **({"ipAssignments": addresses} if addresses is not None else {})}
+		body = {**({"config": config} if config else {}), **({"name": name} if name is not None else {})}
 		call(edition, token, "POST", path, body, opener=opener)
 		return
 	if authorized is not None:
@@ -222,8 +270,9 @@ def set_member(edition, token, network, node, authorized=None, name=None, opener
 				raise
 			call(edition, token, "POST", f"/network/{network}/member", [{"deviceId": node, **({"name": name} if name else {})}], opener=opener)
 			call(edition, token, "POST", action, opener=opener)
-	if name is not None:
-		call(edition, token, "POST", path, {"name": name}, opener=opener)
+	changed = {**({"name": name} if name is not None else {}), **({"ipv4Assignments": [address for address in addresses if ":" not in address]} if addresses is not None else {})}
+	if changed:
+		call(edition, token, "POST", path, changed, opener=opener)
 
 
 def remove_member(edition, token, network, node, opener=None):
