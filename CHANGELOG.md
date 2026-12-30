@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.72] - Unreleased
+## [1.6.72] - 2026-12-30
 
 ### Added
 - ZeroTier, a network server's own networks: routes to other networks, through this server or another member, added, edited and removed. For one through this server Harbor sets up the forwarding too, kept after a restart and removed with the last such route.
