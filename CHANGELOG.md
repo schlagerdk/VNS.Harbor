@@ -2,7 +2,7 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
-## [1.6.73] - Unreleased
+## [1.6.73] - 2026-12-30
 
 ### Added
 - The routes of a network in ZeroTier Central are shown under its members, to add, edit and remove, as those of a network server's own networks are.
