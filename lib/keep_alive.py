@@ -1,6 +1,7 @@
 """Send periodic HTTP requests to active dynamic sites on this server, and to the sites' environments on other servers."""
 import argparse
 import fcntl
+import http.client
 import importlib.util
 import json
 import os
@@ -258,9 +259,24 @@ def windows_urls(web_root=Path("/var/www"), servers=SERVERS):
 REFRESH = re.compile(rb"""<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["']?\s*(\d+)\s*[;,]\s*url\s*=\s*['"]?([^"'>\s]+)""", re.I)
 
 
+# In Harbor's page for a site past its last day (lib/site_expired.htm), and in no other
+EXPIRED = "Shows that it has expired"
+EXPIRED_PAGE = 'data-da="Abonnementet på hjemmesiden er udløbet eller opsagt."'.encode()
+
+
+def expired_page(response):
+    """Whether an error is answered with Harbor's own page for an expired site. Its last day can be known by another
+    Harbor server alone (a Windows server's listed site whose address is served by a member now), so the page tells it"""
+    try:
+        return EXPIRED_PAGE in response.read(16384)
+    except (OSError, ValueError, KeyError, AttributeError, http.client.HTTPException):
+        return False
+
+
 def answer(opener, url, hops=5):
     """How an address answers where a visitor lands: a redirect (an HTTP one, or a page that only sends on at once with
-    a meta refresh) is followed, a few times, and the page at its end judged. "" when it answers, else why not"""
+    a meta refresh) is followed, a few times, and the page at its end judged. "" when it answers, else why not
+    (EXPIRED: with Harbor's page for an expired site)"""
     start = url
     for _ in range(hops + 1):
         request = urllib.request.Request(url, headers={"User-Agent": "VNS-KeepAlive", "Cache-Control": "no-cache"})
@@ -273,9 +289,12 @@ def answer(opener, url, hops=5):
                 target = found[2].decode("ascii", "replace")
         except urllib.error.HTTPError as exc:
             location = exc.headers.get("Location") if exc.code in (301, 302, 303, 307, 308) and exc.headers else None
+            meant = exc.code in (410, 503) and expired_page(exc)
             exc.close()
             if location:
                 target = location
+            elif meant:
+                return EXPIRED
             elif exc.code in (301, 302, 303, 307, 308, 401, 403):
                 # A redirect without where to, or a login: the application received the request
                 return ""
@@ -321,7 +340,9 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
         # Where a visitor lands: a site whose address only sends on (elements.example.com to an IIS name) is down when
         # the page it sends to is
         error = answer(opener, url)
-        if error.startswith(("HTTP 410", "HTTP 503")) and expired(name, error):
+        # Past its last day: as it is to be, so no problem to report, but not up either (the admin counts it as down)
+        rests = error == EXPIRED or (error.startswith(("HTTP 410", "HTTP 503")) and expired(name, error))
+        if rests:
             error = ""
         # Published, restarted and the like from here: what it answered before stands until that is done
         busy = bool(error) and working.busy(name)
@@ -332,7 +353,7 @@ def warm_environments(web_root=Path("/var/www"), opener=None, results=None, foun
             print(f"Keep-alive failed for {name} ({url}): {error}", file=sys.stderr)
             failures.append(name)
         if not busy:
-            answers[name] = {"state": "failed" if error else "active", "checked": int(time.time()), "error": error}
+            answers[name] = {"state": "failed" if error else "active", "checked": int(time.time()), "error": error, **({"expired": True} if rests else {})}
         elif name in before:
             answers[name] = before[name]
         if found is not None:

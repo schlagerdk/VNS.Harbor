@@ -2286,7 +2286,7 @@ function renderMemberSites() {
 		const line = (site) => {
 			const state = siteState(site);
 			const envs = [...site.environments].sort((a, b) => environmentRank(a) - environmentRank(b));
-			const body = [el("span", { className: "member-dot " + (state || "static"), title: state === "active" ? "Running" : state === "inactive" ? "Stopped" : "Static" }),
+			const body = [el("span", { className: "member-dot " + (state || "static"), title: state === "active" ? "Running" : state === "inactive" ? "Stopped" : state === "expired" ? "Expired" : "Static" }),
 				el("span", { className: "member-site-name" }, el("span", { className: "member-site-title" }, el("strong", { textContent: siteLabel(site) }), ...listedLockMarks(site)),
 					el("small", { textContent: bindingLabel(envs[0] || {}) || site.name })),
 				el("span", { className: "member-envs" }, ...envs.map((env) => el("span", { className: "badge usage-kind env-" + String(env.environment || "").toLowerCase(),
@@ -2305,8 +2305,10 @@ function renderMemberSites() {
 	$("#view-sites").classList.toggle("only-members", shown > 0 && !listedSites().length);
 }
 
-// A site is running when any of its services is; sites without a service are static
+// A site is running when any of its services is; sites without a service are static. Past its last day, with the page that
+// says so, it is neither: expired
 function siteState(site) {
+	if (site.expiry?.shown) return "expired";
 	const units = site.environments.filter((e) => e.unit);
 	if (!units.length) return "";
 	return units.some((e) => e.state === "active") ? "active" : "inactive";
@@ -2343,7 +2345,7 @@ const sortedEnvironments = (environments) => [...environments].sort((a, b) =>
 // one: a single site, which needs no filter (the one chosen is kept for when there are more)
 function renderStats(one = false) {
 	const searched = overviewSites().filter(matchesQuery);
-	// The Windows servers' sites the search finds: in All, their kind and their Umbraco version (nothing else is read of them)
+	// The Windows servers' sites the search finds: in All, Down, Expiry set, their kind and their Umbraco version (nothing else is read of them)
 	const windows = windowsSearched().flatMap((server) => server.sites);
 	const count = (test, withWindows = false) => searched.filter(test).length + (withWindows ? windows.filter(test).length : 0);
 	const total = searched.length + windows.length;
@@ -2351,11 +2353,13 @@ function renderStats(one = false) {
 		["all", "All", total],
 		["running", "Running", count((s) => siteState(s) === "active")],
 		["stopped", "Stopped", count((s) => siteState(s) === "inactive")],
+		["down", "Down", count(isDown, true), "Stopped, failed, not answering or expired: the site, or one of its environments"],
 		["problem", "Needs attention", count(needsAttention)],
 		["prod", "With environments", count(hasProd)],
 		// Environments of sites on another server (managed from there), and the sites that are this server's own
 		["managed", "Managed elsewhere", count((s) => !!s.managed_by)],
 		["own", "Managed here", count((s) => !s.managed_by)],
+		["expiry", "Expiry set", count(hasExpiry, true), "The site, or one of its environments, has a last day"],
 	];
 	for (const kind of Object.keys(kindLabel)) {
 		const n = count((s) => s.kind === kind, true);
@@ -2384,7 +2388,7 @@ function renderStats(one = false) {
 	} },
 		el("b", { textContent: n }), el("span", { textContent: label }));
 	for (const item of usefulChips) {
-		box.append(chip(item));
+		box.append(chip(item, item[0] === "down" ? " down" : ""));
 		if (item[0] !== "umbraco") continue;
 		for (const [major, n] of majors) {
 			const dot = el("i", { className: "version-dot" });
@@ -2481,6 +2485,8 @@ function matches(site) {
 	const state = siteState(site);
 	if (filter === "running" && state !== "active") return false;
 	if (filter === "stopped" && state !== "inactive") return false;
+	if (filter === "down" && !isDown(site)) return false;
+	if (filter === "expiry" && !hasExpiry(site)) return false;
 	if (filter === "problem" && !needsAttention(site)) return false;
 	if (filter === "prod" && !hasProd(site)) return false;
 	if (filter === "managed" && !site.managed_by) return false;
@@ -2854,7 +2860,23 @@ function serverSiteCount(sites) {
 	const more = sites.reduce((all, site) => all + site.environments.filter(isTarget).length, 0);
 	return el("span", { className: "site-server-count", textContent: countOf(sites.length, "site") + (more ? ` & ${countOf(more, "environment")}` : "") });
 }
+// Why one whose service runs is down all the same: its visitors get the page that says it has expired (its own last day,
+// or the site's), or keep-alive gets no answer from it. Null when neither; one not running says so itself
+function envDownWhy(env, site) {
+	const expiry = [site?.expiry, env.expiry].find((item) => item?.shown);
+	if (expiry) return { state: "expired", word: "Expired", title: expiryText(expiry, true) };
+	// A Windows environment's state is how its address answered, asked later than keep-alive did
+	if (!site?.environments || (env.state && env.state !== "active" && env.state !== "unknown") || (env.mode === "windows" && env.state)) return null;
+	const problem = keepAliveProblems.find((item) => item.check === "down" && problemOf(site, item) === env);
+	return problem ? { state: "failed", word: "Not answering", title: `Not answering: ${problem.message}` } : null;
+}
+// A Windows server's listed site, by how its binding answered keep-alive: one that says it has expired is down too
+const windowsUpState = (site) => !site.keep_alive ? "" : site.keep_alive.state === "active" && !site.keep_alive.expired ? "up" : "down";
+// The filters Down and Expiry set, for a site here or on a member (any of its environments) and a Windows server's
+const isDown = (site) => site.environments ? site.environments.some((env) => envUpState(env, site) === "down") : windowsUpState(site) === "down";
+const hasExpiry = (site) => Boolean(currentUser.admin && (site.expiry || site.environments?.some((env) => env.expiry)));
 function envUpState(env, site = null) {
+	if (envDownWhy(env, site)) return "down";
 	// A static site (HTML, no service of its own) is served by Apache: static while Apache runs, down when it does not
 	if (!env.unit && !["windows", "remote"].includes(env.mode) && (env.apache || site?.kind === "html")) return ["inactive", "failed"].includes(env.apache) ? "down" : "static";
 	const known = env.unit || (env.mode === "windows" && env.state) || (env.mode === "remote" && env.state && env.state !== "unknown");
@@ -3003,9 +3025,9 @@ function windowsSearched() {
 		badgeWords(site, windowsSiteBadges)].join(" ").toLowerCase().includes(word));
 	return windowsSites.map((server) => ({ ...server, sites: server.sites.filter((site) => found(server, site)) }));
 }
-// A Windows site under the filter chosen: All, its kind, and its Umbraco version; the others are read of this server's
+// A Windows site under the filter chosen: All, Down, Expiry set, its kind, and its Umbraco version; the others are read of this server's
 // own sites only (running, environments, updates…), so they leave it out
-const windowsMatches = (site) => filter === "all" || (!!kindLabel[filter] && site.kind === filter
+const windowsMatches = (site) => filter === "all" || (filter === "down" && isDown(site)) || (filter === "expiry" && hasExpiry(site)) || (!!kindLabel[filter] && site.kind === filter
 	&& (filter !== "umbraco" || umbracoMajor === null || umbracoMajorOf(site) === umbracoMajor));
 // A group a Windows server: its name with the Windows logo, then a card a site (its folder), found by the search too
 function windowsSiteGroups() {
@@ -3021,7 +3043,7 @@ function windowsSiteGroups() {
 		const list = serverLayout(key) === "list";
 		const head = el("div", { className: "site-server-head" }, icon, el("strong", { textContent: server.name, title: server.share }),
 			el("span", { className: "site-server-count", textContent: countOf(sites.length, "site") }),
-			...serverSiteStates(sites.map((site) => !site.keep_alive ? "" : site.keep_alive.state === "active" ? "up" : "down")),
+			...serverSiteStates(sites.map(windowsUpState)),
 			Object.assign(tonedButton("Read again", "sync", "blue", () => refreshWindowsSites(true)), { className: "winlist-reread" }),
 			// On a phone every list is a list: no choice there
 			...(phoneWidth.matches ? [] : [serverLayoutToggle(key)]));
@@ -3060,8 +3082,9 @@ function windowsSiteCard(server, site, list = false) {
 				// Whose it is, as the other sites' cards say it (an administrator's): from its domain
 				...[siteOwnerChip(windowsAsSite(site))].filter(Boolean)), windowsSiteBadges(site)),
 			// How it answered keep-alive at its binding (green, red), as an environment elsewhere: none noted, none asked
-			el("span", { className: "dot" + (site.keep_alive ? " " + site.keep_alive.state : ""),
+			el("span", { className: "dot" + (site.keep_alive ? " " + (site.keep_alive.expired ? "expired" : site.keep_alive.state) : ""),
 				title: !site.keep_alive ? (site.binding ? "Not asked by keep-alive yet" : "No binding noted: keep-alive does not ask it")
+					: site.keep_alive.expired ? `Visitors of ${site.binding} see that it has expired`
 					: site.keep_alive.state === "active" ? `Answered keep-alive at ${site.binding}` : `Not answering at ${site.binding}: ${site.keep_alive.error || "no answer"}` })),
 		el("div", { className: "site-links" }, ...(list
 			// In a list, one row as an environment's there: its binding, then its links, Files and Edit… at the right
@@ -3823,13 +3846,16 @@ function compactEnvironmentRow(site, env, environment) {
 	// The list has room for each environment's state, as its card on the site page shows it; a card says it only where
 	// one is not running, so it is seen which of them is stopped
 	const known = env.unit || (env.mode === "windows" && env.state) || (env.mode === "remote" && env.state && env.state !== "unknown");
-	const state = known ? env.state || "unknown" : "";
-	const words = { active: "Active", inactive: "Stopped", failed: "Failed", activating: "Starting", deactivating: "Stopping", unknown: "Unknown" };
+	const why = envDownWhy(env, site);
+	const state = why ? why.state : known ? env.state || "unknown" : "";
+	const words = { active: "Active", inactive: "Stopped", failed: "Failed", activating: "Starting", deactivating: "Stopping", unknown: "Unknown", ...(why ? { [why.state]: why.word } : {}) };
+	const stateTitle = why?.title || env.state_error || "";
+	// One expired says so on a card by its last day's own mark
 	if (siteLayout !== "list" && ["inactive", "failed", "deactivating"].includes(state)) {
-		head.append(el("span", { className: "badge state-" + state, textContent: words[state], title: env.state_error || words[state] }));
+		head.append(el("span", { className: "badge state-" + state, textContent: words[state], title: stateTitle || words[state] }));
 	}
 	if (siteLayout === "list") {
-		row.append(el("span", { className: "env-state", title: env.state_error || "" },
+		row.append(el("span", { className: "env-state", title: stateTitle },
 			// A phone shows only the dot: its title says the state
 			el("span", { className: "dot " + state, title: state ? words[state] || state : env.mode === "remote" ? "Remote" : "Static" }),
 			el("span", { className: "badge " + (state ? "state-" + state : ""), textContent: state ? words[state] || state : env.mode === "remote" ? "Remote" : "Static" })));
@@ -3874,6 +3900,15 @@ function problemEnvironment(site, name) {
 	return site.environments.find((env) => env.folder === name || env.binding === name) || null;
 }
 
+// The site's environment one of keep-alive's problems is in, or none: each server's problems are of its own sites (a site of
+// the same name on another is not meant), and one on a member whose site is an environment of this site (managed from
+// here, so not listed on its own) is this site's, on that environment, by its address there
+function problemOf(site, problem) {
+	if ((problem.server || "") === (site.harbor_server || "")) return problemEnvironment(site, problem.name);
+	if (!problem.server || !managedElsewhere.has(`${problem.server}|${problem.name}`)) return null;
+	return site.environments.find((env) => isRemoteEnv(env) && (env.binding === problem.name || env.folder === problem.name)) || null;
+}
+
 // What is wrong with a site now, each with the environment it is in: keep-alive's problems, a service that failed, an
 // environment gone from its server. A certificate soon is a warning; the rest is wrong.
 function siteProblems(site) {
@@ -3882,12 +3917,8 @@ function siteProblems(site) {
 	const found = [];
 	// Each server's problems are of its own sites: a site of the same name on another is not meant
 	const here = (item) => (item.server || "") === (site.harbor_server || "");
-	// One on a member whose site is an environment of this site (managed from here, so not listed on its own): this
-	// site's, on that environment, by its address there
-	const managedHere = (item) => item.server && managedElsewhere.has(`${item.server}|${item.name}`)
-		&& site.environments.some((env) => isRemoteEnv(env) && (env.binding === item.name || env.folder === item.name));
-	for (const problem of keepAliveProblems.filter((item) => here(item) || managedHere(item))) {
-		const env = here(problem) ? problemEnvironment(site, problem.name) : site.environments.find((other) => isRemoteEnv(other) && (other.binding === problem.name || other.folder === problem.name));
+	for (const problem of keepAliveProblems) {
+		const env = problemOf(site, problem);
 		if (!env) continue;
 		// Started since keep-alive last looked: not said as stopped any more (it clears it at its next run)
 		if (problem.check === "stopped" && env.state === "active") continue;
@@ -4073,6 +4104,9 @@ const ATTENTION_GROUPS = [{ tone: "bad", label: "Needs attention", icon: "alert"
 
 function siteCard(site) {
 	const state = siteState(site);
+	// Its main site down though it runs: its dot says why
+	const main = site.environments.find((env) => !isTarget(env));
+	const why = main && envDownWhy(main, site);
 	const actions = el("div", { className: "site-links" });
 	const allEnvironments = sortedEnvironments(site.environments);
 	const compact = allEnvironments.length > 1 || siteLayout === "list";
@@ -4165,7 +4199,7 @@ function siteCard(site) {
 			el("div", { className: "site-identity" }, el("div", { className: "site-title-row" }, el("h3", { className: "site-title", textContent: siteTitle(site), title: site.name }),
 				...listedLockMarks(site),
 				...(given ? [given] : [])), badges),
-			el("span", { className: "dot " + state, title: state || "Static site" })),
+			el("span", { className: "dot " + (why?.state || state), title: why?.title || state || "Static site" })),
 		actions);
 }
 
@@ -5026,13 +5060,14 @@ function envPanel(site, env) {
 	const missing = isMissingEnv(env);
 	// IIS has no service to ask: keep-alive tells whether a Windows environment answered on its address
 	const known = env.unit || (env.mode === "windows" && env.state);
-	const dot = known ? env.state || "unknown" : "";
-	const answered = env.mode === "windows" && env.state ? `Keep-alive ${formatDate(env.state_checked * 1000)}: ${env.state === "active" ? "answered" : env.state_error || "no answer"}` : "";
+	const why = envDownWhy(env, site);
+	const dot = why ? why.state : known ? env.state || "unknown" : "";
+	const answered = why ? why.title : env.mode === "windows" && env.state ? `Keep-alive ${formatDate(env.state_checked * 1000)}: ${env.state === "active" ? "answered" : env.state_error || "no answer"}` : "";
 	const heading = el("div", { className: "env-head" },
 		siteActivity(site, isTarget(env) ? "prod" : "main", isTarget(env) ? env.target || "prod" : ""),
 		// In the list of environments the dot stands alone: its title says the state
 		el("span", { className: "dot " + dot, title: answered || (known ? env.state || "unknown" : env.mode === "windows" ? "windows" : env.mode === "remote" ? "remote" : "static") }),
-		el("span", { className: "badge " + (known ? "state-" + (env.state || "unknown") : ""), title: answered, textContent: known ? env.state || "unknown" : env.mode === "windows" ? "windows" : env.mode === "remote" ? "remote" : "static" }));
+		el("span", { className: "badge " + (dot ? "state-" + dot : ""), title: answered, textContent: why ? why.word.toLowerCase() : known ? env.state || "unknown" : env.mode === "windows" ? "windows" : env.mode === "remote" ? "remote" : "static" }));
 	const environment = site.kind === "python" ? "Live" : env.environment;
 	if (environment) heading.append(el("span", { className: "badge env-" + environment.toLowerCase(), textContent: environment }));
 	// Locked alone: said in its head, as a locked site's name is

@@ -2,6 +2,17 @@
 
 All notable changes to VNS Harbor are listed here, newest first.
 
+## [1.6.75] - 2027-01-01
+
+### Added
+- Web Server has two more filters: Down (a site or an environment that is stopped, failed, not answering or expired) and Expiry set (one that has a last day). Both take the Windows servers' listed sites too.
+
+### Changed
+- A site or an environment whose visitors see that it has expired is shown as Expired and counted as down, on Linux as on Windows. One whose service runs but does not answer keep-alive is shown as Not answering and counted as down too: it was said to be up.
+
+### Fixed
+- A Windows server's listed site whose address shows Harbor's page for an expired site is no longer reported as not answering when its last day was set on another Harbor server.
+
 ## [1.6.74] - 2026-12-30
 
 ### Added

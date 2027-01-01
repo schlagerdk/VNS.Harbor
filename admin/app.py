@@ -8322,7 +8322,9 @@ def site_expiry(name, target="", path=""):
         days = (datetime.date.fromisoformat(found["last_day"]) - datetime.date.today()).days
         return {"last_day": found["last_day"], "days": days, "then": found["then"], "certificates": found.get("certificates") is True,
                 "databases": [item["database"] for item in found.get("databases") or []], "by": found.get("by") or "", "error": found.get("error") or "",
-                "note": str(found.get("note") or ""), "stopped": found["then"] == "stop" and found.get("shown") is True}
+                "note": str(found.get("note") or ""), "stopped": found["then"] == "stop" and found.get("shown") is True,
+                # Visitors get the page that says it has expired: it is down, though its service runs
+                "shown": found["then"] in ("page", "delete") and found.get("shown") is True}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 

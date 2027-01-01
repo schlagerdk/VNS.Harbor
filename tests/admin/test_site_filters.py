@@ -137,6 +137,42 @@ console.log(JSON.stringify(out));
 		self.assertEqual(json.loads(result.stdout), {"chips": [["settings", 2], ["data", 2]], "all": "a b c a@member", "settings": "a a@member",
 			"windows": False, "data": "a b", "v18": "a c a@member"})
 
+	def test_down_and_expiry_set_find_the_sites_on_every_server(self):
+		"""One that says it has expired was up on Linux, and one that runs but does not answer too; neither could be listed"""
+		text = (ADMIN / "static/app.js").read_text()
+		start = text.index("const windowsMatches = ")
+		parts = [text[text.index("const countOf = "):text.index("function renderSites() {")], function_source(text, "siteState"), function_source(text, "matches"),
+				 function_source(text, "problemEnvironment"), function_source(text, "problemOf"), text[start:text.index(";\n", start) + 2]]
+		harness = """
+let filter = "down", umbracoMajor = null, currentUser = { admin: true };
+const kindLabel = {}, attentionFilters = {}, matchesQuery = () => true, expiryText = () => "Its last day was";
+const isTarget = (env) => env.key !== "main", envKeyOf = (env) => env.key, isRemoteEnv = (env) => env.mode === "remote";
+const managedElsewhere = new Set(["prod|live.example.com"]);
+const keepAliveProblems = [{ name: "silent", check: "down", message: "HTTP 500" }, { server: "prod", name: "live.example.com", check: "down", message: "timed out" },
+	{ name: "cert", check: "certificate", message: "" }, { server: "prod", name: "up", check: "down", message: "another server's" }];
+%s
+const main = (more = {}) => ({ key: "main", unit: "a", state: "active", ...more });
+const page = { shown: true, days: -1 }, later = { shown: false, days: 9 };
+const sites = [{ name: "up", environments: [main()] }, { name: "stopped", environments: [main({ state: "inactive" })] },
+	{ name: "expired", expiry: page, environments: [main()] }, { name: "static", kind: "html", expiry: page, environments: [{ key: "main" }] },
+	{ name: "env", environments: [main(), { key: "prod", unit: "b", state: "active", expiry: page }] },
+	{ name: "silent", environments: [main()] }, { name: "cert", environments: [main()] }, { name: "later", expiry: later, environments: [main()] },
+	{ name: "managed", environments: [main(), { key: "prod", mode: "remote", state: "active", binding: "live.example.com" }] }];
+const windows = [{ folder: "w-up", keep_alive: { state: "active" } }, { folder: "w-expired", keep_alive: { state: "active", expired: true } },
+	{ folder: "w-failed", keep_alive: { state: "failed" } }, { folder: "w-later", expiry: later }];
+const shown = () => [...sites.filter(matches).map((site) => site.name), ...windows.filter(windowsMatches).map((site) => site.folder)].join(" ");
+const out = { down: shown() };
+filter = "expiry"; out.expiry = shown();
+filter = "running"; out.running = shown();
+out.why = ["expired", "silent"].map((name) => sites.find((site) => site.name === name)).map((site) => envDownWhy(site.environments[0], site).word);
+currentUser = { admin: false }; filter = "expiry"; out.user = shown();
+console.log(JSON.stringify(out));
+""" % "\n".join(parts)
+		result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(json.loads(result.stdout), {"down": "stopped expired static env silent managed w-expired w-failed", "expiry": "expired static env later w-later",
+			"running": "up env silent cert later managed", "why": ["Expired", "Not answering"], "user": ""})
+
 
 if __name__ == "__main__":
 	unittest.main()

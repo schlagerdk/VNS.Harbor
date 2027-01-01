@@ -193,6 +193,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .chip.active { border-color: var(--blue); background: rgba(88, 166, 255, .15); box-shadow: 0 0 14px rgba(88, 166, 255, .25); }
 .chip b { font-size: 16px; }
 .chip span { color: var(--muted); font-size: 12px; }
+.chip.down b { color: var(--red); }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); grid-auto-rows: 1fr; align-items: stretch; gap: 16px; }
 .cards > .site { min-width: 0; }
@@ -236,7 +237,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .site-title { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
 .dot.active { background: var(--green); box-shadow: 0 0 8px var(--green); }
-.dot.failed, .dot.inactive { background: var(--red); }
+.dot.failed, .dot.inactive, .dot.expired { background: var(--red); }
 /* How a server's sites are, beside their count in its group's head: 5 up · 2 down */
 .site-server-states { display: inline-flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .site-server-state { display: inline-flex; align-items: center; gap: 6px; }
@@ -341,7 +342,7 @@ tr.sql-backup-older > td:first-child { padding-left: 46px; }
 .badge.updates-available { background: rgba(210, 153, 34, .2); color: #d29922; }
 .badge.updates-error { background: rgba(248, 81, 73, .2); color: var(--red); }
 .publish-status { flex-basis: 100%; display: flex; }
-.badge.state-failed, .badge.state-inactive { background: rgba(248, 81, 73, .2); color: var(--red); }
+.badge.state-failed, .badge.state-inactive, .badge.state-expired { background: rgba(248, 81, 73, .2); color: var(--red); }
 .meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; font-size: 13px; }
 .meta dt { color: var(--muted); }
 .meta .database-name { overflow-wrap: anywhere; min-width: 0; }
@@ -5262,7 +5263,7 @@ a.member-site:hover:not(:where(:disabled, .disabled, .off)) { border-color: rgba
 .member-site > .ico { flex: none; width: 14px; height: 14px; margin: 0; color: var(--muted); }
 .member-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .member-dot.active { background: var(--green); box-shadow: 0 0 8px rgba(63, 185, 80, .6); }
-.member-dot.inactive { background: var(--red); }
+.member-dot.inactive, .member-dot.expired { background: var(--red); }
 .member-site-name { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .member-site-name strong, .member-site-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Its name, and Locked beside it when the site is */

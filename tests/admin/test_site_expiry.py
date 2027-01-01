@@ -2,6 +2,7 @@
 import ast
 import datetime
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -119,6 +120,9 @@ class RouteTests(unittest.TestCase):
 			self.assertEqual(self.ran[-1][self.ran[-1].index("--then") + 1], then)
 		(self.root / SITE / "expiry.json").write_text(json.dumps({"last_day": day(-1), "then": "stop", "shown": True}))
 		self.assertTrue(self.ns["site_expiry"](SITE)["stopped"], "so it is no problem that it is")
+		for then, shown, says in (("page", True, True), ("delete", True, True), ("page", False, False), ("stop", True, False), ("remind", True, False)):
+			(self.root / SITE / "expiry.json").write_text(json.dumps({"last_day": day(-1), "then": then, "shown": shown}))
+			self.assertEqual(self.ns["site_expiry"](SITE)["shown"], says, then)
 
 	def test_a_user_is_not_sent_the_last_day_nor_its_note(self):
 		source = (ROOT / "admin/app.py").read_text()
@@ -172,6 +176,23 @@ class KeepAliveTests(unittest.TestCase):
 					mock.patch.object(keep_alive, "windows_urls", return_value=[]), mock.patch.object(keep_alive, "expired", return_value=shown), \
 					mock.patch.object(keep_alive.working, "busy", return_value=False):
 				self.assertEqual(keep_alive.warm_environments(opener=opener), works)
+
+	def test_harbors_page_for_an_expired_site_is_no_problem_when_another_server_shows_it(self):
+		# A Windows server's listed site whose address is a member's now: its last day is known there alone
+		page = (Path(keep_alive.__file__).parent / "site_expired.htm").read_bytes()
+		for code, body, error in ((410, page, keep_alive.EXPIRED), (503, page, keep_alive.EXPIRED), (410, b"<h1>Gone</h1>", "HTTP 410"), (500, page, "HTTP 500")):
+			with self.subTest(code=code, error=error):
+				opener = mock.Mock()
+				opener.open.side_effect = urllib.error.HTTPError("https://www.example.com/", code, "", {}, io.BytesIO(body))
+				self.assertEqual(keep_alive.answer(opener, "https://www.example.com/"), error)
+		# Nothing to report, but said as expired, so the admin counts it as down
+		opener.open.side_effect = lambda request, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(request.full_url, 410, "", {}, io.BytesIO(page)))
+		with tempfile.TemporaryDirectory() as folder, mock.patch.object(keep_alive, "environment_urls", return_value=[]), \
+				mock.patch.object(keep_alive, "windows_urls", return_value=[("windows/win/shop", "http://www.example.com/")]):
+			found, results = [], Path(folder) / "environments.json"
+			self.assertTrue(keep_alive.warm_environments(opener=opener, results=results, found=found))
+			saved = json.loads(results.read_text())["windows/win/shop"]
+		self.assertEqual((saved["state"], saved["expired"], found[0]["problems"]), ("active", True, {}))
 
 
 @unittest.skipUnless(shutil.which("node"), "node is needed")
